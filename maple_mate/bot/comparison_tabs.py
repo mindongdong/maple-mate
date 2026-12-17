@@ -5,6 +5,10 @@
 재사용한다(재해석·재랜덤 없음). 빌더는 핸들러가 주입한다 — 도메인(character·union)이 이미
 `bot` 을 import 하므로 여기서 도메인을 import 하면 순환이 생긴다.
 
+대상 변경(ADR-0027): 유저 다중 선택 = 그 유저들로 대상 전체 교체, `닉네임 추가` = 지금 화면에
+덧붙임, `다시 뽑기` = 무인자 랜덤 재선정. 합쳐 최대 5명(ADR-0021 상한)이고, 새 조회가 나가므로
+탭 전환과 달리 시간 쿨다운을 건다. 대상 해석·재선정도 빌더처럼 핸들러가 주입한다.
+
 non-persistent(재시작 시 무효 — Bitik·페이지네이터와 같은 감수). discord.py 의 timeout 은
 **마지막 클릭부터의 유휴 시간**이라 원 명령 토큰(15분)이 먼저 만료될 수 있다 → on_timeout 은
 마지막 클릭 인터랙션(클릭마다 새 15분 토큰)으로 컴포넌트를 지우고, 클릭이 없었을 때만 원 메시지를 쓴다.
@@ -19,7 +23,13 @@ from typing import Literal
 import discord
 
 from ..registration.service import Target, TargetOutcome
-from .comparison import ComparisonMessage
+from . import cooldowns
+from .comparison import (
+    MAX_SPECIFIED_TARGETS,
+    ComparisonMessage,
+    parse_nicknames,
+)
+from .embeds import make_embed
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +40,18 @@ Builder = Callable[
     Awaitable[ComparisonMessage],
 ]
 
+# (유저, 닉네임) → (대상, 사전 실패). 최초 명령과 같은 해석 규칙·realm.
+Resolver = Callable[
+    [list[discord.abc.User], list[str]],
+    Awaitable[tuple[list[Target], list[TargetOutcome]]],
+]
+# 현재 탭 → (대상, 사전 실패, 안내 줄). 무인자 랜덤 재선정(탭별 상한).
+Reroller = Callable[
+    [Tab], Awaitable[tuple[list[Target], list[TargetOutcome], list[str]]]
+]
+# 대상 변경 결과: 새 (대상, 사전 실패, 안내 줄) 또는 거부 사유 문구.
+Retargeted = tuple[list[Target], list[TargetOutcome], list[str]] | str
+
 TABS_TIMEOUT = 600.0  # 유휴 10분 — 마지막 클릭 토큰(15분) 수명 안
 # /스펙 1명당 ≈13콜 — 무인자 아이템·유니온(최대 10명)에서 넘어오면 본인 우선 5명만.
 SPEC_TAB_CAP = 5
@@ -37,6 +59,32 @@ SPEC_TRUNCATED_NOTE = (
     f"스펙은 최대 {SPEC_TAB_CAP}명 — 본인 우선 {SPEC_TAB_CAP}명만 비교했어요"
 )
 NOT_AUTHOR = "본인만 조작할 수 있어요."
+TARGETS_FULL = (
+    f"비교 대상은 최대 {MAX_SPECIFIED_TARGETS}명이에요."
+    " 아래 선택 메뉴에서 대상을 줄인 뒤 추가해 주세요."
+)
+NO_NEW_TARGETS = "추가할 수 있는 캐릭터를 찾지 못했어요."
+ALREADY_SHOWN = "이미 비교 중인 캐릭터예요."
+NO_TARGETS = "비교할 수 있는 등록 캐릭터가 없어요."
+_MODAL_TIMEOUT = 600.0
+
+# 대상 변경은 새 넥슨 조회를 만든다 → 슬래시 스펙류와 같은 간격(뷰 전체 공유, per-user).
+_RETARGET_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+
+
+class NicknameAddModal(discord.ui.Modal, title="닉네임으로 대상 추가"):
+    nicknames: discord.ui.TextInput = discord.ui.TextInput(
+        label="메이플 닉네임 (쉼표로 여러 명)", min_length=1, max_length=100
+    )
+
+    def __init__(self, view: ComparisonTabsView) -> None:
+        super().__init__(timeout=_MODAL_TIMEOUT)
+        self._view = view
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self._view.add_nicknames(
+            interaction, parse_nicknames(self.nicknames.value)
+        )
 
 
 class ComparisonTabsView(discord.ui.View):
@@ -51,6 +99,8 @@ class ComparisonTabsView(discord.ui.View):
         slot: str | None,
         slots: Sequence[str],
         builders: Mapping[Tab, Builder],
+        resolve: Resolver,
+        reroll: Reroller,
         timeout: float = TABS_TIMEOUT,
     ) -> None:
         super().__init__(timeout=timeout)
@@ -59,6 +109,8 @@ class ComparisonTabsView(discord.ui.View):
         self._missing = list(missing)
         self._notes = list(notes)
         self._builders = builders
+        self._resolve = resolve
+        self._reroll = reroll
         self.current: Tab = current
         self.slot = slot
         self.busy = False
@@ -72,17 +124,45 @@ class ComparisonTabsView(discord.ui.View):
             row=1,
             options=[discord.SelectOption(label=s, value=s) for s in slots],
         )
+        self.reroll_button: discord.ui.Button = discord.ui.Button(
+            label="다시 뽑기", row=0
+        )
+        self.add_button: discord.ui.Button = discord.ui.Button(
+            label="닉네임 추가", row=0
+        )
+        self.user_select: discord.ui.UserSelect = discord.ui.UserSelect(
+            placeholder=f"비교 대상 바꾸기 (최대 {MAX_SPECIFIED_TARGETS}명)",
+            min_values=1,
+            max_values=MAX_SPECIFIED_TARGETS,
+            row=2,
+        )
         self.spec_button.callback = self._on_spec  # type: ignore[method-assign]
         self.union_button.callback = self._on_union  # type: ignore[method-assign]
         self.slot_select.callback = self._on_slot  # type: ignore[method-assign]
-        for item in (self.spec_button, self.union_button, self.slot_select):
+        self.reroll_button.callback = self._on_reroll  # type: ignore[method-assign]
+        self.add_button.callback = self._on_add  # type: ignore[method-assign]
+        self.user_select.callback = self._on_users  # type: ignore[method-assign]
+        self._controls = (
+            self.spec_button,
+            self.union_button,
+            self.reroll_button,
+            self.add_button,
+            self.slot_select,
+            self.user_select,
+        )
+        for item in self._controls:
             self.add_item(item)
         self.sync_components()
 
     # ── 상태 → 컴포넌트 ────────────────────────────────────────────────────
 
     def sync_components(self) -> None:
-        """현재 탭 버튼은 primary·disabled, 아이템 탭이면 그 부위를 Select 기본값으로."""
+        """현재 탭 버튼은 primary·disabled, 아이템 탭이면 그 부위를 Select 기본값으로.
+
+        유저 선택 메뉴는 지금 화면의 대상 주인들을 기본값으로 보여준다(게스트 제외, 상한 초과면 비움).
+        """
+        for control in self._controls:
+            control.disabled = False
         for button, tab in ((self.spec_button, "spec"), (self.union_button, "union")):
             active = self.current == tab
             button.style = (
@@ -91,12 +171,23 @@ class ComparisonTabsView(discord.ui.View):
             button.disabled = active
         for option in self.slot_select.options:
             option.default = self.current == "item" and option.value == self.slot
-        self.slot_select.disabled = False
+        owners = list(
+            dict.fromkeys(t.discord_user_id for t in self._targets if t.discord_user_id)
+        )
+        self.user_select.default_values = (
+            [
+                discord.SelectDefaultValue(
+                    id=uid, type=discord.SelectDefaultValueType.user
+                )
+                for uid in owners
+            ]
+            if len(owners) <= MAX_SPECIFIED_TARGETS
+            else []
+        )
 
     def _disable_all(self) -> None:
-        self.spec_button.disabled = True
-        self.union_button.disabled = True
-        self.slot_select.disabled = True
+        for control in self._controls:
+            control.disabled = True
 
     # ── 상호작용 ───────────────────────────────────────────────────────────
 
@@ -114,6 +205,102 @@ class ComparisonTabsView(discord.ui.View):
 
     async def _on_slot(self, interaction: discord.Interaction) -> None:
         await self.switch(interaction, "item", self.slot_select.values[0])
+
+    async def _on_reroll(self, interaction: discord.Interaction) -> None:
+        async def compute() -> Retargeted:
+            targets, missing, notes = await self._reroll(self.current)
+            return (targets, missing, notes) if targets else NO_TARGETS
+
+        await self.retarget(interaction, compute)
+
+    async def _on_add(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(NicknameAddModal(self))
+
+    async def _on_users(self, interaction: discord.Interaction) -> None:
+        picked = list(self.user_select.values)
+
+        async def compute() -> Retargeted:
+            targets, missing = await self._resolve(picked, [])
+            return targets, missing, []
+
+        await self.retarget(interaction, compute)
+
+    async def add_nicknames(
+        self, interaction: discord.Interaction, nicknames: list[str]
+    ) -> None:
+        """입력창 제출: 닉네임으로 해석한 캐릭터를 지금 대상에 덧붙인다(합쳐 최대 5명)."""
+
+        async def compute() -> Retargeted:
+            added, failed = await self._resolve([], nicknames)
+            shown = {t.ocid for t in self._targets}
+            fresh = [t for t in added if t.ocid not in shown]
+            if not fresh:
+                if not failed:
+                    return ALREADY_SHOWN
+                reasons = [f"• **{o.target.nickname}** — {o.error}" for o in failed]
+                return "\n".join([NO_NEW_TARGETS, *reasons])
+            if len(self._targets) + len(fresh) > MAX_SPECIFIED_TARGETS:
+                return TARGETS_FULL
+            return [*self._targets, *fresh], [*self._missing, *failed], []
+
+        await self.retarget(interaction, compute)
+
+    async def retarget(
+        self,
+        interaction: discord.Interaction,
+        compute: Callable[[], Awaitable[Retargeted]],
+    ) -> None:
+        """대상 변경 공통: 쿨다운 → 전체 비활성 응답(3초 기한) → 새 대상 → 현재 탭 재조회.
+
+        거부(쿨다운·상한·해석 실패)면 화면은 그대로 두고 사유만 본인에게 보낸다. 선택 메뉴는
+        클라이언트가 고른 값을 들고 있으므로, 거부할 때도 메시지를 한 번 고쳐 실제 대상으로 되돌린다.
+        """
+        if self.busy:
+            await interaction.response.defer()
+            return
+        retry_after = _RETARGET_COOLDOWN.retry_after(interaction)
+        if retry_after is not None:
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(
+                embed=cooldowns.cooldown_embed(retry_after), ephemeral=True
+            )
+            return
+        self.busy = True
+        self._last_interaction = interaction
+        try:
+            self._disable_all()
+            await interaction.response.edit_message(view=self)
+            result = await compute()
+            if isinstance(result, str):
+                _RETARGET_COOLDOWN.reset(
+                    interaction
+                )  # 조회 없이 끝남 — 바로 다시 시도 가능
+                self.sync_components()
+                await interaction.edit_original_response(view=self)
+                await interaction.followup.send(
+                    embed=make_embed("대상 변경", result), ephemeral=True
+                )
+                return
+            targets, missing, notes = result
+            message = await self._builders[self.current](
+                list(targets), list(missing), list(notes), self.slot
+            )
+            self._targets, self._missing, self._notes = targets, missing, notes
+            self.sync_components()
+            await interaction.edit_original_response(
+                embed=message.embed,
+                attachments=[message.file] if message.file is not None else [],
+                view=self,
+            )
+        except Exception:
+            log.exception("비교 대상 변경 실패")
+            self.sync_components()  # 대상은 이전 그대로 — 재시도 가능하게
+            try:
+                await interaction.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+        finally:
+            self.busy = False
 
     async def switch(
         self, interaction: discord.Interaction, tab: Tab, slot: str | None

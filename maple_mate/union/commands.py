@@ -13,7 +13,7 @@ from discord import app_commands
 
 from ..bot import comparison, cooldowns, table_image
 from ..bot.embeds import defer, make_embed
-from ..character.commands import send_with_tabs
+from ..character.commands import select_unspecified, send_with_tabs
 from ..dependencies import Deps
 from ..registration import service as reg
 from ..registration.prompt import send_register_prompt, with_register_prompt
@@ -67,14 +67,7 @@ async def handle_union(
     # 무인자 = 본인 포함 랜덤 K명 경계(ADR-0008 부분개정). 지정 시엔 파라미터 5개가 이미 상한.
     notes: list[str] = []  # 푸터 안내 줄(위→아래): 팬아웃 안내 → 본인 미포함
     if not members and not nicknames:
-        targets, total, self_included = comparison.select_with_self(
-            targets, interaction.user.id
-        )
-        notes.append(comparison.fanout_note(total))
-        if not self_included:
-            notes.append(
-                "본인은 미등록이라 포함되지 않았어요. `/캐릭터등록` 부터 해주세요!"
-            )
+        targets, notes = select_unspecified(targets, interaction.user.id, None)
 
     message = await build_union_message(deps, targets, missing, notes=notes)
     await send_with_tabs(
@@ -198,6 +191,7 @@ def setup(bot: discord.Client) -> None:
         member5="추가 비교 대상",
         nicknames=comparison.NICKNAMES_DESCRIBE,
     )
+    @app_commands.autocomplete(nicknames=comparison.nickname_autocomplete(deps))
     @cooldowns.spec_cooldown()
     @comparison.target_limit_check()  # 쿨다운보다 먼저 실행 — 거부가 쿨다운을 소모하지 않음
     async def union_command(

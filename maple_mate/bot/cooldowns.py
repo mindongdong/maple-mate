@@ -70,3 +70,9 @@ class ComponentCooldown:
             _per_user(interaction), app_commands.Cooldown(1, self._per)
         )
         return bucket.update_rate_limit(interaction.created_at.timestamp())
+
+    def reset(self, interaction: discord.Interaction) -> None:
+        """방금 기록한 실행을 되돌린다 — 실제 작업 없이 거부로 끝난 경우."""
+        bucket = self._buckets.get(_per_user(interaction))
+        if bucket is not None:
+            bucket.reset()
