@@ -16,7 +16,11 @@ from ..bot.embeds import defer, make_embed
 from ..character.commands import select_unspecified, send_with_tabs
 from ..dependencies import Deps
 from ..registration import service as reg
-from ..registration.prompt import send_register_prompt, with_register_prompt
+from ..registration.prompt import (
+    prompt_self_if_missing,
+    send_register_prompt,
+    with_register_prompt,
+)
 from . import service
 from .service import UnionInfo
 
@@ -57,6 +61,7 @@ async def handle_union(
             await interaction.followup.send(
                 embed=comparison.all_failed_embed("유니온 비교", missing)
             )
+            await prompt_self_if_missing(interaction, missing)
         else:
             empty = "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             await interaction.followup.send(

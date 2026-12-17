@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+import discord
 from discord import app_commands
 
 _MENTIONS: dict[str, str] = {}  # 'qualified name' → '</qualified name:id>'
@@ -22,6 +23,8 @@ def register(commands: Iterable[app_commands.AppCommand]) -> None:
     """동기화된 명령으로 멘션 표를 다시 채운다. 그룹은 실행 가능한 서브커맨드만 담는다."""
     _MENTIONS.clear()
     for command in commands:
+        if command.type is not discord.AppCommandType.chat_input:
+            continue  # 우클릭 메뉴 명령은 멘션이 없다
         subs = [
             o for o in command.options if isinstance(o, app_commands.AppCommandGroup)
         ]

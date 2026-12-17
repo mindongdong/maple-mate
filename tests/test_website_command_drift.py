@@ -18,6 +18,7 @@ import json
 import re
 from pathlib import Path
 
+import discord
 import pytest
 
 from maple_mate.bot.core import MapleMateBot
@@ -63,7 +64,11 @@ def tree_command_names() -> set[str]:
     """봇 트리에 등록된 최상위 슬래시 명령/그룹 이름(비틱 등 숨김 제외)."""
     bot = MapleMateBot(deps=object(), dev_guild_id=None)
     bot._register_commands()
-    return {cmd.name for cmd in bot.tree.get_commands()}
+    # 슬래시 명령만 — 유저 우클릭 메뉴(ADR-0028)는 `/패널` 카드의 설명에서 함께 안내한다.
+    return {
+        cmd.name
+        for cmd in bot.tree.get_commands(type=discord.AppCommandType.chat_input)
+    }
 
 
 @pytest.fixture(scope="module")

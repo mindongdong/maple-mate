@@ -170,3 +170,22 @@ async def test_repeated_submit_is_rejected_by_cooldown(monkeypatch):
     await modal.on_submit(_interaction(at=cooldowns.SETTINGS_PER + 0.1))  # 경과 후 정상
     await modal.on_submit(_interaction(user_id=11, at=cooldowns.SETTINGS_PER + 0.2))
     assert len(calls) == 3  # 다른 유저는 독립 버킷
+
+
+async def test_self_missing_among_specified_targets_gets_private_prompt():
+    """본인을 대상으로 넣었는데 미등록이면(내 스펙 버튼·나와 비교) 본인에게만 등록 버튼(ADR-0028)."""
+
+    def outcome(uid: int, error: str | None):
+        return SimpleNamespace(target=SimpleNamespace(discord_user_id=uid), error=error)
+
+    unregistered = "이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요."
+    interaction = _interaction(user_id=10)
+    await prompt.prompt_self_if_missing(interaction, [outcome(20, unregistered)])
+    assert not interaction.followup.sent  # 남의 미등록은 안내하지 않는다
+
+    await prompt.prompt_self_if_missing(
+        interaction, [outcome(20, unregistered), outcome(10, unregistered)]
+    )
+    [sent] = interaction.followup.sent
+    assert sent["ephemeral"] is True
+    assert _labels(sent["view"]) == ["닉네임으로 등록", "API 키로 한 번에"]

@@ -29,7 +29,11 @@ from ..dependencies import Deps
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration import service as reg
-from ..registration.prompt import send_register_prompt, with_register_prompt
+from ..registration.prompt import (
+    prompt_self_if_missing,
+    send_register_prompt,
+    with_register_prompt,
+)
 from ..registration.realm import CHALLENGERS_NO_REGISTRANTS, Realm, realm_title
 from . import item, service
 from .equipment_slots import SLOT_CHOICES
@@ -282,6 +286,7 @@ async def handle_spec(
             await interaction.followup.send(
                 embed=comparison.all_failed_embed(title, missing)
             )
+            await prompt_self_if_missing(interaction, missing)
         else:
             empty = (
                 CHALLENGERS_NO_REGISTRANTS
@@ -476,6 +481,7 @@ async def handle_item(
             await interaction.followup.send(
                 embed=comparison.all_failed_embed(title, missing)
             )
+            await prompt_self_if_missing(interaction, missing)
         else:
             empty = (
                 CHALLENGERS_NO_REGISTRANTS
@@ -636,6 +642,7 @@ async def send_with_tabs(
         reroll=reroll,
     )
     await view.send(interaction, message)
+    await prompt_self_if_missing(interaction, missing)
 
 
 def setup(bot: discord.Client) -> None:

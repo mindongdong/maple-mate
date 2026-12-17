@@ -125,3 +125,15 @@ async def send_register_prompt(interaction: discord.Interaction, text: str) -> N
         await interaction.followup.send(
             embed=make_embed("등록 안내", text), ephemeral=True, **prompt
         )
+
+
+async def prompt_self_if_missing(interaction: discord.Interaction, missing) -> None:
+    """지정 대상에 실행자 본인이 미등록으로 들어 있으면 본인에게만 등록 안내를 보낸다.
+
+    `내 스펙` 버튼·`나와 비교` 메뉴처럼 본인을 대상으로 넣는 진입점에서, 공개 결과의
+    '조회 실패' 줄만으로는 등록까지 이어지지 않기 때문이다(ADR-0028).
+    """
+    for outcome in missing:
+        if outcome.target.discord_user_id == interaction.user.id and outcome.error:
+            await send_register_prompt(interaction, outcome.error)
+            return
