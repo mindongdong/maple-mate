@@ -148,6 +148,25 @@ def test_hexa_stat_triples_numbers_only():
     assert hexa_stat_triples(hexa_stat) == ((4, 10, 6), (8, 9, 3))
 
 
+def test_hexa_stat_triples_includes_core_4():
+    # 2026-12-17 업데이트로 추가된 HEXA 스탯 IV 코어(character_hexa_stat_core_4).
+    hexa_stat = {
+        "character_hexa_stat_core": [
+            {"main_stat_level": 10, "sub_stat_level_1": 7, "sub_stat_level_2": 3}
+        ],
+        "character_hexa_stat_core_2": [
+            {"main_stat_level": 8, "sub_stat_level_1": 9, "sub_stat_level_2": 3}
+        ],
+        "character_hexa_stat_core_3": [
+            {"main_stat_level": 6, "sub_stat_level_1": 8, "sub_stat_level_2": 6}
+        ],
+        "character_hexa_stat_core_4": [
+            {"main_stat_level": 2, "sub_stat_level_1": 1, "sub_stat_level_2": 0}
+        ],
+    }
+    assert hexa_stat_triples(hexa_stat)[3] == (2, 1, 0)
+
+
 def test_parse_hexa_stats_formats_lines():
     hexa_stat = {
         "character_hexa_stat_core": [

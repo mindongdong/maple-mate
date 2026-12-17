@@ -18,6 +18,7 @@ from discord import app_commands
 from ..bot import comparison, cooldowns, item_card, table_image
 from ..bot.comparison_tabs import Builder, ComparisonTabsView, Tab
 from ..bot.embeds import defer, make_embed
+from ..bot.modes import MODE_CHOICES, MODE_DESCRIBE, parse_mode
 from ..dependencies import Deps
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
@@ -154,8 +155,11 @@ async def build_spec_comparison(
         [p if (p := _power(o)) >= 0 else None for o in ranked]
     )
     core_cols = core_columns([dict(o.data.hexa_core_by_type) for o in ranked])
-    # 스탯 코어 1·2·3을 로마숫자로 라벨링해 컬럼별로 분리(각 메인/서브/서브 3칸).
-    stat_cols = ("스탯 코어 I", "스탯 코어 II", "스탯 코어 III")
+    # 스탯 코어를 로마숫자로 라벨링해 컬럼별로 분리(각 메인/서브/서브 3칸). IV 는 보유자가 있을 때만.
+    stat_count = max(3, *(len(o.data.hexa_stat_triples) for o in ranked))
+    stat_cols = ("스탯 코어 I", "스탯 코어 II", "스탯 코어 III", "스탯 코어 IV")[
+        :stat_count
+    ]
     headers = ["순위", "캐릭터", "전투력", *(name for name, _ in core_cols), *stat_cols]
 
     # 스탯 코어별로 메인(첫 칸) 값을 유저끼리 비교해 최고 행을 금색 강조(각 코어 독립).
@@ -587,6 +591,7 @@ def setup(bot: discord.Client) -> None:
         member4="유저4",
         member5="유저5",
         nicknames="닉네임",
+        mode="모드",
     )
     @app_commands.describe(
         member1="조회할 유저 (1명이면 단일 상세 · 미지정 시 등록자 중 본인 포함 랜덤 최대 5명)",
@@ -595,7 +600,9 @@ def setup(bot: discord.Client) -> None:
         member4="비교 대상",
         member5="비교 대상",
         nicknames=comparison.NICKNAMES_DESCRIBE,
+        mode=MODE_DESCRIBE,
     )
+    @app_commands.choices(mode=MODE_CHOICES)
     @cooldowns.spec_cooldown()
     @comparison.target_limit_check()  # 쿨다운보다 먼저 실행 — 거부가 쿨다운을 소모하지 않음
     async def spec_command(
@@ -606,12 +613,17 @@ def setup(bot: discord.Client) -> None:
         member4: discord.Member | None = None,
         member5: discord.Member | None = None,
         nicknames: str | None = None,
+        mode: app_commands.Choice[str] | None = None,
     ) -> None:
         members = [
             m for m in (member1, member2, member3, member4, member5) if m is not None
         ]
         await handle_spec(
-            deps, interaction, members, nicknames=comparison.parse_nicknames(nicknames)
+            deps,
+            interaction,
+            members,
+            parse_mode(mode),
+            nicknames=comparison.parse_nicknames(nicknames),
         )
 
     @bot.tree.command(  # type: ignore[attr-defined]
@@ -628,6 +640,7 @@ def setup(bot: discord.Client) -> None:
         member4="대상4",
         member5="대상5",
         nicknames="닉네임",
+        mode="모드",
     )
     @app_commands.describe(
         part="조회할 장비 부위",
@@ -637,9 +650,11 @@ def setup(bot: discord.Client) -> None:
         member4="추가 비교 대상",
         member5="추가 비교 대상",
         nicknames=comparison.NICKNAMES_DESCRIBE,
+        mode=MODE_DESCRIBE,
     )
     @app_commands.choices(
         part=[app_commands.Choice(name=slot, value=slot) for slot in SLOT_CHOICES],
+        mode=MODE_CHOICES,
     )
     @cooldowns.spec_cooldown()
     @comparison.target_limit_check()  # 쿨다운보다 먼저 실행 — 거부가 쿨다운을 소모하지 않음
@@ -652,6 +667,7 @@ def setup(bot: discord.Client) -> None:
         member4: discord.Member | None = None,
         member5: discord.Member | None = None,
         nicknames: str | None = None,
+        mode: app_commands.Choice[str] | None = None,
     ) -> None:
         members = [
             m for m in (member1, member2, member3, member4, member5) if m is not None
@@ -661,5 +677,6 @@ def setup(bot: discord.Client) -> None:
             interaction,
             part.value,
             members,
+            parse_mode(mode),
             nicknames=comparison.parse_nicknames(nicknames),
         )

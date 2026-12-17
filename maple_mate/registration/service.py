@@ -29,7 +29,7 @@ from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
 from ..scheduler.models import SchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from .models import Character, Registration
-from .realm import CHALLENGERS_PREFIX, Realm, in_realm
+from .realm import Realm, in_realm
 
 log = logging.getLogger(__name__)
 
@@ -491,7 +491,7 @@ class AccountCharacter:
 
 @dataclass(frozen=True)
 class SyncPlan:
-    """계정 대조 결과. candidates 는 레벨 내림차순(챌린저스 월드·기등록 제외)."""
+    """계정 대조 결과. candidates 는 레벨 내림차순(기등록 제외)."""
 
     updates: list[AccountCharacter]  # 등록됨 + 계정에 있음 + 닉/레벨/월드가 바뀜
     candidates: list[AccountCharacter]  # 계정에만 있음 — 가져오기 후보
@@ -524,11 +524,7 @@ def to_account_characters(raw: Sequence[dict]) -> list[AccountCharacter]:
 def plan_sync(
     registered: Sequence[CharacterInfo], account: Sequence[AccountCharacter]
 ) -> SyncPlan:
-    """등록 캐릭터 ↔ 계정 캐릭터 ocid 대조(순수함수 — 단위테스트 대상).
-
-    가져오기 후보에서 챌린저스 월드(`챌린저스`·`챌린저스N`)는 제외한다(사용자 결정). `is_challengers()` 는
-    시즌 종료로 스위치가 꺼져 항상 False 라 쓰지 않고 world 접두를 직접 본다.
-    """
+    """등록 캐릭터 ↔ 계정 캐릭터 ocid 대조(순수함수 — 단위테스트 대상)."""
     by_ocid = {c.ocid: c for c in account}
     registered_ocids = {c.ocid for c in registered}
     updates = []
@@ -541,12 +537,7 @@ def plan_sync(
         if (a.nickname, a.level, a.world) != (r.nickname, r.level, r.world):
             updates.append(a)
     candidates = sorted(
-        (
-            a
-            for a in account
-            if a.ocid not in registered_ocids
-            and not (a.world or "").startswith(CHALLENGERS_PREFIX)
-        ),
+        (a for a in account if a.ocid not in registered_ocids),
         key=lambda a: (-(a.level or 0), a.nickname),
     )
     missing = [r for r in registered if r.ocid not in by_ocid]
