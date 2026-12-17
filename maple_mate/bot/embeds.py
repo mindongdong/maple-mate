@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import discord
 
+from .command_links import link_commands
+
 KST = timezone(timedelta(hours=9))
 BRAND_COLOR = discord.Color.from_rgb(255, 140, 0)  # 메이플 오렌지
 
@@ -53,7 +55,9 @@ def make_embed(
     color: discord.Color = BRAND_COLOR,
     footer: str | None = None,
 ) -> discord.Embed:
-    """프로젝트 공통 스타일 임베드."""
+    """프로젝트 공통 스타일 임베드. 설명의 `/명령` 은 누르는 명령 링크로 바뀐다(ADR-0026)."""
+    if description:
+        description = link_commands(description)
     embed = discord.Embed(title=title, description=description, color=color)
     if footer:
         embed.set_footer(text=footer)

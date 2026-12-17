@@ -18,6 +18,7 @@ from ..dependencies import Deps
 from ..notification import service as channel_service
 from ..notification.target import TARGET_CHOICES, TARGET_DESCRIBE
 from ..notification.toggle import AlertSpec, handle_toggle
+from ..registration.prompt import with_register_prompt
 from ..registration.realm import Realm, realm_title
 from ..registration.service import get_targets
 from . import service
@@ -111,7 +112,9 @@ async def handle_leaderboard(
             msg = _MSG_CHAL_NO_TARGETS if not targets else _MSG_CHAL_NOT_READY
         else:
             msg = _MSG_NO_TARGETS if not targets else _MSG_NOT_READY
-        await interaction.followup.send(embed=make_embed(title, msg), ephemeral=True)
+        await interaction.followup.send(
+            embed=make_embed(title, msg), ephemeral=True, **with_register_prompt(msg)
+        )
         return
 
     await interaction.followup.send(

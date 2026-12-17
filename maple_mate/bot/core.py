@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import logging
-import math
 
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -16,7 +15,10 @@ from discord import app_commands
 from ..dependencies import Deps
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
+from ..registration import prompt as register_prompt
+from . import command_links
 from .comparison import TooManyTargets
+from .cooldowns import cooldown_embed
 from .embeds import make_embed
 
 log = logging.getLogger(__name__)
@@ -32,11 +34,7 @@ async def on_app_command_error(
     각 핸들러가 이미 처리하므로 여기는 최종 안전망.
     """
     if isinstance(error, app_commands.CommandOnCooldown):
-        seconds = max(1, math.ceil(error.retry_after))
-        embed = make_embed(
-            "잠시만요 ⏳",
-            f"명령을 너무 자주 사용했어요. **{seconds}초** 후 다시 시도해 주세요.",
-        )
+        embed = cooldown_embed(error.retry_after)
         if interaction.response.is_done():
             await interaction.followup.send(embed=embed, ephemeral=True)
         else:
@@ -87,9 +85,15 @@ class MapleMateBot(discord.Client):
             log.info(
                 "슬래시 커맨드 글로벌 동기화: %d개 (반영까지 최대 1시간)", len(synced)
             )
+        command_links.register(synced)  # 안내 문구의 `/명령` → 누르는 링크(ADR-0026)
         # 알림 스케줄러를 1회 시작(setup_hook 은 재연결과 무관하게 한 번만 호출됨, Q7).
         if self._scheduler is None:
             self._scheduler = start_scheduler(self, self.deps)
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        """고정 custom_id 버튼 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 하는 버튼(ADR-0026)."""
+        if interaction.type is discord.InteractionType.component:
+            await register_prompt.handle_component(interaction)
 
     async def close(self) -> None:
         if self._scheduler is not None:

@@ -36,6 +36,7 @@ from ..registration.service import (
     resolve_guest_target,
 )
 from . import table_image
+from .command_links import link_commands
 from .embeds import EmbedPaginator, append_source, format_footer, make_embed
 
 _MAX_FIELD = 1024
@@ -403,7 +404,7 @@ def attach_failures(pages: list[discord.Embed], outcomes: list[TargetOutcome]) -
     if not lines:
         return
     name = f"⚠️ 조회 실패 ({len(lines)}명)"
-    value = _clip("\n".join(lines))
+    value = _clip(link_commands("\n".join(lines)))
     for embed in pages:
         embed.add_field(name=name, value=value, inline=False)
 

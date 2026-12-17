@@ -313,7 +313,12 @@ async def test_guard_failure_has_no_view(monkeypatch):
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     await char_commands.handle_item(deps, interaction, "무기", [])
     [sent] = interaction.followup.sent
-    assert "view" not in sent
+    # 탭 뷰는 없고, 등록자 0명 안내에는 등록 버튼만 붙는다(ADR-0026).
+    assert not isinstance(sent["view"], ComparisonTabsView)
+    assert [c.label for c in sent["view"].children] == [
+        "닉네임으로 등록",
+        "API 키로 한 번에",
+    ]
 
 
 async def test_tab_builders_route_to_domain_builders(monkeypatch):

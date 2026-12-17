@@ -16,6 +16,7 @@ from ..bot.embeds import defer, make_embed
 from ..character.commands import send_with_tabs
 from ..dependencies import Deps
 from ..registration import service as reg
+from ..registration.prompt import send_register_prompt, with_register_prompt
 from . import service
 from .service import UnionInfo
 
@@ -57,10 +58,9 @@ async def handle_union(
                 embed=comparison.all_failed_embed("유니온 비교", missing)
             )
         else:
+            empty = "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             await interaction.followup.send(
-                embed=make_embed(
-                    "유니온", "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
-                )
+                embed=make_embed("유니온", empty), **with_register_prompt(empty)
             )
         return
 
@@ -86,6 +86,9 @@ async def handle_union(
         notes=notes,
         current="union",
     )
+    # 본인 미등록 안내(마지막 줄)는 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
+    if notes:
+        await send_register_prompt(interaction, notes[-1])
 
 
 async def build_union_message(

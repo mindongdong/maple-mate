@@ -13,12 +13,14 @@ import discord
 from discord import app_commands
 
 from ..bot.embeds import make_embed
+from ..registration.prompt import add_register_buttons
 
 TUTORIAL_URL = "https://maplemate.site/tutorial"
 
 _ONBOARDING = (
     "메이트는 디스코드 채널 유저들의 메이플스토리 캐릭터 스펙·이력을 비교하는 봇이에요.\n"
-    "처음이라면 → /캐릭터등록 → (이력 보려면) /키등록 → /대표지정 순으로 등록하세요."
+    "처음이라면 → `/캐릭터등록` → (이력 보려면) `/키등록` → `/대표지정` 순으로 등록하세요.\n"
+    "아래 버튼으로 바로 등록할 수도 있어요."
 )
 
 
@@ -32,8 +34,9 @@ def build_guide_embed() -> discord.Embed:
 
 
 def build_guide_view() -> discord.ui.View:
-    """웹사이트 튜토리얼로 가는 링크 버튼 뷰(순수 함수)."""
+    """등록 버튼(ADR-0026) + 웹사이트 튜토리얼 링크 버튼 뷰(순수 함수)."""
     view = discord.ui.View()
+    add_register_buttons(view, _ONBOARDING)
     view.add_item(
         discord.ui.Button(
             style=discord.ButtonStyle.link,

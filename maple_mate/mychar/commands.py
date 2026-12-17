@@ -26,6 +26,7 @@ from ..leaderboard import commands as leaderboard_commands
 from ..leaderboard import service as exp_service
 from ..registration import service as reg
 from ..registration.commands import character_choices
+from ..registration.prompt import with_register_prompt
 from ..registration.realm import is_challengers
 from ..registration.service import Target
 
@@ -82,7 +83,9 @@ async def _resolve_my_targets(
     )
     if not targets:
         await interaction.response.send_message(
-            embed=make_embed("내 캐릭터", _NO_CHARACTERS), ephemeral=True
+            embed=make_embed("내 캐릭터", _NO_CHARACTERS),
+            ephemeral=True,
+            **with_register_prompt(_NO_CHARACTERS),
         )
         return None
     note = None
@@ -193,7 +196,9 @@ async def handle_my_exp(
     )
     if not targets:
         await interaction.response.send_message(
-            embed=make_embed("내 캐릭터 경험치", _NO_CHARACTERS), ephemeral=True
+            embed=make_embed("내 캐릭터 경험치", _NO_CHARACTERS),
+            ephemeral=True,
+            **with_register_prompt(_NO_CHARACTERS),
         )
         return
     await defer(interaction)

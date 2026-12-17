@@ -19,6 +19,7 @@ from ..bot.embeds import defer, make_embed
 from ..bot.scope import GUILD_INSTALLS, MSG_UNAVAILABLE, OPEN_CONTEXTS, resolve_scope
 from ..dependencies import Deps
 from ..nexon.client import KST
+from ..registration.prompt import with_register_prompt
 from . import service
 from .broadcast import build_card_payload, build_homeworks
 from .category_filter import (
@@ -88,7 +89,9 @@ async def handle_scheduler(
     homeworks, error = await build_homeworks(deps, scope, interaction.user.id)
     if error is not None:  # 미등록·키없음·캐릭터 0 → 가드 메시지
         await interaction.followup.send(
-            embed=make_embed(_TITLE_HOMEWORK, error), ephemeral=True
+            embed=make_embed(_TITLE_HOMEWORK, error),
+            ephemeral=True,
+            **with_register_prompt(error),
         )
         return
 
@@ -141,7 +144,9 @@ async def handle_reminder_on(
     )
     if error is not None:
         await interaction.response.send_message(
-            embed=make_embed(_TITLE_REMINDER, error), ephemeral=True
+            embed=make_embed(_TITLE_REMINDER, error),
+            ephemeral=True,
+            **with_register_prompt(error),
         )
         return
 

@@ -23,6 +23,7 @@ from ..dependencies import Deps
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration import service as reg
+from ..registration.prompt import send_register_prompt, with_register_prompt
 from ..registration.realm import CHALLENGERS_NO_REGISTRANTS, Realm, realm_title
 from . import item, service
 from .equipment_slots import SLOT_CHOICES
@@ -260,7 +261,9 @@ async def handle_spec(
                 if realm is Realm.CHALLENGERS
                 else "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             )
-            await interaction.followup.send(embed=make_embed("스펙", empty))
+            await interaction.followup.send(
+                embed=make_embed("스펙", empty), **with_register_prompt(empty)
+            )
         return
 
     # 무인자 = 본인 포함 랜덤 5명(ADR-0008 개정). 지정 시엔 지정 상한 5가 이미 경계.
@@ -288,6 +291,9 @@ async def handle_spec(
         current="spec",
         realm=realm,
     )
+    # 본인 미등록 안내(마지막 줄)는 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
+    if notes:
+        await send_register_prompt(interaction, notes[-1])
 
 
 async def build_spec_message(
@@ -456,7 +462,9 @@ async def handle_item(
                 if realm is Realm.CHALLENGERS
                 else "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             )
-            await interaction.followup.send(embed=make_embed("아이템", empty))
+            await interaction.followup.send(
+                embed=make_embed("아이템", empty), **with_register_prompt(empty)
+            )
         return
 
     # 무인자 = 본인 포함 랜덤 K명 경계(ADR-0008 부분개정). 지정 시엔 파라미터 5개가 이미 상한.
@@ -493,6 +501,9 @@ async def handle_item(
         slot=slot,
         realm=realm,
     )
+    # 본인 미등록 안내(마지막 줄)는 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
+    if notes:
+        await send_register_prompt(interaction, notes[-1])
 
 
 async def build_item_message(

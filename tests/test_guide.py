@@ -51,10 +51,12 @@ def test_guide_embed_is_minimal_onboarding():
         assert name in embed.description
 
 
-def test_guide_view_links_to_tutorial_page():
-    """버튼 1개 — link 스타일로 웹사이트 튜토리얼에 연결."""
+def test_guide_view_has_register_buttons_and_tutorial_link():
+    """등록 버튼 2개(ADR-0026) + link 스타일 웹사이트 튜토리얼 버튼."""
     view = build_guide_view()
-    [button] = view.children
+    [nickname, key, button] = view.children
+    assert nickname.label == "닉네임으로 등록"
+    assert key.label == "API 키로 한 번에"
     assert isinstance(button, discord.ui.Button)
     assert button.style is discord.ButtonStyle.link
     assert button.url == TUTORIAL_URL == "https://maplemate.site/tutorial"
