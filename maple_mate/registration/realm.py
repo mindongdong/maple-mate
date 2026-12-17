@@ -14,9 +14,9 @@ from enum import Enum
 # realm 신호 접두. `챌린저스3` 처럼 번호가 붙어도 전부 한 realm(결정 3).
 CHALLENGERS_PREFIX = "챌린저스"
 
-# 챌린저스 판정 스위치. 시즌 종료로 챌린저스 캐릭터가 일반 서버로 이전돼 비활성화 — DB 에 남은
-# `챌린저스N` world 는 이전 전 스냅샷이라 무시하고 전 캐릭터를 본서버로 본다. 새 시즌 개방 시 True.
-CHALLENGERS_ENABLED = False
+# 챌린저스 판정 스위치. 시즌이 끝나 캐릭터가 일반 서버로 이전되면 False 로 끈다 — 그러면 DB 에
+# 남은 `챌린저스N` world(이전 전 스냅샷)를 무시하고 전 캐릭터를 본서버로 본다. 시즌 중에는 True.
+CHALLENGERS_ENABLED = True
 
 
 class Realm(str, Enum):

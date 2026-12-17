@@ -97,11 +97,11 @@ def test_plan_sync_buckets():
         _acc("o2", "그대로", 270),
         _acc("o4", "부캐", 200),
         _acc("o5", "본계정고렙", 290),
-        _acc("o6", "챌캐", 250, world="챌린저스3"),  # 챌린저스 제외
+        _acc("o6", "챌캐", 250, world="챌린저스3"),  # 챌린저스도 후보(시즌 중)
     ]
     plan = service.plan_sync(registered, account)
     assert [a.ocid for a in plan.updates] == ["o1"]
-    assert [a.ocid for a in plan.candidates] == ["o5", "o4"]  # 레벨 내림차순
+    assert [a.ocid for a in plan.candidates] == ["o5", "o6", "o4"]  # 레벨 내림차순
     assert [m.ocid for m in plan.missing] == ["oX"]
 
 

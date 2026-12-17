@@ -626,7 +626,7 @@ class AccountSyncView(_ManagedView):
         if self.plan.candidates:
             lines.append(
                 f"가져올 수 있는 캐릭터 {len(self.plan.candidates)}개 "
-                "(레벨 높은 순 · 챌린저스 월드 제외) — 아래에서 골라 주세요."
+                "(레벨 높은 순) — 아래에서 골라 주세요."
             )
         else:
             lines.append("가져올 새 캐릭터가 없어요.")

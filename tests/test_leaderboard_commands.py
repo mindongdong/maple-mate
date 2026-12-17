@@ -629,6 +629,6 @@ def test_exp_command_period_option_first_with_30_14_7_choices():
     bot._register_commands()
     cmd = bot.tree.get_command("경험치")
     names = [p.display_name for p in cmd.parameters]
-    assert names == ["기간", "유저1", "유저2", "유저3", "유저4", "유저5"]
+    assert names == ["기간", "유저1", "유저2", "유저3", "유저4", "유저5", "모드"]
     assert [c.value for c in cmd.parameters[0].choices] == [30, 14, 7]
     assert not cmd.parameters[0].required

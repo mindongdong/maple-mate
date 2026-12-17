@@ -770,6 +770,7 @@
 | `└ symbol_exp_rate` | string \| null | 경험치 획득량 증가 |
 | `└ symbol_growth_count` | integer | 현재 성장치 |
 | `└ symbol_require_growth_count` | integer | 다음 레벨 업 필요 성장치 |
+| `└ symbol_authentic_spectrum` | array | 어센틱 스펙트럼 정보 — 프라임 어센틱 심볼만 해당 (`stat_name`·`stat_level`·`stat_value`, 2026-12-17 추가 — 공식 스펙 기준·실호출 미확인) |
 
 **예시 응답**
 ```json
@@ -1301,9 +1302,11 @@
 | `└ stat_grade` | integer | 스탯 코어 등급 |
 | `character_hexa_stat_core_2` | array | HEXA 스탯 II 코어 목록 (구조 동일) |
 | `character_hexa_stat_core_3` | array | HEXA 스탯 III 코어 목록 (구조 동일) |
+| `character_hexa_stat_core_4` | array | HEXA 스탯 IV 코어 목록 (구조 동일, 2026-12-17 추가 — 공식 스펙 기준·실호출 미확인) |
 | `preset_hexa_stat_core` | array | 프리셋 HEXA 스탯 I 코어 목록 (구조 동일) |
 | `preset_hexa_stat_core_2` | array | 프리셋 HEXA 스탯 II 코어 목록 (구조 동일) |
 | `preset_hexa_stat_core_3` | array | 프리셋 HEXA 스탯 III 코어 목록 (구조 동일) |
+| `preset_hexa_stat_core_4` | array | 프리셋 HEXA 스탯 IV 코어 목록 (구조 동일, 2026-12-17 추가) |
 
 **예시 응답**
 ```json

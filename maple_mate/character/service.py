@@ -132,6 +132,7 @@ _HEXA_STAT_KEYS = (
     "character_hexa_stat_core",
     "character_hexa_stat_core_2",
     "character_hexa_stat_core_3",
+    "character_hexa_stat_core_4",
 )
 
 
