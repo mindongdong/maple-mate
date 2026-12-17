@@ -64,3 +64,10 @@ CHALLENGERS_NO_REGISTRANTS = (
     "이 서버에 챌린저스 캐릭터 등록자가 없어요."
     " 챌린저스 캐릭터를 `/캐릭터등록` 하면 챌린저스 모드로 같이 보여요."
 )
+
+
+def nickname_realm_mismatch(realm: Realm) -> str:
+    """`닉네임`으로 지정한 캐릭터가 조회 모드의 realm 이 아닐 때의 부분성공 행 문구."""
+    if realm is Realm.CHALLENGERS:
+        return "챌린저스 캐릭터가 아니라 챌린저스 모드 비교에서 뺐어요."
+    return "챌린저스 캐릭터라 본서버 비교에서 뺐어요. `모드: 챌린저스`로 조회해 주세요."

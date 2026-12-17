@@ -12,7 +12,7 @@ import io
 import random
 import unicodedata
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 import discord
@@ -20,12 +20,19 @@ from discord import app_commands
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..nexon.client import NexonClient
-from ..registration.realm import CHALLENGERS_NO_TARGET, Realm
+from ..nexon.errors import NexonAPIError
+from ..registration.realm import (
+    CHALLENGERS_NO_TARGET,
+    Realm,
+    in_realm,
+    nickname_realm_mismatch,
+)
 from ..registration.service import (
     Target,
     TargetOutcome,
     find_guild_characters_by_nicknames,
     get_targets,
+    is_guest,
     resolve_guest_target,
 )
 from . import table_image
@@ -244,6 +251,9 @@ async def resolve_mixed_targets(
 
     순서 = 유저(입력순) → 닉네임(입력순), ocid 중복은 첫 번째만 남긴다. 닉은 등록 캐릭터 우선
     (넥슨 0콜·소유자 태그), 미일치만 `/id` 1콜로 게스트 대상. 무인자(둘 다 빈) 판정은 호출자 몫.
+
+    realm 지정 시 닉으로 고른 캐릭터도 그 realm 이어야 한다(ADR-0021 결정 2 개정 — 본서버 비교에
+    챌린저스 누수 0). 다른 realm 이면 부분성공 행으로 뺀다. `/유니온`(realm=None)은 무필터 그대로.
     """
     if not nicknames:
         return await resolve_targets(session_factory, guild_id, members, realm)
@@ -270,9 +280,31 @@ async def resolve_mixed_targets(
             target = outcome.target
         if target.ocid in seen:
             continue
+        if realm is not None and not await _nickname_in_realm(nexon, target, realm):
+            missing.append(
+                TargetOutcome(
+                    target=replace(target, ocid=""),
+                    error=nickname_realm_mismatch(realm),
+                )
+            )
+            continue
         seen.add(target.ocid)
         targets.append(target)
     return targets, missing
+
+
+async def _nickname_in_realm(nexon: NexonClient, target: Target, realm: Realm) -> bool:
+    """닉 지정 대상이 그 realm 인가 — 등록 캐릭터는 world 스냅샷, 게스트는 `character/basic` 1콜.
+
+    게스트 조회가 실패하면 통과시킨다 — 같은 오류를 뒤이은 본 조회가 부분성공 행으로 안내한다.
+    """
+    world = target.world
+    if is_guest(target):
+        try:
+            world = (await nexon.character_basic(target.ocid)).get("world_name")
+        except NexonAPIError:
+            return True
+    return in_realm(world, realm)
 
 
 # ── 무인자 팬아웃 경계 (ADR-0008 부분개정) ─────────────────────────────────

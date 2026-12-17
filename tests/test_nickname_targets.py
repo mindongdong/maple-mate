@@ -19,6 +19,7 @@ from maple_mate.character import commands as char_commands
 from maple_mate.error_log.models import ErrorLog
 from maple_mate.nexon.errors import NexonAPIError
 from maple_mate.registration import service
+from maple_mate.registration.realm import Realm, nickname_realm_mismatch
 from maple_mate.registration.service import (
     GUEST_NOT_FOUND,
     GUEST_USER_ID,
@@ -255,6 +256,93 @@ async def test_mixed_order_dedupe_and_failures(monkeypatch):
     ]
     assert [o.target.nickname for o in missing] == ["닉2", "없는닉"]
     assert missing[1].error == GUEST_NOT_FOUND
+
+
+class _WorldNexon(_Nexon):
+    """게스트 world 판정용 — character_basic 이 world_name 을 돌려준다(없는 ocid 는 오류)."""
+
+    def __init__(self, ocids, worlds):
+        super().__init__(ocids)
+        self.worlds = worlds
+
+    async def character_basic(self, ocid):
+        if ocid not in self.worlds:
+            raise NexonAPIError("OPENAPI00009", "x", http_status=400)
+        return {"world_name": self.worlds[ocid]}
+
+
+def _world_target(uid: int, ocid: str, nickname: str, world: str | None) -> Target:
+    return Target(
+        guild_id=1, discord_user_id=uid, nickname=nickname, ocid=ocid, world=world
+    )
+
+
+async def test_mixed_main_mode_drops_challengers_nicknames(monkeypatch):
+    # 본서버 비교에 챌린저스 누수 0 — 등록 캐릭터(스냅샷)·게스트(basic 조회) 모두 뺀다.
+    nexon = _WorldNexon(
+        {"게스트챌": "og1", "게스트본": "og2"}, {"og1": "챌린저스2", "og2": "스카니아"}
+    )
+    _patch_resolution(
+        monkeypatch,
+        members_result=([], []),
+        matched={
+            "등록챌": _world_target(20, "o20", "등록챌", "챌린저스3"),
+            "등록본": _world_target(30, "o30", "등록본", "루나"),
+        },
+        nexon=nexon,
+    )
+    targets, missing = await comparison.resolve_mixed_targets(
+        object(), nexon, 1, [], ["등록챌", "등록본", "게스트챌", "게스트본"], Realm.MAIN
+    )
+    assert [t.ocid for t in targets] == ["o30", "og2"]
+    assert [(o.target.nickname, o.target.ocid) for o in missing] == [
+        ("등록챌", ""),
+        ("게스트챌", ""),
+    ]
+    assert all(o.error == nickname_realm_mismatch(Realm.MAIN) for o in missing)
+
+
+async def test_mixed_challengers_mode_drops_main_nicknames(monkeypatch):
+    nexon = _WorldNexon({}, {})
+    _patch_resolution(
+        monkeypatch,
+        members_result=([], []),
+        matched={
+            "등록챌": _world_target(20, "o20", "등록챌", "챌린저스3"),
+            "등록본": _world_target(30, "o30", "등록본", None),
+        },
+        nexon=nexon,
+    )
+    targets, missing = await comparison.resolve_mixed_targets(
+        object(), nexon, 1, [], ["등록챌", "등록본"], Realm.CHALLENGERS
+    )
+    assert [t.ocid for t in targets] == ["o20"]
+    assert [o.error for o in missing] == [nickname_realm_mismatch(Realm.CHALLENGERS)]
+
+
+async def test_mixed_guest_world_lookup_failure_passes_through(monkeypatch):
+    # world 를 못 읽으면 걸러내지 않는다 — 같은 오류는 본 조회가 행으로 안내한다.
+    nexon = _WorldNexon({"게스트": "og"}, {})
+    _patch_resolution(monkeypatch, members_result=([], []), matched={}, nexon=nexon)
+    targets, missing = await comparison.resolve_mixed_targets(
+        object(), nexon, 1, [], ["게스트"], Realm.CHALLENGERS
+    )
+    assert [t.ocid for t in targets] == ["og"] and missing == []
+
+
+async def test_mixed_without_realm_keeps_any_world(monkeypatch):
+    # `/유니온`(realm=None)은 무필터 — 넥슨 추가 호출도 없다.
+    nexon = _WorldNexon({}, {})
+    _patch_resolution(
+        monkeypatch,
+        members_result=([], []),
+        matched={"등록챌": _world_target(20, "o20", "등록챌", "챌린저스3")},
+        nexon=nexon,
+    )
+    targets, missing = await comparison.resolve_mixed_targets(
+        object(), nexon, 1, [], ["등록챌"]
+    )
+    assert [t.ocid for t in targets] == ["o20"] and missing == []
 
 
 # ── _fetch_one 게스트 분기 ───────────────────────────────────────────────────
