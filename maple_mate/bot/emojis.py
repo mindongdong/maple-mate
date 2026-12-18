@@ -30,11 +30,19 @@ _SPECS: dict[str, _Spec] = {
     "hello": _Spec("mate_hello", "🍄"),  # 까딱 — 패널 인사
 }
 _UPLOADED: dict[str, str] = {}  # 용도 → '<a:name:id>'
+_EMBED_TITLE_LIMIT = 256  # 디스코드 임베드 제목 상한 — 넘으면 메시지 전체가 거부된다
 
 
 def get(key: str) -> str:
     """용도(`loading`·`cheer`·`hello`)에 맞는 이모지 문자열. 없으면 유니코드 대체."""
     return _UPLOADED.get(key, _SPECS[key].fallback)
+
+
+def with_title(key: str, title: str) -> str:
+    """임베드 제목 앞에 이모지를 붙인다. 제목 상한(256자)을 넘으면 제목 쪽을 줄인다."""
+    prefix = f"{get(key)} "
+    room = _EMBED_TITLE_LIMIT - len(prefix)
+    return prefix + (title if len(title) <= room else title[: room - 1] + "…")
 
 
 async def sync(client: discord.Client) -> None:

@@ -30,6 +30,11 @@ def _no_dm_subs(monkeypatch):
     monkeypatch.setattr(broadcast.channel_service, "dm_subscribers", dm_subscribers)
 
 
+def _embed() -> SimpleNamespace:
+    """리더보드 임베드 대역 — 잡이 제목에 마스코트를 덧붙이므로 title 만 있으면 된다."""
+    return SimpleNamespace(title="📈 경험치 리더보드")
+
+
 async def test_no_channels_no_subs_skips_nexon_call(monkeypatch):
     calls: list[str] = []
 
@@ -77,7 +82,7 @@ async def test_job_backfills_then_fetches_and_sends(monkeypatch):
         calls.append("build")
         # 본서버만 등재(챌린저스는 빈 랭킹 → None) — 리더보드 2개 독립 게이트.
         if realm is Realm.MAIN:
-            return SimpleNamespace(embed="e", to_files=lambda: ["f1"])
+            return SimpleNamespace(embed=_embed(), to_files=lambda: ["f1"])
         return None
 
     class _Channel:
@@ -103,6 +108,8 @@ async def test_job_backfills_then_fetches_and_sends(monkeypatch):
     # 적재 1회(union 대상) 후 realm 2개 각각 build → 본서버만 발송.
     assert calls == ["backfill", "fetch", "build", "build"]
     assert len(sent) == 1
+    # 자동 발송분 제목 끝에 마스코트(미동기화 = 유니코드 대체, ADR-0029).
+    assert sent[0][0].title == "📈 경험치 리더보드 🎉"
 
 
 async def test_job_collects_all_characters_not_just_representatives(monkeypatch):
@@ -204,7 +211,7 @@ async def test_per_guild_payload_built_once_per_realm_for_two_channels(monkeypat
         build_calls.append((guild_id, realm))
         # 본서버만 등재(챌린저스 None) — 두 채널 모두 본서버 1장씩 받는다.
         if realm is Realm.MAIN:
-            return SimpleNamespace(embed="e", to_files=lambda: ["f1"])
+            return SimpleNamespace(embed=_embed(), to_files=lambda: ["f1"])
         return None
 
     class _Channel:
@@ -260,7 +267,7 @@ async def test_dm_fanout_to_subscribers(monkeypatch):
     async def build_payload(bot, deps, guild_id, realm):
         build_calls.append((guild_id, realm))
         if realm is Realm.MAIN:
-            return SimpleNamespace(embed="e", to_files=lambda: ["f1"])
+            return SimpleNamespace(embed=_embed(), to_files=lambda: ["f1"])
         return None
 
     async def fake_send_dm(bot, user_id, **kwargs):
@@ -306,7 +313,7 @@ async def test_dm_fanout_skips_blocked_dm(monkeypatch):
 
     async def build_payload(bot, deps, guild_id, realm):
         if realm is Realm.MAIN:
-            return SimpleNamespace(embed="e", to_files=lambda: ["f1"])
+            return SimpleNamespace(embed=_embed(), to_files=lambda: ["f1"])
         return None
 
     async def fake_send_dm(bot, user_id, **kwargs):

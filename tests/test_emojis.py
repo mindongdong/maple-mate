@@ -70,6 +70,16 @@ def test_unsynced_emoji_falls_back_to_unicode():
     assert emojis.get("hello") == "🍄"
 
 
+def test_with_title_prefixes_and_keeps_embed_title_limit():
+    assert emojis.with_title("hello", "정기 점검") == "🍄 정기 점검"
+    emojis._UPLOADED["hello"] = "<a:mate_hello:1234567890123456789>"
+    long_title = emojis.with_title("hello", "가" * 300)
+    assert len(long_title) == 256 and long_title.endswith(
+        "…"
+    )  # 넘으면 발송 자체가 거부된다
+    assert long_title.startswith("<a:mate_hello:1234567890123456789> 가")
+
+
 # ── 기동 동기화 ──────────────────────────────────────────────────────────────
 
 
