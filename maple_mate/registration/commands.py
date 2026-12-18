@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 import discord
 from discord import app_commands
 
-from ..bot import cooldowns
+from ..bot import cooldowns, emojis
 from ..bot.embeds import defer, make_embed
 from ..bot.scope import MSG_UNAVAILABLE, resolve_scope
 from ..dependencies import Deps
@@ -89,7 +89,8 @@ async def handle_character_register(
         deps.session_factory, scope, interaction.user.id
     )
     lines = [
-        f"**{_char_label(result.nickname, result.level)}** 등록 완료 — 현재 {result.character_count}개.",
+        f"{emojis.get('cheer')} **{_char_label(result.nickname, result.level)}** 등록 완료"
+        f" — 현재 {result.character_count}개.",
     ]
     if result.character_count == 1:
         lines.append("이 캐릭터가 대표예요. `/대표지정`으로 바꿀 수 있어요.")

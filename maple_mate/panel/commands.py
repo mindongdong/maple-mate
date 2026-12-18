@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import discord
 from discord import app_commands
 
-from ..bot import cooldowns
+from ..bot import cooldowns, emojis
 from ..bot.embeds import make_embed
 from ..character.commands import handle_item, handle_spec
 from ..dependencies import Deps
@@ -27,6 +28,8 @@ from ..leaderboard.commands import handle_leaderboard
 from ..registration.commands import handle_character_list
 from ..scheduler.commands import handle_scheduler
 
+log = logging.getLogger(__name__)
+
 MENU_ITEM_SLOT = (
     "무기"  # `아이템 보기` 첫 화면 — 다른 부위는 결과의 부위 선택으로 바꾼다
 )
@@ -36,6 +39,7 @@ _PANEL_TEXT = (
     "비교 결과는 이 채널에 올라오고, 내 숙제와 캐릭터 관리는 나에게만 보여요."
 )
 _PANEL_POSTED = "패널을 게시했어요. 메시지를 고정해 두면 찾기 쉬워요."
+_PANEL_FAILED = "⚠️ 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
 
 
 @dataclass(frozen=True)
@@ -99,7 +103,7 @@ _ACTIONS: dict[str, _Action] = {
 
 
 def build_panel_embed() -> discord.Embed:
-    return make_embed("메이트 패널", _PANEL_TEXT)
+    return make_embed("메이트 패널", f"{emojis.get('hello')} {_PANEL_TEXT}")
 
 
 def build_panel_view() -> discord.ui.View:
@@ -128,7 +132,31 @@ async def handle_component(interaction: discord.Interaction) -> None:
             embed=cooldowns.cooldown_embed(retry_after), ephemeral=True
         )
         return
-    await action.run(interaction.client.deps, interaction)  # type: ignore[attr-defined]
+    # 불러오는 동안 누른 사람에게만 로딩 이모지를 보여 주고, 끝나면 지운다(ADR-0029).
+    # 먼저 응답해 두면 핸들러의 defer 는 건너뛰고 결과는 followup 으로 따로 올라온다.
+    await interaction.response.send_message(
+        f"{emojis.get('loading')} **{action.label}** 불러오는 중…", ephemeral=True
+    )
+    try:
+        await action.run(interaction.client.deps, interaction)  # type: ignore[attr-defined]
+    except Exception:
+        log.exception("패널 버튼 실행 실패 (%s)", action.label)
+        await _close_loading(interaction, error=_PANEL_FAILED)
+        return
+    await _close_loading(interaction)
+
+
+async def _close_loading(
+    interaction: discord.Interaction, *, error: str | None = None
+) -> None:
+    """로딩 문구 정리 — 정상이면 지우고, 실패면 그 자리에 실패 안내를 남긴다."""
+    try:
+        if error is None:
+            await interaction.delete_original_response()
+        else:
+            await interaction.edit_original_response(content=error)
+    except discord.HTTPException:
+        pass  # 이미 지워졌거나 토큰 만료 — 로딩 문구만 남는다
 
 
 def setup(bot: discord.Client) -> None:

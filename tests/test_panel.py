@@ -34,7 +34,7 @@ class _Response:
         self.sent: list[dict] = []
 
     async def send_message(self, *args, **kwargs) -> None:
-        self.sent.append(kwargs)
+        self.sent.append({"content": args[0] if args else None, **kwargs})
 
 
 class _Followup:
@@ -46,7 +46,18 @@ class _Followup:
 
 
 def _interaction(custom_id: str | None = None, user_id: int = 10, at: float = 0.0):
+    closed: list = []  # 로딩 문구 정리 기록: "deleted" 또는 교체된 문구
+
+    async def delete_original_response() -> None:
+        closed.append("deleted")
+
+    async def edit_original_response(**kwargs) -> None:
+        closed.append(kwargs["content"])
+
     return SimpleNamespace(
+        closed=closed,
+        delete_original_response=delete_original_response,
+        edit_original_response=edit_original_response,
         type=discord.InteractionType.component,
         data={"custom_id": custom_id} if custom_id else {},
         created_at=datetime.fromtimestamp(_BASE + at, tz=timezone.utc),
@@ -127,6 +138,28 @@ async def test_my_spec_targets_the_clicker(calls):
     assert calls == [("handle_spec", "DEPS", ([interaction.user],))]
 
 
+async def test_button_shows_private_loading_note_then_removes_it(calls):
+    """누른 사람에게만 로딩 이모지 문구를 보여 주고, 조회가 끝나면 지운다(ADR-0029)."""
+    interaction = _interaction("mm:panel:random")
+    await panel.handle_component(interaction)
+    [loading] = interaction.response.sent
+    assert loading["ephemeral"] is True
+    assert (
+        loading["content"] == "⏳ **랜덤 비교** 불러오는 중…"
+    )  # 미동기화 = 유니코드 대체
+    assert interaction.closed == ["deleted"]
+
+
+async def test_failed_button_turns_loading_note_into_error(calls, monkeypatch):
+    async def boom(deps, interaction, *args, **kwargs):
+        raise RuntimeError("넥슨 장애")
+
+    monkeypatch.setattr(panel, "handle_leaderboard", boom)
+    interaction = _interaction("mm:panel:exp")
+    await panel.handle_component(interaction)
+    assert interaction.closed == [panel._PANEL_FAILED]  # 지우지 않고 실패 안내로 교체
+
+
 async def test_unknown_component_is_ignored(calls):
     interaction = _interaction("mm:register:nickname")
     await panel.handle_component(interaction)
@@ -175,6 +208,7 @@ async def test_panel_command_posts_public_panel_and_private_hint(bot):
     [sent] = interaction.response.sent
     assert "ephemeral" not in sent  # 패널은 채널 공개
     assert sent["embed"].title == "메이트 패널"
+    assert sent["embed"].description.startswith("🍄 ")  # 인사 이모지(미동기화 = 대체)
     assert len(sent["view"].children) == 7
     [(args, kwargs)] = interaction.followup.sent
     assert kwargs["ephemeral"] is True and "고정" in args[0]

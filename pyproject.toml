@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "친구 그룹용 메이플스토리 디스코드 봇 (discord.py + FastAPI 단일 프로세스)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "discord.py>=2.4",
+    "discord.py>=2.5",  # 2.5: 앱 이모지(create_application_emoji) — ADR-0029
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "sqlalchemy[asyncio]>=2.0",

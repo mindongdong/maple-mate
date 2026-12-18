@@ -16,7 +16,7 @@ from ..dependencies import Deps
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import prompt as register_prompt
-from . import command_links
+from . import command_links, emojis
 from .comparison import TooManyTargets
 from .cooldowns import cooldown_embed
 from .embeds import make_embed
@@ -86,6 +86,7 @@ class MapleMateBot(discord.Client):
                 "슬래시 커맨드 글로벌 동기화: %d개 (반영까지 최대 1시간)", len(synced)
             )
         command_links.register(synced)  # 안내 문구의 `/명령` → 누르는 링크(ADR-0026)
+        await emojis.sync(self)  # 움직이는 이모지 — 없는 것만 올림(ADR-0029)
         # 알림 스케줄러를 1회 시작(setup_hook 은 재연결과 무관하게 한 번만 호출됨, Q7).
         if self._scheduler is None:
             self._scheduler = start_scheduler(self, self.deps)
