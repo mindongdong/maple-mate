@@ -73,6 +73,12 @@ def test_nickname_guidance_gets_both_buttons():
     ]
 
 
+def test_prompt_view_expires_so_it_does_not_pile_up_in_the_bot():
+    """timeout 없는 뷰는 메시지마다 봇에 영구히 남는다 — 클릭은 on_interaction 이 받으니 만료해도 된다."""
+    view = prompt.with_register_prompt("`/캐릭터등록` 먼저 해주세요.")["view"]
+    assert view.timeout is not None and view.timeout <= 900
+
+
 def test_key_guidance_gets_key_button_only():
     kwargs = prompt.with_register_prompt("`/키등록`으로 키를 추가해 주세요.")
     assert _labels(kwargs["view"]) == ["API 키 등록"]

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 import discord
@@ -49,8 +50,18 @@ Resolver = Callable[
 Reroller = Callable[
     [Tab], Awaitable[tuple[list[Target], list[TargetOutcome], list[str]]]
 ]
-# 대상 변경 결과: 새 (대상, 사전 실패, 안내 줄) 또는 거부 사유 문구.
-Retargeted = tuple[list[Target], list[TargetOutcome], list[str]] | str
+
+
+@dataclass(frozen=True)
+class Rejected:
+    """대상 변경 거부. looked_up=True 면 넥슨 조회가 이미 나갔으므로 쿨다운을 유지한다."""
+
+    reason: str
+    looked_up: bool = False
+
+
+# 대상 변경 결과: 새 (대상, 사전 실패, 안내 줄) 또는 거부.
+Retargeted = tuple[list[Target], list[TargetOutcome], list[str]] | Rejected
 
 TABS_TIMEOUT = 600.0  # 유휴 10분 — 마지막 클릭 토큰(15분) 수명 안
 # /스펙 1명당 ≈13콜 — 무인자 아이템·유니온(최대 10명)에서 넘어오면 본인 우선 5명만.
@@ -62,6 +73,10 @@ NOT_AUTHOR = "본인만 조작할 수 있어요."
 TARGETS_FULL = (
     f"비교 대상은 최대 {MAX_SPECIFIED_TARGETS}명이에요."
     " 아래 선택 메뉴에서 대상을 줄인 뒤 추가해 주세요."
+)
+NO_NICKNAMES = "추가할 닉네임을 입력해 주세요."
+TOO_MANY_NICKNAMES = (
+    f"닉네임은 한 번에 최대 {MAX_SPECIFIED_TARGETS}개까지 추가할 수 있어요."
 )
 NO_NEW_TARGETS = "추가할 수 있는 캐릭터를 찾지 못했어요."
 ALREADY_SHOWN = "이미 비교 중인 캐릭터예요."
@@ -101,6 +116,7 @@ class ComparisonTabsView(discord.ui.View):
         builders: Mapping[Tab, Builder],
         resolve: Resolver,
         reroll: Reroller,
+        is_member: Callable[[int], bool],
         timeout: float = TABS_TIMEOUT,
     ) -> None:
         super().__init__(timeout=timeout)
@@ -111,6 +127,7 @@ class ComparisonTabsView(discord.ui.View):
         self._builders = builders
         self._resolve = resolve
         self._reroll = reroll
+        self._is_member = is_member
         self.current: Tab = current
         self.slot = slot
         self.busy = False
@@ -159,7 +176,8 @@ class ComparisonTabsView(discord.ui.View):
     def sync_components(self) -> None:
         """현재 탭 버튼은 primary·disabled, 아이템 탭이면 그 부위를 Select 기본값으로.
 
-        유저 선택 메뉴는 지금 화면의 대상 주인들을 기본값으로 보여준다(게스트 제외, 상한 초과면 비움).
+        유저 선택 메뉴는 지금 화면에 보이는 대상의 주인들을 기본값으로 보여준다. 게스트와 서버를
+        나간 등록자는 뺀다 — 선택 메뉴가 고를 수 없는 유저를 기본값으로 넣을 수 없다.
         """
         for control in self._controls:
             control.disabled = False
@@ -171,8 +189,10 @@ class ComparisonTabsView(discord.ui.View):
             button.disabled = active
         for option in self.slot_select.options:
             option.default = self.current == "item" and option.value == self.slot
-        owners = list(
-            dict.fromkeys(t.discord_user_id for t in self._targets if t.discord_user_id)
+        owners = dict.fromkeys(
+            t.discord_user_id
+            for t in self._visible(self.current)
+            if t.discord_user_id and self._is_member(t.discord_user_id)
         )
         self.user_select.default_values = (
             [
@@ -184,6 +204,19 @@ class ComparisonTabsView(discord.ui.View):
             if len(owners) <= MAX_SPECIFIED_TARGETS
             else []
         )
+
+    def _visible(self, tab: Tab) -> list[Target]:
+        """그 탭 화면에 실제로 나오는 대상. 스펙 탭은 6명 이상이면 본인 우선 5명만 보인다.
+
+        본인 먼저(안정 정렬) — 등록자 ≤10 무인자는 선정 없이 DB 순서라 본인이 뒤에 있을 수 있다.
+        스펙 표는 전투력순이라 표시 순서엔 영향 없음.
+        """
+        if tab == "spec" and len(self._targets) > SPEC_TAB_CAP:
+            mine_first = sorted(
+                self._targets, key=lambda t: t.discord_user_id != self._author_id
+            )
+            return mine_first[:SPEC_TAB_CAP]
+        return self._targets
 
     def _disable_all(self) -> None:
         for control in self._controls:
@@ -209,7 +242,7 @@ class ComparisonTabsView(discord.ui.View):
     async def _on_reroll(self, interaction: discord.Interaction) -> None:
         async def compute() -> Retargeted:
             targets, missing, notes = await self._reroll(self.current)
-            return (targets, missing, notes) if targets else NO_TARGETS
+            return (targets, missing, notes) if targets else Rejected(NO_TARGETS)
 
         await self.retarget(interaction, compute)
 
@@ -228,20 +261,31 @@ class ComparisonTabsView(discord.ui.View):
     async def add_nicknames(
         self, interaction: discord.Interaction, nicknames: list[str]
     ) -> None:
-        """입력창 제출: 닉네임으로 해석한 캐릭터를 지금 대상에 덧붙인다(합쳐 최대 5명)."""
+        """입력창 제출: 닉네임으로 해석한 캐릭터를 지금 화면의 대상에 덧붙인다(합쳐 최대 5명).
+
+        조회 전에 걸러낼 수 있는 것(빈 입력·입력 수·이미 꽉 참)은 먼저 거부한다 — 빈 닉네임
+        목록은 해석기에서 '서버 전체'를 뜻하고, 닉네임마다 넥슨 조회가 나가기 때문이다.
+        """
 
         async def compute() -> Retargeted:
+            shown = self._visible(self.current)
+            if not nicknames:
+                return Rejected(NO_NICKNAMES)
+            if len(nicknames) > MAX_SPECIFIED_TARGETS:
+                return Rejected(TOO_MANY_NICKNAMES)
+            if len(shown) >= MAX_SPECIFIED_TARGETS:
+                return Rejected(TARGETS_FULL)
             added, failed = await self._resolve([], nicknames)
-            shown = {t.ocid for t in self._targets}
-            fresh = [t for t in added if t.ocid not in shown]
+            shown_ocids = {t.ocid for t in shown}
+            fresh = [t for t in added if t.ocid not in shown_ocids]
             if not fresh:
                 if not failed:
-                    return ALREADY_SHOWN
+                    return Rejected(ALREADY_SHOWN, looked_up=True)
                 reasons = [f"• **{o.target.nickname}** — {o.error}" for o in failed]
-                return "\n".join([NO_NEW_TARGETS, *reasons])
-            if len(self._targets) + len(fresh) > MAX_SPECIFIED_TARGETS:
-                return TARGETS_FULL
-            return [*self._targets, *fresh], [*self._missing, *failed], []
+                return Rejected("\n".join([NO_NEW_TARGETS, *reasons]), looked_up=True)
+            if len(shown) + len(fresh) > MAX_SPECIFIED_TARGETS:
+                return Rejected(TARGETS_FULL, looked_up=True)
+            return [*shown, *fresh], [*self._missing, *failed], []
 
         await self.retarget(interaction, compute)
 
@@ -254,6 +298,7 @@ class ComparisonTabsView(discord.ui.View):
 
         거부(쿨다운·상한·해석 실패)면 화면은 그대로 두고 사유만 본인에게 보낸다. 선택 메뉴는
         클라이언트가 고른 값을 들고 있으므로, 거부할 때도 메시지를 한 번 고쳐 실제 대상으로 되돌린다.
+        결과 교체가 실패하면 대상도 이전으로 되돌린다 — 화면과 뷰 상태가 어긋나면 안 된다.
         """
         if self.busy:
             await interaction.response.defer()
@@ -267,18 +312,18 @@ class ComparisonTabsView(discord.ui.View):
             return
         self.busy = True
         self._last_interaction = interaction
+        previous = (self._targets, self._missing, self._notes)
         try:
             self._disable_all()
             await interaction.response.edit_message(view=self)
             result = await compute()
-            if isinstance(result, str):
-                _RETARGET_COOLDOWN.reset(
-                    interaction
-                )  # 조회 없이 끝남 — 바로 다시 시도 가능
+            if isinstance(result, Rejected):
+                if not result.looked_up:  # 조회 없이 끝남 — 바로 다시 시도 가능
+                    _RETARGET_COOLDOWN.reset(interaction)
                 self.sync_components()
                 await interaction.edit_original_response(view=self)
                 await interaction.followup.send(
-                    embed=make_embed("대상 변경", result), ephemeral=True
+                    embed=make_embed("대상 변경", result.reason), ephemeral=True
                 )
                 return
             targets, missing, notes = result
@@ -294,7 +339,9 @@ class ComparisonTabsView(discord.ui.View):
             )
         except Exception:
             log.exception("비교 대상 변경 실패")
-            self.sync_components()  # 대상은 이전 그대로 — 재시도 가능하게
+            # 화면은 이전 대상 그대로 — 뷰 상태도 되돌려 재시도 가능하게
+            self._targets, self._missing, self._notes = previous
+            self.sync_components()
             try:
                 await interaction.edit_original_response(view=self)
             except discord.HTTPException:
@@ -315,14 +362,8 @@ class ComparisonTabsView(discord.ui.View):
         try:
             self._disable_all()
             await interaction.response.edit_message(view=self)
-            targets, notes = self._targets, self._notes
-            if tab == "spec" and len(targets) > SPEC_TAB_CAP:
-                # 본인 먼저(안정 정렬) — 등록자 ≤10 무인자는 선정 없이 DB 순서라 본인이 뒤에
-                # 있을 수 있다. 스펙 표는 전투력순이라 표시 순서엔 영향 없음.
-                mine_first = sorted(
-                    targets, key=lambda t: t.discord_user_id != self._author_id
-                )
-                targets = mine_first[:SPEC_TAB_CAP]
+            targets, notes = self._visible(tab), self._notes
+            if len(targets) < len(self._targets):
                 notes = [*notes, SPEC_TRUNCATED_NOTE]
             message = await self._builders[tab](
                 list(targets), list(self._missing), list(notes), slot

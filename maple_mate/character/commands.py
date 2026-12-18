@@ -629,6 +629,7 @@ async def send_with_tabs(
 ) -> None:
     """비교 결과를 탭 전환 View 와 함께 발송(실행자만 조작) — 3종 핸들러 공유."""
     resolve, reroll = make_retargeters(deps, interaction, current, realm)
+    guild = interaction.guild
     view = ComparisonTabsView(
         author_id=interaction.user.id,
         targets=targets,
@@ -640,6 +641,8 @@ async def send_with_tabs(
         builders=make_tab_builders(deps, interaction.user.id, realm),
         resolve=resolve,
         reroll=reroll,
+        # 서버를 나간 등록자는 유저 선택 메뉴 기본값에 넣지 않는다(멤버 캐시 = members 인텐트).
+        is_member=lambda uid: guild is not None and guild.get_member(uid) is not None,
     )
     await view.send(interaction, message)
     await prompt_self_if_missing(interaction, missing)

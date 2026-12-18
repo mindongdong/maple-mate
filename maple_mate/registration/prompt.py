@@ -22,6 +22,9 @@ _KEY_COMMAND = "`/키등록`"
 NICKNAME_BUTTON_ID = "mm:register:nickname"
 KEY_BUTTON_ID = "mm:register:key"
 _MODAL_TIMEOUT = 600.0  # 닫고 제출하지 않은 입력창이 봇 메모리에 남지 않게 한다
+# 안내 뷰도 같은 이유로 만료시킨다 — timeout 없는 뷰는 메시지마다 봇에 영구히 남는다.
+# 버튼 클릭은 뷰가 아니라 `on_interaction` 이 받으므로 만료 뒤에도 그대로 동작한다.
+_PROMPT_VIEW_TIMEOUT = 900.0
 
 # 슬래시 `/캐릭터등록`·`/키등록` 과 같은 간격(설정류 5초) — 입력창 제출마다 넥슨 검증 콜이 나간다.
 _SUBMIT_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
@@ -114,7 +117,7 @@ def add_register_buttons(view: discord.ui.View, text: str) -> bool:
 
 def with_register_prompt(text: str) -> dict[str, discord.ui.View]:
     """send 계열에 펼쳐 넣는 kwargs — 등록 안내 문구면 `{"view": 버튼 뷰}`, 아니면 `{}`."""
-    view = discord.ui.View(timeout=None)
+    view = discord.ui.View(timeout=_PROMPT_VIEW_TIMEOUT)
     return {"view": view} if add_register_buttons(view, text) else {}
 
 

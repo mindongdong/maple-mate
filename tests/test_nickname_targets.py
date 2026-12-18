@@ -437,6 +437,7 @@ class _Followup:
 def _interaction(user_id: int = 1) -> SimpleNamespace:
     return SimpleNamespace(
         guild_id=1,
+        guild=SimpleNamespace(get_member=lambda uid: object()),
         user=SimpleNamespace(id=user_id),
         response=_Response(),
         followup=_Followup(),
