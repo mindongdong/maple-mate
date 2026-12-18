@@ -234,7 +234,7 @@ def test_build_embeds_maps_title_url_date():
             )
         ]
     )
-    assert embed.title == "정기 점검"
+    assert embed.title == "🍄 정기 점검"  # 마스코트(미동기화 = 대체, ADR-0029)
     assert embed.url == "https://x/1"
     assert embed.description == "2026-01-15 10:00"
     assert embed.footer.text == DATA_SOURCE  # 넥슨 출처표시(제6조④)

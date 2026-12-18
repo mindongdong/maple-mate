@@ -34,8 +34,10 @@ from ..registration.service import (
     get_targets,
     is_guest,
     resolve_guest_target,
+    search_guild_nicknames,
 )
 from . import table_image
+from .command_links import link_commands
 from .embeds import EmbedPaginator, append_source, format_footer, make_embed
 
 _MAX_FIELD = 1024
@@ -206,6 +208,47 @@ def parse_nicknames(raw: str | None) -> list[str]:
             seen.add(name.lower())
             names.append(name)
     return names
+
+
+def nickname_choices(head: str, names: Sequence[str]) -> list[app_commands.Choice[str]]:
+    """닉네임 자동완성 후보(순수) — 쉼표 목록의 마지막 조각만 완성하고 앞 조각(head)은 그대로 둔다.
+
+    이미 앞에 적은 닉·중복 닉은 빼고, 값이 디스코드 상한(100자)을 넘는 후보도 뺀다.
+    """
+    before = parse_nicknames(head)
+    taken = {n.lower() for n in before}
+    prefix = "".join(f"{n}, " for n in before)
+    choices: list[app_commands.Choice[str]] = []
+    for name in names:
+        value = prefix + name
+        if name.lower() in taken or len(value) > 100:
+            continue
+        taken.add(name.lower())
+        choices.append(app_commands.Choice(name=value, value=value))
+    return choices
+
+
+def nickname_autocomplete(deps: object) -> Callable:
+    """`닉네임` 파라미터 자동완성 콜백 — 이 서버 등록 캐릭터(부캐 포함)를 제안한다(ADR-0027).
+
+    제안일 뿐이라 미등록 캐릭터 닉은 지금처럼 직접 입력하면 된다. deps(`Deps`)는 호출 시점에
+    읽는다 — 명령 등록 시점엔 테스트용 더미일 수 있다.
+    """
+
+    async def autocomplete(
+        interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        if interaction.guild_id is None:
+            return []
+        head, _, tail = current.rpartition(",")
+        names = await search_guild_nicknames(
+            deps.session_factory,  # type: ignore[attr-defined]
+            interaction.guild_id,
+            tail.strip(),
+        )
+        return nickname_choices(head, names)
+
+    return autocomplete
 
 
 def too_many_targets(members: Sequence[object], nicknames: Sequence[str]) -> bool:
@@ -403,7 +446,7 @@ def attach_failures(pages: list[discord.Embed], outcomes: list[TargetOutcome]) -
     if not lines:
         return
     name = f"⚠️ 조회 실패 ({len(lines)}명)"
-    value = _clip("\n".join(lines))
+    value = _clip(link_commands("\n".join(lines)))
     for embed in pages:
         embed.add_field(name=name, value=value, inline=False)
 

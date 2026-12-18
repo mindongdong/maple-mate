@@ -210,13 +210,16 @@ async def test_starforce_unspecified_self_absent_notes_key(monkeypatch):
     captured = _patch_starforce(monkeypatch, targets)
 
     deps = SimpleNamespace(session_factory=object())
-    await sf_commands.handle_starforce(
-        deps, _interaction(user_id=1), [], "오늘", None, None
-    )
+    interaction = _interaction(user_id=1)
+    await sf_commands.handle_starforce(deps, interaction, [], "오늘", None, None)
 
     assert len(captured["processed"]) == 10
     assert 1 not in [t.discord_user_id for t in captured["processed"]]
     assert "API 키 미등록이라 포함되지 않았어요" in captured["footer"]
+    # 공개 결과와 별개로 본인에게만 키 등록 버튼이 간다(ADR-0026).
+    prompt = interaction.followup.sent[-1]
+    assert prompt["ephemeral"] is True
+    assert [c.label for c in prompt["view"].children] == ["API 키 등록"]
 
 
 async def test_starforce_unspecified_note_when_under_cap(monkeypatch):
@@ -311,8 +314,15 @@ async def test_union_unspecified_self_absent_notes(monkeypatch):
     await union_commands.handle_union(deps, interaction, [])
 
     assert len(fetched["targets"]) == 10
-    [sent] = interaction.followup.sent
+    [sent, prompt] = interaction.followup.sent
     assert "미등록이라 포함되지 않았어요" in sent["embed"].footer.text
+    # 공개 결과와 별개로 본인에게만 등록 버튼이 간다(ADR-0026).
+    assert prompt["ephemeral"] is True
+    assert "미등록이라 포함되지 않았어요" in prompt["embed"].description
+    assert [c.label for c in prompt["view"].children] == [
+        "닉네임으로 등록",
+        "API 키로 한 번에",
+    ]
 
 
 async def test_union_unspecified_under_cap_notes_all(monkeypatch):

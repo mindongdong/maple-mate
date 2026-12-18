@@ -18,11 +18,12 @@ from collections.abc import Awaitable, Callable
 import discord
 from discord import app_commands
 
-from ..bot import cooldowns
+from ..bot import cooldowns, emojis
 from ..bot.embeds import defer, make_embed
 from ..bot.scope import MSG_UNAVAILABLE, resolve_scope
 from ..dependencies import Deps
 from . import service
+from .prompt import with_register_prompt
 from .realm import is_challengers
 
 log = logging.getLogger(__name__)
@@ -88,7 +89,8 @@ async def handle_character_register(
         deps.session_factory, scope, interaction.user.id
     )
     lines = [
-        f"**{_char_label(result.nickname, result.level)}** 등록 완료 — 현재 {result.character_count}개.",
+        f"{emojis.get('cheer')} **{_char_label(result.nickname, result.level)}** 등록 완료"
+        f" — 현재 {result.character_count}개.",
     ]
     if result.character_count == 1:
         lines.append("이 캐릭터가 대표예요. `/대표지정`으로 바꿀 수 있어요.")
@@ -100,8 +102,11 @@ async def handle_character_register(
         lines.append(
             "스타포스·잠재 등 **이력류**를 보려면 `/키등록`으로 개인 키를 등록하세요."
         )
+    text = "\n".join(lines)
     await interaction.followup.send(
-        embed=make_embed("캐릭터 등록 완료", "\n".join(lines)), ephemeral=True
+        embed=make_embed("캐릭터 등록 완료", text),
+        ephemeral=True,
+        **with_register_prompt(text),  # 키 미등록이면 키 등록 버튼(ADR-0026)
     )
 
 
@@ -126,7 +131,9 @@ async def handle_key_register(
     )
     if not result.ok:
         await interaction.followup.send(
-            embed=make_embed("키 등록 실패", result.error), ephemeral=True
+            embed=make_embed("키 등록 실패", result.error),
+            ephemeral=True,
+            **with_register_prompt(result.error),
         )
         return
     # 키 등록 직후 계정 동기화 화면을 바로 띄운다(ADR-0025) — 조회 실패해도 키 등록은 성공으로 유지.
@@ -839,7 +846,9 @@ async def handle_character_list(deps: Deps, interaction: discord.Interaction) ->
     )
     if not characters and not has_key:  # 관리할 것이 없음 — 기존 안내 그대로
         await interaction.followup.send(
-            embed=make_embed("캐릭터 목록", _NO_CHARACTERS), ephemeral=True
+            embed=make_embed("캐릭터 목록", _NO_CHARACTERS),
+            ephemeral=True,
+            **with_register_prompt(_NO_CHARACTERS),
         )
         return
 

@@ -26,6 +26,7 @@ from ..leaderboard import commands as leaderboard_commands
 from ..leaderboard import service as exp_service
 from ..registration import service as reg
 from ..registration.commands import character_choices
+from ..registration.prompt import with_register_prompt
 from ..registration.realm import is_challengers
 from ..registration.service import Target
 
@@ -82,7 +83,9 @@ async def _resolve_my_targets(
     )
     if not targets:
         await interaction.response.send_message(
-            embed=make_embed("내 캐릭터", _NO_CHARACTERS), ephemeral=True
+            embed=make_embed("내 캐릭터", _NO_CHARACTERS),
+            ephemeral=True,
+            **with_register_prompt(_NO_CHARACTERS),
         )
         return None
     note = None
@@ -120,11 +123,13 @@ async def handle_my_spec(
     )
     # 1캐릭 = 기존 단일 상세 임베드 경로(graceful — 에러 아님).
     if len(outcomes) == 1:
-        await interaction.followup.send(
-            embed=character.single_detail_embed(
-                successes[0].target, successes[0].data, footer
-            )
+        message = await character.single_detail_message(
+            deps, successes[0].target, successes[0].data, footer
         )
+        if message.file is None:
+            await interaction.followup.send(embed=message.embed)
+        else:
+            await interaction.followup.send(embed=message.embed, file=message.file)
         return
 
     embed, file = await character.build_spec_comparison(
@@ -193,7 +198,9 @@ async def handle_my_exp(
     )
     if not targets:
         await interaction.response.send_message(
-            embed=make_embed("내 캐릭터 경험치", _NO_CHARACTERS), ephemeral=True
+            embed=make_embed("내 캐릭터 경험치", _NO_CHARACTERS),
+            ephemeral=True,
+            **with_register_prompt(_NO_CHARACTERS),
         )
         return
     await defer(interaction)

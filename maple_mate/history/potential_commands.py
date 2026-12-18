@@ -21,6 +21,7 @@ from ..character.service import format_eok
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..nexon.errors import NexonAPIError, to_error_log_type
+from ..registration.prompt import send_register_prompt, with_register_prompt
 from ..registration.service import Target, TargetOutcome, classify_target_error
 from . import potential_cost
 from .commands import resolve_member_displays
@@ -316,11 +317,11 @@ async def handle_potential(
                 embed=comparison.all_failed_embed("잠재", outcomes)
             )
         else:
+            empty = (
+                "이 서버에 키 등록자가 없어요. `/키등록`으로 개인 키를 추가해 주세요."
+            )
             await interaction.followup.send(
-                embed=make_embed(
-                    "잠재",
-                    "이 서버에 키 등록자가 없어요. `/키등록`으로 개인 키를 추가해 주세요.",
-                )
+                embed=make_embed("잠재", empty), **with_register_prompt(empty)
             )
         return
 
@@ -360,6 +361,9 @@ async def handle_potential(
     if len(keyed) == 1 and len(results) == 1:
         _aux_fields(embed, results[0][1])
     await interaction.followup.send(embed=embed, file=file)
+    # 본인 키 미등록 안내는 키 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
+    if self_note:
+        await send_register_prompt(interaction, self_note)
 
 
 def setup(bot: discord.Client) -> None:

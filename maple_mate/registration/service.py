@@ -900,6 +900,31 @@ async def find_guild_characters_by_nicknames(
     return _match_nicknames(chars, nicknames)
 
 
+async def search_guild_nicknames(
+    session_factory: async_sessionmaker[AsyncSession],
+    guild_id: int,
+    needle: str,
+    *,
+    limit: int = 25,
+) -> list[str]:
+    """이 서버 등록 캐릭터 닉네임 부분일치(대소문자 무시) — 닉네임 자동완성용(ADR-0027).
+
+    레벨 높은 순, 상한 25(디스코드 자동완성 상한). 넥슨 호출 없음.
+    """
+    stmt = select(Character.maple_nickname).where(Character.guild_id == guild_id)
+    if needle:
+        stmt = stmt.where(
+            func.lower(Character.maple_nickname).contains(
+                needle.lower(), autoescape=True
+            )
+        )
+    stmt = stmt.order_by(
+        Character.level.desc().nulls_last(), Character.maple_nickname
+    ).limit(limit)
+    async with session_factory() as session:
+        return list((await session.execute(stmt)).scalars().all())
+
+
 GUEST_NOT_FOUND = "캐릭터를 찾을 수 없어요. 닉네임을 확인해 주세요."
 
 

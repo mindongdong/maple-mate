@@ -8,15 +8,23 @@ from __future__ import annotations
 
 import asyncio
 import random
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import discord
+import pytest
 
-from maple_mate.bot import comparison
+from maple_mate.bot import comparison, comparison_tabs, cooldowns
 from maple_mate.bot.comparison import ComparisonMessage
 from maple_mate.bot.comparison_tabs import (
+    ALREADY_SHOWN,
+    NO_NEW_TARGETS,
+    NO_NICKNAMES,
+    NO_TARGETS,
     NOT_AUTHOR,
     SPEC_TRUNCATED_NOTE,
+    TARGETS_FULL,
+    TOO_MANY_NICKNAMES,
     ComparisonTabsView,
 )
 from maple_mate.character import commands as char_commands
@@ -47,7 +55,25 @@ class _Recorder:
         return self.result
 
 
-def _view(builders=None, *, targets=None, current="spec", slot=None, notes=()):
+async def _no_resolve(members, nicknames):
+    raise AssertionError("대상 재해석이 호출되면 안 된다")
+
+
+async def _no_reroll(tab):
+    raise AssertionError("재선정이 호출되면 안 된다")
+
+
+def _view(
+    builders=None,
+    *,
+    targets=None,
+    current="spec",
+    slot=None,
+    notes=(),
+    resolve=_no_resolve,
+    reroll=_no_reroll,
+    is_member=lambda uid: True,
+):
     rec = _Recorder()
     builders = builders or {"spec": rec, "item": rec, "union": rec}
     view = ComparisonTabsView(
@@ -59,6 +85,9 @@ def _view(builders=None, *, targets=None, current="spec", slot=None, notes=()):
         slot=slot,
         slots=SLOTS,
         builders=builders,
+        resolve=resolve,
+        reroll=reroll,
+        is_member=is_member,
     )
     return view, rec
 
@@ -77,6 +106,7 @@ class _Response:
                 "spec": view.spec_button.disabled,
                 "union": view.union_button.disabled,
                 "select": view.slot_select.disabled,
+                "users": view.user_select.disabled,
             }
         )
 
@@ -87,17 +117,32 @@ class _Response:
         self.sent.append((args, kwargs))
 
 
-def _click(user_id: int = 1) -> SimpleNamespace:
+_BASE = 1_000_000.0  # 0 epoch 은 Cooldown 의 time.time() 폴백에 걸린다(test_cooldowns 와 동일)
+
+
+def _click(user_id: int = 1, at: float = 0.0) -> SimpleNamespace:
     edits: list[dict] = []
 
     async def edit_original_response(**kwargs):
         edits.append(kwargs)
 
     return SimpleNamespace(
+        guild_id=1,
+        created_at=datetime.fromtimestamp(_BASE + at, tz=timezone.utc),
         user=SimpleNamespace(id=user_id),
         response=_Response(),
+        followup=_Followup(),
         edit_original_response=edit_original_response,
         original_edits=edits,
+    )
+
+
+@pytest.fixture(autouse=True)
+def fresh_retarget_cooldown(monkeypatch):
+    monkeypatch.setattr(
+        comparison_tabs,
+        "_RETARGET_COOLDOWN",
+        cooldowns.ComponentCooldown(cooldowns.SPEC_PER),
     )
 
 
@@ -142,7 +187,9 @@ async def test_switch_disables_then_replaces_with_same_targets():
     await view.switch(click, "union", None)
 
     # 1) 즉시 응답 = 전체 비활성
-    assert click.response.edits == [{"spec": True, "union": True, "select": True}]
+    assert click.response.edits == [
+        {"spec": True, "union": True, "select": True, "users": True}
+    ]
     # 2) 같은 대상·사전 실패 그대로 전달(재해석 없음)
     [(targets, missing, notes, slot)] = union.calls
     assert [t.ocid for t in targets] == ["o1", "o2"]
@@ -259,9 +306,14 @@ class _DeferResponse:
         self._done = True
 
 
-def _command_interaction(user_id: int = 1) -> SimpleNamespace:
+def _command_interaction(user_id: int = 1, left: frozenset[int] = frozenset()):
+    """left = 서버를 나간 유저 id — 멤버 캐시에 없다(get_member → None)."""
+    guild = SimpleNamespace(
+        get_member=lambda uid: None if uid in left else SimpleNamespace(id=uid)
+    )
     return SimpleNamespace(
         guild_id=1,
+        guild=guild,
         user=SimpleNamespace(id=user_id),
         response=_DeferResponse(),
         followup=_Followup(),
@@ -313,7 +365,12 @@ async def test_guard_failure_has_no_view(monkeypatch):
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     await char_commands.handle_item(deps, interaction, "무기", [])
     [sent] = interaction.followup.sent
-    assert "view" not in sent
+    # 탭 뷰는 없고, 등록자 0명 안내에는 등록 버튼만 붙는다(ADR-0026).
+    assert not isinstance(sent["view"], ComparisonTabsView)
+    assert [c.label for c in sent["view"].children] == [
+        "닉네임으로 등록",
+        "API 키로 한 번에",
+    ]
 
 
 async def test_tab_builders_route_to_domain_builders(monkeypatch):
@@ -462,3 +519,301 @@ async def test_item_handler_attaches_view_with_slot(monkeypatch):
     assert (view.current, view.slot) == ("item", "무기")
     assert [o.value for o in view.slot_select.options if o.default] == ["무기"]
     assert "file" in sent
+
+
+# ── 대상 변경 (ADR-0027) ─────────────────────────────────────────────────────
+
+
+def _resolver(result_targets, failed=()):
+    calls: list[tuple] = []
+
+    async def resolve(members, nicknames):
+        calls.append((members, nicknames))
+        return list(result_targets), list(failed)
+
+    return resolve, calls
+
+
+async def test_user_select_defaults_to_shown_owners():
+    guest = Target(guild_id=1, discord_user_id=0, nickname="게스트", ocid="g")
+    view, _ = _view(targets=[_target(1), _target(2), guest, _target(2)])
+    assert [d.id for d in view.user_select.default_values] == [1, 2]  # 게스트·중복 제외
+    assert view.user_select.max_values == 5
+
+    crowded, _ = _view(targets=[_target(i) for i in range(1, 8)], current="item")
+    assert crowded.user_select.default_values == []  # 선택 상한(5) 초과면 비움
+
+
+async def test_user_pick_replaces_all_targets_and_rebuilds_current_tab():
+    resolve, calls = _resolver(
+        [_target(3)], [TargetOutcome(_target(4), error="미등록")]
+    )
+    view, rec = _view(current="item", slot="무기", notes=["랜덤 안내"], resolve=resolve)
+    picked = [SimpleNamespace(id=3), SimpleNamespace(id=4)]
+    view.user_select._values = picked
+    click = _click()
+    await view._on_users(click)
+
+    assert calls == [(picked, [])]
+    [(targets, missing, notes, slot)] = rec.calls
+    assert [t.ocid for t in targets] == ["o3"] and slot == "무기"
+    assert [o.error for o in missing] == ["미등록"] and notes == []  # 랜덤 안내는 버림
+    assert click.response.edits[0]["users"] is True  # 조회 동안 전체 비활성
+    assert not view.user_select.disabled and not view.busy
+    assert [d.id for d in view.user_select.default_values] == [3]
+    assert click.original_edits[-1]["view"] is view
+
+
+async def test_add_nicknames_appends_to_shown_targets():
+    extra = Target(guild_id=1, discord_user_id=0, nickname="랭커", ocid="r")
+    resolve, calls = _resolver([extra, _target(1)])  # 닉1 은 이미 화면에 있음
+    view, rec = _view(resolve=resolve)
+    await view.add_nicknames(_click(), ["랭커", "닉1"])
+
+    assert calls == [([], ["랭커", "닉1"])]
+    [(targets, missing, notes, _slot)] = rec.calls
+    assert [t.ocid for t in targets] == ["o1", "o2", "r"]
+    assert [o.error for o in missing] == ["미등록"]  # 기존 실패 줄 유지
+
+
+async def test_add_beyond_five_is_rejected_without_changing_anything():
+    extra = Target(guild_id=1, discord_user_id=0, nickname="랭커", ocid="r")
+    resolve, calls = _resolver([extra])
+    view, rec = _view(targets=[_target(i) for i in range(1, 6)], resolve=resolve)
+    click = _click()
+    await view.add_nicknames(click, ["랭커"])
+
+    assert rec.calls == [] and len(view._targets) == 5
+    assert calls == []  # 이미 꽉 찼으면 닉네임 조회조차 하지 않는다
+    [sent] = click.followup.sent
+    assert sent["ephemeral"] is True and sent["embed"].description == TARGETS_FULL
+    assert not view.user_select.disabled and not view.busy
+    # 조회 없이 끝난 거부는 쿨다운을 쓰지 않는다 → 바로 다시 시도 가능.
+    retry = _click(at=1.0)
+    await view.add_nicknames(retry, ["랭커"])
+    assert retry.followup.sent[0]["embed"].description == TARGETS_FULL
+
+
+async def test_add_reports_duplicates_and_unresolved_names():
+    resolve, _ = _resolver([_target(1)])
+    view, rec = _view(resolve=resolve)
+    click = _click()
+    await view.add_nicknames(click, ["닉1"])
+    assert click.followup.sent[0]["embed"].description == ALREADY_SHOWN
+
+    ghost = Target(guild_id=1, discord_user_id=0, nickname="없는닉", ocid="")
+    resolve, _ = _resolver([], [TargetOutcome(ghost, error="캐릭터를 찾지 못했어요.")])
+    view, rec = _view(resolve=resolve)
+    click = _click(at=cooldowns.SPEC_PER + 1)  # 앞 시도의 쿨다운이 지난 뒤
+    await view.add_nicknames(click, ["없는닉"])
+    description = click.followup.sent[0]["embed"].description
+    assert description.startswith(NO_NEW_TARGETS)
+    assert "**없는닉** — 캐릭터를 찾지 못했어요." in description
+    assert rec.calls == []
+
+
+async def test_blank_or_too_many_nicknames_are_rejected_before_any_lookup():
+    """빈 닉네임 목록은 해석기에서 '서버 전체'를 뜻한다 — 해석기까지 가면 안 된다."""
+    resolve, calls = _resolver([_target(7), _target(8)])
+    view, rec = _view(resolve=resolve)
+
+    blank = _click()
+    await view.add_nicknames(blank, [])  # 입력창에 공백·쉼표만 넣은 경우
+    assert blank.followup.sent[0]["embed"].description == NO_NICKNAMES
+
+    many = _click(at=1.0)  # 조회 전 거부라 쿨다운 없음
+    await view.add_nicknames(many, [f"닉{i}" for i in range(6)])
+    assert many.followup.sent[0]["embed"].description == TOO_MANY_NICKNAMES
+
+    assert calls == [] and rec.calls == []
+    assert [t.ocid for t in view._targets] == ["o1", "o2"]
+
+
+async def test_rejection_after_lookup_keeps_cooldown():
+    """닉네임 조회(넥슨 콜)가 나간 뒤의 거부는 쿨다운을 되돌리지 않는다."""
+    ghost = Target(guild_id=1, discord_user_id=0, nickname="없는닉", ocid="")
+    resolve, calls = _resolver([], [TargetOutcome(ghost, error="못 찾음")])
+    view, _ = _view(resolve=resolve)
+    await view.add_nicknames(_click(at=0.0), ["없는닉"])
+
+    again = _click(at=2.0)
+    await view.add_nicknames(again, ["없는닉"])
+    assert len(calls) == 1  # 두 번째는 조회 없이 쿨다운 안내
+    assert "<t:" in again.followup.sent[0]["embed"].description
+
+
+async def test_spec_tab_cap_is_what_select_and_add_see():
+    """10명 집합의 스펙 탭은 5명만 보인다 — 선택 메뉴 기본값·추가 상한도 그 5명 기준."""
+    targets = [_target(i) for i in range(2, 12)] + [_target(1)]  # 본인(1)은 맨 뒤
+    resolve, calls = _resolver([_target(99)])
+    view, rec = _view(targets=targets, current="spec", resolve=resolve)
+    assert [d.id for d in view.user_select.default_values] == [1, 2, 3, 4, 5]
+
+    click = _click()
+    await view.add_nicknames(click, ["랭커"])
+    assert click.followup.sent[0]["embed"].description == TARGETS_FULL
+    assert calls == [] and rec.calls == []
+
+    item_view, _ = _view(targets=targets, current="item", slot="무기")
+    assert item_view.user_select.default_values == []  # 11명 화면은 기본값 비움
+
+
+async def test_members_who_left_are_not_select_defaults():
+    view, _ = _view(
+        targets=[_target(1), _target(2), _target(3)], is_member=lambda uid: uid != 2
+    )
+    assert [d.id for d in view.user_select.default_values] == [1, 3]
+
+
+async def test_handler_wires_guild_membership_into_select_defaults(monkeypatch):
+    async def fake_mixed(sf, nexon, guild_id, members, nicknames, realm=None, **kw):
+        return [_target(1), _target(2)], []
+
+    async def fake_fetch_each(*, targets, nexon, session_factory, command, fetch):
+        return [TargetOutcome(target=t, data=_union_info()) for t in targets]
+
+    monkeypatch.setattr(comparison, "resolve_mixed_targets", fake_mixed)
+    monkeypatch.setattr(union_commands.reg, "fetch_each", fake_fetch_each)
+    interaction = _command_interaction(left=frozenset({2}))
+    deps = SimpleNamespace(session_factory=object(), nexon=object())
+    await union_commands.handle_union(deps, interaction, [union_commands_member()])
+
+    view = interaction.followup.sent[0]["view"]
+    assert [d.id for d in view.user_select.default_values] == [1]  # 나간 2번 제외
+
+
+async def test_failed_result_edit_restores_previous_targets():
+    """결과 교체가 실패하면 화면은 이전 대상 — 뷰의 대상·선택 기본값도 이전으로."""
+    resolve, _ = _resolver([_target(3)])
+    view, rec = _view(notes=["랜덤 안내"], resolve=resolve)
+    view.user_select._values = [SimpleNamespace(id=3)]
+    click = _click()
+    attempts: list[dict] = []
+
+    async def edit_original_response(**kwargs):
+        attempts.append(kwargs)
+        if "embed" in kwargs:
+            raise discord.HTTPException(SimpleNamespace(status=413, reason="x"), "big")
+
+    click.edit_original_response = edit_original_response
+    await view._on_users(click)
+
+    assert len(rec.calls) == 1  # 조회·렌더까지는 됐다
+    assert [t.ocid for t in view._targets] == ["o1", "o2"]
+    assert view._notes == ["랜덤 안내"] and len(view._missing) == 1
+    assert [d.id for d in view.user_select.default_values] == [1, 2]
+    assert attempts[-1] == {"view": view} and not view.busy
+
+
+async def test_reroll_uses_current_tab_and_replaces_notes():
+    seen: list[str] = []
+
+    async def reroll(tab):
+        seen.append(tab)
+        return [_target(5), _target(6)], [], ["등록자 12명 중 랜덤 10명"]
+
+    view, rec = _view(current="union", reroll=reroll)
+    await view._on_reroll(_click())
+    assert seen == ["union"]
+    [(targets, missing, notes, _slot)] = rec.calls
+    assert [t.ocid for t in targets] == ["o5", "o6"] and missing == []
+    assert notes == ["등록자 12명 중 랜덤 10명"]
+
+
+async def test_reroll_with_no_registrants_is_rejected():
+    async def reroll(tab):
+        return [], [], []
+
+    view, rec = _view(reroll=reroll)
+    click = _click()
+    await view._on_reroll(click)
+    assert rec.calls == []
+    assert click.followup.sent[0]["embed"].description == NO_TARGETS
+
+
+async def test_retarget_cooldown_blocks_second_change_and_restores_select():
+    resolve, calls = _resolver([_target(3)])
+    view, rec = _view(resolve=resolve)
+    view.user_select._values = [SimpleNamespace(id=3)]
+    await view._on_users(_click(at=0.0))
+
+    blocked = _click(at=3.0)
+    await view._on_users(blocked)
+    assert len(calls) == 1 and len(rec.calls) == 1  # 두 번째는 조회 없음
+    assert (
+        blocked.response.edits
+        == [{"spec": True, "union": False, "select": False, "users": False}]
+    )  # 화면 그대로 다시 그려 선택 메뉴를 실제 대상으로 되돌림(스펙 탭 버튼만 원래 비활성)
+    [sent] = blocked.followup.sent
+    assert sent["ephemeral"] is True and "<t:" in sent["embed"].description
+
+    await view._on_users(_click(at=cooldowns.SPEC_PER + 0.1))
+    assert len(calls) == 2
+
+
+async def test_retarget_is_ignored_while_busy_and_recovers_from_errors():
+    async def boom(members, nicknames):
+        raise RuntimeError("넥슨 장애")
+
+    view, rec = _view(resolve=boom)
+    view.busy = True
+    click = _click()
+    await view.add_nicknames(click, ["랭커"])
+    assert click.response.deferred and not click.response.edits
+
+    view.busy = False
+    click = _click()
+    await view.add_nicknames(click, ["랭커"])
+    assert rec.calls == [] and not view.busy
+    assert [t.ocid for t in view._targets] == ["o1", "o2"]  # 대상은 이전 그대로
+    assert not view.add_button.disabled
+
+
+async def test_add_button_opens_modal_that_feeds_parsed_nicknames():
+    view, _ = _view()
+    modals: list = []
+
+    async def send_modal(modal):
+        modals.append(modal)
+
+    click = _click()
+    click.response.send_modal = send_modal
+    await view._on_add(click)
+    [modal] = modals
+
+    received: list = []
+
+    async def fake_add(interaction, nicknames):
+        received.append(nicknames)
+
+    view.add_nicknames = fake_add
+    modal.nicknames._value = "랭커, 부캐 ,랭커"
+    await modal.on_submit(_click())
+    assert received == [["랭커", "부캐"]]
+
+
+async def test_retargeters_follow_origin_command_rules(monkeypatch):
+    calls: list[tuple] = []
+
+    async def fake_mixed(sf, nexon, guild_id, members, nicknames, realm=None, **kw):
+        calls.append((members, nicknames, realm, kw["command"]))
+        return [_target(i) for i in range(1, 13)], []
+
+    monkeypatch.setattr(comparison, "resolve_mixed_targets", fake_mixed)
+    deps = SimpleNamespace(session_factory=object(), nexon=object())
+    interaction = SimpleNamespace(guild_id=1, user=SimpleNamespace(id=1))
+
+    resolve, reroll = char_commands.make_retargeters(
+        deps, interaction, "item", Realm.CHALLENGERS
+    )
+    await resolve(["m"], ["n"])
+    assert calls[-1] == (["m"], ["n"], Realm.CHALLENGERS, "아이템")
+    targets, _missing, notes = await reroll("spec")
+    assert len(targets) == 5 and 1 in [t.discord_user_id for t in targets]
+    assert "랜덤 5명" in notes[0]
+    targets, _missing, _notes = await reroll("item")
+    assert len(targets) == 10
+
+    resolve, _ = char_commands.make_retargeters(deps, interaction, "union", Realm.MAIN)
+    await resolve([], [])
+    assert calls[-1] == ([], [], None, "유니온")  # /유니온 은 realm 무필터

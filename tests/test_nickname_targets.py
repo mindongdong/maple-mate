@@ -437,6 +437,7 @@ class _Followup:
 def _interaction(user_id: int = 1) -> SimpleNamespace:
     return SimpleNamespace(
         guild_id=1,
+        guild=SimpleNamespace(get_member=lambda uid: object()),
         user=SimpleNamespace(id=user_id),
         response=_Response(),
         followup=_Followup(),
@@ -565,6 +566,7 @@ async def test_spec_guest_single_detail_has_no_mention(monkeypatch):
             symbols=SimpleNamespace(counts=()),
             hexa_cores=(),
             hexa_stats=(),
+            image_url=None,
         )
         return [TargetOutcome(target=t, data=info) for t in targets]
 
@@ -671,3 +673,80 @@ async def test_item_nicknames_only_skips_random(monkeypatch):
     )
     assert captured["order"] == ["o1", "ox"]  # 본인 먼저 + 나머지 입력순
     assert "랜덤" not in captured["footer"] and "전원" not in captured["footer"]
+
+
+# ── 닉네임 자동완성 (ADR-0027) ───────────────────────────────────────────────
+
+
+def test_nickname_choices_complete_only_the_last_piece():
+    choices = comparison.nickname_choices(
+        "랭커 ,  부캐", ["도적동민", "부캐", "도적부캐"]
+    )
+    assert [c.value for c in choices] == [
+        "랭커, 부캐, 도적동민",
+        "랭커, 부캐, 도적부캐",
+    ]  # 이미 적은 닉(부캐)은 제외, 앞 조각은 정리해서 유지
+    assert [c.name for c in choices] == [c.value for c in choices]
+
+
+def test_nickname_choices_without_head_and_dedupes():
+    choices = comparison.nickname_choices("", ["Hero", "hero", "아델"])
+    assert [c.value for c in choices] == ["Hero", "아델"]  # 같은 닉 중복 등록은 한 번만
+
+
+def test_nickname_choices_skip_values_over_discord_limit():
+    head = ", ".join(f"닉네임{i:02d}" for i in range(14))  # 14명 × 7자 = 이미 96자
+    assert comparison.nickname_choices(head, ["도적동민"]) == []
+
+
+def test_search_guild_nicknames_filters_in_sql():
+    captured: dict = {}
+
+    class _Result:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return ["도적동민"]
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            captured["stmt"] = stmt
+            return _Result()
+
+    import asyncio
+
+    names = asyncio.run(service.search_guild_nicknames(lambda: _Session(), 7, "도_적"))
+    assert names == ["도적동민"]
+    sql = str(captured["stmt"].compile())
+    assert "character.guild_id =" in sql and "LIMIT" in sql
+    assert "lower(character.maple_nickname) LIKE" in sql
+    params = list(captured["stmt"].compile().params.values())
+    assert 7 in params and "도/_적" in params  # LIKE 와일드카드는 이스케이프
+
+
+async def test_autocomplete_queries_last_piece_and_is_wired(monkeypatch):
+    seen: list[tuple] = []
+
+    async def fake_search(session_factory, guild_id, needle, **kw):
+        seen.append((session_factory, guild_id, needle))
+        return ["도적동민"]
+
+    monkeypatch.setattr(comparison, "search_guild_nicknames", fake_search)
+    deps = SimpleNamespace(session_factory="SF")
+    callback = comparison.nickname_autocomplete(deps)
+    choices = await callback(SimpleNamespace(guild_id=7), "랭커, 도")
+    assert seen == [("SF", 7, "도")]
+    assert [c.value for c in choices] == ["랭커, 도적동민"]
+    assert await callback(SimpleNamespace(guild_id=None), "도") == []
+
+    bot = MapleMateBot(deps=object(), dev_guild_id=None)
+    bot._register_commands()
+    for name in ("스펙", "아이템", "유니온"):
+        assert bot.tree.get_command(name)._params["nicknames"].autocomplete

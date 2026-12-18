@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
@@ -16,15 +17,26 @@ import discord
 from discord import app_commands
 
 from ..bot import comparison, cooldowns, item_card, table_image
-from ..bot.comparison_tabs import Builder, ComparisonTabsView, Tab
+from ..bot.comparison_tabs import (
+    Builder,
+    ComparisonTabsView,
+    Reroller,
+    Resolver,
+    Tab,
+)
 from ..bot.embeds import defer, make_embed
 from ..bot.modes import MODE_CHOICES, MODE_DESCRIBE, parse_mode
 from ..dependencies import Deps
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration import service as reg
+from ..registration.prompt import (
+    prompt_self_if_missing,
+    send_register_prompt,
+    with_register_prompt,
+)
 from ..registration.realm import CHALLENGERS_NO_REGISTRANTS, Realm, realm_title
-from . import item, service
+from . import item, motion, service
 from .equipment_slots import SLOT_CHOICES
 from .item import ItemResult
 from .service import SpecInfo, format_eok
@@ -73,6 +85,20 @@ def single_detail_embed(
             name=section, value=_render_spec_section(section, info)[:1024], inline=False
         )
     return embed
+
+
+async def single_detail_message(
+    deps: Deps, target, info: SpecInfo, footer: str, realm: Realm = Realm.MAIN
+) -> comparison.ComparisonMessage:
+    """단일 상세 임베드 + 캐릭터 걷기 GIF 썸네일(ADR-0030). GIF 를 못 만들면 임베드만."""
+    embed = single_detail_embed(target, info, footer, realm)
+    gif = await motion.character_gif(deps.nexon, info.image_url)
+    if gif is None:
+        return comparison.ComparisonMessage(embed)
+    embed.set_thumbnail(url=f"attachment://{motion.GIF_FILENAME}")
+    return comparison.ComparisonMessage(
+        embed, discord.File(io.BytesIO(gif), filename=motion.GIF_FILENAME)
+    )
 
 
 # 코어 타입별 기본 칸 수(직업 무관, handoff §5). 부족분은 NumGrid 가 0으로 채움.
@@ -222,6 +248,27 @@ async def build_spec_comparison(
 SPEC_UNSPECIFIED_CAP = 5
 
 
+def select_unspecified(
+    targets: list[reg.Target],
+    self_id: int,
+    realm: Realm | None,
+    *,
+    cap: int = comparison.MAX_UNSPECIFIED_TARGETS,
+) -> tuple[list[reg.Target], list[str]]:
+    """무인자 대상 선정 + 푸터 안내 줄(팬아웃 안내 → 본인 미포함) — 3종 명령·`다시 뽑기` 공유."""
+    targets, total, self_included = comparison.select_with_self(
+        targets, self_id, cap=cap
+    )
+    notes = [comparison.fanout_note(total, cap=cap)]
+    if not self_included:
+        notes.append(
+            "본인은 챌린저스 캐릭터가 없어 포함되지 않았어요."
+            if realm is Realm.CHALLENGERS
+            else "본인은 미등록이라 포함되지 않았어요. `/캐릭터등록` 부터 해주세요!"
+        )
+    return targets, notes
+
+
 async def handle_spec(
     deps: Deps,
     interaction: discord.Interaction,
@@ -254,28 +301,24 @@ async def handle_spec(
             await interaction.followup.send(
                 embed=comparison.all_failed_embed(title, missing)
             )
+            await prompt_self_if_missing(interaction, missing)
         else:
             empty = (
                 CHALLENGERS_NO_REGISTRANTS
                 if realm is Realm.CHALLENGERS
                 else "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             )
-            await interaction.followup.send(embed=make_embed("스펙", empty))
+            await interaction.followup.send(
+                embed=make_embed("스펙", empty), **with_register_prompt(empty)
+            )
         return
 
     # 무인자 = 본인 포함 랜덤 5명(ADR-0008 개정). 지정 시엔 지정 상한 5가 이미 경계.
     notes: list[str] = []  # 푸터 안내 줄(위→아래): 팬아웃 안내 → 본인 미포함
     if unspecified:
-        targets, total, self_included = comparison.select_with_self(
-            targets, interaction.user.id, cap=SPEC_UNSPECIFIED_CAP
+        targets, notes = select_unspecified(
+            targets, interaction.user.id, realm, cap=SPEC_UNSPECIFIED_CAP
         )
-        notes.append(comparison.fanout_note(total, cap=SPEC_UNSPECIFIED_CAP))
-        if not self_included:
-            notes.append(
-                "본인은 챌린저스 캐릭터가 없어 포함되지 않았어요."
-                if realm is Realm.CHALLENGERS
-                else "본인은 미등록이라 포함되지 않았어요. `/캐릭터등록` 부터 해주세요!"
-            )
 
     message = await build_spec_message(deps, targets, missing, notes=notes, realm=realm)
     await send_with_tabs(
@@ -288,6 +331,9 @@ async def handle_spec(
         current="spec",
         realm=realm,
     )
+    # 본인 미등록 안내(마지막 줄)는 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
+    if notes:
+        await send_register_prompt(interaction, notes[-1])
 
 
 async def build_spec_message(
@@ -312,8 +358,8 @@ async def build_spec_message(
 
     # 단일 대상(실패/미등록 없이 1명) = 상세 전체 1임베드 + 유저 태그.
     if len(outcomes) == 1:
-        return comparison.ComparisonMessage(
-            single_detail_embed(successes[0].target, successes[0].data, footer, realm)
+        return await single_detail_message(
+            deps, successes[0].target, successes[0].data, footer, realm
         )
 
     embed, file = await build_spec_comparison(
@@ -450,28 +496,22 @@ async def handle_item(
             await interaction.followup.send(
                 embed=comparison.all_failed_embed(title, missing)
             )
+            await prompt_self_if_missing(interaction, missing)
         else:
             empty = (
                 CHALLENGERS_NO_REGISTRANTS
                 if realm is Realm.CHALLENGERS
                 else "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             )
-            await interaction.followup.send(embed=make_embed("아이템", empty))
+            await interaction.followup.send(
+                embed=make_embed("아이템", empty), **with_register_prompt(empty)
+            )
         return
 
     # 무인자 = 본인 포함 랜덤 K명 경계(ADR-0008 부분개정). 지정 시엔 파라미터 5개가 이미 상한.
     notes: list[str] = []  # 푸터 안내 줄(위→아래): 팬아웃 안내 → 본인 미포함
     if not members and not nicknames:
-        targets, total, self_included = comparison.select_with_self(
-            targets, interaction.user.id
-        )
-        notes.append(comparison.fanout_note(total))
-        if not self_included:
-            notes.append(
-                "본인은 챌린저스 캐릭터가 없어 포함되지 않았어요."
-                if realm is Realm.CHALLENGERS
-                else "본인은 미등록이라 포함되지 않았어요. `/캐릭터등록` 부터 해주세요!"
-            )
+        targets, notes = select_unspecified(targets, interaction.user.id, realm)
 
     message = await build_item_message(
         deps,
@@ -493,6 +533,9 @@ async def handle_item(
         slot=slot,
         realm=realm,
     )
+    # 본인 미등록 안내(마지막 줄)는 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
+    if notes:
+        await send_register_prompt(interaction, notes[-1])
 
 
 async def build_item_message(
@@ -549,6 +592,44 @@ def make_tab_builders(
     return {"spec": spec, "item": item_tab, "union": union}
 
 
+_COMMAND_OF_TAB: dict[Tab, str] = {"spec": "스펙", "item": "아이템", "union": "유니온"}
+
+
+def make_retargeters(
+    deps: Deps, interaction: discord.Interaction, origin: Tab, realm: Realm
+) -> tuple[Resolver, Reroller]:
+    """결과 화면 대상 변경용 해석·재선정 함수(ADR-0027) — 최초 명령과 같은 규칙으로 다시 고른다.
+
+    대상 해석 realm 은 최초 명령 그대로다: `/스펙`·`/아이템` = 그 모드, `/유니온` = 무필터.
+    """
+    guild_id, self_id = interaction.guild_id, interaction.user.id
+    target_realm = None if origin == "union" else realm
+    command = _COMMAND_OF_TAB[origin]
+
+    async def resolve(members, nicknames):
+        return await comparison.resolve_mixed_targets(
+            deps.session_factory,
+            deps.nexon,
+            guild_id,
+            members,
+            nicknames,
+            target_realm,
+            command=command,
+        )
+
+    async def reroll(tab):
+        targets, missing = await resolve([], [])
+        cap = (
+            SPEC_UNSPECIFIED_CAP
+            if tab == "spec"
+            else comparison.MAX_UNSPECIFIED_TARGETS
+        )
+        targets, notes = select_unspecified(targets, self_id, target_realm, cap=cap)
+        return targets, missing, notes
+
+    return resolve, reroll
+
+
 async def send_with_tabs(
     deps: Deps,
     interaction: discord.Interaction,
@@ -562,6 +643,8 @@ async def send_with_tabs(
     realm: Realm = Realm.MAIN,
 ) -> None:
     """비교 결과를 탭 전환 View 와 함께 발송(실행자만 조작) — 3종 핸들러 공유."""
+    resolve, reroll = make_retargeters(deps, interaction, current, realm)
+    guild = interaction.guild
     view = ComparisonTabsView(
         author_id=interaction.user.id,
         targets=targets,
@@ -571,8 +654,13 @@ async def send_with_tabs(
         slot=slot,
         slots=SLOT_CHOICES,
         builders=make_tab_builders(deps, interaction.user.id, realm),
+        resolve=resolve,
+        reroll=reroll,
+        # 서버를 나간 등록자는 유저 선택 메뉴 기본값에 넣지 않는다(멤버 캐시 = members 인텐트).
+        is_member=lambda uid: guild is not None and guild.get_member(uid) is not None,
     )
     await view.send(interaction, message)
+    await prompt_self_if_missing(interaction, missing)
 
 
 def setup(bot: discord.Client) -> None:
@@ -603,6 +691,7 @@ def setup(bot: discord.Client) -> None:
         mode=MODE_DESCRIBE,
     )
     @app_commands.choices(mode=MODE_CHOICES)
+    @app_commands.autocomplete(nicknames=comparison.nickname_autocomplete(deps))
     @cooldowns.spec_cooldown()
     @comparison.target_limit_check()  # 쿨다운보다 먼저 실행 — 거부가 쿨다운을 소모하지 않음
     async def spec_command(
@@ -656,6 +745,7 @@ def setup(bot: discord.Client) -> None:
         part=[app_commands.Choice(name=slot, value=slot) for slot in SLOT_CHOICES],
         mode=MODE_CHOICES,
     )
+    @app_commands.autocomplete(nicknames=comparison.nickname_autocomplete(deps))
     @cooldowns.spec_cooldown()
     @comparison.target_limit_check()  # 쿨다운보다 먼저 실행 — 거부가 쿨다운을 소모하지 않음
     async def item_command(

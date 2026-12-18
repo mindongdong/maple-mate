@@ -17,7 +17,7 @@ from datetime import date, datetime
 
 import discord
 
-from ..bot import leaderboard_image
+from ..bot import emojis, leaderboard_image
 from ..bot.dm import send_dm
 from ..bot.embeds import DATA_SOURCE
 from ..dependencies import Deps
@@ -312,7 +312,10 @@ async def _ready_payloads(
     for realm in realms:
         key = (guild_id, realm)
         if key not in payloads:
-            payloads[key] = await build_payload(bot, deps, guild_id, realm)
+            payload = await build_payload(bot, deps, guild_id, realm)
+            if payload is not None:  # 자동 발송분에만 마스코트를 붙인다(ADR-0029)
+                payload.embed.title = f"{payload.embed.title} {emojis.get('cheer')}"
+            payloads[key] = payload
         if payloads[key] is not None:
             ready.append(payloads[key])
     return ready

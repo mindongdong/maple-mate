@@ -196,6 +196,17 @@
 
 **봇 활용:** `/스펙` — `character_name`, `character_class`, `character_level`, `world_name`, `character_guild_name`, `character_image` 사용.
 
+**`character_image` 주소 파라미터** — ⚠️ **실호출로 확정(2026-12-18, [ADR-0030](../adr/0030-character-motion-gif.md))**
+
+| 파라미터 | 동작 |
+|---|---|
+| `action=A02.N` | 그 동작의 N번째 프레임. 걷기 `A02` 4프레임, 서기 `A00` 3프레임. 없는 프레임은 0번 프레임, 없는 동작은 기본 이미지 |
+| `emotion=E01` | 표정 변경 |
+| `wmotion=W01` | 무기 모션 (응답 주소에 이미 붙어 옴) |
+| `width`·`height`·`x`·`y`·`actionFrame` | 무시됨 — 항상 300×300 투명 PNG |
+
+봇은 걷기 4프레임을 받아 스펙 단일 상세의 썸네일 GIF로 묶는다(`character/motion.py`).
+
 ---
 
 ## GET `maplestory/v1/character/popularity` — 인기도

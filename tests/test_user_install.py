@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 from maple_mate.bot.core import MapleMateBot
@@ -139,6 +140,7 @@ CLOSED_COMMANDS = {
     "잠재",
     "경험치",
     "경험치알림",
+    "패널",
 }
 
 
@@ -150,8 +152,22 @@ def bot() -> MapleMateBot:
 
 
 def test_all_tree_commands_classified(bot):
-    names = {cmd.name for cmd in bot.tree.get_commands()}
+    names = {
+        cmd.name
+        for cmd in bot.tree.get_commands(type=discord.AppCommandType.chat_input)
+    }
     assert names == OPEN_COMMANDS | GATED_COMMANDS | CLOSED_COMMANDS
+
+
+def test_user_menus_are_guild_only(bot):
+    """유저 우클릭 메뉴(ADR-0028)는 서버 등록자 비교라 길드 설치·길드 컨텍스트 전용."""
+    menus = bot.tree.get_commands(type=discord.AppCommandType.user)
+    assert {m.name for m in menus} == {"스펙 보기", "나와 비교", "아이템 보기"}
+    for menu in menus:
+        assert menu.allowed_installs.user is False, menu.name
+        assert menu.allowed_installs.guild is True, menu.name
+        assert menu.allowed_contexts.dm_channel is False, menu.name
+        assert menu.allowed_contexts.private_channel is False, menu.name
 
 
 def test_open_commands_allow_user_install_and_bot_dm(bot):

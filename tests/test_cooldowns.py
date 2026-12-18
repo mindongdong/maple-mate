@@ -7,6 +7,8 @@ discord 게이트웨이 없이: 봇을 오프라인 생성해 트리에 등록�
 
 from __future__ import annotations
 
+import re
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -137,12 +139,15 @@ def _cooldown_error(retry_after: float) -> app_commands.CommandOnCooldown:
     return app_commands.CommandOnCooldown(app_commands.Cooldown(1, 30.0), retry_after)
 
 
-async def test_cooldown_error_sends_ephemeral_with_remaining_seconds():
+async def test_cooldown_error_sends_ephemeral_with_live_countdown():
+    """남은 시간은 디스코드 상대 시각(<t:…:R>) — 화면에서 저절로 줄어든다(ADR-0026)."""
     interaction = _error_interaction()
+    before = time.time()
     await on_app_command_error(interaction, _cooldown_error(11.2))
     [sent] = interaction.response.sent
     assert sent["ephemeral"] is True
-    assert "12초" in sent["embed"].description  # ceil(11.2)
+    [ready_at] = re.findall(r"<t:(\d+):R>", sent["embed"].description)
+    assert before + 11.2 <= int(ready_at) <= time.time() + 11.2 + 1
 
 
 async def test_cooldown_error_uses_followup_when_already_responded():

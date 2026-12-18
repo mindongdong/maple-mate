@@ -464,14 +464,20 @@ def _command_interaction():
     )
 
 
-async def test_list_without_anything_has_no_view(monkeypatch):
+async def test_list_without_anything_offers_register_buttons(monkeypatch):
+    """관리할 것이 없으면 허브 대신 등록 버튼만 붙는다(ADR-0026)."""
     _view(monkeypatch, [], has_key=False)  # 서비스 패치 재사용
     interaction = _command_interaction()
     await reg_commands.handle_character_list(
         SimpleNamespace(session_factory=object()), interaction
     )
     [sent] = interaction.followup.sent
-    assert "view" not in sent and sent["ephemeral"] is True
+    assert sent["ephemeral"] is True
+    assert not isinstance(sent["view"], reg_commands.CharacterManageView)
+    assert [c.label for c in sent["view"].children] == [
+        "닉네임으로 등록",
+        "API 키로 한 번에",
+    ]
 
 
 async def test_list_with_key_only_offers_key_delete(monkeypatch):

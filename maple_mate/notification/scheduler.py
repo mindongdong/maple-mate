@@ -17,6 +17,7 @@ import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+from ..bot import emojis
 from ..bot.dm import send_dm
 from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
@@ -68,7 +69,7 @@ def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
     embeds: list[discord.Embed] = []
     for event in events:
         embed = discord.Embed(
-            title=event.title,
+            title=emojis.with_title("cheer", event.title),  # 주말 강화 예고(ADR-0029)
             url=event.url or None,
             description=event.period_text,
             color=BRAND_COLOR,
@@ -321,7 +322,7 @@ def build_notice_embeds(items: Sequence[NoticeItem]) -> list[discord.Embed]:
     embeds: list[discord.Embed] = []
     for item in items:
         embed = discord.Embed(
-            title=item.title,
+            title=emojis.with_title("hello", item.title),  # 공지 알림(ADR-0029)
             url=item.url or None,
             description=item.date_text,
             color=BRAND_COLOR,

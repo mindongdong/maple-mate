@@ -22,7 +22,9 @@ def _event(
 
 def test_embed_has_hyperlinked_title_period_thumbnail_and_banner():
     [embed] = build_event_embeds([_event()])
-    assert embed.title == "썬데이 메이플 이벤트"
+    assert (
+        embed.title == "🎉 썬데이 메이플 이벤트"
+    )  # 마스코트(미동기화 = 대체, ADR-0029)
     assert (
         embed.url == "https://maplestory.nexon.com/News/Event/1"
     )  # 제목=클릭 하이퍼링크
