@@ -83,6 +83,23 @@ async def test_character_gif_is_skipped_quietly_on_failure_or_missing_url():
     assert motion._cache == {}  # 실패는 캐시하지 않는다 — 다음 조회에서 다시 시도
 
 
+async def test_broken_image_never_breaks_the_lookup(monkeypatch):
+    """깨진 이미지가 와도 그림만 빠지고 조회는 이어진다.
+
+    Pillow 는 깨진 PNG 에서 OSError 말고 SyntaxError("broken PNG file …") 도 던진다
+    (청크 길이 필드가 어긋난 경우 등) — 꾸밈 요소라 어떤 예외든 삼킨다.
+    """
+
+    def broken(frames):
+        raise SyntaxError("broken PNG file (chunk b'\\x00\\x00\\x00\\x00')")
+
+    monkeypatch.setattr(motion, "compose_gif", broken)
+    nexon = _Nexon()
+    assert await motion.character_gif(nexon, _URL) is None
+    assert len(nexon.calls) == 4  # 프레임은 받았고, 합성 단계에서 실패
+    assert motion._cache == {}  # 실패는 캐시하지 않는다
+
+
 async def test_cache_is_bounded(monkeypatch):
     monkeypatch.setattr(motion, "_CACHE_MAX", 2)
     nexon = _Nexon()

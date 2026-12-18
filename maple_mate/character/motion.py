@@ -104,8 +104,12 @@ async def character_gif(nexon: NexonClient, image_url: str | None) -> bytes | No
         return cached
     try:
         gif = await asyncio.wait_for(_build(nexon, image_url), _TIMEOUT)
-    except (NexonAPIError, TimeoutError, OSError, ValueError) as exc:
+    except (NexonAPIError, TimeoutError) as exc:  # 못 받음·시한 초과 — 흔한 생략
         log.debug("캐릭터 동작 GIF 생략: %s", exc)
+        return None
+    except Exception:
+        # 깨진 이미지 등 예상 밖 오류(Pillow 는 SyntaxError·EOFError 도 던진다)도 조회를 막으면 안 된다.
+        log.warning("캐릭터 동작 GIF 합성 실패 — 그림 없이 진행", exc_info=True)
         return None
     _cache[image_url] = gif
     if len(_cache) > _CACHE_MAX:

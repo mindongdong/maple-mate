@@ -100,3 +100,21 @@ async def test_sync_failure_keeps_bot_running_with_fallbacks():
     await emojis.sync(_Client(fail_names={"mate_cheer"}))
     assert emojis.get("cheer") == "🎉"  # 하나만 실패해도 나머지는 올라간다
     assert emojis.get("hello") == "<a:mate_hello:999>"
+
+
+async def test_unexpected_sync_errors_do_not_stop_startup():
+    """HTTP 오류가 아닌 예외(자산 형식 오류 등)가 나도 setup_hook 을 막지 않는다."""
+
+    class _Odd(_Client):
+        async def create_application_emoji(self, *, name: str, image: bytes):
+            raise ValueError("Unsupported image type given")
+
+    await emojis.sync(_Odd())
+    assert emojis.get("loading") == "⏳"
+
+    class _Down(_Client):
+        async def fetch_application_emojis(self):
+            raise RuntimeError("세션 없음")
+
+    await emojis.sync(_Down())
+    assert emojis.get("hello") == "🍄"

@@ -52,9 +52,10 @@ async def sync(client: discord.Client) -> None:
     그림을 바꾸려면 개발자 포털에서 그 이모지를 지운 뒤 재기동한다.
     """
     _UPLOADED.clear()
+    # 이모지는 꾸밈이다 — 어떤 오류든 기동(setup_hook)을 막지 않게 전부 잡는다.
     try:
         existing = {e.name: e for e in await client.fetch_application_emojis()}
-    except discord.HTTPException:
+    except Exception:
         log.warning("앱 이모지 목록 조회 실패 — 유니코드 대체로 동작", exc_info=True)
         return
     for key, spec in _SPECS.items():
@@ -65,7 +66,7 @@ async def sync(client: discord.Client) -> None:
                 emoji = await client.create_application_emoji(
                     name=spec.name, image=image
                 )
-            except (discord.HTTPException, OSError):
+            except Exception:
                 log.warning("앱 이모지 업로드 실패: %s", spec.name, exc_info=True)
                 continue
         _UPLOADED[key] = str(emoji)
