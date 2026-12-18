@@ -159,6 +159,7 @@ def _spec_data(date: str | None = "2026-07-01T00:00:00+09:00") -> SimpleNamespac
         symbols=SimpleNamespace(counts=(("아케인", 6),)),
         hexa_cores=(("코어", 30, "마스터리"),),
         hexa_stats=("마력 Lv.10",),
+        image_url=None,  # 그림 주소 없음 = 동작 GIF 없이 임베드만(ADR-0030)
     )
 
 

@@ -39,6 +39,9 @@ class SpecInfo:
         tuple[int, int, int], ...
     ]  # (메인, 서브1, 서브2) — 비교 누적막대용
     date: str | None
+    image_url: str | None = (
+        None  # 캐릭터 외형 이미지 주소 — 단일 상세의 동작 GIF(ADR-0030)
+    )
 
 
 def _to_int(value: object) -> int:
@@ -299,4 +302,5 @@ async def fetch_spec(nexon: NexonClient, ocid: str) -> SpecInfo:
         hexa_core_by_type=hexa_core_levels_by_type(hexa),
         hexa_stat_triples=hexa_stat_triples(hexa_stat),
         date=basic.get("date"),
+        image_url=basic.get("character_image"),
     )

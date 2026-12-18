@@ -123,11 +123,13 @@ async def handle_my_spec(
     )
     # 1캐릭 = 기존 단일 상세 임베드 경로(graceful — 에러 아님).
     if len(outcomes) == 1:
-        await interaction.followup.send(
-            embed=character.single_detail_embed(
-                successes[0].target, successes[0].data, footer
-            )
+        message = await character.single_detail_message(
+            deps, successes[0].target, successes[0].data, footer
         )
+        if message.file is None:
+            await interaction.followup.send(embed=message.embed)
+        else:
+            await interaction.followup.send(embed=message.embed, file=message.file)
         return
 
     embed, file = await character.build_spec_comparison(

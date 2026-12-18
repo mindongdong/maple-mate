@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
@@ -35,7 +36,7 @@ from ..registration.prompt import (
     with_register_prompt,
 )
 from ..registration.realm import CHALLENGERS_NO_REGISTRANTS, Realm, realm_title
-from . import item, service
+from . import item, motion, service
 from .equipment_slots import SLOT_CHOICES
 from .item import ItemResult
 from .service import SpecInfo, format_eok
@@ -84,6 +85,20 @@ def single_detail_embed(
             name=section, value=_render_spec_section(section, info)[:1024], inline=False
         )
     return embed
+
+
+async def single_detail_message(
+    deps: Deps, target, info: SpecInfo, footer: str, realm: Realm = Realm.MAIN
+) -> comparison.ComparisonMessage:
+    """단일 상세 임베드 + 캐릭터 걷기 GIF 썸네일(ADR-0030). GIF 를 못 만들면 임베드만."""
+    embed = single_detail_embed(target, info, footer, realm)
+    gif = await motion.character_gif(deps.nexon, info.image_url)
+    if gif is None:
+        return comparison.ComparisonMessage(embed)
+    embed.set_thumbnail(url=f"attachment://{motion.GIF_FILENAME}")
+    return comparison.ComparisonMessage(
+        embed, discord.File(io.BytesIO(gif), filename=motion.GIF_FILENAME)
+    )
 
 
 # 코어 타입별 기본 칸 수(직업 무관, handoff §5). 부족분은 NumGrid 가 0으로 채움.
@@ -343,8 +358,8 @@ async def build_spec_message(
 
     # 단일 대상(실패/미등록 없이 1명) = 상세 전체 1임베드 + 유저 태그.
     if len(outcomes) == 1:
-        return comparison.ComparisonMessage(
-            single_detail_embed(successes[0].target, successes[0].data, footer, realm)
+        return await single_detail_message(
+            deps, successes[0].target, successes[0].data, footer, realm
         )
 
     embed, file = await build_spec_comparison(

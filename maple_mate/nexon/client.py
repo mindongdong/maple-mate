@@ -158,13 +158,19 @@ class NexonClient:
                 code, message, http_status=response.status_code, error_class=error_class
             )
 
-    async def fetch_image(self, url: str) -> bytes:
+    async def fetch_image(
+        self, url: str, *, cache: bool = True, max_retry: int | None = None
+    ) -> bytes:
         """장비 아이콘 등 정적 이미지 다운로드 (메모리 캐시).
 
         API 데이터 호출과 달리 스로틀/에러분류 미적용 — 정적 자산이라 단순 GET + 네트워크 재시도.
         실패는 NexonAPIError(TIMEOUT)로 raise (호출자가 잡아 아이콘 없이 렌더).
+
+        cache=False: 영구 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
+        max_retry: 재시도 횟수(미지정 = 클라이언트 기본). 꾸밈용은 0 으로 빨리 포기한다.
         """
-        cached = self._image_cache.get(url)
+        retries = self._max_retry if max_retry is None else max_retry
+        cached = self._image_cache.get(url) if cache else None
         if cached is not None:
             return cached
         attempt = 0
@@ -175,7 +181,7 @@ class NexonClient:
             except (
                 httpx.HTTPError
             ) as exc:  # Timeout/Transport/HTTPStatus/InvalidURL 등 전부
-                if attempt < self._max_retry:
+                if attempt < retries:
                     attempt += 1
                     await asyncio.sleep(self._retry_wait * attempt)
                     continue
@@ -194,7 +200,8 @@ class NexonClient:
                     http_status=response.status_code,
                     error_class=ErrorClass.TIMEOUT,
                 )
-            self._image_cache[url] = response.content
+            if cache:
+                self._image_cache[url] = response.content
             return response.content
 
     # ── Phase 1 에서 쓰는 엔드포인트 ──────────────────────────────────
