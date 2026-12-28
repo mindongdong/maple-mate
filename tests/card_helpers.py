@@ -44,6 +44,23 @@ def painted(image: Image.Image, color, box=None, *, near=8) -> tuple[float, ...]
     return left + x1, top + y1, left + x2, top + y2
 
 
+def text_boxes(monkeypatch) -> list[tuple]:
+    """그리는 글을 (글, 글자가 칠해지는 네모, 그림 크기) 로 모은다(실제 픽셀)."""
+    from maple_mate.bot.canvas import Canvas
+
+    drawn: list[tuple] = []
+    original = Canvas.text
+
+    def text(self, x, y, value, size, fill, *, bold=False, anchor="ma"):
+        at, font = (x * SCALE, y * SCALE), self.font(size, bold)
+        box = self.draw.textbbox(at, value, font=font, anchor=anchor)
+        drawn.append((value, box, self.image.size))
+        original(self, x, y, value, size, fill, bold=bold, anchor=anchor)
+
+    monkeypatch.setattr(Canvas, "text", text)
+    return drawn
+
+
 def texts(monkeypatch) -> list[tuple]:
     """그리는 글을 (글, x, y, 크기, 색) 으로 모은다."""
     from maple_mate.bot.canvas import Canvas
