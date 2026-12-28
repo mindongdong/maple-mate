@@ -34,6 +34,8 @@ SIZE_TITLE = PX["size-title"]
 SIZE_NAME = PX["size-name"]
 SIZE_HERO = PX["size-hero"]
 WIDTH = PX["width"]
+_PILL_PAD = PX["space-2"]  # 알약 안쪽 위아래
+BADGE_ROW = SIZE_NOTE + _PILL_PAD * 2 + PX["space-3"]  # 표시 알약과 그 아래 여백
 
 # 잠재 등급 → 색
 GRADE_COLORS: dict[str, RGB] = {
@@ -156,11 +158,26 @@ class Canvas:
             text = text[:-1]
         return text + "…"
 
+    def pill_width(self, text: str, size: int) -> float:
+        return self.width(text, size, True) + 24
+
     def pill(self, cx, y, text, size, fg, bg) -> None:
-        half = self.width(text, size, True) / 2 + 12
-        height = size + PX["space-2"] * 2
+        half = self.pill_width(text, size) / 2
+        height = size + _PILL_PAD * 2
         self.box(cx - half, y, cx + half, y + height, height / 2, bg)
         self.text(cx, y + height / 2, text, size, fg, bold=True, anchor="mm")
+
+    def badge(self, text: str) -> None:
+        """표시 알약(`챌린저스`, `지금 값이 아니에요`)을 카드 맨 아래 가운데에 붙인다."""
+        y = self.image.height / SCALE - BADGE_ROW
+        self.pill(WIDTH / 2, y, text, SIZE_NOTE, CHALLENGERS, BADGE_BG)
+
+    def heading(self, y, text: str, note: str) -> None:
+        """제목 줄 — 왼쪽에 제목, 그 옆에 작은 글씨."""
+        x = PX["space-4"]
+        self.text(x, y, text, SIZE_TITLE, NAME, bold=True, anchor="la")
+        x += self.width(text, SIZE_TITLE, True) + 10
+        self.text(x, y + 6, note, SIZE_SMALL, MUTED, anchor="la")
 
     def character(
         self,

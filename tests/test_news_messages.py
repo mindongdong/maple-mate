@@ -32,8 +32,9 @@ def _png(width: int = 60) -> bytes:
 
 
 class _Nexon:
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, image: bytes | None = None) -> None:
         self.fail = fail
+        self.image = image or _png()
         self.urls: list[str] = []
 
     async def fetch_image(self, url, **_):
@@ -42,7 +43,7 @@ class _Nexon:
             raise NexonAPIError(
                 "IMAGE_FETCH", "x", http_status=None, error_class=ErrorClass.TIMEOUT
             )
-        return _png()
+        return self.image
 
 
 def _scene(realm=Realm.MAIN, **kwargs) -> Scene:
@@ -91,6 +92,14 @@ async def test_image_failure_falls_back_to_text():
     assert message.embed.description == (
         "동민 님, 분발하세요!\n수찬 Lv.288 (34%) · 동민 Lv.288 (30%)"
     )
+
+
+async def test_broken_image_falls_back_to_text():
+    nexon = _Nexon(image=b"broken")
+    message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
+    assert message.files == () and "수찬 Lv.288 (34%)" in message.embed.description
+    position = await build_position(nexon, "a", _scene(), {})
+    assert position.files == () and "동민 Lv.288 (30%)" in position.embed.description
 
 
 async def test_only_first_event_is_a_card_and_rest_are_lines():

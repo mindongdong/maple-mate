@@ -18,7 +18,10 @@ from maple_mate.bot.character_card import (
     render_character_list,
     render_registered,
 )
-from maple_mate.bot.news_card import RaceCard, Runner, render_race_card
+from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
+from maple_mate.bot.podium_card import Stand, render_podium
+from maple_mate.bot.rank_card import RankCell, render_rank_page
+from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -192,8 +195,17 @@ def _runner(value: float) -> Runner:
 def _cards():
     climber = Climber("닉", "별명", 123_456_780_000, "1234억 5678만", [_CHARACTER])
     tile = CharacterTile("닉", 287, challengers=True, representative=True)
-    race = RaceCard([_runner(287.1), _runner(288.5)], ["역전!"], "이제 1위", "챌린저스")
-    trio = RaceCard([_runner(v) for v in (1.1, 2, 3)], ["1레벨"] * 2, "", "챌린저스", 1)
+    race = RaceCard(
+        [_runner(287.1), _runner(288.5)], [Gap("역전!")], "이제 1위", "챌린저스"
+    )
+    trio = RaceCard(
+        [_runner(v) for v in (1.1, 2, 3)], [Gap("1레벨")] * 2, "", "챌린저스"
+    )
+    stand = Stand("닉", "별명", "1억", 1, 1, tied=True)
+    cells = [RankCell(rank, "닉", "1억", tied=True, mine=True) for rank in (10, 100)]
+    render_podium([stand] * 3, cells=cells, badge="챌린저스", frame_ms=180)
+    render_rank_page("순위", 2, cells, badge="챌린저스")
+    render_solo("닉", "Lv.287", "전투력", "1억", caption="안내", badge="챌린저스")
     render_spec_card([climber] * 5, frame_ms=180)
     render_character_list([tile] * 3, 10)
     render_character_list([tile] * 10, 10)
@@ -224,7 +236,7 @@ def test_news_card_has_no_outer_frame():
 
 
 def test_longest_power_fits_the_narrow_podium():
-    column = 138  # 네다섯 명일 때의 단상 폭 (spec_card._layout)
+    column = 138  # 네다섯 명일 때의 단상 폭 (podium_card._layout)
     size = tokens.PX["size-small"]
     assert Canvas(1, 1).width("1234억 5678만", size, True) <= column - 8
 

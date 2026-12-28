@@ -4,6 +4,7 @@
 
 - 토큰 그림: [tokens.png](docs/mockups/design-system/tokens.png)
 - 부품 그림: [parts.png](docs/mockups/design-system/parts.png). `캐릭터`부터 아래가 부품이고, 그 위는 소유자가 정한 모습이다
+- 인원별 변형과 상태 화면: [gallery.png](docs/mockups/card-variants/gallery.png). `PYTHONPATH=. uv run python scripts/card_gallery.py`로 다시 만든다
 
 ## 원칙
 
@@ -104,10 +105,10 @@
 
 | 부품 | 모양 | 지금 있는 코드 |
 | --- | --- | --- |
-| 단상 | 가운데 1위, 왼쪽 2위, 오른쪽 3위. 두 명이면 앞선 사람이 오른쪽. 폭은 3명 170, 2명 190, 사이 44. 높이는 46 + 74 × (전투력 ÷ 카드에서 가장 높은 전투력)이고 강화 운의 높이는 #117이 정한다. 위 모서리만 `radius-sm`. 1위는 `accent`에 `on-accent` 글자, 나머지는 `line`에 `name` 글자. 숫자는 `size-small`. 아래에 순위(`size-note`, 1위만 `accent`), 이름(`size-body`, `name`), 별명(`size-note`, `muted`) | `spec_card.py`. 자리는 #112에서 바뀐다 |
+| 단상 | 가운데 1위, 왼쪽 2위, 오른쪽 3위. 두 명이면 앞선 사람이 오른쪽. 폭은 3명 170, 2명 190, 사이 44. 높이는 46 + 74 × (전투력 ÷ 카드에서 가장 높은 전투력)이고 강화 운의 높이는 #117이 정한다. 위 모서리만 `radius-sm`. 1위는 `accent`에 `on-accent` 글자, 나머지는 `line`에 `name` 글자. 숫자는 `size-small`. 아래에 순위(`size-note`, 1위만 `accent`), 이름(`size-body`, `name`), 별명(`size-note`, `muted`) | `podium_card.py`. 지금은 `/스펙`(`spec_card.py`)만 쓰고 자리는 #112에서 바뀐다 |
 | 격차 막대 | 높이 10, 점 반지름 10. 오른쪽이 앞선 사람이고 점은 실제 값의 자리다. `/비교`의 점은 1위만 `accent`, 나머지는 `neutral`. 두 명이면 사이를 `accent`로 채운다 | `news_card.py` |
-| 순위 얼굴 줄 | 높이 72의 `tile` 칸. 순위(`size-title`), 얼굴 52, 이름(`size-body`, `name`)과 값(`size-note`, `muted`). 순위는 `muted`, 1위만 `accent`. 내 칸은 오른쪽 위에 회색 `나` 알약. 시상대 아래에서는 한 줄에 세 칸, 칸 사이 `space-2`. 두 칸이면 가운데로 모은다 | 없음 (#97) |
-| 제목 줄 | 왼쪽 위에 제목(`size-title`), 그 옆에 개수(`size-small`, `muted`) | `character_card.py` |
+| 순위 얼굴 줄 | 높이 72의 `tile` 칸. 순위(`size-title`), 얼굴 52, 이름(`size-body`, `name`)과 값(`size-note`, `muted`). 순위는 `muted`, 1위만 `accent`. 내 칸은 오른쪽 위에 회색 `나` 알약. 시상대 아래에서는 한 줄에 세 칸, 칸 사이 `space-2`. 두 칸이면 가운데로 모은다. 공동 순위는 `공동`(`size-note`)을 숫자 위에 올린다 | `rank_card.py` |
+| 제목 줄 | 왼쪽 위에 제목(`size-title`), 그 옆에 개수(`size-small`, `muted`) | `Canvas.heading` |
 | 바닥 줄 | 막대 아래 한 줄. 양 끝은 `muted`, 가운데 설명은 `text`. `size-small` | `news_card.py` |
 | 알약 | 높이는 글자 크기 + 16, 모서리는 높이의 절반. 격차는 `accent`나 `neutral` 바탕에 `size-name`(두 명)이나 `size-body`(세 명), 표시는 `badge-bg` 바탕에 `size-note`, `나`는 `neutral` 바탕에 `on-accent` 글자 `size-note` | `Canvas.pill` |
 | 캐릭터 칸 | `tile` 칸에 캐릭터, 이름(`size-small`), 레벨(`size-note`). 대표는 `accent` 테두리와 `대표` 알약 | `character_card.py` |
@@ -117,15 +118,18 @@
 - **두 사람 카드:** 참여 2명과 우클릭 `나와 비교`는 어느 분야든 앞선 사람이 오른쪽이다(소유자 확인 전, `PRODUCT.md`의 정하지 않은 것).
 - **지금 있는 `/스펙` 카드:** 1위 단상만 `accent`인 것은 같다. 왼쪽부터 순위대로 5명까지 서고, 네 명부터 단상 폭이 138이다. #112가 시상대로 바꾼다. 소식의 `내 위치` 카드는 아직 나를 주황으로 칠하고, 역시 #112에서 1위로 바뀐다.
 - **넘치는 글:** 이름은 `Canvas.fit`으로 줄인다. 이모지처럼 글꼴에 없는 글자는 `Canvas.printable`로 뺀다.
-- **인원별 변형:** 0명, 1명, 2명, 3~9명, 10명 이상. 조건은 `PRODUCT.md`의 인원별 경험에 있다. 부품은 #97이 만든다.
-- **상태 화면:** 빈 상태, 불러오는 중, 오류, 일부 누락. 조건과 문구는 `PRODUCT.md`의 예외 상황에 있다. 부품은 #97이 만든다.
+- **인원별 변형:** 0명, 1명, 2명, 3~9명, 10명 이상. 조건은 `PRODUCT.md`의 인원별 경험에 있다. 1명은 `solo_card.py`, 단상은 `podium_card.py`, 레벨 카드는 `news_card.py`, 전체 순위는 `rank_card.py`다. 누가 어디에 서고 무엇이 주황인지는 부르는 쪽이 정한다.
+- **한 명 카드:** 왼쪽에 서 있는 전신 3.5배, 오른쪽에 이름과 값(`size-hero`), 레벨(`size-body`). 문구는 바닥 줄 한 줄이다. 순위가 없으니 주황도 없다.
+- **전체 순위:** 제목 줄 아래에 순위 얼굴 칸 10개까지. 두 줄로 나눠 왼쪽 줄부터 채운다.
+- **표시 알약의 자리:** 카드 맨 아래 가운데(`Canvas.badge`). 레벨 카드는 막대 아래 설명 자리이고, 설명이 있으면 그 밑이다. 두 명이 선 레벨 카드와 소식의 `챌린저스`는 두 사람 사이에 둔다.
+- **상태 화면:** 빈 상태, 불러오는 중, 오류, 일부 누락. 조건과 문구는 `PRODUCT.md`의 예외 상황에 있다. 부품은 `status.py`이고 그림이 아니라 임베드다. 일부 누락과 마지막 값의 안내는 카드 밑에 `neutral` 줄로 붙인다.
 
 ## 디스코드 화면
 
 | 항목 | 기준 |
 | --- | --- |
 | 결과 | `/비교` 카드는 첨부 그림. 글이 필요한 소식과 안내는 임베드 |
-| 임베드 줄 | 기본은 `accent`, 오류는 디스코드 기본 빨강(`discord.Color.red()`), 잠깐 기다리라는 안내는 `neutral` |
+| 임베드 줄 | 기본은 `accent`, 오류는 디스코드 기본 빨강(`discord.Color.red()`), 잠깐 기다리라는 안내와 카드 밑의 안내는 `neutral` |
 | 파랑 버튼 (`primary`) | 다음 행동 또는 지금 보고 있는 분야. 한 화면에 하나 |
 | 회색 버튼 (`secondary`) | 나머지 |
 | 초록 버튼 (`success`) | 켜져 있는 설정 |

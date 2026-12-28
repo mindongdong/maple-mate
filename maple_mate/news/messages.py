@@ -15,9 +15,10 @@ from datetime import datetime
 
 import discord
 
+from ..bot.canvas import load_character
 from ..bot.embeds import BRAND_COLOR, append_source, format_footer
 from ..bot.names import safe_name
-from ..bot.news_card import RaceCard, Runner, render_race_card
+from ..bot.news_card import Gap, RaceCard, Runner, render_race_card
 from ..character.motion import character_gif, pose_image
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
@@ -173,13 +174,21 @@ def _detail(ocid: str, scene: Scene) -> str:
 
 
 async def _runners(
-    nexon: NexonClient, scene: Scene, cast: Sequence[tuple[str, tuple[str, str]]]
+    nexon: NexonClient,
+    scene: Scene,
+    cast: Sequence[tuple[str, tuple[str, str]]],
+    *,
+    dot: str,
+    name: str | None = None,
 ) -> list[Runner] | None:
-    """(ocid, 자세) 목록 → 카드에 설 사람들. 그림을 하나라도 못 받으면 None."""
+    """(ocid, 자세) 목록 → 카드에 설 사람들. 그림을 하나라도 못 받거나 깨졌으면 None.
+
+    dot·name = 막대 점과 이름을 주황으로 칠할 사람의 ocid.
+    """
     images = await asyncio.gather(
         *(pose_image(nexon, scene.current[o].image_url, *pose) for o, pose in cast)
     )
-    if any(image is None for image in images):
+    if any(load_character(image) is None for image in images):
         return None
     return [
         Runner(
@@ -188,6 +197,8 @@ async def _runners(
             value=scene.roster[ocid].progress,
             image=image,
             alt_name=scene.current[ocid].nickname,
+            accent_name=ocid == name,
+            accent_dot=ocid == dot,
         )
         for (ocid, _), image in zip(cast, images, strict=True)
     ]
@@ -196,7 +207,7 @@ async def _runners(
 async def _render(card: RaceCard) -> bytes | None:
     try:
         return await asyncio.to_thread(render_race_card, card)
-    except Exception:  # 깨진 그림 하나로 소식을 버리지 않는다
+    except Exception:  # 그림 때문에 소식을 버리지 않는다
         log.warning("소식 카드 렌더 실패 — 글로 보냄", exc_info=True)
         return None
 
@@ -212,7 +223,8 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
         else (event.actor, event.others[0])
     )
     ahead_pose, behind_pose = _POSES[event.kind]
-    runners = await _runners(nexon, scene, [(behind, behind_pose), (ahead, ahead_pose)])
+    cast = [(behind, behind_pose), (ahead, ahead_pose)]
+    runners = await _runners(nexon, scene, cast, dot=ahead)
     if runners is None:
         return None
     if event.kind in (Kind.OVERTAKE, Kind.RECLAIM):
@@ -222,7 +234,7 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
         gap = gap_label(event.gap)
         caption = f"전에는 {gap_label(event.previous_gap)}"
     return await _render(
-        RaceCard(runners, [gap], caption=caption, badge=_badge(scene.realm))
+        RaceCard(runners, [Gap(gap, True)], caption=caption, badge=_badge(scene.realm))
     )
 
 
@@ -315,7 +327,13 @@ async def build_position(
 
     poses = {-1: _POSE_BELOW, 0: _POSE_ME, 1: _POSE_ABOVE}
     runners = (
-        await _runners(nexon, scene, [(o, poses[i - mine]) for i, o in enumerate(cast)])
+        await _runners(
+            nexon,
+            scene,
+            [(o, poses[i - mine]) for i, o in enumerate(cast)],
+            dot=me,
+            name=me,
+        )
         if all(o in scene.current for o in cast)
         else None
     )
@@ -327,9 +345,12 @@ async def build_position(
         await _render(
             RaceCard(
                 runners,
-                [format_gap(g) for g in gaps],
+                # 바로 위와의 격차만 강조한다. 둘뿐이면 격차가 하나다.
+                [
+                    Gap(format_gap(g), len(gaps) == 1 or i == mine)
+                    for i, g in enumerate(gaps)
+                ],
                 badge=_badge(scene.realm),
-                focus=mine,
             )
         )
         if runners
