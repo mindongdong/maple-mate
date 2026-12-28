@@ -72,6 +72,7 @@ def _view(
     notes=(),
     resolve=_no_resolve,
     reroll=_no_reroll,
+    can_reroll=True,
     is_member=lambda uid: True,
 ):
     rec = _Recorder()
@@ -87,6 +88,7 @@ def _view(
         builders=builders,
         resolve=resolve,
         reroll=reroll,
+        can_reroll=can_reroll,
         is_member=is_member,
     )
     return view, rec
@@ -718,6 +720,28 @@ async def test_reroll_uses_current_tab_and_replaces_notes():
     [(targets, missing, notes, _slot)] = rec.calls
     assert [t.ocid for t in targets] == ["o5", "o6"] and missing == []
     assert notes == ["등록자 12명 중 랜덤 10명"]
+
+
+@pytest.mark.parametrize(("registered", "shown"), [(5, False), (6, True)])
+async def test_reroll_button_is_hidden_when_everyone_fits(
+    monkeypatch, registered, shown
+):
+    async def fake_resolve(session_factory, guild_id, members, realm=None):
+        everyone = [_target(uid) for uid in range(1, registered + 1)]
+        return [t for t in everyone if not members or t.discord_user_id == 1], []
+
+    async def fake_build(deps, targets, missing, *, notes=(), realm=None):
+        return ComparisonMessage(discord.Embed(title="스펙"))
+
+    monkeypatch.setattr(comparison, "resolve_targets", fake_resolve)
+    monkeypatch.setattr(char_commands, "build_spec_message", fake_build)
+    deps = SimpleNamespace(session_factory=object(), nexon=object())
+    for members in ([], [union_commands_member()]):  # 무인자·지정 모두 등록자 수 기준
+        interaction = _command_interaction()
+        await char_commands.handle_spec(deps, interaction, members)
+        view = interaction.followup.sent[0]["view"]
+        assert (view.reroll_button in view.children) is shown
+        assert view.add_button in view.children
 
 
 async def test_reroll_with_no_registrants_is_rejected():

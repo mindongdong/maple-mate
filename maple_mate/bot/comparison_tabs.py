@@ -6,7 +6,7 @@
 `bot` 을 import 하므로 여기서 도메인을 import 하면 순환이 생긴다.
 
 대상 변경(ADR-0027): 유저 다중 선택 = 그 유저들로 대상 전체 교체, `닉네임 추가` = 지금 화면에
-덧붙임, `다시 뽑기` = 무인자 랜덤 재선정. 합쳐 최대 5명(ADR-0021 상한)이고, 새 조회가 나가므로
+덧붙임, `재실행` = 무인자 랜덤 재선정. 합쳐 최대 5명(ADR-0021 상한)이고, 새 조회가 나가므로
 탭 전환과 달리 시간 쿨다운을 건다. 대상 해석·재선정도 빌더처럼 핸들러가 주입한다.
 
 non-persistent(재시작 시 무효 — Bitik·페이지네이터와 같은 감수). discord.py 의 timeout 은
@@ -116,6 +116,7 @@ class ComparisonTabsView(discord.ui.View):
         builders: Mapping[Tab, Builder],
         resolve: Resolver,
         reroll: Reroller,
+        can_reroll: bool,
         is_member: Callable[[int], bool],
         timeout: float = TABS_TIMEOUT,
     ) -> None:
@@ -141,9 +142,7 @@ class ComparisonTabsView(discord.ui.View):
             row=1,
             options=[discord.SelectOption(label=s, value=s) for s in slots],
         )
-        self.reroll_button: discord.ui.Button = discord.ui.Button(
-            label="다시 뽑기", row=0
-        )
+        self.reroll_button: discord.ui.Button = discord.ui.Button(label="재실행", row=0)
         self.add_button: discord.ui.Button = discord.ui.Button(
             label="닉네임 추가", row=0
         )
@@ -162,7 +161,8 @@ class ComparisonTabsView(discord.ui.View):
         self._controls = (
             self.spec_button,
             self.union_button,
-            self.reroll_button,
+            # 등록자가 적으면 다시 골라도 같은 전원이라 버튼을 뺀다(ADR-0027).
+            *((self.reroll_button,) if can_reroll else ()),
             self.add_button,
             self.slot_select,
             self.user_select,
