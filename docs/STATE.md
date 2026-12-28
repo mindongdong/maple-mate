@@ -57,6 +57,36 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 
 소유자가 준비하는 이슈: #101 (테스트 봇 토큰과 Railway 테스트 환경), #179 (유저 설치 DM 확인)
 
+## 에이전트 루프
+
+이슈의 `stage:` 라벨을 보고 `plan` → `design` → `dev` → `review` → 머지를 돌린다. 판단과 GitHub 쓰기는 [ops/agent_loop.py](../ops/agent_loop.py), 단계의 일은 [.claude/skills/](../.claude/skills/)의 `stage-*`가 한다. `blocked`를 붙이면 멈추고, 떼면 그 단계부터 이어진다.
+
+지금은 클라우드의 총괄 세션이 돌린다. 맥미니에는 아직 등록하지 않았다 (#162). **한 번에 한 곳에서만 돌린다.** 두 곳에서 돌면 같은 이슈를 함께 잡는다. 같은 클론에서 겹쳐 실행하는 것은 파일 잠금이 막는다.
+
+### 클라우드
+
+최신 `renewal`에서 명령을 실행한다. 작업 브랜치의 스크립트를 쓰지 않는다.
+
+1. `uv run --frozen python ops/agent_loop.py next`의 첫 이슈를 고른다.
+2. `git worktree add --detach <폴더> <시작점>`. 시작점은 `origin/issue-<번호>`, 없으면 `origin/<머지할 브랜치>`다.
+3. 새 세션에 폴더와 이슈 번호를 주고 `.claude/skills/stage-<단계>/SKILL.md`를 읽고 따르게 한다.
+4. `uv run --frozen python ops/agent_loop.py finish <번호> <단계> <폴더>/.loop/result.json`. CI를 최대 60분 기다린다. 끊기면 같은 명령을 다시 실행한다. "이 결과는 쓰지 않는다"로 끝나면 이슈가 바뀐 것이다. 폴더를 지우고 처음부터 다시 한다.
+
+### 맥미니
+
+켜기 전에 클라우드 쪽을 멈춘다. 전용 클론에는 `.env`를 두지 않는다.
+
+```bash
+git clone -b renewal https://github.com/mindongdong/maple-mate.git ~/maple-mate-agent/repo
+cp ~/maple-mate-agent/repo/ops/com.maple-mate.agent-loop.plist ~/Library/LaunchAgents/
+# 켜기
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.maple-mate.agent-loop.plist
+# 끄기. 돌던 세션도 끝난다. 다시 켜면 이어서 한다
+launchctl bootout gui/$(id -u)/com.maple-mate.agent-loop
+```
+
+로그는 `~/maple-mate-agent/logs/`에, 돌고 있는 작업은 `~/maple-mate-agent/work/`에 있다.
+
 ## 낡은 문서
 
 아래는 지금과 다르다. #153에서 정리한다.
