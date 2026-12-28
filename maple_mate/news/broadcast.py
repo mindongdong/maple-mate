@@ -1,7 +1,8 @@
 """서버 소식 확인·발송 잡 (ADR-0031).
 
 15분마다 참여자의 현재 경험치를 직전 확인과 비교해, 소식이 생긴 서버의 채널에 보낸다.
-확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서 한 메시지로 묶인다.
+확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서, 넥슨 장애 동안의 변화는 복구 뒤 첫 확인에서
+한 메시지로 묶인다.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 
 import discord
@@ -21,7 +22,15 @@ from ..registration.realm import Realm
 from ..registration.service import Target, get_targets
 from . import service
 from .messages import Message, Scene, build_message, day_word
-from .rules import Event, Kind, days_until_overtake, detect, ranking
+from .rules import (
+    DAY_START_HOUR,
+    Event,
+    Kind,
+    days_until_overtake,
+    detect,
+    news_day,
+    ranking,
+)
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +39,10 @@ MIN_MEMBERS = 2
 LEVEL_FROM = {Realm.MAIN: 285, Realm.CHALLENGERS: 280}
 FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
-OVERNIGHT_HOUR = 8  # 하루의 첫 확인 시각. '하루 1건'의 하루도 여기서 바뀐다
 _CHUNK_TIMEOUT = 30.0
+# 모두의 조회가 실패한 서버 → 일부만 복구됐을 때 나머지를 이미 한 번 기다렸는지.
+# 재시작으로 잊어도 소식은 빠지거나 겹치지 않는다 — 직전 값이 DB 에 그대로 있다.
+_outages: dict[int, bool] = {}
 
 
 def member_names(guild: discord.Guild, user_ids: Sequence[int]) -> dict[int, str]:
@@ -89,14 +100,20 @@ async def _caption(deps: Deps, guild_id: int, event: Event, scene: Scene) -> str
     return f"이제 {ranking(scene.roster).index(event.actor) + 1}위"
 
 
-async def check_guild(
-    deps: Deps,
-    guild: discord.Guild,
-    realm: Realm,
-    now: datetime,
-    cache: dict[str, dict],
-) -> Message | None:
-    """한 서버·한 realm 을 확인하고 상태를 저장한다. 보낼 소식이 있으면 메시지."""
+@dataclass(frozen=True)
+class Fetched:
+    """한 서버·한 realm 의 이번 조회. wanted = 조회한 캐릭터 수(current 에는 성공한 것만)."""
+
+    realm: Realm
+    names: Mapping[str, str]
+    wanted: int
+    current: Mapping[str, service.Current]
+
+
+async def fetch_realm(
+    deps: Deps, guild: discord.Guild, realm: Realm, cache: dict[str, dict]
+) -> Fetched | None:
+    """참여자의 현재 값을 조회한다. 비교할 사람이 없으면 None."""
     targets, names = await member_targets(deps, guild, realm)
     comparable = len(targets) >= MIN_MEMBERS
     # 비교를 쉬는 동안의 값은 남기지 않는다 — 재개할 때 묵은 변화가 쏟아진다.
@@ -106,38 +123,84 @@ async def check_guild(
     if not comparable:
         return None
     current = await service.fetch_current(deps, targets, cache)
-    prev, pairs = await service.load_state(deps.session_factory, guild.id, realm)
+    return Fetched(realm, names, len(targets), current)
+
+
+async def check_realm(
+    deps: Deps, guild_id: int, fetched: Fetched, now: datetime, *, recovered: bool
+) -> Message | None:
+    """직전 값과 비교하고 상태를 저장한다. 보낼 소식이 있으면 메시지."""
+    realm = fetched.realm
+    prev, pairs = await service.load_state(deps.session_factory, guild_id, realm)
     # 레벨은 내려가지 않는다 — 낮아졌으면 넥슨이 돌려준 옛 값이라 조회 실패로 본다.
     # 저장하면 다음 확인에서 같은 레벨업과 추월이 다시 나온다.
     current = {
         ocid: c
-        for ocid, c in current.items()
+        for ocid, c in fetched.current.items()
         if ocid not in prev or c.entry.level >= prev[ocid].level
     }
     entries = {ocid: c.entry for ocid, c in current.items()}
-    today = (now - timedelta(hours=OVERNIGHT_HOUR)).date()
     events, changed = detect(
-        prev, entries, pairs, today=today, level_from=LEVEL_FROM[realm]
+        prev, entries, pairs, today=news_day(now), level_from=LEVEL_FROM[realm]
     )
     # 발송이 실패해도 같은 소식을 되풀이하지 않도록 먼저 저장한다.
-    await service.save_state(deps.session_factory, guild.id, realm, entries, changed)
+    await service.save_state(deps.session_factory, guild_id, realm, entries, changed)
     if not events:
         return None
 
     scene = Scene(
         realm=realm,
-        names=names,
+        names=fetched.names,
         current=current,
         roster={**prev, **entries},
         now=now,
     )
     top = events[0]
     if top.kind in (Kind.OVERTAKE, Kind.RECLAIM):
-        scene = replace(scene, caption=await _caption(deps, guild.id, top, scene))
+        scene = replace(scene, caption=await _caption(deps, guild_id, top, scene))
     elif top.kind is Kind.APPROACH:
         scene = replace(scene, forecast=await _forecast(deps, top, scene))
-    overnight = now.hour == OVERNIGHT_HOUR and now.minute < 15
-    return await build_message(deps.nexon, events, scene, overnight=overnight)
+    overnight = now.hour == DAY_START_HOUR and now.minute < 15
+    return await build_message(
+        deps.nexon, events, scene, overnight=overnight, recovered=recovered
+    )
+
+
+async def check_guild(
+    deps: Deps, guild: discord.Guild, now: datetime, cache: dict[str, dict]
+) -> list[Message]:
+    """한 서버를 확인한다. 돌려준 소식(realm 마다 하나까지)은 한 메시지로 보낸다."""
+    fetched: list[Fetched] = []
+    for realm in Realm:
+        try:
+            if (result := await fetch_realm(deps, guild, realm, cache)) is not None:
+                fetched.append(result)
+        except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
+            log.exception("소식 조회 실패 (guild=%s realm=%s)", guild.id, realm)
+    if not fetched:
+        return []
+
+    received = sum(len(f.current) for f in fetched)
+    if not received:  # 넥슨 장애. 직전 값을 그대로 두어 복구 뒤에 한꺼번에 비교한다
+        _outages.setdefault(guild.id, False)
+        return []
+    if _outages.get(guild.id) is False and received < sum(f.wanted for f in fetched):
+        _outages[guild.id] = True  # 나머지를 한 번만 기다려 한 메시지로 묶는다
+        return []
+    recovered = _outages.pop(guild.id, None) is not None
+
+    messages: list[Message] = []
+    for result in fetched:
+        try:
+            message = await check_realm(
+                deps, guild.id, result, now, recovered=recovered
+            )
+        except Exception:
+            log.exception("소식 확인 실패 (guild=%s realm=%s)", guild.id, result.realm)
+            continue
+        if message is not None:
+            messages.append(message)
+    return messages
 
 
 # ── 발송 ────────────────────────────────────────────────────────────────────
@@ -146,7 +209,7 @@ async def check_guild(
 async def _send(
     bot: discord.Client,
     channels: Sequence[tuple[int, int]],
-    messages: Mapping[Realm, Message],
+    messages: Sequence[Message],
 ) -> int:
     from .commands import message_view  # 순환 import 회피
 
@@ -156,14 +219,13 @@ async def _send(
             channel = await _resolve_channel(bot, guild_id, channel_id)
             if channel is None:
                 continue
-            for message in messages.values():
-                await channel.send(
-                    embed=message.embed,
-                    files=message.to_files(),
-                    view=message_view(),
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-                sent += 1
+            await channel.send(
+                embeds=[message.embed for message in messages],
+                files=[file for message in messages for file in message.to_files()],
+                view=message_view(),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            sent += 1
         except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
             log.warning("소식 발송 실패 (channel=%s): %s", channel_id, exc)
     return sent
@@ -208,15 +270,7 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
         guild = bot.get_guild(guild_id)
         if guild is None or not await _members_ready(guild):
             continue
-        messages: dict[Realm, Message] = {}
-        for realm in Realm:
-            try:
-                message = await check_guild(deps, guild, realm, now, cache)
-            except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
-                log.exception("소식 확인 실패 (guild=%s realm=%s)", guild_id, realm)
-                continue
-            if message is not None:
-                messages[realm] = message
+        messages = await check_guild(deps, guild, now, cache)
         if messages:
             sent += await _send(bot, channels, messages)
     if by_guild:

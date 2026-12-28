@@ -26,6 +26,7 @@ from ..error_log import service as error_log
 from ..error_log import summary as ops_summary
 from ..history import service as history_cache
 from ..leaderboard import service as leaderboard_service
+from ..news.rules import DAY_START_HOUR
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from . import notice_service, service
@@ -61,7 +62,7 @@ EMBEDS_PER_MESSAGE = 10
 SCHEDULER_REMINDER_MINUTE = 0
 
 # 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
-NEWS_HOUR, NEWS_MINUTE = "0,8-23", "*/15"
+NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
 
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:

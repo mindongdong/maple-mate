@@ -17,7 +17,7 @@ import discord
 
 from ..bot.embeds import BRAND_COLOR, append_source, format_footer
 from ..bot.news_card import RaceCard, Runner, render_race_card
-from ..character.motion import GIF_FILENAME, character_gif, pose_image
+from ..character.motion import character_gif, pose_image
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
 from .rules import Entry, Event, Kind, level_place, ranking
@@ -26,7 +26,6 @@ from .service import Current
 log = logging.getLogger(__name__)
 
 MAX_EVENTS = 5  # 한 메시지에 담는 소식 수. 넘치면 '외 N건'
-_CARD_FILE = "news.png"
 _EMBED_TITLE_LIMIT = 256
 
 # 장면별 (동작, 표정) — 작업지시서 §5. 앞선 쪽, 뒤처진 쪽.
@@ -83,7 +82,7 @@ _ORDINALS = ("가장 먼저", "두 번째", "세 번째", "네 번째", "다섯 
 
 @dataclass(frozen=True)
 class Message:
-    """보낼 소식 1개. 채널마다 새 File 이 필요해 바이트로 들고 있는다."""
+    """한 realm 의 소식 1개. 채널마다 새 File 이 필요해 바이트로 들고 있는다."""
 
     embed: discord.Embed
     files: tuple[tuple[str, bytes], ...] = ()
@@ -226,6 +225,11 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
     )
 
 
+def _file_name(realm: Realm, ext: str) -> str:
+    """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
+    return f"news-{realm.name.lower()}.{ext}"
+
+
 def _embed(title: str, description: str, scene: Scene) -> discord.Embed:
     title = realm_title(title, scene.realm)
     if len(title) > _EMBED_TITLE_LIMIT:
@@ -236,7 +240,12 @@ def _embed(title: str, description: str, scene: Scene) -> discord.Embed:
 
 
 async def build_message(
-    nexon: NexonClient, events: Sequence[Event], scene: Scene, *, overnight: bool
+    nexon: NexonClient,
+    events: Sequence[Event],
+    scene: Scene,
+    *,
+    overnight: bool,
+    recovered: bool = False,  # 넥슨 장애가 끝난 뒤의 첫 소식
 ) -> Message:
     """소식 1건 이상 → 메시지 1개. 맨 앞 소식만 카드로 그리고 나머지는 한 줄씩 쓴다."""
     escaped = {o: discord.utils.escape_markdown(n) for o, n in scene.names.items()}
@@ -246,8 +255,8 @@ async def build_message(
         return f"**{_LABELS[event.kind]}** {headline(event, escaped)}"
 
     shown = events[:MAX_EVENTS]
-    if overnight and len(events) > 1:
-        title = f"밤사이 소식 {len(events)}건"
+    if (overnight or recovered) and len(events) > 1:
+        title = f"{'그동안의' if recovered else '밤사이'} 소식 {len(events)}건"
         lines = [line(e) for e in shown]
     else:
         title = headline(top, scene.names)
@@ -262,8 +271,9 @@ async def build_message(
         gif = await character_gif(nexon, scene.current[top.actor].image_url)
         if gif is None:
             return Message(embed)
-        embed.set_thumbnail(url=f"attachment://{GIF_FILENAME}")
-        return Message(embed, ((GIF_FILENAME, gif),))
+        name = _file_name(scene.realm, "gif")
+        embed.set_thumbnail(url=f"attachment://{name}")
+        return Message(embed, ((name, gif),))
 
     card = await _event_card(nexon, top, scene)
     if card is None:  # 그림 없이도 두 사람의 수치는 보여 준다
@@ -273,8 +283,9 @@ async def build_message(
         )
         return Message(_embed(title, "\n".join(lines), scene))
     embed = _embed(title, "\n".join(lines), scene)
-    embed.set_image(url=f"attachment://{_CARD_FILE}")
-    return Message(embed, ((_CARD_FILE, card),))
+    name = _file_name(scene.realm, "png")
+    embed.set_image(url=f"attachment://{name}")
+    return Message(embed, ((name, card),))
 
 
 def around(roster: Mapping[str, Entry], me: str) -> list[str]:
@@ -330,5 +341,6 @@ async def build_position(
         ]
         return Message(_embed(title, "\n".join(lines), scene))
     embed = _embed(title, "\n".join(lines), scene)
-    embed.set_image(url=f"attachment://{_CARD_FILE}")
-    return Message(embed, ((_CARD_FILE, card),))
+    name = _file_name(scene.realm, "png")
+    embed.set_image(url=f"attachment://{name}")
+    return Message(embed, ((name, card),))

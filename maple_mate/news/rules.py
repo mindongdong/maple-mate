@@ -8,15 +8,21 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, timedelta
 from enum import Enum
 from itertools import pairwise
 
+DAY_START_HOUR = 8  # 소식의 하루가 바뀌는 시각이자, 새벽을 쉬고 처음 확인하는 시각
 # 이보다 작은 격차 변화는 무시한다(레벨).
 MIN_CHANGE = 0.3
 APPROACH_RATIO = 0.5  # 기준 격차의 절반 이하로 좁혀지면 추격
 WIDEN_RATIO = 1.5  # 기준 격차의 1.5배 이상 벌어지면 벌리기
 RECLAIM_DAYS = 7  # 추월당한 지 이 안에 되찾으면 '다시 역전'
+
+
+def news_day(now: datetime) -> date:
+    """소식의 하루. 08:00 전이면 전날이다. now 는 KST. '하루 N건'은 모두 이 날짜로 센다."""
+    return (now - timedelta(hours=DAY_START_HOUR)).date()
 
 
 class Kind(str, Enum):
