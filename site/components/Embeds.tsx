@@ -27,7 +27,7 @@ export function GuideEmbed() {
     ['📜 이력', '/스타포스 · /잠재'],
     ['📈 리더보드', '/경험치'],
     ['🗓 스케줄러 숙제', '/스케줄러 · /스케줄러알림'],
-    ['🔔 알림 설정', '/경험치알림 · /공지알림 · /썬데이알림'],
+    ['🔔 알림 설정', '/공지알림 · /썬데이알림'],
   ]
   return (
     <div className="mm-embed">
@@ -43,7 +43,7 @@ export function GuideEmbed() {
   )
 }
 
-/** 정기 알림 구독 확인 — 경험치·공지·썬데이(채널/개인 DM)와 스케줄러알림(본인 DM). */
+/** 정기 알림 구독 확인 — 공지·썬데이(채널/개인 DM)와 스케줄러알림(본인 DM). */
 export function AlertEmbed({
   title,
   line,

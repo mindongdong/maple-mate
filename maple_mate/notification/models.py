@@ -1,8 +1,8 @@
 """notification ORM — 채널 알림 토글 + 공지/썬데이 발송 상태 + 개인 DM 구독 (design §5③④, ADR-0017).
 
-- ChannelSettings: 채널별 공지/썬데이/경험치/서버 소식 알림 on/off (알림은 채널 단위, design §2).
+- ChannelSettings: 채널별 공지/썬데이/서버 소식 알림 on/off (알림은 채널 단위, design §2).
 - NoticeState: 카테고리별 마지막 발송 식별자 + 썬데이 마지막 발송 주차(키-값).
-- NotificationSubscription: 경험치·공지·썬데이의 **개인 DM 구독**(행 존재=구독, 시각 없음, ADR-0017).
+- NotificationSubscription: 공지·썬데이의 **개인 DM 구독**(행 존재=구독, 시각 없음, ADR-0017).
 """
 
 from __future__ import annotations
@@ -27,10 +27,12 @@ class ChannelSettings(Base):
     sunday_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # 쓰지 않는다(#129) — 정기 경험치 발송을 없앴다. 이전 버전으로 되돌릴 때를 위해 값은 남긴다.
     exp_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
-    # 서버 소식(ADR-0031). private=참여자만 보는 비공개 스레드로 발송.
+    # 서버 소식(ADR-0031). private=참여자만 보던 방식 — 없어져 소식이 멈췄고, 관리자가 채널을
+    # 다시 골라야 한다(#129). board_message_id 는 옛 현황판을 지울 때만, thread_id 는 쓰지 않는다.
     news_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
@@ -59,7 +61,7 @@ class NotificationSubscription(Base):
     __tablename__ = "notification_subscription"
 
     # PK = (guild_id, discord_user_id, kind). 행 존재 = 구독(별도 on/off 컬럼 없음, ADR-0017 결정 5).
-    # kind ∈ {"exp","notice","sunday"} — service 의 KIND_* 상수로 고정. 시각·realm 컬럼 없음
+    # kind ∈ {"notice","sunday"} — service 의 KIND_* 상수로 고정(옛 "exp" 행은 읽지 않는다, #129). 시각·realm 컬럼 없음
     # (고정 주기 콘텐츠라 사용자 시각 불필요; 스케줄러 DM 은 별 테이블 scheduler_subscription).
     guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     discord_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

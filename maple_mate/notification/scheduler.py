@@ -49,7 +49,7 @@ NOTICE_MINUTE = "0,30"
 # 운영 요약: 매일 09:00 KST.
 OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE = 9, 0
 
-# 경험치 리더보드: 매일 10:00 KST(작업지시서 #7). 10:00 D-1 미준비면 그 캐릭만 그날 제외.
+# 경험치 기록: 매일 10:00 KST(작업지시서 #7). 발송은 없다. 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
 # 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
 EXP_MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 59 * 60
@@ -495,14 +495,14 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         max_instances=1,
     )
     # 파일 비대화·순환 import 방지를 위해 잡 함수는 여기서 지연 import(작업지시서 #7).
-    from ..leaderboard.broadcast import run_leaderboard_job
+    from ..leaderboard.broadcast import run_exp_snapshot_job
 
     scheduler.add_job(
-        run_leaderboard_job,
+        run_exp_snapshot_job,
         trigger=CronTrigger(hour=EXP_HOUR, minute=EXP_MINUTE, timezone=KST_ZONE),
         args=[bot, deps],
-        id="leaderboard",
-        name="경험치 리더보드",
+        id="exp_snapshot",
+        name="경험치 기록",
         misfire_grace_time=EXP_MISFIRE_GRACE_SAME_DAY,
         coalesce=True,
         max_instances=1,
