@@ -1,7 +1,8 @@
 """ops/mac.sh와 ops/agent-loop.sh — 맥미니 준비와 launchd 진입점 (#162).
 
-맥 없이 돌린다. pmset, launchctl, sudo, claude 같은 명령은 홈의 ~/.local/bin에 둔 가짜이고,
-스크립트가 그곳을 PATH의 맨 앞에 둔다. git만 진짜다.
+맥 없이 돌린다. claude, gh 같은 명령은 홈의 ~/.local/bin에 둔 가짜이고, 스크립트가 그곳을
+PATH의 맨 앞에 둔다. sudo와 관리자 명령은 절대 경로를 가짜 시스템 폴더로 바꿔 돌린다.
+git만 진짜다.
 """
 
 from __future__ import annotations
@@ -21,6 +22,16 @@ HELPER = "credential.https://github.com.helper"
 GH = "github_pat_AAA_test"
 CLAUDE = "sk-ant-oat-BBB-test"
 TOKENS = f"GH_TOKEN={GH}\nCLAUDE_CODE_OAUTH_TOKEN={CLAUDE}\n"
+TYPED = f"{GH}\n\n{CLAUDE}\n\n"  # 토큰마다 Enter를 두 번
+# macOS에서 관리자 권한과 계정 확인에 쓰는 명령의 자리
+SYSTEM = {
+    "sudo": "/usr/bin/sudo",
+    "pmset": "/usr/bin/pmset",
+    "install": "/usr/bin/install",
+    "launchctl": "/bin/launchctl",
+    "rm": "/bin/rm",
+    "id": "/usr/bin/id",
+}
 
 # 가짜 명령. $S는 상태 폴더다. 부른 인자는 모두 $S/calls에 남는다.
 # 관리자 권한은 가짜 sudo가 넘기는 AS_ROOT로 안다. $S/loaded가 비어 있으면 등록되지 않은 것이다
@@ -39,14 +50,12 @@ FAKES = {
           shift
           while [ $# -gt 0 ]; do echo "$2" >$S/$1; shift 2; done
         fi""",
-    "sudo": """
-        export AS_ROOT=1
-        if [ "$1" = install ]; then
-          [ "$2 $3 $4 $5 $6 $7" = "-o root -g wheel -m 644" ] || exit 78
-          cp "$8" "$9"
-        else
-          "$@"
-        fi""",
+    "sudo": 'AS_ROOT=1 "$@"',
+    "install": """
+        [ "$AS_ROOT $1 $2 $3 $4 $5 $6" = "1 -o root -g wheel -m 644" ] || exit 78
+        [ ! -e $S/swap ] || echo "바꿔치기" >"$7"
+        cp "$7" "$8" """,
+    "rm": '[ "$AS_ROOT" = 1 ] && /bin/rm "$@"',
     # bootout은 끝나기를 기다리지 않는다. 그사이의 bootstrap은 실패한다
     "launchctl": """
         case $1 in
@@ -101,10 +110,11 @@ def mac(monkeypatch, tmp_path):
     monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
     home, state = tmp_path / "home", tmp_path / "state"
     base, daemons = home / "maple-mate-agent", tmp_path / "LaunchDaemons"
-    for folder in (base, state, daemons, home / ".local" / "bin"):
+    system = tmp_path / "system"
+    for folder in (base, state, daemons, system, home / ".local" / "bin"):
         folder.mkdir(parents=True)
     for name, body in FAKES.items():
-        path = home / ".local" / "bin" / name
+        path = (system if name in SYSTEM else home / ".local" / "bin") / name
         log = f'echo "{name} $*" >>$S/calls'
         path.write_text(f"#!/bin/bash\nS={state}\n{log}\n{body}\n")
         path.chmod(0o755)
@@ -121,6 +131,8 @@ def mac(monkeypatch, tmp_path):
     text = (repo / "ops" / "mac.sh").read_text()
     assert text.count("/Library/LaunchDaemons") == 1
     text = text.replace("/Library/LaunchDaemons", str(daemons))
+    for name, path in SYSTEM.items():
+        text = re.sub(rf"(?<![\w/]){path}(?= )", str(system / name), text)
     (repo / "ops" / "mac.sh").write_text(text)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "처음")
@@ -138,6 +150,7 @@ def mac(monkeypatch, tmp_path):
     yield SimpleNamespace(
         run=run,
         home=home,
+        system=system,
         base=base,
         repo=repo,
         state=state,
@@ -153,7 +166,7 @@ def mac(monkeypatch, tmp_path):
 
 
 def install(mac):
-    return mac.run("mac.sh", "install", typed=f"{GH}\n{CLAUDE}\n")
+    return mac.run("mac.sh", "install", typed=TYPED)
 
 
 def root_calls(mac) -> list[str]:
@@ -199,6 +212,46 @@ def test_install_shows_every_root_command_first(mac):
     assert not re.search("fdesetup|defaults|sysadminctl", mac.calls.read_text())
 
 
+def test_nothing_the_user_can_replace_runs_as_root(mac):
+    """이 계정의 세션이 ~/.local/bin에 같은 이름을 두어도 관리자 권한으로 돌지 않는다."""
+    ran = mac.state / "planted"
+    for name in SYSTEM:
+        path = mac.home / ".local" / "bin" / name
+        path.write_text(f'#!/bin/bash\necho "{name} $AS_ROOT" >>{ran}\necho root\n')
+        path.chmod(0o755)
+    done = install(mac)
+    assert done.code == 0, done.text
+    assert (
+        b"<string>tester</string>" in mac.plist.read_bytes()
+    )  # 루트로 도는 루프도 아니다
+    assert mac.run("mac.sh", "uninstall").code == 0
+    assert not mac.plist.exists()
+    planted = ran.read_text() if ran.exists() else ""
+    assert "sudo" not in planted and " 1\n" not in planted, planted
+    commands = [call.split()[1] for call in root_calls(mac)]
+    assert len(commands) == 5
+    assert all(Path(command).parent == mac.system for command in commands)
+
+
+def test_root_commands_are_written_with_their_macos_paths():
+    text = (OPS / "mac.sh").read_text()
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    commands = [c for line in code for c in re.findall(r"(?<!-o )\broot (\S+)", line)]
+    assert len(commands) == 6 and set(commands) <= set(SYSTEM.values())
+    sudos = [line.strip() for line in code if re.search(r"sudo( |$)", line)]
+    assert [line for line in sudos if "echo" not in line and "stop" not in line] == [
+        '/usr/bin/sudo "$@"'
+    ]
+
+
+def test_install_does_not_start_a_daemon_that_was_swapped(mac):
+    """암호를 기다리는 사이 누가 plist를 바꾸면 켜지 않는다."""
+    (mac.state / "swap").touch()
+    done = install(mac)
+    assert done.code != 0 and "멈춤" in done.text
+    assert not mac.loaded.exists() and not mac.plist.exists()
+
+
 def test_install_again_changes_nothing(mac):
     install(mac)
     before = (mac.plist.read_bytes(), mac.tokens.stat().st_mtime_ns)
@@ -237,12 +290,28 @@ def test_install_closes_an_open_token_file_and_asks_only_what_is_missing(mac):
 
 @pytest.mark.parametrize(
     "typed",
-    ["", "\n\n", f"ghp_AAA\n{CLAUDE}\n", f"{GH}\nexport BBB=$(x)\n", f"{GH}\n"],
+    [
+        "",
+        "\n\n",
+        f"ghp_AAA\n\n{CLAUDE}\n\n",
+        f"{GH}\n\nexport BBB=$(x)\n\n",
+        f"{GH}\n\n",
+        f"{GH}\n{CLAUDE}\n\n",  # Enter를 한 번만 눌러 두 토큰이 붙었다
+        f"{GH}\n{GH}\n\n{CLAUDE}\n\n",
+        f"{GH}\nkeep it safe\n\n{CLAUDE}\n\n",
+    ],
 )
 def test_install_stops_at_a_wrong_token(mac, typed):
     done = mac.run("mac.sh", "install", typed=typed)
     assert done.code != 0 and "저장하지 않았다" in done.text
     assert not mac.tokens.exists() and not mac.plist.exists()
+
+
+def test_install_joins_a_token_shown_on_two_lines(mac):
+    typed = f"{GH[:15]}\n{GH[15:]}\n\n  {CLAUDE[:15]}\r\n{CLAUDE[15:]}"
+    done = mac.run("mac.sh", "install", typed=typed)
+    assert done.code == 0, done.text
+    assert mac.tokens.read_text() == TOKENS
 
 
 @pytest.mark.parametrize("wrong", ["linux", "root", ".env", "tool"])
@@ -264,7 +333,7 @@ def test_install_refuses_a_clone_people_work_in(mac):
     """2분마다 다른 커밋으로 바뀌므로 전용 클론이 아니면 켜지 않는다."""
     other = mac.home / "work" / "repo"
     shutil.copytree(mac.repo, other)
-    done = script(other / "ops" / "mac.sh", mac.home, "install", typed=TOKENS)
+    done = script(other / "ops" / "mac.sh", mac.home, "install", typed=TYPED)
     assert done.code != 0 and "전용 클론" in done.text
     assert root_calls(mac) == []
 

@@ -774,7 +774,7 @@ def read_windows(lines: Iterable[str]) -> dict[str, tuple[int, float]]:
                     reset = float(reset)
                     datetime.fromtimestamp(reset, KST)  # 시각이 될 수 없으면 버린다
                     found[str(name)] = (round(used * 100), reset)
-            except (ValueError, TypeError, AttributeError, OverflowError):
+            except (ValueError, TypeError, AttributeError, OverflowError, OSError):
                 continue
     return found
 
@@ -1017,14 +1017,14 @@ def tick() -> None:
         failed = close_merged(issues)
         issues = all_issues()
     ready = [task for task in ready_queue(issues)[0] if task.number not in failed]
-    if not ready:
+    if ready:
+        try:
+            run_stage(ready[0], issues)
+        except (Exception, SystemExit):
+            note_stall(ready[0])
+            raise
+    else:
         print("할 이슈가 없다")
-        return
-    try:
-        run_stage(ready[0], issues)
-    except (Exception, SystemExit):
-        note_stall(ready[0])
-        raise
     (HOME / "work" / "stalled").unlink(missing_ok=True)
 
 

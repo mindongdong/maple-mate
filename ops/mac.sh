@@ -6,6 +6,8 @@
 #   uninstall  launchd 등록을 지운다
 #
 # 맥의 bash는 3.2다. 변수 바로 뒤에 한글이 오면 ${이름}으로 쓴다.
+# PATH 앞쪽은 이 계정이 고칠 수 있는 폴더다. 관리자 권한으로 돌리는 명령과 계정 확인은
+# 절대 경로로 쓴다.
 set -eu
 
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -27,10 +29,10 @@ stop() {
 
 root() { # 관리자 권한으로 하는 일은 모두 여기를 지난다
   echo "관리자 권한: sudo $*"
-  sudo "$@"
+  /usr/bin/sudo "$@"
 }
 
-power_is() { [ "$(pmset -g | awk -v name="$1" '$1 == name { print $2 }')" = "$2" ]; }
+power_is() { [ "$(/usr/bin/pmset -g | awk -v name="$1" '$1 == name { print $2 }')" = "$2" ]; }
 
 # ── 토큰. 값을 화면, 기록, 명령 인자에 내보내지 않는다 ──
 
@@ -46,13 +48,18 @@ have_tokens() { [ -n "${GH_TOKEN:-}" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ];
 private() { [ -n "$(find "$tokens" -type f -perm 600 2>/dev/null)" ]; }
 
 ask_token() { # 이름, 안내, 앞부분
-  local value=
+  local value= line=
   [ -z "${!1:-}" ] || return 0
-  printf '%s을 붙여 넣는다. 화면에는 보이지 않는다: ' "$2"
-  IFS= read -rs value || true
+  echo "${2}을 붙여 넣고 Enter를 두 번 누른다. 화면에는 보이지 않는다."
+  printf '두 줄로 나온 토큰은 그대로 붙인다. 한 줄로 이어 준다: '
+  while read -rs line || [ -n "$line" ]; do # 빈 줄까지 읽는다
+    line=${line%$'\r'}
+    [ -n "$line" ] || break
+    value=$value$line
+  done
   echo
-  value=$(printf %s "$value" | tr -d '[:space:]')
   case $value in
+    ?*github_pat_* | ?*sk-ant-*) stop "토큰이 두 개 이상 붙었다. 저장하지 않았다" ;;
     *[!A-Za-z0-9_-]*) stop "토큰에 없는 글자가 있다. 저장하지 않았다" ;;
     "$3"*) export "$1=$value" ;;
     *) stop "토큰이 ${3}로 시작하지 않는다. 저장하지 않았다" ;;
@@ -77,12 +84,12 @@ save_tokens() {
 # ── launchd ──
 
 daemon() { # 이 계정으로 채운 설정
-  sed -e "s|__USER__|$(id -un)|g" -e "s|__HOME__|$HOME|g" "$repo/ops/$label.plist"
+  /usr/bin/sed -e "s|__USER__|$(/usr/bin/id -un)|g" -e "s|__HOME__|$HOME|g" "$repo/ops/$label.plist"
 }
 
-placed() { daemon | cmp -s - "$plist"; }
+placed() { daemon | /usr/bin/cmp -s - "$plist"; }
 
-loaded() { launchctl print "system/$label" >/dev/null 2>&1; }
+loaded() { /bin/launchctl print "system/$label" >/dev/null 2>&1; }
 
 registered() { placed && loaded; }
 
@@ -90,7 +97,7 @@ unload() {
   local i
   loaded || return 0
   echo "도는 루프를 멈춘다. 하던 단계는 다시 켜면 이어서 한다"
-  root launchctl bootout "system/$label"
+  root /bin/launchctl bootout "system/$label"
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do # bootout은 끝나기 전에 돌아온다
     loaded || return 0
     sleep 2
@@ -114,21 +121,25 @@ install_loop() {
   git -C "$repo" config --add credential.https://github.com.helper '!gh auth git-credential'
 
   if ! power_is sleep 0 || ! power_is autorestart 1; then
-    root pmset -a sleep 0 autorestart 1
+    root /usr/bin/pmset -a sleep 0 autorestart 1
   fi
   if ! placed; then
     unload
     daemon >"$filled"
-    root install -o root -g wheel -m 644 "$filled" "$plist"
-    rm -f "$base/daemon.plist"
+    root /usr/bin/install -o root -g wheel -m 644 "$filled" "$plist"
+    rm -f "$filled"
+    if ! placed; then # 암호를 기다리는 사이 바뀌었다. 두면 다음 시동에 돈다
+      root /bin/rm -f "$plist"
+      stop "launchd 설정이 놓는 사이에 바뀌었다. 지웠다"
+    fi
   fi
-  loaded || root launchctl bootstrap system "$plist"
+  loaded || root /bin/launchctl bootstrap system "$plist"
   echo "켰다. 이어서 확인한다: ${repo}/ops/mac.sh check"
 }
 
 uninstall_loop() {
   unload
-  [ ! -e "$plist" ] || root rm -f "$plist"
+  [ ! -e "$plist" ] || root /bin/rm -f "$plist"
   echo "launchd 등록을 지웠다. 아래는 그대로 있다."
   echo "- 토큰: ${tokens} 파일을 지우고, GitHub와 claude.ai의 설정에서도 지운다"
   echo "- 전원 설정: 시스템 설정 > 에너지에서 되돌린다"
@@ -213,7 +224,7 @@ main() { # 루프가 이 파일을 바꿔도 끝까지 읽은 내용으로 돈�
   [ $# = 1 ] || set -- help
   case $1 in install | check | uninstall) ;; *) stop "mac.sh install | check | uninstall" ;; esac
   [ "$(uname)" = Darwin ] || stop "맥에서만 쓴다"
-  [ "$(id -u)" != 0 ] || stop "sudo 없이 실행한다. 필요한 때만 암호를 묻는다"
+  [ "$(/usr/bin/id -u)" != 0 ] || stop "sudo 없이 실행한다. 필요한 때만 암호를 묻는다"
   [ "$repo" -ef "$HOME/maple-mate-agent/repo" ] || stop "전용 클론(~/maple-mate-agent/repo)에서만 쓴다"
   "$1_loop"
 }

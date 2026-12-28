@@ -1290,6 +1290,14 @@ def test_waiting_at_the_cap_is_not_a_stall(tick, stall, tmp_path):
     assert not (tmp_path / "work" / "stalled").exists()
 
 
+def test_an_empty_queue_starts_the_stall_clock_again(tick, stall, tmp_path):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    stall(github)
+    github.issues[1]["labels"].append({"name": "blocked"})
+    tick(github)
+    assert not (tmp_path / "work" / "stalled").exists()
+
+
 def test_a_stall_comment_that_fails_keeps_the_first_error(tick, stall, tmp_path):
     def broken(path, method="GET", body=None):
         if path == "issues/1/comments":
@@ -1441,7 +1449,7 @@ def test_usage_ignores_logs_without_a_value(monkeypatch, tmp_path):
     [
         *(("utilization", bad) for bad in ("Infinity", "NaN", "1e999")),
         *(("resetsAt", bad) for bad in ("Infinity", "-Infinity", "NaN", "1e999")),
-        ("resetsAt", "1.8e12"),  # 밀리초
+        *(("resetsAt", bad) for bad in ("1.8e12", "1.8e18", "-1e18")),  # 밀리초, 나노초
     ],
 )
 def test_impossible_numbers_drop_only_that_window(tick, tmp_path, capsys, field, bad):
