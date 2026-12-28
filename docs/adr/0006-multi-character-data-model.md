@@ -1,6 +1,6 @@
 # ADR-0006 — 멀티 캐릭터 데이터 모델: `registration`(키+대표 포인터) + `character`(N) 2테이블
 
-- **상태:** 채택 (Accepted) — 서버별 키는 [ADR-0034](0034-user-level-account-model.md)가 유저 단위로 **대체**(구현 전까지 이 모델이 동작)
+- **상태:** 채택 (Accepted) — 서버별 키는 [ADR-0035](0035-user-level-account-model.md)가 유저 단위로 **대체**(구현 전까지 이 모델이 동작)
 - **일자:** 2026-06-15
 - **관련 문서:** [n-characters-work-order.md](../n-characters-work-order.md)(그릴링 12결정·빌드 단위), [n-characters-as-built.md](../n-characters-as-built.md)(as-built), [CONTEXT.md](../../CONTEXT.md)(등록·캐릭터·대표 용어), [ADR-0001](0001-nexon-personal-key-model.md)(앱키 vs 개인키), [ADR-0007](0007-history-account-wide.md)(이력류 계정 전체화)
 - **이력:** 멀티 캐릭터 등록 그릴링(2026-06-15) 결정 1·2·5·6·9·11. PR #22.

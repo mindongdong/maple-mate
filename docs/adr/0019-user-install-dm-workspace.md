@@ -1,6 +1,6 @@
 # ADR-0019 — 유저 설치(User Install) 지원: 센티널 guild_id=0 "DM 워크스페이스"
 
-- **상태:** 채택 (Accepted) — 결정 1·2(`guild_id=0` 별도 데이터)는 [ADR-0034](0034-user-level-account-model.md)가 **대체**(구현 전까지 이 모델이 동작)
+- **상태:** 채택 (Accepted) — 결정 1·2(`guild_id=0` 별도 데이터)는 [ADR-0035](0035-user-level-account-model.md)가 **대체**(구현 전까지 이 모델이 동작)
 - **일자:** 2026-07-03
 - **관련 문서:** [user-install-work-order.md](../user-install-work-order.md)(빌드 단위·G0 게이트), [ADR-0006](0006-multi-character-data-model.md)(멀티 캐릭터 (guild_id, user_id) 키 — 본 ADR이 그 키 공간에 가상 스코프 1개를 추가), [ADR-0017](0017-notification-unification-and-dm-subscription.md)(개인 DM 구독 — 발송 경로 재사용), [ADR-0018](0018-my-character-solo-comparison.md)(솔로 유저 가치 — 본 ADR의 주 수혜 명령)
 - **이력:** `/grill-me` 그릴링(2026-07-03) — 결정 6건 확정.
