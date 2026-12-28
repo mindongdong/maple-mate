@@ -12,11 +12,10 @@ from types import SimpleNamespace
 from maple_mate.leaderboard import broadcast, commands
 from maple_mate.leaderboard.broadcast import (
     LeaderboardPayload,
-    _build_embed,
     _footer_text,
 )
-from maple_mate.leaderboard.service import LeaderRow
 from maple_mate.registration.realm import Realm
+from maple_mate.registration.service import Target
 
 # ── 푸터 라벨 ────────────────────────────────────────────────────────────────
 
@@ -27,53 +26,8 @@ async def _noop_backfill(deps, guild_id, targets, days=8, *, dates=None):
 
 def test_footer_label_says_today_current():
     text = _footer_text(date(2026, 6, 13))
-    assert "기준: 오늘(06/13) 현재" in text  # 표시 레벨이 라이브(오늘 현재)
+    assert "오늘(06/13) 현재" in text  # 표시 레벨이 라이브(오늘 현재)
     assert "NEXON Open API" in text
-
-
-# ── 임베드 순위판(위치) 텍스트 (ADR-0011) ────────────────────────────────────
-
-
-def _row(rank, nick, level, exp_rate):
-    return LeaderRow(
-        ocid=f"o{rank}",
-        rank=rank,
-        nickname=nick,
-        level=level,
-        exp_rate=exp_rate,
-    )
-
-
-def test_embed_ranking_lists_medal_and_level_only():
-    # 메달 · 닉 · 레벨(exp%)만 — 전체 서버순위·그래프 안내문구는 미표기(ADR-0011 피드백).
-    rows = [
-        _row(1, "손바", 287, 79.0),
-        _row(2, "라딘라면", 287, 41.0),
-    ]
-    desc = _build_embed(rows, date(2026, 6, 22)).description or ""
-    assert "🥇 **손바** — Lv.287 (79%)" in desc
-    assert "🥈 **라딘라면** — Lv.287 (41%)" in desc
-    assert "전체 #" not in desc  # 전체 서버 등수 제외
-    assert "성장 레이스" not in desc and "그래프" not in desc  # 안내 문구 제외
-
-
-def test_embed_ranking_caps_at_top_ten():
-    # 순위판은 Top10까지만(그래프도 같은 10명). 11위 이하는 임베드에 안 나온다.
-    rows = [_row(i, f"유저{i:02d}", 300 - i, 50.0) for i in range(1, 13)]
-    desc = _build_embed(rows, date(2026, 6, 22)).description or ""
-    for i in range(1, 11):
-        assert f"유저{i:02d}" in desc
-    assert "유저11" not in desc and "유저12" not in desc
-
-
-def test_embed_ranking_graceful_without_exp_rate():
-    # exp% 보강 실패(None) → 'Lv.287'(괄호 % 생략, ADR-0005 그레이스풀).
-    desc = (
-        _build_embed([_row(1, "네벨루크", 281, None)], date(2026, 6, 22)).description
-        or ""
-    )
-    assert "🥇 **네벨루크** — Lv.281" in desc
-    assert "(%" not in desc
 
 
 # ── /경험치 명령 분기 (defer → build_payload) ────────────────────────────────
@@ -351,9 +305,9 @@ def _single_target_payload_patches(monkeypatch, *, latest: date):
         captured["history_ref"] = dates[-1]
         return {label: [(latest, 287.5)] for label in labels.values()}
 
-    def fake_render(series, ref_date):
-        captured["render_ref"] = ref_date
-        return SimpleNamespace(getvalue=lambda: b"PNG")
+    def fake_render(entries):
+        captured["entries"] = entries
+        return b"PNG"
 
     monkeypatch.setattr(broadcast, "get_targets", fake_get_targets)
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
@@ -372,11 +326,78 @@ async def test_build_payload_single_registrant_renders(monkeypatch):
     from datetime import datetime, timedelta
 
     d1 = (datetime.now(broadcast.KST) - timedelta(days=1)).date()
-    _single_target_payload_patches(monkeypatch, latest=d1)
+    captured = _single_target_payload_patches(monkeypatch, latest=d1)
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     payload = await broadcast.build_payload(object(), deps, 1)
     assert payload is not None
-    assert "손바" in (payload.embed.description or "")
+    assert payload.embed.description is None  # 순위는 그림에만
+    [entry] = captured["entries"]
+    assert (entry.name, entry.level, entry.percent) == ("손바", 287, 50)
+    assert entry.face is None  # 라이브 조회 실패 → 실루엣
+
+
+async def test_payload_face_comes_from_live_basic_and_first_place_cheers(monkeypatch):
+    """얼굴은 이미 받은 basic 의 그림 주소로. 그릴 기록이 없는 사람도 얼굴·레벨은 나온다."""
+    captured = _period_patches(monkeypatch, n=3)
+    urls: list[str] = []
+
+    async def live(deps, tgts):
+        return {"o1": (299, 50.0), "o2": (298, None)}  # o3 는 조회 실패
+
+    async def no_history(sf, guild_id, labels, dates, *, realm=None):
+        return {"o1": [(d, 299.0) for d in dates]}
+
+    async def character_basic(ocid):
+        return {"character_image": f"https://img/{ocid}"}
+
+    async def fetch_image(url, **kwargs):
+        urls.append(url)
+        return b"PNG"
+
+    monkeypatch.setattr(broadcast.service, "live_levels", live)
+    monkeypatch.setattr(broadcast.service, "history_progress", no_history)
+    nexon = SimpleNamespace(character_basic=character_basic, fetch_image=fetch_image)
+    deps = SimpleNamespace(session_factory=object(), nexon=nexon)
+    assert await broadcast.build_payload(object(), deps, 1) is not None
+
+    first, second, third = captured["entries"]
+    assert [e.face for e in (first, second, third)] == [b"PNG", b"PNG", None]
+    assert "o1?" in urls[0] and "emotion=E09" in urls[0]
+    assert "o2?" in urls[1] and "emotion=E02" in urls[1]
+    assert second.percent is None
+    assert len(second.points) == len(first.points)
+    assert all(v is None for _, v in second.points)
+
+
+async def test_mixed_realm_graph_marks_challengers_and_keeps_same_names_apart(
+    monkeypatch,
+):
+    """`/내캐릭터 경험치`: 닉이 같아도 선이 섞이지 않고 챌린저스가 구분된다."""
+    captured = _period_patches(monkeypatch, n=2)
+
+    async def history(sf, guild_id, labels, dates, *, realm=None):
+        level = {"o1": 299.0, "o2": 210.0}
+        return {key: [(d, level[key]) for d in dates] for key in labels.values()}
+
+    monkeypatch.setattr(broadcast.service, "history_progress", history)
+    targets = [
+        Target(1, 1, "메이트", "o1", world="스카니아"),
+        Target(1, 2, "메이트", "o2", world="챌린저스3"),
+    ]
+    deps = SimpleNamespace(session_factory=object(), nexon=object())
+    for realm, marks in ((None, [False, True]), (Realm.CHALLENGERS, [False, False])):
+        await broadcast.build_targets_payload(
+            deps,
+            1,
+            targets,
+            labels={"o1": "메이트", "o2": "메이트"},
+            title="t",
+            min_ranked=1,
+            realm=realm,
+        )
+        entries = captured["entries"]
+        assert [e.points[0][1] for e in entries] == [299.0, 210.0]
+        assert [e.challengers for e in entries] == marks
 
 
 async def test_build_payload_falls_back_to_latest_snapshot_date(monkeypatch):
@@ -393,8 +414,8 @@ async def test_build_payload_falls_back_to_latest_snapshot_date(monkeypatch):
     assert captured["history_ref"] == d2  # 기간 이력 창도 같은 기준일로 끝난다
 
 
-async def test_build_payload_caps_embed_and_graph_to_top_ten(monkeypatch):
-    # 등재 12명 → 임베드 순위판 10줄·그래프 라인 10개, 둘 다 동일한 상위 10명(레벨 내림차순).
+async def test_build_payload_caps_graph_to_top_ten(monkeypatch):
+    # 등재 12명 → 그래프에는 상위 10명(레벨 내림차순).
     n = 12
     targets = [
         SimpleNamespace(discord_user_id=i, nickname=f"유저{i:02d}", ocid=f"o{i}")
@@ -428,9 +449,9 @@ async def test_build_payload_caps_embed_and_graph_to_top_ten(monkeypatch):
 
     captured: dict[str, object] = {}
 
-    def fake_render(series, ref_date):
-        captured["series"] = series
-        return SimpleNamespace(getvalue=lambda: b"PNG")
+    def fake_render(entries):
+        captured["entries"] = entries
+        return b"PNG"
 
     monkeypatch.setattr(broadcast, "get_targets", fake_get_targets)
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
@@ -446,15 +467,11 @@ async def test_build_payload_caps_embed_and_graph_to_top_ten(monkeypatch):
     payload = await broadcast.build_payload(object(), deps, 1)
     assert payload is not None
 
-    # 그래프 = 상위 10명만(임베드와 동일 멤버) + 임베드와 동일 순위 순서(렌더러는 재정렬 안 함).
-    assert len(captured["series"]) == broadcast._TOP_N == 10
-    assert list(captured["series"]) == [f"유저{i:02d}" for i in range(1, 11)]
-
-    # 임베드 순위판도 10줄, 11·12위 제외.
-    desc = payload.embed.description or ""
-    for i in range(1, 11):
-        assert f"유저{i:02d}" in desc
-    assert "유저11" not in desc and "유저12" not in desc
+    # 상위 10명만, 순위 순서 그대로(렌더러는 재정렬 안 함).
+    assert broadcast._TOP_N == 10
+    assert [e.name for e in captured["entries"]] == [
+        f"유저{i:02d}" for i in range(1, 11)
+    ]
 
 
 # ── build_specified_payload: 지정 유저만 표시 + 빠진 인원 안내 ─────────────────
@@ -462,6 +479,7 @@ async def test_build_payload_caps_embed_and_graph_to_top_ten(monkeypatch):
 
 def _patch_specified(monkeypatch, targets, snap_users):
     """대상 지정 payload 경로 페이크. targets = get_targets 반환, snap_users = 스냅샷 있는 유저 id."""
+    captured: dict = {}
 
     async def fake_get_targets(sf, guild_id, user_ids=None, realm=None):
         ids = set(user_ids or [])
@@ -489,8 +507,9 @@ def _patch_specified(monkeypatch, targets, snap_users):
     async def fake_history_progress(sf, guild_id, labels, dates, *, realm=None):
         return {label: [(dates[-1], 275.0)] for label in labels.values()}
 
-    def fake_render(series, ref_date):
-        return SimpleNamespace(getvalue=lambda: b"PNG")
+    def fake_render(entries):
+        captured["entries"] = entries
+        return b"PNG"
 
     monkeypatch.setattr(broadcast, "get_targets", fake_get_targets)
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
@@ -501,6 +520,7 @@ def _patch_specified(monkeypatch, targets, snap_users):
     monkeypatch.setattr(
         broadcast.leaderboard_image, "render_progress_graph", fake_render
     )
+    return captured
 
 
 async def test_build_specified_payload_shows_only_targets_with_note(monkeypatch):
@@ -509,12 +529,14 @@ async def test_build_specified_payload_shows_only_targets_with_note(monkeypatch)
         SimpleNamespace(discord_user_id=1, nickname="손바", ocid="o1"),
         SimpleNamespace(discord_user_id=2, nickname="라딘", ocid="o2"),
     ]
-    _patch_specified(monkeypatch, targets, snap_users={1})  # uid2 는 스냅샷 없음
+    captured = _patch_specified(
+        monkeypatch, targets, snap_users={1}
+    )  # uid2 는 스냅샷 없음
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     payload = await broadcast.build_specified_payload(deps, 1, [1, 2, 999])
     assert payload is not None
     desc = payload.embed.description or ""
-    assert "손바" in desc and "라딘" not in desc  # 데이터 있는 1명만
+    assert [e.name for e in captured["entries"]] == ["손바"]  # 데이터 있는 1명만
     assert "2명은 미등록/데이터 없음" in desc  # uid2(데이터 없음) + uid999(미등록)
 
 
@@ -580,8 +602,9 @@ def _period_patches(monkeypatch, n: int):
         captured["dates"] = list(dates)
         return {label: [(d, 280.0) for d in dates] for label in labels.values()}
 
-    def fake_render(series, ref_date):
-        return SimpleNamespace(getvalue=lambda: b"PNG")
+    def fake_render(entries):
+        captured["entries"] = entries
+        return b"PNG"
 
     monkeypatch.setattr(broadcast, "get_targets", fake_get_targets)
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
@@ -608,9 +631,6 @@ async def test_build_payload_default_30_days_backfills_only_top_ten_sample_dates
     assert ocids == [f"o{i}" for i in range(1, 11)]  # 표시 Top10 만(11·12위 0콜, D7)
     assert dates == expected_dates  # 달력 앵커 샘플 날짜만
     assert captured["dates"] == expected_dates  # 이력도 같은 샘플 날짜
-
-    # 임베드 순위판은 레벨만(증가량 표기 없음).
-    assert "유저01** — Lv.299 (50%)\n" in (payload.embed.description or "")
 
 
 async def test_build_payload_period_7_days_samples_every_day(monkeypatch):

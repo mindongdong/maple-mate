@@ -56,6 +56,14 @@ def mention(target: Target) -> str:
     return f"<@{target.discord_user_id}>" if target.discord_user_id else ""
 
 
+def owner_name(guild: discord.Guild | None, target: Target) -> str:
+    """대상의 서버 별명(그림 안에 쓸 글). 미등록 캐릭터·서버를 나간 유저는 빈 문자열."""
+    if guild is None or not target.discord_user_id:
+        return ""
+    member = guild.get_member(target.discord_user_id)
+    return member.display_name if member is not None else ""
+
+
 def _display_width(text: str) -> int:
     """표시 폭(한글·전각=2, 그 외=1) — 긴 닉/직업을 폭 기준으로 자를 때 사용."""
     return sum(
@@ -106,10 +114,10 @@ def image_message(
     outcomes: list[TargetOutcome] | None = None,
     filename: str = "image.png",
 ) -> tuple[discord.Embed, discord.File]:
-    """이미 렌더된 PNG 를 비교 임베드로. (임베드, 첨부파일) 반환 — 호출자가 send.
+    """이미 렌더된 이미지를 비교 임베드로. (임베드, 첨부파일) 반환 — 호출자가 send.
 
-    임베드 설명=범례(닉↔태그 클릭), 이미지=PNG, 실패분은 '조회 실패' 묶음 필드.
-    표(render_table_image)·아이템 카드(item_card) 등 어떤 PNG 든 공통으로 쓴다.
+    임베드 설명=범례(닉↔태그 클릭, targets 가 비면 없음), 이미지=png, 실패분은 '조회 실패' 묶음 필드.
+    표(render_table_image)·아이템 카드(item_card)·스펙 카드(spec_card) 등이 공통으로 쓴다.
     """
     file = discord.File(io.BytesIO(png), filename=filename)
     embed = make_embed(title, owner_legend(targets) or None, footer=footer)
@@ -410,9 +418,11 @@ class ComparisonMessage:
     file: discord.File | None = None  # None = 첨부 없음(단일 상세·전원 실패)
 
 
-def footer_with_notes(raw_date: str | None, notes: Sequence[str] = ()) -> str:
-    """안내 줄들(위→아래 표시 순) + 데이터 시점·출처 푸터."""
-    return "\n".join([*notes, append_source(data_footer(raw_date))])
+def footer_with_notes(
+    raw_date: str | None, notes: Sequence[str] = (), *, sep: str = "\n"
+) -> str:
+    """안내들(표시 순) + 데이터 시점·출처 푸터. sep=" · " 면 한 줄로 잇는다."""
+    return sep.join([*notes, append_source(data_footer(raw_date))])
 
 
 def data_footer(raw_date: str | None, now: datetime | None = None) -> str:

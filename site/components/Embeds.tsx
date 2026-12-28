@@ -3,42 +3,18 @@
  * 비교·리더보드·스케줄러 결과는 봇 실제 렌더러 PNG(site/public/shots/)로 대체했고, 여기 남은 건
  * PNG 가 없는 텍스트 임베드 명령(가이드·정기 알림·등록 결과)과 랜딩 히어로 목업뿐.
  *
- * 임베드 내부의 메달 이모지(🥇🥈🥉)·체크(⬜✅)는 "디스코드 화면"을 표현하므로 허용.
+ * 임베드 내부의 체크(⬜✅)는 "디스코드 화면"을 표현하므로 허용.
  * 사이트 크롬(네비·배지·노트)의 Lucide 통일 정책(D13)과 구분된다.
  */
 import * as React from 'react'
 
-/** 경험치 리더보드 — 실제 /경험치 임베드와 동일한 순위 텍스트(메달 · **닉** — Lv.X (Y%)).
- *  실제 임베드엔 진행 바가 없으므로 바 없이 텍스트로만. 랜딩 히어로 목업 전용. */
-type Row = { name: string; level: number; pct: number; medal?: 'gold' | 'silver' | 'bronze' }
-const LEADERBOARD: Row[] = [
-  { name: '홍길동전사', level: 275, pct: 92, medal: 'gold' },
-  { name: '불꽃아크', level: 268, pct: 80, medal: 'silver' },
-  { name: '바람궁수', level: 261, pct: 71, medal: 'bronze' },
-  { name: '이글루법사', level: 255, pct: 62 },
-  { name: '캐논슈터', level: 249, pct: 54 },
-  { name: '나이트로드', level: 243, pct: 47 },
-  { name: '플레임위자드', level: 238, pct: 40 },
-]
-
-const MEDAL: Record<string, string> = { gold: '🥇', silver: '🥈', bronze: '🥉' }
-
-export function LeaderboardEmbed({ rows = 5 }: { rows?: number }) {
+/** 경험치 리더보드 — 봇이 그린 그림(render_demo_shots.py). 랜딩 히어로 목업 전용. */
+export function LeaderboardEmbed() {
   return (
     <div className="mm-embed">
-      <div className="mm-embed-title">📈 경험치 리더보드</div>
-      <div className="mm-rank-list">
-        {LEADERBOARD.slice(0, rows).map((r, i) => (
-          <div className="mm-rank-line" key={r.name}>
-            <span className="mm-rank-badge">{r.medal ? MEDAL[r.medal] : `${i + 1}.`}</span>
-            <span>
-              <b className="mm-rank-name">{r.name}</b>
-              <span className="mm-rank-lv"> — Lv.{r.level} ({r.pct}%)</span>
-            </span>
-          </div>
-        ))}
-      </div>
-      <div className="mm-embed-footer">기준: 오늘(07/01) 현재 · NEXON Open API</div>
+      <div className="mm-embed-title">경험치 리더보드</div>
+      <img src="/shots/exp.png" alt="경험치 리더보드 — 레벨 그래프와 캐릭터 순위" className="mm-embed-shot" />
+      <div className="mm-embed-footer">오늘(10/05) 현재 · NEXON Open API</div>
     </div>
   )
 }

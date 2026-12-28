@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from maple_mate.character import combat_power as cp
@@ -18,7 +19,9 @@ from maple_mate.character.combat_power import (
     count_sets,
     estimate_best_power,
 )
-from maple_mate.character.service import BestPower, fetch_best_power
+from maple_mate.character.service import BestPower, PowerInfo, fetch_best_power
+from maple_mate.nexon import client as client_module
+from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.service import Target, TargetOutcome
 
@@ -506,7 +509,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     async def fake_record(session_factory, **fields):
         recorded.append(fields)
 
-    monkeypatch.setattr(service, "fetch_spec", fake_spec)
+    monkeypatch.setattr(service, "fetch_power_info", fake_spec)
     monkeypatch.setattr(service, "fetch_best_power", fake_best)
     monkeypatch.setattr(char_commands.error_log, "record", fake_record)
     targets = [
@@ -516,41 +519,93 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     deps = SimpleNamespace(
         nexon=object(), session_factory=object(), combat_power_cache={}
     )
-    outcomes = await char_commands.fetch_spec_outcomes(deps, targets)
+    outcomes = await char_commands.fetch_spec_outcomes(deps, targets, detail=False)
     assert [o.data.best_power.value for o in outcomes] == [5, 5]
     [row] = recorded
     assert (row["error_type"], row["target_ocid"]) == ("power_estimate", "bad")
     assert len(row["detail"]) == 500  # 운영 요약 임베드 필드 상한(1,024자) 보호
 
 
-async def test_comparison_sorts_by_best_power_and_marks_fallback(monkeypatch):
+async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch):
     captured = {}
 
-    def fake_table(title, headers, rows, targets, *, footer, **_):
-        captured.update(rows=rows, footer=footer)
+    def fake_render(climbers, *, frame_ms):
+        captured["climbers"] = climbers
+        return b"GIF"
 
-    monkeypatch.setattr(char_commands.comparison, "table_image_message", fake_table)
+    async def fake_walk(nexon, image_url, emotion):
+        return [f"{image_url}:{emotion}".encode()]
+
+    monkeypatch.setattr(char_commands.spec_card, "render_spec_card", fake_render)
+    monkeypatch.setattr(char_commands.motion, "walk_frames", fake_walk)
 
     def outcome(name, best):
-        info = SimpleNamespace(
-            combat_power="1",
-            best_power=best,
-            hexa_core_by_type=(),
-            hexa_stat_triples=(),
-        )
+        info = PowerInfo(date=None, image_url=name, best_power=best)
         target = Target(guild_id=1, discord_user_id=None, nickname=name, ocid=name)
         return TargetOutcome(target=target, data=info)
 
     outcomes = [
+        outcome("미상", BestPower(None, estimated=False)),
         outcome("낮음", BestPower(100000000, estimated=False)),
         outcome("높음", BestPower(200000000, estimated=True)),
     ]
-    await char_commands.build_spec_comparison(
-        object(), outcomes, outcomes, title="t", footer="최신 기준"
+    embed, file = await char_commands.build_spec_comparison(
+        SimpleNamespace(nexon=object()),
+        outcomes,
+        outcomes,
+        title="t",
+        footer="최신 기준",
+        caption=lambda t: f"@{t.nickname}",
     )
-    assert [row[1] for row in captured["rows"]] == ["높음", "낮음"]
-    assert captured["rows"][1][2] == "1억*"
-    assert captured["footer"].splitlines() == [
-        "전투력 = 최고 프리셋 기준(계산값) · * = 최근 7일 최고값",
-        "최신 기준",
+    climbers = captured["climbers"]
+    assert [(c.name, c.owner, c.power_text) for c in climbers] == [
+        ("높음", "@높음", "2억"),
+        ("낮음", "@낮음", "1억"),  # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
+        ("미상", "@미상", "—"),
     ]
+    assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
+    assert file.filename == "spec.gif" and embed.image.url == "attachment://spec.gif"
+    assert embed.description is None and embed.footer.text == "최신 기준"
+
+
+async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
+    monkeypatch,
+):
+    """`/캐릭터목록`이 받아 둔 옛 basic 과 새 재료를 섞지 않는다(ADR-0032).
+
+    섞이면 새 묶음에 basic 이 빠져, 다음 조회가 재료 전부를 다시 부른다.
+    """
+    now, level, calls = [1000.0], [279], []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rsplit("/", 1)[1]
+        calls.append(path)
+        if path == "basic":
+            body = {"character_class": "x", "world_name": "스카니아"}
+            return httpx.Response(200, json={**body, "character_level": level[0]})
+        power = {"stat_name": "전투력", "stat_value": "5"}
+        return httpx.Response(200, json={"final_stat": [power]})
+
+    levels = []
+
+    def fake_estimate(materials):
+        levels.append(materials.level)
+        return 5
+
+    monkeypatch.setattr(client_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(service, "estimate_best_power", fake_estimate)
+    nexon = NexonClient("k", throttle=0, transport=httpx.MockTransport(handle))
+
+    async def compare():
+        now[0] += 300
+        calls.clear()
+        await service.fetch_power_info(nexon, "o")
+        await fetch_best_power(nexon, "o", date(2026, 12, 28), cache={})
+
+    await nexon.character_basic("o")  # 목록·경험치가 basic 만 받아 둔 상태
+    level[0] = 280
+    await compare()
+    assert levels == [280] and calls.count("basic") == 1
+    await compare()
+    assert calls == []  # 30분 안에는 다시 부르지 않는다
+    await nexon.aclose()

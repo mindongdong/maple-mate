@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import discord
+import pytest
 from cryptography.fernet import Fernet
 
+from maple_mate.bot import command_links
+from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import commands as reg_commands
-from maple_mate.registration import service
+from maple_mate.registration import prompt, service
 from maple_mate.registration.service import CharacterInfo
 from maple_mate.security.crypto import KeyCipher
 
@@ -158,17 +162,6 @@ async def test_remove_key_without_key_still_clears_stale_subscription():
     assert delete_stmt.is_delete and "scheduler_subscription" in _sql(delete_stmt)
 
 
-# ── 임베드(순수) ─────────────────────────────────────────────────────────────
-
-
-def test_list_embed_note_and_empty_state():
-    embed = reg_commands.character_list_embed([], True, "🔑 결과")
-    assert embed.description.startswith("🔑 결과")
-    assert "등록된 캐릭터가 없어요" in embed.description
-    assert "개인 키: 등록됨" in embed.description
-    assert embed.title == "캐릭터 목록 (0/10)"
-
-
 # ── View ─────────────────────────────────────────────────────────────────────
 
 
@@ -214,7 +207,19 @@ def _select(view) -> discord.ui.Select:
 
 
 def _final_note(click) -> str:
-    return click.original_edits[-1]["embed"].description
+    return click.original_edits[-1]["content"]
+
+
+class _Nexon:
+    """캐릭터 조회는 되고 그림은 못 받는 넥슨. basics = 조회한 ocid 기록."""
+
+    def __init__(self, level: int = 281) -> None:
+        self.basics: list[str] = []
+        self.level = level
+
+    async def character_basic(self, ocid: str) -> dict:
+        self.basics.append(ocid)
+        return {"character_level": self.level, "world_name": "스카니아"}
 
 
 def _view(monkeypatch, characters, has_key=True, reload_to=None):
@@ -226,7 +231,7 @@ def _view(monkeypatch, characters, has_key=True, reload_to=None):
 
     monkeypatch.setattr(reg_commands.service, "get_characters", fake_get_characters)
     monkeypatch.setattr(reg_commands.service, "has_personal_key", fake_has_key)
-    deps = SimpleNamespace(session_factory=object(), cipher=object())
+    deps = SimpleNamespace(session_factory=object(), cipher=object(), nexon=_Nexon())
     return reg_commands.CharacterManageView(
         deps, scope=1, user_id=10, characters=characters, has_key=has_key
     )
@@ -237,9 +242,115 @@ HUB = ["🔄 계정 동기화", "🗑️ 캐릭터 삭제", "👑 대표 변경"
 
 async def test_hub_buttons_reflect_state(monkeypatch):
     view = _view(monkeypatch, [], has_key=False)
-    assert _labels(view) == [(label, True) for label in HUB]
+    assert _labels(view) == [
+        ("API 키 등록", False),
+        ("🗑️ 캐릭터 삭제", True),
+        ("👑 대표 변경", True),
+    ]
+    assert view.children[0].custom_id == prompt.KEY_BUTTON_ID  # on_interaction 이 처리
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)], has_key=True)
     assert _labels(view) == [(label, False) for label in HUB]
+
+
+async def test_confirm_text_keeps_the_picture(monkeypatch):
+    """안내·확인은 글만 바꾼다 — 첨부를 건드리면 그림이 사라진다."""
+    view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
+    click = _click(["o1"])
+    await view._picked_delete(click)
+    [edit] = click.response.edits
+    assert "**본캐** 을(를) 삭제할까요?" in edit["content"]
+    assert edit["embed"] is None and "attachments" not in edit
+
+
+def _count_images(monkeypatch, results: list[bytes | None]) -> list[str]:
+    """pose_image 를 바꿔 끼운다. results 를 차례로 돌려주고 요청 주소를 기록한다."""
+    asked: list[str] = []
+
+    async def fake(nexon, image_url, action, emotion):
+        asked.append(image_url)
+        return results[len(asked) - 1]
+
+    monkeypatch.setattr(reg_commands, "pose_image", fake)
+    return asked
+
+
+async def test_picture_is_fetched_once_but_failures_are_retried(monkeypatch):
+    chars = [_info("o1", "본캐", 280, True), _info("o2", "부캐", 250)]
+    view = _view(monkeypatch, chars)
+    asked = _count_images(monkeypatch, [b"PNG", None, b"PNG"])
+    await view.load_picture()  # o2 는 그림을 못 받음
+    await view.load_picture()  # o2 만 다시
+    await view.load_picture()  # 모두 있으니 안 받음
+    assert len(asked) == 3
+    assert view._deps.nexon.basics == ["o1", "o2", "o2"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NexonAPIError("X", "x", http_status=500, error_class=ErrorClass.TIMEOUT),
+        ValueError("JSON 이 아닌 점검 페이지"),
+        None,  # 응답이 오지 않음
+    ],
+)
+async def test_nexon_trouble_never_blocks_list_or_registration(monkeypatch, error):
+    async def down(ocid):
+        if error is None:
+            await asyncio.sleep(30)
+        raise error
+
+    monkeypatch.setattr(reg_commands, "_LOOK_TIMEOUT", 0.01)
+    view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
+    view._deps.nexon.character_basic = down
+
+    interaction = _command_interaction()
+    await reg_commands.handle_character_list(view._deps, interaction)
+    [sent] = interaction.followup.sent
+    assert [f.filename for f in sent["files"]] == ["characters.png"]
+    assert sent["ephemeral"] is True and _labels(sent["view"])
+
+    async def register(**kwargs):
+        return service.CharacterRegisterResult(
+            ok=True, nickname="본캐", level=280, ocid="o1"
+        )
+
+    monkeypatch.setattr(reg_commands.service, "register_character", register)
+    interaction = _command_interaction()
+    await reg_commands.handle_character_register(view._deps, interaction, "본캐")
+    [sent] = interaction.followup.sent
+    assert sent["file"].filename == "registered.png" and sent["ephemeral"] is True
+
+
+async def test_command_links_work_in_message_text(monkeypatch):
+    monkeypatch.setitem(command_links._MENTIONS, "캐릭터등록", "</캐릭터등록:1>")
+    assert "</캐릭터등록:1>" in _view(monkeypatch, [])._screen(None)["content"]
+
+
+async def test_list_tiles_show_live_level_and_each_realm_representative(monkeypatch):
+    captured: list = []
+
+    def fake_render(tiles, limit):
+        captured.extend(tiles)
+        return b"PNG"
+
+    monkeypatch.setattr(reg_commands, "render_character_list", fake_render)
+    chars = [
+        CharacterInfo("c1", "챌캐", 290, True, "챌린저스3"),
+        CharacterInfo("m1", "본캐", 280, False, "스카니아"),
+        CharacterInfo("m2", "부캐", 270, False, None),
+    ]
+    looks = {
+        "c1": reg_commands._Look(level=291),
+        "m1": reg_commands._Look(),  # 조회 실패 → 저장된 레벨
+        "m2": reg_commands._Look(level=285),
+    }
+    await reg_commands.render_list(object(), chars, looks)
+    # 본서버 먼저, 보이는 레벨순. 대표는 본서버·챌린저스 각각(명령이 실제로 쓰는 캐릭터).
+    assert [(t.name, t.level, t.representative) for t in captured] == [
+        ("부캐", 285, False),
+        ("본캐", 280, True),
+        ("챌캐", 291, True),
+    ]
 
 
 async def test_delete_flow_select_confirm_and_result(monkeypatch):
@@ -270,6 +381,8 @@ async def test_delete_flow_select_confirm_and_result(monkeypatch):
     note = _final_note(done)
     assert "본캐** 삭제했어요" in note and "자동 선택" in note
     assert [c.ocid for c in view.characters] == ["o2"]  # 재조회 반영
+    [file] = done.original_edits[-1]["attachments"]  # 그림도 새로 바꿔 끼운다
+    assert file.filename == "characters.png"
 
 
 async def test_delete_all_reports_unsubscribe(monkeypatch):
@@ -285,11 +398,11 @@ async def test_delete_all_reports_unsubscribe(monkeypatch):
     await view._confirm_delete(done)
     assert "스케줄러알림 구독도 해제" in _final_note(done)
     assert _labels(view)[1] == ("🗑️ 캐릭터 삭제", True)  # 남은 캐릭터 없음
+    assert "등록된 캐릭터가 없어요" in _final_note(done)
+    assert done.original_edits[-1]["attachments"] == []  # 옛 그림을 남기지 않는다
 
 
 async def test_double_click_runs_action_once(monkeypatch):
-    import asyncio
-
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
     gate = asyncio.Event()
     calls: list = []
@@ -488,6 +601,7 @@ async def test_list_with_key_only_offers_key_delete(monkeypatch):
     )
     [sent] = interaction.followup.sent
     view = sent["view"]
+    assert "등록된 캐릭터가 없어요" in sent["content"] and sent["files"] == []
     assert sent["ephemeral"] is True and sent["wait"] is True
     assert _labels(view)[0] == ("🔄 계정 동기화", False)  # 키 있음 → 동기화 가능
     assert _labels(view)[3] == ("🔑 키 삭제", False)

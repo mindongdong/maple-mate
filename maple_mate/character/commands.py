@@ -1,6 +1,6 @@
 """`/스펙` · `/아이템` 디스코드 어댑터 (얇은 전달 계층). 로직은 service + 공유 머신.
 
-- `/스펙`: 1명=상세, 2~5명=비교표. 무인자=본인 포함 랜덤 최대 5명(ADR-0008 개정).
+- `/스펙`: 1명=상세, 2~5명=비교 카드(ADR-0033). 무인자=본인 포함 랜덤 최대 5명(ADR-0008 개정).
 - 대상 = 유저 슬롯 + `닉네임`(쉼표 구분, 합쳐 최대 5명 — 미등록 캐릭터는 게스트 대상, ADR-0021).
 - `/아이템`: build 5 에서 추가.
 """
@@ -17,7 +17,7 @@ from datetime import datetime
 import discord
 from discord import app_commands
 
-from ..bot import comparison, cooldowns, item_card, table_image
+from ..bot import comparison, cooldowns, item_card, spec_card
 from ..bot.comparison_tabs import (
     Builder,
     ComparisonTabsView,
@@ -41,7 +41,7 @@ from ..registration.realm import CHALLENGERS_NO_REGISTRANTS, Realm, realm_title
 from . import item, motion, service
 from .equipment_slots import SLOT_CHOICES
 from .item import ItemResult
-from .service import SpecInfo, format_eok
+from .service import PowerInfo, SpecInfo, format_eok
 
 log = logging.getLogger(__name__)
 
@@ -114,36 +114,22 @@ async def single_detail_message(
     )
 
 
-# 코어 타입별 기본 칸 수(직업 무관, handoff §5). 부족분은 NumGrid 가 0으로 채움.
-_BASE_CORE_SLOTS = (("스킬", 2), ("마스터리", 4), ("강화", 4), ("공용", 3))
-
-
-def core_columns(
-    by_types: Sequence[dict[str, tuple[int, ...]]],
-) -> tuple[tuple[str, int], ...]:
-    """비교표 HEXA 코어 컬럼(타입, 칸 수) — 기본 칸 수, 비교 대상 중 더 많이 보유하면 그만큼 넓힌다.
-
-    넥슨 2026-07-23 6차 스킬 코어 추가로 스킬 코어가 3개인 캐릭터가 생겼다(실측) — 고정 2칸이면
-    NumGrid 가 3번째 값을 잘라 비교표에서 사라진다. 타입별 최대 보유 수로 넓혀 향후 추가에도 대응.
-    """
-    return tuple(
-        (name, max([base, *(len(bt.get(name, ())) for bt in by_types)]))
-        for name, base in _BASE_CORE_SLOTS
-    )
-
-
 def _default_label(target: reg.Target) -> str:
     return comparison.truncate_display(target.nickname, 20)
 
 
 async def fetch_spec_outcomes(
-    deps: Deps, targets: list[reg.Target], *, command: str = "스펙"
+    deps: Deps, targets: list[reg.Target], *, detail: bool, command: str = "스펙"
 ) -> list[reg.TargetOutcome]:
-    """대상들의 스펙 조회(부분 성공 허용) — `/스펙`·`/내캐릭터 스펙` 공유."""
+    """대상들의 스펙 조회(부분 성공 허용) — `/스펙`·`/내캐릭터 스펙` 공유.
+
+    detail=True 면 1명 상세용 전체 스펙(SpecInfo), False 면 비교 카드용 전투력·외형(PowerInfo).
+    """
     today = datetime.now(KST).date()
 
-    async def fetch(ocid: str) -> SpecInfo:
-        info = await service.fetch_spec(deps.nexon, ocid)
+    async def fetch(ocid: str) -> SpecInfo | PowerInfo:
+        fetch_info = service.fetch_spec if detail else service.fetch_power_info
+        info = await fetch_info(deps.nexon, ocid)
         best = await service.fetch_best_power(
             deps.nexon, ocid, today, cache=deps.combat_power_cache
         )
@@ -167,6 +153,19 @@ async def fetch_spec_outcomes(
     )
 
 
+# 순위별 표정(ADR-0033): 환호 → 윙크 → 웃음 → 불꽃 → 울기. 우는 표정은 5명이 다 찼을 때만 쓴다.
+_EMOTIONS = ("E09", "E01", "E02", "E07", "E03")
+_LAST_EMOTION = "E02"
+
+
+def rank_emotions(count: int) -> list[str]:
+    """순위순 표정(순수). 2~4명이면 꼴찌는 웃는다."""
+    emotions = list(_EMOTIONS[:count])
+    if 1 < count < len(_EMOTIONS):
+        emotions[-1] = _LAST_EMOTION
+    return emotions
+
+
 async def build_spec_comparison(
     deps: Deps,
     successes: list[reg.TargetOutcome],
@@ -174,95 +173,48 @@ async def build_spec_comparison(
     *,
     title: str,
     footer: str,
-    label: Callable[[reg.Target], str] = _default_label,
+    caption: Callable[[reg.Target], str],
 ) -> tuple[discord.Embed, discord.File]:
-    """2명+ 스펙 비교표 PNG (임베드, 첨부) — `/스펙`·`/내캐릭터 스펙` 공유. 호출자가 send.
+    """2명+ 스펙 비교 카드 GIF (임베드, 첨부) — `/스펙`·`/내캐릭터 스펙` 공유(ADR-0033).
 
-    비교 = 한 장 PNG 표. 대상을 세로(행)로 쌓아 전투력 내림차순 순위가 위→아래로 보이게.
-    컬럼: 순위·캐릭터·전투력·HEXA 코어(타입별 묶음)·HEXA 스탯(숫자). 어빌리티·심볼 제외.
+    최고 프리셋 전투력(ADR-0032) 내림차순으로 단상에 세운다. 미상은 맨 뒤. caption = 캐릭터
+    이름 아래 작은 글씨(디스코드 별명·월드). 그림을 못 받은 사람은 실루엣이 된다.
     """
 
-    # 전투력 = 최고 프리셋 기준(ADR-0032): 표시·정렬·금색강조 모두 이 값 기준.
-    def _power(outcome) -> int:
+    def _power(outcome) -> int | None:
         best = outcome.data.best_power
-        return best.value if best is not None and best.value is not None else -1
+        return best.value if best is not None else None
 
-    ranked = sorted(successes, key=_power, reverse=True)
-    # 단일 수치 컬럼(전투력)만 최고 행 금색 강조. HEXA 코어·스탯은 다중값이라 제외.
-    best_power = comparison.highest_indices(
-        [p if (p := _power(o)) >= 0 else None for o in ranked]
+    ranked = sorted(
+        successes, key=lambda o: p if (p := _power(o)) is not None else -1, reverse=True
     )
-    core_cols = core_columns([dict(o.data.hexa_core_by_type) for o in ranked])
-    # 스탯 코어를 로마숫자로 라벨링해 컬럼별로 분리(각 메인/서브/서브 3칸). IV 는 보유자가 있을 때만.
-    stat_count = max(3, *(len(o.data.hexa_stat_triples) for o in ranked))
-    stat_cols = ("스탯 코어 I", "스탯 코어 II", "스탯 코어 III", "스탯 코어 IV")[
-        :stat_count
-    ]
-    headers = ["순위", "캐릭터", "전투력", *(name for name, _ in core_cols), *stat_cols]
-
-    # 스탯 코어별로 메인(첫 칸) 값을 유저끼리 비교해 최고 행을 금색 강조(각 코어 독립).
-    # 코어 미보유(idx 초과)·메인 0은 후보 제외(0이 최고로 칠해지는 노이즈 방지).
-    def _stat_main(o, idx: int) -> int | None:
-        triples = o.data.hexa_stat_triples
-        return triples[idx][0] if idx < len(triples) and triples[idx][0] > 0 else None
-
-    best_stat_main = [
-        comparison.highest_indices([_stat_main(o, idx) for o in ranked])
-        for idx in range(len(stat_cols))
-    ]
-
-    rows: list[list] = []
-    for rank, o in enumerate(ranked, start=1):
-        info = o.data
-        by_type = dict(info.hexa_core_by_type)
-        triples = info.hexa_stat_triples
-        power_text = format_eok(p if (p := _power(o)) >= 0 else None)
-        if info.best_power is not None and not info.best_power.estimated:
-            power_text += "*"
-        rows.append(
-            [
-                str(rank),
-                label(o.target),
-                table_image.Highlight(power_text)
-                if (rank - 1) in best_power
-                else power_text,
-                # 코어 = 칸 그리드(세로줄·가운데정렬·빈칸 0). 스탯 = 3칸 + 첫 칸(메인) 볼드,
-                # 코어별 메인 최고 행은 첫 칸 금색.
-                *(
-                    table_image.NumGrid(by_type.get(name, ()), slots)
-                    for name, slots in core_cols
-                ),
-                *(
-                    table_image.NumGrid(
-                        triples[i] if i < len(triples) else (),
-                        3,
-                        bold_first=True,
-                        highlight_first=(rank - 1) in best_stat_main[i],
-                    )
-                    for i in range(len(stat_cols))
-                ),
-            ]
+    frames = await asyncio.gather(
+        *(
+            motion.walk_frames(deps.nexon, o.data.image_url, emotion)
+            for o, emotion in zip(ranked, rank_emotions(len(ranked)), strict=True)
         )
-    basis = "전투력 = 최고 프리셋 기준(계산값)"
-    if any(o.data.best_power and not o.data.best_power.estimated for o in ranked):
-        basis += " · * = 최근 7일 최고값"
-    footer = f"{basis}\n{footer}"
-    # 표 PNG 렌더(CPU)는 워커 스레드로 — 이벤트루프 비차단(D6).
-    return await asyncio.to_thread(
-        comparison.table_image_message,
-        title,
-        headers,
-        rows,
-        [o.target for o in ranked],
-        aligns=["center", "left", "left", *(["center"] * (len(headers) - 3))],
-        footer=footer,
-        outcomes=outcomes,
-        filename="spec.png",
+    )
+    climbers = [
+        spec_card.Climber(
+            name=o.target.nickname,
+            owner=caption(o.target),
+            power=_power(o),
+            power_text=format_eok(_power(o)),
+            frames=walk,
+        )
+        for o, walk in zip(ranked, frames, strict=True)
+    ]
+    # 렌더(CPU)는 워커 스레드로 — 이벤트루프 비차단(D6).
+    gif = await asyncio.to_thread(
+        spec_card.render_spec_card, climbers, frame_ms=motion.FRAME_MS
+    )
+    return comparison.image_message(
+        title, gif, [], footer=footer, outcomes=outcomes, filename="spec.gif"
     )
 
 
-# `/스펙` 무인자 상한(ADR-0008 개정) — 1명당 넥슨 ≈16콜(최신 6 + 최고 프리셋 재료 10, ADR-0032)이라
-# 아이템·유니온(10)보다 좁게 잡는다. 5명 ≈ 80콜 ≈ 20초(개발 단계 4req/s 기준).
+# `/스펙` 무인자 상한(ADR-0008 개정) — 1명당 넥슨 ≈14콜(최고 프리셋 재료, ADR-0032)이라
+# 아이템·유니온(10)보다 좁게 잡는다. 5명 ≈ 70콜 ≈ 18초(개발 단계 4req/s 기준).
 SPEC_UNSPECIFIED_CAP = 5
 
 
@@ -272,12 +224,20 @@ def select_unspecified(
     realm: Realm | None,
     *,
     cap: int = comparison.MAX_UNSPECIFIED_TARGETS,
+    short_note: bool = False,
 ) -> tuple[list[reg.Target], list[str]]:
-    """무인자 대상 선정 + 푸터 안내 줄(팬아웃 안내 → 본인 미포함) — 3종 명령·`재실행` 공유."""
+    """무인자 대상 선정 + 푸터 안내 줄(팬아웃 안내 → 본인 미포함) — 3종 명령·`재실행` 공유.
+
+    short_note = 스펙 카드용 짧은 문구(ADR-0033).
+    """
     targets, total, self_included = comparison.select_with_self(
         targets, self_id, cap=cap
     )
-    notes = [comparison.fanout_note(total, cap=cap)]
+    notes = [
+        f"등록자 {total}명 중 {len(targets)}명"
+        if short_note
+        else comparison.fanout_note(total, cap=cap)
+    ]
     if not self_included:
         notes.append(
             "본인은 챌린저스 캐릭터가 없어 포함되지 않았어요."
@@ -335,10 +295,16 @@ async def handle_spec(
     notes: list[str] = []  # 푸터 안내 줄(위→아래): 팬아웃 안내 → 본인 미포함
     if unspecified:
         targets, notes = select_unspecified(
-            targets, interaction.user.id, realm, cap=SPEC_UNSPECIFIED_CAP
+            targets,
+            interaction.user.id,
+            realm,
+            cap=SPEC_UNSPECIFIED_CAP,
+            short_note=True,
         )
 
-    message = await build_spec_message(deps, targets, missing, notes=notes, realm=realm)
+    message = await build_spec_message(
+        deps, targets, missing, notes=notes, realm=realm, guild=interaction.guild
+    )
     await send_with_tabs(
         deps,
         interaction,
@@ -361,9 +327,11 @@ async def build_spec_message(
     *,
     notes: Sequence[str] = (),
     realm: Realm = Realm.MAIN,
+    guild: discord.Guild | None = None,
 ) -> comparison.ComparisonMessage:
-    """스펙 조회 + 렌더(단일 상세 / 비교표 / 전원 실패) — `/스펙`·탭 전환 공유(ADR-0022)."""
-    outcomes = await fetch_spec_outcomes(deps, targets)
+    """스펙 조회 + 렌더(단일 상세 / 비교 카드 / 전원 실패) — `/스펙`·탭 전환 공유(ADR-0022)."""
+    single = len(targets) + len(missing) == 1
+    outcomes = await fetch_spec_outcomes(deps, targets, detail=single)
     outcomes = outcomes + missing
 
     successes = [o for o in outcomes if o.ok]
@@ -372,10 +340,10 @@ async def build_spec_message(
             comparison.all_failed_embed("스펙 비교", outcomes)
         )
 
-    footer = comparison.footer_with_notes(successes[0].data.date, notes)
+    footer = comparison.footer_with_notes(successes[0].data.date, notes, sep=" · ")
 
     # 단일 대상(실패/미등록 없이 1명) = 상세 전체 1임베드 + 유저 태그.
-    if len(outcomes) == 1:
+    if single:
         return await single_detail_message(
             deps, successes[0].target, successes[0].data, footer, realm
         )
@@ -386,6 +354,7 @@ async def build_spec_message(
         outcomes,
         title=realm_title("스펙 비교", realm),
         footer=footer,
+        caption=lambda target: comparison.owner_name(guild, target),
     )
     return comparison.ComparisonMessage(embed, file)
 
@@ -588,7 +557,10 @@ async def build_item_message(
 
 
 def make_tab_builders(
-    deps: Deps, self_id: int, realm: Realm = Realm.MAIN
+    deps: Deps,
+    self_id: int,
+    realm: Realm = Realm.MAIN,
+    guild: discord.Guild | None = None,
 ) -> dict[Tab, Builder]:
     """탭 전환 빌더 3종(스펙·아이템·유니온) — 같은 대상 집합으로 다른 비교를 다시 만든다."""
     # 순환 import 회피: union.commands 가 이 모듈(send_with_tabs)을 import 한다.
@@ -596,7 +568,7 @@ def make_tab_builders(
 
     async def spec(targets, missing, notes, _slot):
         return await build_spec_message(
-            deps, targets, missing, notes=notes, realm=realm
+            deps, targets, missing, notes=notes, realm=realm, guild=guild
         )
 
     async def item_tab(targets, missing, notes, slot):
@@ -642,7 +614,9 @@ def make_retargeters(
             if tab == "spec"
             else comparison.MAX_UNSPECIFIED_TARGETS
         )
-        targets, notes = select_unspecified(targets, self_id, target_realm, cap=cap)
+        targets, notes = select_unspecified(
+            targets, self_id, target_realm, cap=cap, short_note=tab == "spec"
+        )
         return targets, missing, notes
 
     return resolve, reroll
@@ -672,7 +646,7 @@ async def send_with_tabs(
         current=current,
         slot=slot,
         slots=SLOT_CHOICES,
-        builders=make_tab_builders(deps, interaction.user.id, realm),
+        builders=make_tab_builders(deps, interaction.user.id, realm, guild),
         resolve=resolve,
         reroll=reroll,
         can_reroll=len(registrants) > SPEC_UNSPECIFIED_CAP,
@@ -688,7 +662,7 @@ def setup(bot: discord.Client) -> None:
 
     @bot.tree.command(  # type: ignore[attr-defined]
         name="스펙",
-        description="전투력·어빌리티·심볼·HEXA를 비교합니다 (미지정 시 본인 포함 랜덤 최대 5명).",
+        description="전투력을 비교합니다. 1명이면 상세 스펙 (미지정 시 본인 포함 랜덤 최대 5명).",
     )
     @app_commands.allowed_installs(guilds=True, users=False)
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)

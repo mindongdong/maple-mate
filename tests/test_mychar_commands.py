@@ -167,8 +167,9 @@ def _spec_data(date: str | None = "2026-07-01T00:00:00+09:00") -> SimpleNamespac
 def _patch_spec_fetch(monkeypatch) -> dict:
     captured: dict = {}
 
-    async def fake(deps, targets, *, command="스펙"):
+    async def fake(deps, targets, *, detail, command="스펙"):
         captured["targets"] = targets
+        captured["detail"] = detail
         captured["command"] = command
         return [TargetOutcome(target=t, data=_spec_data()) for t in targets]
 
@@ -179,13 +180,13 @@ def _patch_spec_fetch(monkeypatch) -> dict:
 def _patch_spec_build(monkeypatch) -> dict:
     captured: dict = {}
 
-    async def fake(deps, successes, outcomes, *, title, footer, label):
+    async def fake(deps, successes, outcomes, *, title, footer, caption):
         captured.update(
             successes=successes,
             outcomes=outcomes,
             title=title,
             footer=footer,
-            label=label,
+            caption=caption,
         )
         return make_embed(title, footer=footer), None
 
@@ -216,7 +217,7 @@ async def test_no_characters_ephemeral_error(monkeypatch):
 
 
 async def test_spec_unspecified_compares_all_characters(monkeypatch):
-    targets = [_target(f"o{i}", f"닉{i}") for i in range(3)]
+    targets = [_target("o0", "닉0"), _target("o1", "챌캐", "챌린저스3")]
     _patch_targets(monkeypatch, targets)
     fetch = _patch_spec_fetch(monkeypatch)
     build = _patch_spec_build(monkeypatch)
@@ -228,7 +229,9 @@ async def test_spec_unspecified_compares_all_characters(monkeypatch):
     assert fetch["targets"] == targets  # 무인자 = 등록 전체(≤5)
     assert fetch["command"] == "내캐릭터 스펙"
     assert build["title"] == "내 캐릭터 스펙 비교"
-    assert build["label"] is char_label  # 챌린저스 월드 병기 라벨 주입
+    assert fetch["detail"] is False
+    # 이름 아래 작은 글씨 = 챌린저스 월드만
+    assert [build["caption"](t) for t in targets] == ["", "챌린저스3"]
     [sent] = interaction.followup.sent
     # 범례 대신 소유자 1명 태그(전부 본인 캐릭).
     assert sent["embed"].description == "👤 <@10>"
@@ -262,11 +265,12 @@ async def test_spec_specified_ocids_passed_through(monkeypatch):
 
 async def test_spec_single_character_detail_embed(monkeypatch):
     _patch_targets(monkeypatch, [_target("o1", "외길닉")])
-    _patch_spec_fetch(monkeypatch)
+    fetch = _patch_spec_fetch(monkeypatch)
     interaction = _interaction()
 
     await handle_my_spec(_deps(), interaction, [])
 
+    assert fetch["detail"] is True
     [sent] = interaction.followup.sent
     assert "file" not in sent  # 표 PNG 아님 — 기존 단일 상세 임베드 경로
     assert sent["embed"].title == "외길닉 스펙"
@@ -276,7 +280,7 @@ async def test_spec_all_failed_sends_error_embed(monkeypatch):
     targets = [_target("o1", "일"), _target("o2", "이")]
     _patch_targets(monkeypatch, targets)
 
-    async def failing(deps, tgts, *, command="스펙"):
+    async def failing(deps, tgts, *, detail, command="스펙"):
         return [TargetOutcome(target=t, error="조회 실패") for t in tgts]
 
     monkeypatch.setattr(character, "fetch_spec_outcomes", failing)
@@ -410,16 +414,16 @@ async def test_exp_sends_public_payload_with_owner_line(monkeypatch):
 
     await handle_my_exp(_deps(), interaction)
 
-    # 라벨 = ocid → char_label(챌린저스 월드 병기), realm 혼합(None), 1캐릭 게이트.
-    assert build["labels"] == {"o1": "본캐", "o2": "챌캐 (챌린저스3)"}
-    assert build["title"] == "📈 내 캐릭터 경험치"
+    # 라벨 = ocid → 닉, realm 혼합(None), 1캐릭 게이트.
+    assert build["labels"] == {"o1": "본캐", "o2": "챌캐"}
+    assert build["title"] == "내 캐릭터 경험치"
     assert build["min_ranked"] == 1
     assert build["realm"] is None
     [sent] = interaction.followup.sent
     assert "ephemeral" not in sent  # 공개 발송
     assert sent["files"] == ["graph.png"]
-    # 소유자 한 줄 태그가 순위판 위에 붙는다(스펙·아이템과 동일 패턴).
-    assert sent["embed"].description.startswith("👤 <@10>\n\n🥇")
+    # 글은 소유자 한 줄 태그뿐이다(순위는 그림에).
+    assert sent["embed"].description == "👤 <@10>"
 
 
 async def test_exp_not_ready_sends_ephemeral_notice(monkeypatch):

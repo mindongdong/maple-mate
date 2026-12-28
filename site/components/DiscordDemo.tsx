@@ -29,7 +29,7 @@ type Item = UserItem | BotItem
 
 const SCRIPT: Item[] = [
   { who: 'user', author: '동민', color: '#e0a030', initial: '동', cmd: '/경험치' },
-  { who: 'bot', reply: <LeaderboardEmbed rows={5} /> },
+  { who: 'bot', reply: <LeaderboardEmbed /> },
   { who: 'user', author: '수찬', color: '#5865f2', initial: '수', cmd: '/유니온' },
   { who: 'bot', reply: <UnionMini /> },
 ]

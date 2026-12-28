@@ -1,4 +1,4 @@
-"""경험치 리더보드 '성장 레이스' 그래프 렌더 테스트 (matplotlib — 예외 없이 PNG + 성장 라벨 순수 로직)."""
+"""경험치 그래프 렌더 테스트 — 예외 없이 PNG + 순수 로직(ADR-0033)."""
 
 from __future__ import annotations
 
@@ -8,71 +8,84 @@ from datetime import date
 from PIL import Image
 
 from maple_mate.bot import leaderboard_image
-from maple_mate.bot.leaderboard_image import render_progress_graph
+from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
 
-_REF = date(2026, 6, 13)
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-
-
-def _is_png(buf: io.BytesIO) -> bool:
-    data = buf.getvalue()
-    if data[:8] != _PNG_MAGIC:
-        return False
-    img = Image.open(io.BytesIO(data))
-    img.verify()
-    return img.format == "PNG"
+_COLORS = leaderboard_image._LINE_COLORS
 
 
-# ── 선 끝 라벨(순수) ──────────────────────────────────────────────────────────
+def _open(png: bytes) -> Image.Image:
+    image = Image.open(io.BytesIO(png))
+    assert image.format == "PNG"
+    return image.convert("RGB")
 
 
-def test_progress_label_formats_level_and_pct():
-    # 연속 progress(레벨+exp%/100) → 'Lv.287 (79%)'. 정수 레벨 + 정수 exp%.
-    f = leaderboard_image._progress_label
-    assert f(287.69) == "Lv.287 (69%)"
-    assert f(288.0) == "Lv.288 (0%)"
-    assert f(290.5) == "Lv.290 (50%)"
-    assert f(287.999) == "Lv.287 (99%)"  # 99.5%↑ 는 99로 클램프('(100%)' 방지)
+def _entries(**users) -> list[ExpEntry]:
+    dates = [date(2026, 6, 7 + i) for i in range(7)]  # 06/07..06/13
+    return [
+        ExpEntry(nick, int(vals[-1] or 280), 50, list(zip(dates, vals)))
+        for nick, vals in users.items()
+    ]
 
 
-def test_spread_labels_enforces_min_gap_preserving_order():
-    # 붙은 끝-라벨을 최소 간격으로 위로 밀어 올리되 입력 인덱스 순서는 보존.
-    out = leaderboard_image._spread_labels([0.0, 0.01, 0.02], 0.1)
-    assert out[0] == 0.0
-    assert out[1] >= out[0] + 0.1
-    assert out[2] >= out[1] + 0.1
+def _has(image: Image.Image, color: tuple[int, int, int], box=None) -> bool:
+    """팔레트 변환 오차를 감안해 그 색이 (영역 안에) 보이는지."""
+    area = image.crop(box) if box else image
+    colors = [c for _, c in area.getcolors()]  # 200색으로 줄인 그림이라 금방 센다
+    return any(max(abs(a - b) for a, b in zip(p, color)) <= 6 for p in colors)
 
 
 # ── 7일 절대 레벨 추이 그래프 ─────────────────────────────────────────────────
 
 
-def _series(**users) -> dict[str, list[tuple[date, float | None]]]:
-    dates = [date(2026, 6, 7 + i) for i in range(7)]  # 06/07..06/13
-    return {nick: list(zip(dates, vals)) for nick, vals in users.items()}
-
-
 def test_render_graph_multi_user():
     # progress = 레벨+exp%/100. None 구간 선 끊김, 레벨업(287→288) 연속.
-    series = _series(
+    entries = _entries(
         손바=[287.0, 287.2, 287.5, None, 288.0, 288.3, 288.7],
         라딘라면=[290.0, 290.1, 290.3, 290.4, 290.6, 290.8, 291.0],
     )
-    assert _is_png(render_progress_graph(series, _REF))
+    _open(render_progress_graph(entries))
 
 
 def test_render_graph_single_user():
-    series = _series(손바=[None, None, None, None, None, 287.0, 287.9])
-    assert _is_png(render_progress_graph(series, _REF))
+    entries = _entries(손바=[None, None, None, None, None, 287.0, 287.9])
+    _open(render_progress_graph(entries))
 
 
-def test_render_graph_empty_data_guard():
-    # 전원 None → 안내 문구만 그리고 예외 없이 PNG.
-    series = _series(손바=[None] * 7, 라딘라면=[None] * 7)
-    assert _is_png(render_progress_graph(series, _REF))
+def test_person_without_points_still_gets_a_row():
+    """그릴 기록이 없어도 이름·레벨은 순위 자리에 나온다. 선은 없다."""
+    image = _open(render_progress_graph(_entries(기록=[287.0] * 7, 없음=[None] * 7)))
+    split = leaderboard_image._ROW_X * 2
+    left, right = (0, 0, split - 20, image.height), (split, 0, *image.size)
+    assert _has(image, _COLORS[0], left) and _has(image, _COLORS[0], right)
+    assert not _has(image, _COLORS[1], left) and _has(image, _COLORS[1], right)
 
 
-def test_render_graph_no_series_guard():
-    assert _is_png(render_progress_graph({}, _REF))
+def test_nobody_has_points():
+    _open(render_progress_graph(_entries(손바=[None] * 7, 라딘라면=[None] * 7)))
+
+
+def test_single_day_of_history():
+    day = [(date(2026, 6, 13), 287.5)]
+    _open(render_progress_graph([ExpEntry("신규", 287, 50, day)]))
+
+
+def test_growth_within_one_level_still_shows_the_scale():
+    """한 레벨 안에서만 올라도 세로축에 레벨이 하나는 나온다."""
+    vals = [285.40 + i * 0.01 for i in range(7)]
+    image = _open(render_progress_graph(_entries(손바=vals)))
+    axis = (0, 0, leaderboard_image._X1 * 2 - 10, image.height)
+    assert len(image.crop(axis).getcolors()) > 1
+
+
+def test_segments_split_at_gaps():
+    a, b, c = (0, 0), (1, 1), (3, 3)
+    assert leaderboard_image._segments([None, a, b, None, None, c]) == [[a, b], [c]]
+
+
+def test_level_ticks_are_whole_levels_and_few():
+    assert leaderboard_image._level_ticks(286.4, 288.9) == [287, 288]
+    assert leaderboard_image._level_ticks(287.2, 287.6) == []
+    assert len(leaderboard_image._level_ticks(200.0, 280.0)) <= 7
 
 
 def test_palette_has_at_least_ten_distinct_colors():
@@ -84,18 +97,18 @@ def test_palette_has_at_least_ten_distinct_colors():
 
 def test_render_graph_ten_users():
     # 상위 10명 라인을 한 그래프에 — 예외 없이 PNG(10색 팔레트·끝라벨 분산 경로).
-    series = _series(**{f"유저{i:02d}": [290.0 + i * 0.1] * 7 for i in range(1, 11)})
-    assert _is_png(render_progress_graph(series, _REF))
+    entries = _entries(**{f"유저{i:02d}": [290.0 + i * 0.1] * 7 for i in range(1, 11)})
+    _open(render_progress_graph(entries))
 
 
 def test_render_graph_dual_realm_crossing_lines():
     # 교차·급상승(정규화 outlier +72레벨)·동레벨 혼합 경로 예외 없이 PNG.
-    series = _series(
+    entries = _entries(
         무기콤보=[None, None, 200.0, 200.5, 262.4, 272.5, 272.5],
         중망레테=[None, None, 262.2, 266.4, 272.1, 276.1, 276.1],
         힘찬하악질=[None, None, 260.6, 260.7, 262.2, 272.7, 272.7],
     )
-    assert _is_png(render_progress_graph(series, _REF))
+    _open(render_progress_graph(entries))
 
 
 # ── 기간 확장: 날짜 비례 X축 (docs/exp-period-work-order.md) ───────
@@ -113,18 +126,6 @@ def test_x_positions_are_day_offsets_from_first_date():
     assert leaderboard_image._x_positions(dates) == [0, 3, 6, 7, 9]
 
 
-def test_render_graph_30_day_uneven_samples():
-    dates = [
-        date(2026, 9, 7) + (date(2026, 9, 10) - date(2026, 9, 7)) * i for i in range(10)
-    ]
-    dates += [date(2026, 10, 5), date(2026, 10, 7)]
-    series = {
-        f"유저{i:02d}": [(d, 280.0 + i + k * 0.2) for k, d in enumerate(dates)]
-        for i in range(1, 11)
-    }
-    assert _is_png(render_progress_graph(series, date(2026, 10, 5)))
-
-
 def test_tick_labels_thin_crowded_dates_keeping_last():
     # 앵커 끝(10/04)·기준일(10/05)·오늘(10/07)이 붙으면 오늘 라벨은 유지하고 붙은 라벨만 비운다.
     dates = [date(2026, 10, 1), date(2026, 10, 4), date(2026, 10, 5), date(2026, 10, 7)]
@@ -137,15 +138,3 @@ def test_tick_labels_daily_keeps_all():
     dates = [date(2026, 10, d) for d in range(1, 8)]
     xs = leaderboard_image._x_positions(dates)
     assert all(leaderboard_image._tick_labels(dates, xs, min_gap=0.9))
-
-
-def test_label_gap_is_median_spacing_so_daily_with_late_today_keeps_all():
-    # 7일 매일 + 오늘이 이틀 뒤(D-1 미준비 폴백)여도 날짜 라벨이 하나씩 빠지지 않는다(평균 간격 회귀 가드).
-    dates = [
-        date(2026, 9, 29 + i) if i < 2 else date(2026, 10, i - 1) for i in range(7)
-    ]
-    dates.append(date(2026, 10, 7))
-    xs = leaderboard_image._x_positions(dates)
-    gap = leaderboard_image._label_gap(xs)
-    assert gap == 0.9  # 중앙 간격 1일 × 0.9
-    assert all(leaderboard_image._tick_labels(dates, xs, min_gap=gap))

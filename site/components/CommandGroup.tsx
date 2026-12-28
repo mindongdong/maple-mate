@@ -26,15 +26,15 @@ function embedFor(name: string): { node: ReactNode; caption: string } | null {
     case '가이드':
       return { node: <GuideEmbed />, caption: '/가이드 · 등록 없이 바로' }
     case '캐릭터등록':
-      return { node: <RegisterEmbed title="캐릭터 등록 완료" line="홍길동전사(Lv.275)를 이 서버에 등록했어요." />, caption: '/캐릭터등록' }
+      return { node: shot('registered.png', '등록 완료 — 방금 등록한 캐릭터'), caption: '/캐릭터등록 · 본인만' }
     case '키등록':
       return { node: <RegisterEmbed title="키 등록 완료" line="개인 API 키를 등록했어요. 스타포스·잠재 기록을 계정 단위로 조회할 수 있어요." />, caption: '/키등록' }
     case '대표지정':
       return { node: <RegisterEmbed title="대표 캐릭터 지정" line="홍길동전사를 대표 캐릭터로 지정했어요." />, caption: '/대표지정' }
     case '캐릭터목록':
-      return { node: <RegisterEmbed title="내 캐릭터" line="홍길동전사 Lv.275 (대표 · 키✓) · 불꽃아크 Lv.268 (키✓)" />, caption: '/캐릭터목록 · 본인만' }
+      return { node: shot('list.png', '내 캐릭터 목록 — 나란히 선 캐릭터와 대표 표시'), caption: '/캐릭터목록 · 본인만' }
     case '스펙':
-      return { node: shot('spec.png', '스펙 비교표 — 전투력·HEXA 코어·스탯 코어'), caption: '/스펙 · 계정 전체 합산' }
+      return { node: shot('spec.gif', '스펙 비교 — 전투력 순위대로 단상 위를 걷는 캐릭터'), caption: '/스펙 · 최고 프리셋 전투력' }
     case '아이템':
       return { node: shot('item.png', '아이템 카드 — 부위별 스타포스·잠재·추가옵션'), caption: '/아이템 · 부위별 비교' }
     case '유니온':
@@ -44,7 +44,7 @@ function embedFor(name: string): { node: ReactNode; caption: string } | null {
     case '잠재':
       return { node: shot('potential.png', '잠재 이력 비교표 — 재설정·큐브·메소·등업'), caption: '/잠재 · 계정 전체 합산' }
     case '경험치':
-      return { node: shot('exp.png', '경험치 리더보드 그래프 — 최근 30일 레벨 추이'), caption: '/경험치 · 최근 30일 레벨 추이 그래프' }
+      return { node: shot('exp.png', '경험치 리더보드 — 최근 30일 레벨 추이와 캐릭터 순위'), caption: '/경험치 · 최근 30일 레벨 추이 그래프' }
     case '스케줄러':
       return { node: shot('scheduler.png', '스케줄러 숙제 카드 — 오늘 남은 숙제 체크리스트'), caption: '/스케줄러 · 본인만' }
     case '스케줄러알림':

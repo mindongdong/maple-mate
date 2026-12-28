@@ -527,11 +527,11 @@ async def test_spec_unspecified_selects_five_with_self(monkeypatch):
         assert members == []
         return list(registrants), []
 
-    async def fake_fetch(deps, targets, *, command="스펙"):
+    async def fake_fetch(deps, targets, *, detail, command="스펙"):
         captured["targets"] = list(targets)
         return [TargetOutcome(target=t, data=_spec_info()) for t in targets]
 
-    async def fake_build(deps, successes, outcomes, *, title, footer, label=None):
+    async def fake_build(deps, successes, outcomes, *, title, footer, caption):
         captured["footer"] = footer
         return SimpleNamespace(), SimpleNamespace()
 
@@ -545,7 +545,8 @@ async def test_spec_unspecified_selects_five_with_self(monkeypatch):
 
     uids = [t.discord_user_id for t in captured["targets"]]
     assert len(uids) == 5 and uids[0] == 1  # 본인 맨 앞 포함
-    assert "등록자 7명 중 본인 포함 랜덤 5명" in captured["footer"]
+    assert captured["footer"].startswith("등록자 7명 중 5명 · ")
+    assert "\n" not in captured["footer"]
 
 
 async def test_spec_guest_single_detail_has_no_mention(monkeypatch):
@@ -557,7 +558,7 @@ async def test_spec_guest_single_detail_has_no_mention(monkeypatch):
         assert nicknames == ["외부닉"]
         return [_guest("외부닉", "ox")], []
 
-    async def fake_fetch(deps, targets, *, command="스펙"):
+    async def fake_fetch(deps, targets, *, detail, command="스펙"):
         info = SimpleNamespace(
             date="2026-10-11",
             combat_power="100",
