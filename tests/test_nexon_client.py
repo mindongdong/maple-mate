@@ -283,6 +283,36 @@ async def test_spec_cache_keyed_by_path_and_ocid():
     assert calls["n"] == 3
 
 
+async def test_guild_resolves_id_then_basic_and_caches():
+    seen: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/guild/id"):
+            return httpx.Response(200, json={"oguild_id": "g1"})
+        return httpx.Response(200, json={"guild_skill": []})
+
+    async with _client(handler) as client:
+        assert await client.guild("길드", "루나") == {"guild_skill": []}
+        await client.guild("길드", "루나")  # 같은 길드원 재조회 → HTTP 0회
+    assert seen == [
+        ("/maplestory/v1/guild/id", {"guild_name": "길드", "world_name": "루나"}),
+        ("/maplestory/v1/guild/basic", {"oguild_id": "g1"}),
+    ]
+
+
+async def test_beginner_skill_requests_grade_zero():
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={})
+
+    async with _client(handler) as client:
+        await client.character_beginner_skill("oc1")
+    assert seen == [{"ocid": "oc1", "character_skill_grade": "0"}]
+
+
 async def test_spec_cache_expires_after_ttl(monkeypatch):
     from maple_mate.nexon import client as client_mod
 

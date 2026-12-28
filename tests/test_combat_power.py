@@ -1,0 +1,470 @@
+"""최고 프리셋 전투력 계산 단위테스트 (ADR-0031). 넥슨 응답 모양의 최소 재료로 검증."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from maple_mate.character import combat_power as cp
+from maple_mate.character import commands as char_commands
+from maple_mate.character import service
+from maple_mate.character.combat_power import (
+    EstimateError,
+    PowerMaterials,
+    count_sets,
+    estimate_best_power,
+)
+from maple_mate.character.service import BestPower, fetch_best_power
+from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+from maple_mate.registration.service import Target, TargetOutcome
+
+
+def _item(name: str, slot: str = "모자", *, options=(), star: int = 0, **stats) -> dict:
+    option = dict.fromkeys(
+        ("str", "dex", "int", "luk", "max_hp", "attack_power", "magic_power")
+        + ("boss_damage", "damage", "all_stat"),
+        "0",
+    ) | {k: str(v) for k, v in stats.items()}
+    item = {
+        "item_name": name,
+        "item_equipment_slot": slot,
+        "item_total_option": option,
+        "starforce": str(star),
+    }
+    for n, text in enumerate(options, start=1):
+        item[f"potential_option_{n}"] = text
+    return item
+
+
+_HUNT = [_item("사냥 모자", attack_power=1000, options=("아이템 드롭률 +20%",))]
+_BOSS = [_item("보스 모자", attack_power=1000, options=("공격력 +50%",))]
+_GUILD = {
+    "guild_noblesse_skill": [
+        {
+            "skill_name": "보스 킬링 머신",
+            "skill_effect": "보스 몬스터 공격 시 데미지 100% 증가",
+        }
+    ]
+}
+
+
+def _materials(**changes) -> PowerMaterials:
+    """STR 직업, 1번=사냥·2번=보스 장비. 현재 1번 착용."""
+    applied = {"STR": 1000, "DEX": 0, "INT": 0, "LUK": 0}
+    base = PowerMaterials(
+        job="히어로",
+        level=280,
+        stat={
+            "final_stat": [
+                *(
+                    {"stat_name": f"AP 배분 {k}", "stat_value": str(v)}
+                    for k, v in applied.items()
+                ),
+                {"stat_name": "전투력", "stat_value": "0"},
+            ]
+        },
+        equipment={
+            "preset_no": 1,
+            "item_equipment": _HUNT,
+            "item_equipment_preset_1": _HUNT,
+            "item_equipment_preset_2": _BOSS,
+            "item_equipment_preset_3": [],
+            "title": None,
+        },
+        set_effect={"set_effect": []},
+        hyper_stat={"use_preset_no": "1"},
+        ability={"preset_no": 1, "ability_info": []},
+        hexa_stat={},
+        symbol={"symbol": []},
+        pet={},
+        skill={"character_skill": []},
+        raider={
+            "use_preset_no": 1,
+            "union_raider_stat": [],
+            "union_state_stat": [],
+            "union_state_stat_preset": [],
+        },
+        artifact={"union_artifact_effect": []},
+        champion={},
+        guild={},
+    )
+    return replace(base, **changes)
+
+
+def _with_power(m: PowerMaterials, power: int) -> PowerMaterials:
+    stats = [e for e in m.stat["final_stat"] if e["stat_name"] != "전투력"]
+    return replace(
+        m,
+        stat={
+            "final_stat": [*stats, {"stat_name": "전투력", "stat_value": str(power)}]
+        },
+    )
+
+
+# 사냥 세팅 계산값 = 4×1000/100 × 1000 × 1 × 1.35 = 54,000 (비율 1.14 → 실제 61,560)
+_HUNT_POWER = 61560
+
+
+def test_best_preset_scales_actual_power_by_ratio():
+    m = _with_power(_materials(), _HUNT_POWER)
+    assert estimate_best_power(m) == pytest.approx(_HUNT_POWER * 1.5, abs=2)
+
+
+def test_best_preset_combines_all_dimensions():
+    m = _with_power(
+        _materials(
+            hyper_stat={
+                "use_preset_no": "1",
+                "hyper_stat_preset_3": [{"stat_increase": "데미지 100% 증가"}],
+            },
+            ability={
+                "preset_no": 1,
+                "ability_info": [],
+                "ability_preset_2": {
+                    "ability_info": [
+                        {"ability_value": "AP를 직접 투자한 STR의 10% 만큼 DEX 증가"},
+                        {"ability_value": "일반 몬스터 공격 시 데미지 9% 증가"},
+                    ]
+                },
+            },
+            raider={
+                "use_preset_no": 1,
+                "union_raider_stat": [],
+                "union_state_stat": [],
+                "union_state_stat_preset": [
+                    {"preset_no": 4, "union_state_stat": ["크리티컬 데미지 135% 증가"]}
+                ],
+            },
+        ),
+        _HUNT_POWER,
+    )
+    # 장비 1.5배 × 하이퍼 2배 × 어빌리티 부스탯 100/4000 × 유니온 크뎀 2배
+    expected = _HUNT_POWER * 1.5 * 2 * 1.025 * 2
+    assert estimate_best_power(m) == pytest.approx(expected, rel=1e-4)
+
+
+def test_never_lower_than_actual_power():
+    m = _with_power(
+        _materials(
+            equipment={
+                "preset_no": 2,
+                "item_equipment": _BOSS,
+                "item_equipment_preset_1": _HUNT,
+                "item_equipment_preset_2": _BOSS,
+            }
+        ),
+        92000,
+    )
+    assert estimate_best_power(m) == 92000
+
+
+def test_missing_guild_effect_is_detected_and_restored():
+    # 길드 보뎀 100% 가 빠진 채 기록된 날 → 길드 포함 기준(2배)으로 되돌려 계산한다.
+    off = _with_power(_materials(guild=_GUILD), _HUNT_POWER)
+    on = _with_power(_materials(guild=_GUILD), _HUNT_POWER * 2)
+    assert estimate_best_power(off) == pytest.approx(_HUNT_POWER * 3, abs=3)
+    assert estimate_best_power(on) == pytest.approx(_HUNT_POWER * 3, abs=3)
+
+
+def test_self_check_rejects_ratio_out_of_range():
+    with pytest.raises(EstimateError, match="비율 이탈"):
+        estimate_best_power(_with_power(_materials(), _HUNT_POWER * 3))
+
+
+def test_self_check_rejects_set_count_mismatch():
+    # 현재 착용 세트를 규칙이 다르게 세면(신규 장비 등) 계산하지 않는다.
+    m = _materials(
+        set_effect={
+            "set_effect": [
+                {
+                    "set_name": "칠흑의 보스 세트",
+                    "total_set_count": 2,
+                    "set_effect_info": [],
+                }
+            ]
+        }
+    )
+    with pytest.raises(EstimateError, match="세트 개수 불일치"):
+        estimate_best_power(_with_power(m, _HUNT_POWER))
+
+
+def test_unexpected_response_becomes_estimate_error():
+    with pytest.raises(EstimateError, match="해석 실패"):
+        estimate_best_power(_materials(stat={}))
+
+
+# ── 옵션 문구 해석 ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "check"),
+    [
+        ("STR +12%", lambda t: t.pct["STR"] == 12),
+        ("캐릭터 기준 9레벨 당 DEX +2 (최대 300레벨)", lambda t: t.flat["DEX"] == 62),
+        ("STR, DEX, LUK 40 증가", lambda t: t.flat["LUK"] == 40 and not t.flat["INT"]),
+        (
+            "올스탯 20, 최대 HP/MP 1000 증가",
+            lambda t: (t.flat["INT"], t.flat["HP"]) == (20, 1000),
+        ),
+        ("공격력과 마력 18 증가", lambda t: t.attack == {"공격력": 18, "마력": 18}),
+        ("공격력 +9%", lambda t: t.attack_pct == {"공격력": 9}),
+        ("보스 몬스터 공격 시 데미지 40% 증가", lambda t: t.damage == 40),
+        ("크리티컬 데미지 3.00% 증가", lambda t: t.critical == 3),
+        ("민첩성 90 증가", lambda t: t.flat["DEX"] == 90),
+        (
+            "힘 40, 민첩 40, 지력 40, 운 40, 체력 2000 증가",
+            lambda t: t.flat["LUK"] == 40,
+        ),
+    ],
+)
+def test_option_text_is_summed(text, check):
+    total = cp._Total()
+    total.add_text(text, 280)
+    assert check(total)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "일반 몬스터 공격 시 데미지 12% 증가",
+        "공격 시 20%의 확률로 데미지 20% 증가",
+        "상태 이상에 걸린 대상 공격 시 데미지 8% 증가",
+        "방어율 무시 10% 증가",
+        "크리티컬 확률 5% 증가",
+        "스킬 재사용 대기시간 6% 감소",
+    ],
+)
+def test_option_text_outside_combat_power_is_ignored(text):
+    total = cp._Total()
+    total.add_text(text, 280)
+    assert total == cp._Total()
+
+
+# ── 세트 개수·무기 환산 ──────────────────────────────────────────────────────
+
+
+def _arcane(count: int) -> list[dict]:
+    slots = ("모자", "신발", "장갑", "망토", "어깨장식")[:count]
+    return [_item(f"아케인셰이드 나이트{slot}", slot) for slot in slots]
+
+
+def test_liberated_weapon_counts_as_lucky_item():
+    weapon = _item("제네시스 스피어", "무기")
+    assert count_sets([*_arcane(4), weapon]) == {
+        "아케인셰이드 세트": 5,
+        "에테르넬 세트": 1,
+    }
+    assert (
+        count_sets([*_arcane(2), weapon])["아케인셰이드 세트"] == 2
+    )  # 3개 미만은 미적용
+
+
+def test_lucky_hat_applies_once_with_liberated_weapon():
+    hat = _item("카오스 벨룸의 헬름")
+    weapon = _item("제네시스 스피어", "무기")
+    assert count_sets([*_arcane(5)[1:], hat])["아케인셰이드 세트"] == 5
+    assert count_sets([*_arcane(5)[1:], hat, weapon])["아케인셰이드 세트"] == 5
+
+
+def test_secondary_weapon_and_spare_ring_are_not_set_members():
+    items = [
+        _item("앱솔랩스 블레이드", "보조무기"),
+        _item("고통의 근원", "예비 특수 반지"),
+    ]
+    assert count_sets(items) == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "base", "add", "total", "expected"),
+    [  # 제네시스 22성 1추 → 활 832, 2추 → 789 (게임 내 환산값)
+        ("제네시스 가즈", 172, 106, 545, 832),
+        ("제네시스 스피어", 340, 163, 828, 788),
+        ("이름 모를 무기", 100, 0, 200, 200),
+    ],
+)
+def test_weapon_attack_is_converted_to_bow(name, base, add, total, expected):
+    weapon = _item(name, "무기", star=22, attack_power=total) | {
+        "item_base_option": {"attack_power": str(base)},
+        "item_add_option": {"attack_power": str(add)},
+        "item_etc_option": {"attack_power": "72"},
+    }
+    adjusted = total + cp._weapon_adjustment(weapon, "공격력")
+    assert adjusted == pytest.approx(expected, abs=1)
+
+
+def test_zero_counts_only_one_weapon():
+    items = [_item("라즐리", "무기"), _item("라피스", "보조무기")]
+    m = _materials(job="제로", equipment={"preset_no": 1, "item_equipment": items})
+    assert [i["item_name"] for i in cp._preset_items(m, 1)] == ["라즐리"]
+
+
+# ── 조회 + 대체 ──────────────────────────────────────────────────────────────
+
+
+class _Nexon:
+    """fetch_best_power 가 부르는 메서드만 흉내. 날짜 지정 stat = 과거 전투력."""
+
+    def __init__(self, m: PowerMaterials, *, past="90000", **basic):
+        self._m, self._past = m, past
+        self._basic = {
+            "character_class": m.job,
+            "character_level": m.level,
+            "world_name": "스카니아",
+            "character_guild_name": None,
+            "access_flag": "true",
+        } | basic
+        self.dated = 0
+
+    async def character_basic(self, ocid):
+        return self._basic
+
+    async def character_stat(self, ocid, date=None):
+        if date is None:
+            return self._m.stat
+        self.dated += 1
+        return {"final_stat": [{"stat_name": "전투력", "stat_value": self._past}]}
+
+    def __getattr__(self, name):
+        attribute = {
+            "character_item_equipment": "equipment",
+            "character_set_effect": "set_effect",
+            "character_hyper_stat": "hyper_stat",
+            "character_ability": "ability",
+            "character_hexamatrix_stat": "hexa_stat",
+            "character_symbol_equipment": "symbol",
+            "character_pet_equipment": "pet",
+            "character_beginner_skill": "skill",
+            "union_raider": "raider",
+            "union_artifact": "artifact",
+            "union_champion": "champion",
+        }[name]
+
+        async def call(ocid):
+            return getattr(self._m, attribute)
+
+        return call
+
+
+_TODAY = date(2026, 12, 28)
+
+
+async def test_fetch_best_power_estimates_without_weekly_calls():
+    nexon = _Nexon(_with_power(_materials(), _HUNT_POWER))
+    best = await fetch_best_power(nexon, "o", _TODAY)
+    assert best.estimated and best.issue is None
+    assert best.value == pytest.approx(_HUNT_POWER * 1.5, abs=2)
+    assert nexon.dated == 0
+
+
+async def test_fetch_best_power_falls_back_to_weekly_max_with_issue():
+    nexon = _Nexon(_with_power(_materials(), 1000))  # 비율 이탈
+    best = await fetch_best_power(nexon, "o", _TODAY)
+    assert (best.value, best.estimated) == (90000, False)
+    assert "비율 이탈" in best.issue
+
+
+@pytest.mark.parametrize(
+    "basic", [{"world_name": "챌린저스2"}, {"access_flag": "false"}]
+)
+async def test_expected_fallbacks_are_not_reported(basic):
+    best = await fetch_best_power(
+        _Nexon(_with_power(_materials(), 1000), **basic), "o", _TODAY
+    )
+    assert best == BestPower(90000, estimated=False, issue=None)
+
+
+async def test_material_fetch_failure_falls_back():
+    nexon = _Nexon(_with_power(_materials(), _HUNT_POWER))
+
+    async def broken(ocid):
+        raise NexonAPIError("OPENAPI00001", "x", error_class=ErrorClass.NEXON_API)
+
+    nexon.union_raider = broken
+    best = await fetch_best_power(nexon, "o", _TODAY)
+    assert best.value == 90000 and not best.estimated and best.issue
+
+
+# ── 표시·운영 기록 ───────────────────────────────────────────────────────────
+
+
+def _info(best: BestPower | None, power: str = "200000000") -> SimpleNamespace:
+    return SimpleNamespace(combat_power=power, best_power=best)
+
+
+def test_render_power_shows_basis_and_current_setting():
+    text = char_commands._render_power(_info(BestPower(600000000, estimated=True)))
+    assert text == "전투력 **6억**\n최고 프리셋 기준(계산값) · 현재 세팅 2억"
+    same = char_commands._render_power(_info(BestPower(200000000, estimated=True)))
+    assert same.endswith("최고 프리셋 기준(계산값)")
+    weekly = char_commands._render_power(_info(BestPower(300000000, estimated=False)))
+    assert "최근 7일 최고값" in weekly
+
+
+async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
+    info = service.SpecInfo(
+        280, "히어로", "스카니아", "1", None, (), None, (), (), (), (), None
+    )
+
+    async def fake_spec(nexon, ocid):
+        return info
+
+    async def fake_best(nexon, ocid, today, *, cache=None):
+        return BestPower(
+            5, estimated=False, issue="세트 개수 불일치" if ocid == "bad" else None
+        )
+
+    recorded = []
+
+    async def fake_record(session_factory, **fields):
+        recorded.append(fields)
+
+    monkeypatch.setattr(service, "fetch_spec", fake_spec)
+    monkeypatch.setattr(service, "fetch_best_power", fake_best)
+    monkeypatch.setattr(char_commands.error_log, "record", fake_record)
+    targets = [
+        Target(guild_id=1, discord_user_id=n, nickname=o, ocid=o)
+        for n, o in enumerate(("good", "bad"))
+    ]
+    deps = SimpleNamespace(
+        nexon=object(), session_factory=object(), combat_power_cache={}
+    )
+    outcomes = await char_commands.fetch_spec_outcomes(deps, targets)
+    assert [o.data.best_power.value for o in outcomes] == [5, 5]
+    [row] = recorded
+    assert (row["error_type"], row["target_ocid"]) == ("power_estimate", "bad")
+
+
+async def test_comparison_sorts_by_best_power_and_marks_fallback(monkeypatch):
+    captured = {}
+
+    def fake_table(title, headers, rows, targets, *, footer, **_):
+        captured.update(rows=rows, footer=footer)
+
+    monkeypatch.setattr(char_commands.comparison, "table_image_message", fake_table)
+
+    def outcome(name, best):
+        info = SimpleNamespace(
+            combat_power="1",
+            best_power=best,
+            hexa_core_by_type=(),
+            hexa_stat_triples=(),
+        )
+        target = Target(guild_id=1, discord_user_id=None, nickname=name, ocid=name)
+        return TargetOutcome(target=target, data=info)
+
+    outcomes = [
+        outcome("낮음", BestPower(100000000, estimated=False)),
+        outcome("높음", BestPower(200000000, estimated=True)),
+    ]
+    await char_commands.build_spec_comparison(
+        object(), outcomes, outcomes, title="t", footer="최신 기준"
+    )
+    assert [row[1] for row in captured["rows"]] == ["높음", "낮음"]
+    assert captured["rows"][1][2] == "1억*"
+    assert captured["footer"].splitlines() == [
+        "전투력 = 최고 프리셋 기준(계산값) · * = 최근 7일 최고값",
+        "최신 기준",
+    ]

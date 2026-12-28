@@ -87,7 +87,7 @@ class NexonClient:
         self._image_cache: dict[
             str, bytes
         ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 영구 캐시)
-        # 최신 스펙 단기 캐시(D5): (path, ocid) → (응답, 저장 시각 monotonic).
+        # 최신 스펙 단기 캐시(D5): (path, ocid 또는 길드 키) → (응답, 저장 시각 monotonic).
         self._spec_cache: dict[tuple[str, str], tuple[dict, float]] = {}
 
     async def aclose(self) -> None:
@@ -333,13 +333,16 @@ class NexonClient:
     async def _spec(self, path: str, ocid: str, date: str | None = None) -> dict:
         if date is not None:  # 과거 스냅샷 조회는 비캐시(기존 CombatPowerCache 담당)
             return await self._request(path, ocid=ocid, date=date)
-        cached = self._spec_cache.get((path, ocid))
+        return await self._cached(path, ocid, ocid=ocid)
+
+    async def _cached(self, path: str, key: str, **params: object) -> dict:
+        cached = self._spec_cache.get((path, key))
         if cached is not None:
             data, stored_at = cached
             if time.monotonic() - stored_at < SPEC_CACHE_TTL:
                 return data
-        data = await self._request(path, ocid=ocid, date=None)
-        self._spec_cache[(path, ocid)] = (data, time.monotonic())
+        data = await self._request(path, **params)
+        self._spec_cache[(path, key)] = (data, time.monotonic())
         return data
 
     async def character_basic(self, ocid: str, date: str | None = None) -> dict:
@@ -377,6 +380,39 @@ class NexonClient:
 
     async def union_champion(self, ocid: str, date: str | None = None) -> dict:
         return await self._spec("maplestory/v1/user/union-champion", ocid, date)
+
+    # ── 최고 프리셋 전투력 재료 (ADR-0031) — 최신 스냅샷만 쓴다 ─────────────
+
+    async def character_hyper_stat(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/character/hyper-stat", ocid)
+
+    async def character_set_effect(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/character/set-effect", ocid)
+
+    async def character_pet_equipment(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/character/pet-equipment", ocid)
+
+    async def character_beginner_skill(self, ocid: str) -> dict:
+        """0차 스킬(정령의 축복·해방 스킬 등)."""
+        return await self._cached(
+            "maplestory/v1/character/skill", ocid, ocid=ocid, character_skill_grade="0"
+        )
+
+    async def union_raider(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/user/union-raider", ocid)
+
+    async def guild(self, name: str, world: str) -> dict:
+        """길드명+월드 → 길드 기본 정보(길드 스킬 포함)."""
+        found = await self._cached(
+            "maplestory/v1/guild/id",
+            f"{world}/{name}",
+            guild_name=name,
+            world_name=world,
+        )
+        oguild_id = found["oguild_id"]
+        return await self._cached(
+            "maplestory/v1/guild/basic", oguild_id, oguild_id=oguild_id
+        )
 
     # ── 스케줄러 알리미 (개인 키 + ocid, 오늘=date 무지정) ───────────────────
     #

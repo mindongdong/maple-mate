@@ -120,6 +120,7 @@ def _info(image_url):
         hexa_cores=(),
         hexa_stats=(),
         image_url=image_url,
+        best_power=None,
     )
 
 

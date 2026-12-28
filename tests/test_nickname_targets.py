@@ -567,6 +567,7 @@ async def test_spec_guest_single_detail_has_no_mention(monkeypatch):
             hexa_cores=(),
             hexa_stats=(),
             image_url=None,
+            best_power=None,
         )
         return [TargetOutcome(target=t, data=info) for t in targets]
 
