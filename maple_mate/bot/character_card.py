@@ -11,14 +11,21 @@ from .canvas import (
     DARK,
     MUTED,
     NAME,
+    SIZE_BODY,
+    SIZE_HERO,
+    SIZE_NOTE,
+    SIZE_SMALL,
+    SIZE_TITLE,
     TILE,
+    WIDTH,
     Canvas,
     load_character,
 )
+from .tokens import PX
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_W = 780
-_PAD, _GAP = 26, 10
+_W = WIDTH
+_PAD, _GAP = PX["space-4"], PX["space-2"]
 _HEADER = 62
 _PER_ROW = 5
 
@@ -47,16 +54,16 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
     rows = -(-len(tiles) // columns)
     c = Canvas(_W, _HEADER + rows * (tile_h + _GAP) - _GAP + _PAD)
 
-    c.text(_PAD, 22, "내 캐릭터", 24, NAME, bold=True, anchor="la")
-    x = _PAD + c.width("내 캐릭터", 24, True) + 10
-    c.text(x, 28, f"{len(tiles)} / {limit}", 18, MUTED, anchor="la")
+    c.text(_PAD, 22, "내 캐릭터", SIZE_TITLE, NAME, bold=True, anchor="la")
+    x = _PAD + c.width("내 캐릭터", SIZE_TITLE, True) + 10
+    c.text(x, 28, f"{len(tiles)} / {limit}", SIZE_SMALL, MUTED, anchor="la")
 
     for i, tile in enumerate(tiles):
         x = _PAD + (i % columns) * (tile_w + _GAP)
         y = _HEADER + (i // columns) * (tile_h + _GAP)
         center = x + tile_w / 2
         outline = ACCENT if tile.representative else None
-        c.box(x, y, x + tile_w, y + tile_h, 12, TILE, outline=outline)
+        c.box(x, y, x + tile_w, y + tile_h, PX["radius-md"], TILE, outline=outline)
         c.character(
             load_character(tile.image),
             center,
@@ -66,18 +73,19 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
             height=int((body_h - 6) / zoom),
         )
         if tile.representative:
-            c.box(x + 8, y + 8, x + 52, y + 31, 11, ACCENT)
-            c.text(x + 30, y + 19.5, "대표", 14, DARK, bold=True, anchor="mm")
-        name = c.fit(tile.name, 18, True, int(tile_w) - 8)
-        c.text(center, y + body_h + 12, name, 18, NAME, bold=True)
+            c.pill(x + 32, y + PX["space-1"], "대표", SIZE_NOTE, DARK, ACCENT)
+        name = c.fit(tile.name, SIZE_SMALL, True, int(tile_w) - 8)
+        c.text(center, y + body_h + 12, name, SIZE_SMALL, NAME, bold=True)
         level = _level(tile.level)
         if tile.challengers:
-            left = center - c.width(f"{level} 챌린저스", 16, False) / 2
-            c.text(left, y + body_h + 38, level, 16, MUTED, anchor="la")
-            left += c.width(f"{level} ", 16, False)
-            c.text(left, y + body_h + 38, "챌린저스", 16, CHALLENGERS, anchor="la")
+            left = center - c.width(f"{level} 챌린저스", SIZE_NOTE, False) / 2
+            c.text(left, y + body_h + 38, level, SIZE_NOTE, MUTED, anchor="la")
+            left += c.width(f"{level} ", SIZE_NOTE, False)
+            c.text(
+                left, y + body_h + 38, "챌린저스", SIZE_NOTE, CHALLENGERS, anchor="la"
+            )
         else:
-            c.text(center, y + body_h + 38, level, 16, MUTED)
+            c.text(center, y + body_h + 38, level, SIZE_NOTE, MUTED)
     return c.png()
 
 
@@ -87,8 +95,8 @@ def render_registered(
     """방금 등록한 캐릭터 한 명 → PNG."""
     c = Canvas(_W, 320)
     c.character(load_character(image), 150, 290, zoom=3.5, half=36, height=78)
-    c.text(290, 104, "등록 완료!", 20, ACCENT, bold=True, anchor="la")
-    c.text(290, 134, name, 32, NAME, bold=True, anchor="la")
+    c.text(290, 104, "등록 완료!", SIZE_BODY, ACCENT, bold=True, anchor="la")
+    c.text(290, 134, name, SIZE_HERO, NAME, bold=True, anchor="la")
     detail = " · ".join(filter(None, [_level(level), world]))
-    c.text(290, 182, detail, 20, MUTED, anchor="la")
+    c.text(290, 182, detail, SIZE_BODY, MUTED, anchor="la")
     return c.png()

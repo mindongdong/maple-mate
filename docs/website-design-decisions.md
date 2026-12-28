@@ -189,7 +189,7 @@
 ## 3. 열린 항목 / 의존성 — 해소 현황
 
 - ⚠️ **#36 배포 조율(D5)**: **여전히 유효**. 웹은 post-#36 상태 문서화 → **사이트 공개 = 봇의 #36 실제 배포 이후**(비틱 숨김·권한제거·알림통일 라이브 전제). #36 은 저장소에 머지됨(커밋 `771db88`).
-- ✅ **정확한 hex 확정**: `site/app/globals.css` 에 토큰화. **AA 검증 후 3건 조정** — teal 링크 `#0E8C92→#0B7C82`(white 4.98), muted `#94A3B8→#64748B`(4.76), CTA 는 브랜드 오렌지(`#E0700A`, 그래픽 전용)와 분리한 `--cta #B85906`(흰 텍스트 4.7:1, 크기 무관 AA).
+- ✅ **정확한 hex 확정**: `site/app/globals.css` 에 토큰화(#96 에서 `site/app/tokens.css` 로 옮김, 기준은 [DESIGN.md](../DESIGN.md)). **AA 검증 후 3건 조정** — teal 링크 `#0E8C92→#0B7C82`(white 4.98), muted `#94A3B8→#64748B`(4.76), CTA 는 브랜드 오렌지(`#E0700A`, 그래픽 전용)와 분리한 `--cta #B85906`(흰 텍스트 4.7:1, 크기 무관 AA).
 - ✅ **마스코트 2폼 제작(D2)**: 최종 자산 = **`icon_2.png`(주황버섯 갓+스팟+카와이 얼굴) 기반 래스터**(흰 배경 flood-fill 제거) → `site/public/mascot.png`(512² 투명)·`favicon.png`·`apple-touch-icon.png`. `MushroomFull`/`MushroomMark` 두 폼 모두 동일 자산을 크기만 달리 렌더. 초기 SVG placeholder 는 폐기.
 - ✅ **다음 단계(구현)**: `designer` 목업 단계 없이 **채택 목업(hero-3·commands)을 Nextra `site/` 로 직접 구현**. 데모 서버 재캡처 스샷은 **미완**(실데이터 금지 → 현재 CSS 임베드 목업, 교체 런북 = [website-screenshot-capture](./website-screenshot-capture.md)).
 
