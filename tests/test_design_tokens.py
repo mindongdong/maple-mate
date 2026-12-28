@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import io
 import re
 from collections import Counter
@@ -9,26 +10,18 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageColor, ImageFont
 
 from maple_mate.bot import canvas, embeds, table_image, tokens
 from maple_mate.bot.canvas import Canvas
-from maple_mate.bot.character_card import (
-    CharacterTile,
-    render_character_list,
-    render_registered,
-)
-from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
-from maple_mate.bot.podium_card import Stand, render_podium
-from maple_mate.bot.rank_card import RankCell, render_rank_page
-from maple_mate.bot.solo_card import render_solo
-from maple_mate.bot.spec_card import Climber, render_spec_card
+from scripts.card_gallery import SAMPLES
+
+from .card_helpers import OLD_CARDS
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SITE = _ROOT / "site"
 _TOKENS_CSS = (_SITE / "app" / "tokens.css").read_text(encoding="utf-8")
 _GLOBALS_CSS = (_SITE / "app" / "globals.css").read_text(encoding="utf-8")
-_CHARACTER = (_SITE / "scripts/characters/archer_A00_E02.png").read_bytes()
 _DEFINED = re.compile(r"(--[\w-]+)\s*:")
 
 
@@ -185,51 +178,72 @@ def test_smallest_text_is_16px():
     assert min(v for k, v in tokens.PX.items() if k.startswith("size-")) == 16
 
 
-# ── 남는 카드 3종 ───────────────────────────────────────────────────────────
+# ── 카드 코드 ───────────────────────────────────────────────────────────────
+
+_BOT = Path(canvas.__file__).parent
+_CANVAS_ONLY = {"ImageFont", "ImageDraw", "_load_fonts", "draw"}
 
 
-def _runner(value: float) -> Runner:
-    return Runner("긴이름의메이플친구들", "Lv.288 (99%) · 19위", value, _CHARACTER)
+def _strays(source: str) -> list[str]:
+    """토큰을 거치지 않은 색 값과, `Canvas` 를 거치지 않은 글꼴·그리기."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        match node:
+            case ast.Tuple(elts=parts) | ast.List(elts=parts) if len(parts) in (3, 4):
+                values = [getattr(part, "value", None) for part in parts]
+                stray = all(type(v) is int and 0 <= v <= 255 for v in values)
+            case ast.Constant(value=str(text)):
+                stray = bool(re.fullmatch(r"#[0-9A-Fa-f]{3,8}", text))
+                stray |= text.lower() in ImageColor.colormap
+            case ast.Call(func=ast.Attribute(attr="Color" | "Colour" | "from_rgb")):
+                stray = any(isinstance(arg, ast.Constant) for arg in node.args)
+            case ast.Name(id=name) | ast.Attribute(attr=name) | ast.alias(name=name):
+                stray = name in _CANVAS_ONLY
+            case _:
+                stray = False
+        if stray:
+            found.append(ast.unparse(node))
+    return found
 
 
-def _cards():
-    climber = Climber("닉", "별명", 123_456_780_000, "1234억 5678만", [_CHARACTER])
-    tile = CharacterTile("닉", 287, challengers=True, representative=True)
-    race = RaceCard(
-        [_runner(287.1), _runner(288.5)], [Gap("역전!")], "이제 1위", "챌린저스"
-    )
-    trio = RaceCard(
-        [_runner(v) for v in (1.1, 2, 3)], [Gap("1레벨")] * 2, "", "챌린저스"
-    )
-    stand = Stand("닉", "별명", "1억", 1, 1, tied=True)
-    cells = [RankCell(rank, "닉", "1억", tied=True, mine=True) for rank in (10, 100)]
-    render_podium([stand] * 3, cells=cells, badge="챌린저스", frame_ms=180)
-    render_rank_page("순위", 2, cells, badge="챌린저스")
-    render_solo("닉", "Lv.287", "전투력", "1억", caption="안내", badge="챌린저스")
-    render_spec_card([climber] * 5, frame_ms=180)
-    render_character_list([tile] * 3, 10)
-    render_character_list([tile] * 10, 10)
-    render_registered("닉", 287, "스카니아", None)
-    render_race_card(race)
-    return render_race_card(trio)
+def test_new_cards_use_only_tokens():
+    names = {path.name for path in _BOT.glob("*.py")}
+    assert OLD_CARDS <= names
+    for name in names - OLD_CARDS:
+        strays = _strays((_BOT / name).read_text(encoding="utf-8"))
+        if name == "canvas.py":  # 글꼴과 그리기는 여기에만 있다
+            strays = [s for s in strays if s.split(".")[-1] not in _CANVAS_ONLY]
+        assert strays == [], name
 
 
-def test_cards_use_only_token_text_sizes(monkeypatch):
-    used = set()
-    original = Canvas.text
+@pytest.mark.parametrize(
+    "code",
+    [
+        "c.box(0, 0, 9, 9, 0, (255, 156, 56))",
+        "COLOR = [255, 156, 56, 128]",
+        "ORANGE = '#FF9C38'",
+        "c.dot(0, 0, 1, 'orange')",
+        "discord.Color(0xFF9C38)",
+        "discord.Color.from_rgb(255, 156, 56)",
+        "from PIL import ImageFont",
+        "PIL.ImageDraw.Draw(image)",
+        "from .canvas import _load_fonts",
+        "c.draw.text((0, 0), '글')",
+    ],
+)
+def test_stray_style_is_caught(code):
+    assert _strays(code)
 
-    def text(self, x, y, value, size, fill, **kwargs):
-        used.add(size)
-        original(self, x, y, value, size, fill, **kwargs)
 
-    monkeypatch.setattr(Canvas, "text", text)
-    _cards()
-    assert used <= {v for k, v in tokens.PX.items() if k.startswith("size-")}
+def test_text_is_placed_the_same_everywhere():
+    """시스템에 `libfribidi` 가 있는지에 따라 글자 자리가 달라지지 않는다."""
+    engines = {font.layout_engine for font in canvas._load_fonts(32)}
+    assert engines == {ImageFont.Layout.BASIC}
 
 
 def test_news_card_has_no_outer_frame():
     """다른 카드처럼 카드 바탕이 그림 끝까지 온다."""
-    image = Image.open(io.BytesIO(_cards())).convert("RGB")
+    image = Image.open(io.BytesIO(SAMPLES["레벨, 나 없음"]())).convert("RGB")
     corner = image.getpixel((0, 0))
     assert max(abs(a - b) for a, b in zip(corner, canvas.PANEL, strict=True)) <= 3
     assert image.width == tokens.PX["width"] * canvas.SCALE

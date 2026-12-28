@@ -79,10 +79,12 @@ _FACE_Y = 154  # 원본에서 얼굴 중심
 
 def _load_fonts(size: int) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
     """(본문 Regular, 헤더/강조 Bold) 폰트. 후보를 순회하고 모두 실패하면 기본 폰트."""
+    # 기본값은 시스템에 libfribidi 가 있는지에 따라 글자 자리가 달라진다 (#98).
+    basic = ImageFont.Layout.BASIC
     for reg_path, reg_idx, bold_path, bold_idx in _FONT_CANDIDATES:
         try:
-            regular = ImageFont.truetype(reg_path, size, index=reg_idx)
-            bold = ImageFont.truetype(bold_path, size, index=bold_idx)
+            regular = ImageFont.truetype(reg_path, size, reg_idx, layout_engine=basic)
+            bold = ImageFont.truetype(bold_path, size, bold_idx, layout_engine=basic)
             return regular, bold
         except OSError:
             continue

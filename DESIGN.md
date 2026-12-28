@@ -4,7 +4,7 @@
 
 - 토큰 그림: [tokens.png](docs/mockups/design-system/tokens.png)
 - 부품 그림: [parts.png](docs/mockups/design-system/parts.png). `캐릭터`부터 아래가 부품이고, 그 위는 소유자가 정한 모습이다
-- 인원별 변형과 상태 화면: [gallery.png](docs/mockups/card-variants/gallery.png). `PYTHONPATH=. uv run python scripts/card_gallery.py`로 다시 만든다
+- 지금 모든 카드의 모습: [tests/cards](tests/cards). 원본은 `PYTHONPATH=. uv run python scripts/card_gallery.py`로 `.cards/`에 뽑는다
 
 ## 원칙
 
@@ -155,6 +155,8 @@
 2. 봇의 `Canvas`로 그려 `docs/mockups/<기능>/`에 PNG로 둔다. 디스코드의 버튼과 메시지 바탕은 디스코드 색을 흉내 낸다.
 3. 캐릭터 그림은 `site/scripts/characters/<직업>_<동작>_<표정>.png`를 쓴다. 없는 자세는 있는 그림으로 대신하고 시안에 적는다. 이름과 수치는 지어낸 값만 쓴다.
 4. 가장 긴 이름, 큰 숫자, 그림 없음까지 그려 보고 눈으로 확인한다.
+5. 이미 구현된 카드의 모습은 `scripts/card_gallery.py`로 뽑아 시안과 맞춘다.
+6. 새 카드를 구현하면 `card_gallery.py`의 `SAMPLES`에 더하고 `--update`로 기준 이미지를 만든다.
 
 레포 폴더에서 `PYTHONPATH=. uv run python <파일>`로 실행하는 예:
 

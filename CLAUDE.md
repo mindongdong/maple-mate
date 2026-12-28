@@ -85,6 +85,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | 린트 | `uv run ruff check .`, `uv run ruff format --check .` | |
 | 마이그레이션 확인 | `uv run alembic upgrade head`, `uv run alembic check` | `DATABASE_URL`이 가리키는 DB에 적용된다. 로컬 DB는 `docker compose up -d db`(호스트 포트 5433) |
 | 카드 렌더 | `uv run python site/scripts/render_demo_shots.py` | `site/public/shots/`를 덮어쓴다. 렌더 코드를 바꾸지 않았다면 달라진 이미지는 되돌린다 |
+| 카드 갤러리 | `PYTHONPATH=. uv run python scripts/card_gallery.py` | 모든 카드의 원본을 `.cards/`에 뽑는다. 카드를 일부러 바꿨으면 `--update`로 기준 이미지(`tests/cards/`)도 바꾼다. 리눅스에서만 한다 |
 | 사이트 확인 | `npm ci`, `npm run check:drift`, `npm run build` | `site/`에서 실행한다 |
 
 ## 금지 사항
