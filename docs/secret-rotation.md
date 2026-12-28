@@ -1,0 +1,66 @@
+# 비밀 교체 절차
+
+비밀 값은 봇의 Railway 변수에만 둔다. 레포, 이슈, 채팅, 에이전트 작업 폴더에는 적지 않는다. 교체는 소유자가 한다.
+
+## 순서
+
+샜거나 샌 것 같으면 바로 바꾼다. 샌 곳의 글을 지우는 것은 바꾼 다음이다. 지워도 이미 읽혔을 수 있다.
+
+1. 새 값을 만든다.
+2. Railway의 봇 서비스 변수에 넣는다.
+3. 다시 배포하고 `/health`의 `status`를 본다.
+4. 옛 값이 더는 통하지 않는지 확인한다.
+
+## 비밀별 방법
+
+| 비밀 | 변수 | 새 값 | 바꾼 뒤 확인 |
+| --- | --- | --- | --- |
+| 봇 토큰 | `DISCORD_BOT_TOKEN` | 디스코드 개발자 포털의 Bot에서 다시 발급한다. 옛 토큰은 바로 죽고, 새 토큰으로 배포할 때까지 봇이 꺼진다 | `/health`의 `discord`가 `ok` |
+| 넥슨 앱 키 | `NEXON_APP_KEY` | 넥슨 Open API에서 새 키를 발급하고 옛 키를 없앤다 | `/스펙`을 실행한 뒤 `/health`의 `nexon.state`가 `ok`. 새 키가 서비스 단계인지 본다. 개발 단계면 `NEXON_THROTTLE`을 비운다 |
+| 운영자 토큰 | `OPERATOR_TOKEN` | 임의의 긴 문자열 | 아래 [운영자 토큰 확인](#운영자-토큰-확인) |
+| DB 비밀번호 | `DATABASE_URL` | Railway의 Postgres 서비스에서 비밀번호를 다시 만든다. 변수가 참조가 아니라 직접 넣은 값이면 새 주소로 바꾼다 | `/health`의 `db`가 `ok`. 옛 주소로는 접속되지 않는다 |
+| 암호화 키 | `FERNET_MASTER_KEY` | 새 Fernet 키 | 아래 [암호화 키](#암호화-키) |
+
+임의의 긴 문자열과 Fernet 키는 개인 컴퓨터에서 만들어 바로 Railway에 붙여 넣는다.
+
+```bash
+uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+### 운영자 토큰 확인
+
+옛 토큰으로 부르면 401이어야 한다. 본문이 비어 있어 토큰이 살아 있어도 422로 끝나고 아무것도 발송되지 않는다. 옛 토큰은 입력해도 화면에 나오지 않는다.
+
+```bash
+read -rs OLD
+printf 'header = "Authorization: Bearer %s"\n' "$OLD" |
+  curl -s -o /dev/null -w '%{http_code}\n' -K - -X POST -d '{}' https://<봇 주소>/sunday/broadcast
+unset OLD
+```
+
+## 암호화 키
+
+저장된 개인 키를 새 키로 다시 암호화하지 않는다. 옛 암호문은 백업에 남아 옛 키로 계속 풀린다. 그래서 저장된 키를 모두 비우고, 유저가 넥슨에서 새 키를 발급받아 다시 등록한다.
+
+1. `FERNET_MASTER_KEY`를 새 키로 바꾸고 배포한다.
+2. 배포가 끝나면 바로 DB에서 아래를 실행한다. 그 전까지는 옛 키로 저장한 값을 읽지 못해 기록 조회와 스케줄러 DM이 실패한다. 배포와 실행 사이에 등록한 사람도 다시 등록해야 한다.
+
+   ```sql
+   BEGIN;
+   UPDATE registration SET api_key_encrypted = NULL, updated_at = now()
+    WHERE api_key_encrypted IS NOT NULL;
+   DELETE FROM history_cache;
+   COMMIT;
+   ```
+
+3. `/스타포스`를 실행해 키 등록 안내가 나오는지 본다.
+4. 유저에게 알린다: 넥슨 Open API에서 쓰던 키를 없애고 새 키를 발급받아 `/키등록`으로 다시 등록한다. 옛 키는 유저가 없애야 죽는다.
+
+캐릭터, 대표, 소식 참여, 알림 설정은 남고 키를 다시 등록하면 이어진다. 교체 전 백업으로 되돌리면 2번을 다시 실행한다.
+
+SQL은 지금 테이블 기준이다. 계정 모델이 바뀌면(#105) 새 테이블에 맞춘다.
+
+## 유저 한 명의 개인 키
+
+유저가 넥슨 Open API에서 새 키를 발급받고 옛 키를 없앤 뒤 `/키등록`으로 다시 등록한다. 새 키가 옛 키를 덮어쓴다. 소유자가 할 일은 없다.

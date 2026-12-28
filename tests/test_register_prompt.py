@@ -5,16 +5,22 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import discord
+import httpx
 import pytest
+from cryptography.fernet import Fernet
 
 from maple_mate.bot import cooldowns
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.database.core import make_engine, make_session_factory
+from maple_mate.nexon.client import NexonClient
 from maple_mate.registration import commands as reg_commands
 from maple_mate.registration import prompt
+from maple_mate.security.crypto import KeyCipher
 
 _BASE = 1_000_000.0  # 0 epoch 은 Cooldown 의 time.time() 폴백에 걸린다(test_cooldowns 와 동일)
 
@@ -23,6 +29,12 @@ class _Response:
     def __init__(self) -> None:
         self.sent: list[dict] = []
         self.modals: list = []
+
+    def is_done(self) -> bool:
+        return False
+
+    async def defer(self, **kwargs) -> None:
+        self.sent.append(kwargs)
 
     async def send_message(self, **kwargs) -> None:
         self.sent.append(kwargs)
@@ -153,6 +165,76 @@ async def test_key_submit_calls_key_handler(monkeypatch):
     modal.api_key._value = "test_key"
     await modal.on_submit(_interaction())
     assert calls == [("DEPS", "test_key")]
+
+
+async def test_key_command_takes_no_option_and_opens_the_modal():
+    """슬래시 옵션에 넣은 값은 입력하는 동안 화면에 그대로 남는다 — 키는 입력창으로만 받는다."""
+    bot = MapleMateBot(deps=object(), dev_guild_id=None)
+    bot._register_commands()
+    command = bot.tree.get_command("키등록")
+    assert command.parameters == []
+    interaction = _interaction()
+    await command.callback(interaction)
+    [modal] = interaction.response.modals
+    assert isinstance(modal, prompt.KeyModal)
+    assert modal.timeout is not None
+
+
+_FAKE_KEY = "live_fake0key0for0tests"
+
+
+def _nexon_down(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError(f"boom {_FAKE_KEY}")
+
+
+def _nexon_answers(status: int, code: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        error = {"name": code, "message": f"bad key {_FAKE_KEY}"}
+        return httpx.Response(status, json={"error": error})
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    ("key", "nexon", "answer"),
+    [
+        (f"{_FAKE_KEY} x", _nexon_down, "무효"),  # 모양이 틀린 키
+        (_FAKE_KEY, _nexon_answers(400, "OPENAPI00005"), "무효"),
+        (_FAKE_KEY, _nexon_answers(500, "OPENAPI00001"), "잠시 후"),
+        (_FAKE_KEY, _nexon_down, "잠시 후"),
+        (_FAKE_KEY, lambda request: httpx.Response(200, json={}), None),  # DB 오류
+    ],
+)
+async def test_failed_key_registration_never_shows_the_key(caplog, key, nexon, answer):
+    caplog.set_level(logging.DEBUG)
+    engine = make_engine("postgresql://u:fake0db0password@127.0.0.1:1/db")
+    client = NexonClient(
+        "app", personal_throttle=0, retry_wait=0, transport=httpx.MockTransport(nexon)
+    )
+    interaction = _interaction()
+    interaction.client.deps = SimpleNamespace(
+        nexon=client,
+        cipher=KeyCipher(Fernet.generate_key()),
+        session_factory=make_session_factory(engine),
+    )
+    modal = prompt.KeyModal()
+    modal.api_key._value = key
+    try:
+        await modal.on_submit(interaction)
+    except OSError as exc:
+        assert answer is None
+        await modal.on_error(interaction, exc)  # discord.py 가 하는 대로 로그에 남긴다
+    finally:
+        await client.aclose()
+
+    replies = interaction.response.sent + interaction.followup.sent
+    assert replies and all(reply["ephemeral"] is True for reply in replies)
+    if answer is not None:
+        assert answer in interaction.followup.sent[-1]["embed"].description
+    shown = "".join(str(r["embed"].to_dict()) for r in replies if "embed" in r)
+    for secret in (_FAKE_KEY, "fake0db0password"):
+        assert secret not in shown
+        assert secret not in caplog.text
 
 
 async def test_repeated_submit_is_rejected_by_cooldown(monkeypatch):

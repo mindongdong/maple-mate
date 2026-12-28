@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
@@ -37,6 +38,8 @@ log = logging.getLogger(__name__)
 MAX_CHARACTERS_PER_USER = 10
 # 메이플 닉네임 최대 글자 수(영문 12자, 한글 6자). 넘으면 없는 닉네임이라 넥슨에 묻지 않는다.
 MAX_NICKNAME_LENGTH = 12
+# 키로 받는 모양 — 공백 없는 영문·숫자·기호 200자까지. 아니면 넥슨에 보내지 않는다.
+_KEY_SHAPE = re.compile(r"[!-~]{1,200}")
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -97,8 +100,9 @@ async def verify_and_encrypt_key(
     nexon: NexonClient, cipher: KeyCipher, api_key: str
 ) -> tuple[str | None, str | None]:
     """개인 키 검증 후 암호문. 성공 시 (암호문, None), 무효/오류 시 (None, 사용자메시지)."""
+    well_formed = _KEY_SHAPE.fullmatch(api_key) is not None
     try:
-        valid = await nexon.verify_personal_key(api_key)
+        valid = well_formed and await nexon.verify_personal_key(api_key)
     except NexonAPIError as exc:
         log.warning("키 검증 중 API 오류: %s", exc)
         return (

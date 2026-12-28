@@ -2,7 +2,7 @@
 
 멀티 캐릭터 모델(작업지시서): `/등록`(닉+키 한 방)을 4개로 분리했다.
 - `/캐릭터등록 닉네임` — 메이플 캐릭터를 등록(유저당 N개, 상한 10).
-- `/키등록 api키` — 개인 API 키 등록(유저당 1개, 이력류 조회 개방) → 성공 시 계정 동기화 화면(ADR-0025).
+- `/키등록` — 입력창으로 개인 API 키 등록(유저당 1개, 이력류 조회 개방) → 성공 시 계정 동기화 화면(ADR-0025).
 - `/대표지정 캐릭터` — 공개 명령(스펙·경험치 등)에 쓸 대표 캐릭터 지정(본인 캐릭터 자동완성).
 - `/캐릭터목록` — 등록 캐릭터 그림·대표(ephemeral, ADR-0033) + 관리 허브(계정 동기화·삭제·대표 변경·키 삭제,
   ADR-0023·0025).
@@ -35,7 +35,7 @@ from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.errors import NexonAPIError
 from . import service
-from .prompt import key_button, with_register_prompt
+from .prompt import _MODAL_TIMEOUT, KeyModal, key_button, with_register_prompt
 from .realm import is_challengers
 
 log = logging.getLogger(__name__)
@@ -972,13 +972,9 @@ def setup(bot: discord.Client) -> None:
     )
     @app_commands.allowed_installs(guilds=True, users=True)
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=False)
-    @app_commands.rename(api_key="api키")
-    @app_commands.describe(api_key="넥슨 개인 API 키")
     @cooldowns.settings_cooldown()
-    async def key_register_command(
-        interaction: discord.Interaction, api_key: str
-    ) -> None:
-        await handle_key_register(deps, interaction, api_key)
+    async def key_register_command(interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(KeyModal(timeout=_MODAL_TIMEOUT))
 
     @bot.tree.command(  # type: ignore[attr-defined]
         name="대표지정",
