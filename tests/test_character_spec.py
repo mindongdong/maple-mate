@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 
+from maple_mate.character.commands import single_detail_embed
 from maple_mate.character.service import (
     extract_combat_power,
     fetch_combat_power_on,
@@ -16,6 +18,7 @@ from maple_mate.character.service import (
     summarize_symbols,
 )
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+from maple_mate.registration.service import Target
 
 
 def test_extract_combat_power_finds_entry():
@@ -262,3 +265,21 @@ async def test_fetch_weekly_max_power_none_when_no_data_and_no_latest():
         await fetch_weekly_max_power(client, "oc1", date(2026, 6, 8), latest=None)
         is None
     )
+
+
+def test_detail_title_escapes_the_name():
+    info = SimpleNamespace(
+        combat_power="100",
+        level=280,
+        job="히어로",
+        ability_grade=None,
+        abilities=(),
+        symbols=SimpleNamespace(counts=()),
+        hexa_cores=(),
+        hexa_stats=(),
+        best_power=None,
+    )
+    target = Target(guild_id=1, discord_user_id=10, nickname="**<@1>**", ocid="o1")
+    embed = single_detail_embed(target, info, "푸터")
+    assert embed.title == r"\*\*\<@1>\*\* 스펙"
+    assert embed.description == "<@10>"  # 주인 태그는 그대로 눌린다

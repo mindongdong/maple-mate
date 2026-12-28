@@ -27,6 +27,7 @@ from ..bot.comparison_tabs import (
 )
 from ..bot.embeds import defer, make_embed
 from ..bot.modes import MODE_CHOICES, MODE_DESCRIBE, parse_mode
+from ..bot.names import safe_name
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..nexon.client import KST, NexonClient
@@ -89,7 +90,7 @@ def single_detail_embed(
     """단일 대상 스펙 상세 임베드 — `/스펙`(1명)·`/내캐릭터 스펙`(1캐릭) 공유."""
     # 설명에 유저 태그(누구 캐릭인지). 단일이라 표 대신 항목별 상세 필드.
     embed = make_embed(
-        realm_title(f"{target.nickname} 스펙", realm),
+        realm_title(f"{safe_name(target.nickname)} 스펙", realm),
         description=comparison.mention(target),
         footer=footer,
     )

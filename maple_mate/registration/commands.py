@@ -29,6 +29,7 @@ from ..bot.character_card import (
 )
 from ..bot.command_links import link_commands
 from ..bot.embeds import defer, make_embed
+from ..bot.names import safe_name
 from ..bot.scope import MSG_UNAVAILABLE, resolve_scope
 from ..character.motion import pose_image
 from ..dependencies import Deps
@@ -181,7 +182,7 @@ async def handle_set_representative(
     await interaction.followup.send(
         embed=make_embed(
             "대표 지정 완료",
-            f"대표 캐릭터를 **{nickname}** 으로 지정했어요. 스펙·경험치 등 공개 명령에 반영돼요.",
+            f"대표 캐릭터를 **{safe_name(nickname)}** 으로 지정했어요. 스펙·경험치 등 공개 명령에 반영돼요.",
         ),
         ephemeral=True,
     )
@@ -499,7 +500,7 @@ class CharacterManageView(_ManagedView):
     async def _picked_delete(self, interaction: discord.Interaction) -> None:
         self._pending = _selected_values(interaction)
         names = ", ".join(
-            c.nickname for c in self.characters if c.ocid in self._pending
+            safe_name(c.nickname) for c in self.characters if c.ocid in self._pending
         )
         self._render_confirm(f"{len(self._pending)}개 삭제", self._confirm_delete)
         await self._show(
@@ -519,7 +520,7 @@ class CharacterManageView(_ManagedView):
             )
             if not removed:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
-            note = f"🗑️ **{', '.join(removed)}** 삭제했어요."
+            note = f"🗑️ **{', '.join(map(safe_name, removed))}** 삭제했어요."
             if unsubscribed:
                 note += " 남은 캐릭터가 없어 스케줄러알림 구독도 해제했어요."
             elif was_rep:
@@ -545,7 +546,7 @@ class CharacterManageView(_ManagedView):
             )
             if nickname is None:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
-            return f"👑 대표를 **{nickname}** 으로 지정했어요."
+            return f"👑 대표를 **{safe_name(nickname)}** 으로 지정했어요."
 
         await self._act(interaction, action)
 
@@ -712,12 +713,12 @@ class AccountSyncView(_ManagedView):
         else:
             lines.append("가져올 새 캐릭터가 없어요.")
         if self.picked:
-            names = ", ".join(c.nickname for c in self.picked.values())
+            names = ", ".join(safe_name(c.nickname) for c in self.picked.values())
             lines.append(
                 f"선택됨: **{names}** (남은 자리 {self.room - len(self.picked)})"
             )
         if self.plan.missing:
-            names = ", ".join(c.nickname for c in self.plan.missing)
+            names = ", ".join(safe_name(c.nickname) for c in self.plan.missing)
             lines.append(
                 f"계정에서 찾을 수 없는 등록 캐릭터: {names} "
                 "— 다른 계정 캐릭터일 수 있어 자동으로 지우지 않아요."
@@ -778,7 +779,7 @@ class AccountSyncView(_ManagedView):
     async def _picked_cleanup(self, interaction: discord.Interaction) -> None:
         self._pending = _selected_values(interaction)
         names = ", ".join(
-            c.nickname for c in self.plan.missing if c.ocid in self._pending
+            safe_name(c.nickname) for c in self.plan.missing if c.ocid in self._pending
         )
         self._render_confirm(f"{len(self._pending)}개 삭제", self._confirm_cleanup)
         await self._show(interaction, f"⚠️ **{names}** 을(를) 등록에서 삭제할까요?")
@@ -792,7 +793,7 @@ class AccountSyncView(_ManagedView):
             )
             if not removed:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
-            note = f"🧹 **{', '.join(removed)}** 정리했어요."
+            note = f"🧹 **{', '.join(map(safe_name, removed))}** 정리했어요."
             if unsubscribed:
                 note += " 남은 캐릭터가 없어 스케줄러알림 구독도 해제했어요."
             return note

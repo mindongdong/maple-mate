@@ -422,6 +422,31 @@ async def test_cleanup_flow_deletes_selected_missing(monkeypatch):
     assert view.plan.missing == []
 
 
+async def test_names_in_messages_are_escaped(monkeypatch):
+    rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
+
+    async def fake_delete(sf, scope, uid, ocids):
+        return [rough], False
+
+    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    view = _sync_view(
+        monkeypatch,
+        account=[_acc("o1", rough, 280)],
+        registered=[_info("oX", rough, 9)],
+    )
+    await view._picked_import(_click(["o1"]))
+    description = view._embed(None).description
+    assert f"선택됨: **{escaped}** (" in description
+    assert f"등록 캐릭터: {escaped} —" in description
+
+    confirm = _click(["oX"])
+    await view._picked_cleanup(confirm)
+    assert f"**{escaped}** 을(를)" in confirm.response.edits[-1]["embed"].description
+    done = _click()
+    await view._confirm_cleanup(done)
+    assert f"**{escaped}** 정리했어요" in done.original_edits[-1]["embed"].description
+
+
 async def test_leave_goes_back_or_closes(monkeypatch):
     registered = [_info("c00", "캐00", 290, rep=True)]
     view = _sync_view(monkeypatch, account=_TWELVE, registered=registered, back=True)

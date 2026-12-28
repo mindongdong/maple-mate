@@ -31,6 +31,7 @@ from .comparison import (
     parse_nicknames,
 )
 from .embeds import make_embed
+from .names import safe_name
 
 log = logging.getLogger(__name__)
 
@@ -281,7 +282,9 @@ class ComparisonTabsView(discord.ui.View):
             if not fresh:
                 if not failed:
                     return Rejected(ALREADY_SHOWN, looked_up=True)
-                reasons = [f"• **{o.target.nickname}** — {o.error}" for o in failed]
+                reasons = [
+                    f"• **{safe_name(o.target.nickname)}** — {o.error}" for o in failed
+                ]
                 return Rejected("\n".join([NO_NEW_TARGETS, *reasons]), looked_up=True)
             if len(shown) + len(fresh) > MAX_SPECIFIED_TARGETS:
                 return Rejected(TARGETS_FULL, looked_up=True)

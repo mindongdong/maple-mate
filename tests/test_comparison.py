@@ -7,6 +7,7 @@ import io
 from PIL import Image
 
 from maple_mate.bot import comparison, table_image
+from maple_mate.bot.names import safe_name
 from maple_mate.registration.service import Target, TargetOutcome
 
 
@@ -129,6 +130,22 @@ def test_owner_legend_maps_nick_to_mention():
     )
     assert legend.startswith("👤")
     assert "손바 <@10>" in legend and "점프 <@20>" in legend
+
+
+_ROUGH = "**<@1>** [a](https://b)"
+
+
+def test_names_in_embed_text_are_escaped():
+    """이름의 꾸밈·멘션·링크는 살아나지 않고, 주인 태그는 그대로 눌린다."""
+    escaped = safe_name(_ROUGH)
+    assert comparison.owner_legend([Target(1, 10, _ROUGH, "oc")]) == (
+        f"👤 {escaped} <@10>"
+    )
+    outcomes = [_outcome(_ROUGH, ok=False, error="미등록")]
+    embed = comparison.all_failed_embed("유니온", outcomes)
+    assert embed.description == f"• **{escaped}** — 미등록"
+    comparison.attach_failures([embed], outcomes)
+    assert embed.fields[0].value == f"• **{escaped}** — 미등록"
 
 
 def test_render_table_image_returns_valid_png():
