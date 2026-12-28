@@ -17,6 +17,7 @@ from ..dependencies import Deps
 from ..leaderboard.models import ExpSnapshot
 from ..nexon.errors import NexonAPIError
 from ..notification.models import ChannelSettings
+from ..registration.models import Registration
 from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each
 from .models import NewsMember, NewsPairState, NewsState
@@ -32,17 +33,6 @@ class Current:
     entry: Entry
     image_url: str | None
     nickname: str = ""  # 서버 별명을 카드에 그릴 수 없을 때(이모지뿐) 대신 쓴다
-
-
-@dataclass(frozen=True)
-class NewsChannel:
-    """소식을 켠 채널 1개. thread_id 는 참여자 전용일 때만 쓴다."""
-
-    guild_id: int
-    channel_id: int
-    private: bool
-    board_message_id: int | None
-    thread_id: int | None
 
 
 def to_entry(basic: Mapping) -> Entry | None:
@@ -61,14 +51,30 @@ def to_entry(basic: Mapping) -> Entry | None:
 
 
 async def member_ids(session_factory: SessionFactory, guild_id: int) -> list[int]:
-    """참여를 누른 유저(누른 순서)."""
+    """소식에 나오는 유저(참여를 누른 순서). 그 서버에 키를 등록한 참여자만이다."""
     async with session_factory() as session:
         rows = await session.execute(
             select(NewsMember.discord_user_id)
-            .where(NewsMember.guild_id == guild_id)
+            .join(
+                Registration,
+                (Registration.guild_id == NewsMember.guild_id)
+                & (Registration.discord_user_id == NewsMember.discord_user_id),
+            )
+            .where(
+                NewsMember.guild_id == guild_id,
+                Registration.api_key_encrypted.is_not(None),
+            )
             .order_by(NewsMember.created_at, NewsMember.discord_user_id)
         )
         return list(rows.scalars())
+
+
+async def is_member(
+    session_factory: SessionFactory, guild_id: int, user_id: int
+) -> bool:
+    """참여를 눌렀는지. 키를 지워도 참여는 남아, 키를 다시 등록하면 돌아온다."""
+    async with session_factory() as session:
+        return await session.get(NewsMember, (guild_id, user_id)) is not None
 
 
 async def join(session_factory: SessionFactory, guild_id: int, user_id: int) -> None:
@@ -90,6 +96,7 @@ async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) ->
             )
         )
         await session.commit()
+    await _forget_if_silent(session_factory, guild_id)
 
 
 # ── 채널 설정 ───────────────────────────────────────────────────────────────
@@ -97,31 +104,63 @@ async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) ->
 
 async def enabled_channels(
     session_factory: SessionFactory, guild_id: int | None = None
-) -> list[NewsChannel]:
-    """소식을 켠 채널. guild_id 를 주면 그 서버 것만."""
-    stmt = select(ChannelSettings).where(ChannelSettings.news_alert.is_(True))
+) -> list[tuple[int, int]]:
+    """소식을 보낼 (guild_id, channel_id). guild_id 를 주면 그 서버 것만.
+
+    참여자만 보던 채널(`news_private`)은 뺀다 — 자동으로 공개하지 않는다(ADR-0034 결정 15).
+    """
+    stmt = select(ChannelSettings.guild_id, ChannelSettings.channel_id).where(
+        ChannelSettings.news_alert.is_(True), ChannelSettings.news_private.is_(False)
+    )
     if guild_id is not None:
         stmt = stmt.where(ChannelSettings.guild_id == guild_id)
     async with session_factory() as session:
-        rows = (await session.execute(stmt)).scalars().all()
-    return [
-        NewsChannel(
-            guild_id=r.guild_id,
-            channel_id=r.channel_id,
-            private=r.news_private,
-            board_message_id=r.news_board_message_id,
-            thread_id=r.news_thread_id,
+        rows = (await session.execute(stmt)).all()
+    return [(row.guild_id, row.channel_id) for row in rows]
+
+
+async def needs_channel(session_factory: SessionFactory, guild_id: int) -> bool:
+    """참여자만 보던 소식이 멈춰, 서버 관리 권한자가 채널을 다시 골라야 하는 서버인지."""
+    async with session_factory() as session:
+        row = await session.execute(
+            select(ChannelSettings.channel_id).where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.news_alert.is_(True),
+                ChannelSettings.news_private.is_(True),
+            )
         )
-        for r in rows
-    ]
+        return row.first() is not None
 
 
 async def enable_channel(
-    session_factory: SessionFactory, guild_id: int, channel_id: int, *, private: bool
+    session_factory: SessionFactory, guild_id: int, channel_id: int
 ) -> None:
-    """소식 켜기. 이미 있는 스레드 기억은 지우지 않는다(다시 참여자 전용으로 켜면 이어 쓴다)."""
-    values = {"news_alert": True, "news_private": private}
+    """소식을 올릴 채널로 고른다. 서버의 다른 채널은 꺼서 한 곳만 남긴다.
+
+    소식이 멈춰 있던 서버면 비교 기억을 비운다 — 멈춘 동안의 변화가 첫 확인에 쏟아지지 않는다.
+    """
+    values = {"news_alert": True, "news_private": False}
     async with session_factory() as session:
+        running = await session.scalar(
+            select(ChannelSettings.channel_id)
+            .where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.news_alert.is_(True),
+                ChannelSettings.news_private.is_(False),
+            )
+            .limit(1)
+        )
+        if running is None:
+            for state in (NewsState, NewsPairState):
+                await session.execute(delete(state).where(state.guild_id == guild_id))
+        await session.execute(
+            update(ChannelSettings)
+            .where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.channel_id != channel_id,
+            )
+            .values(news_alert=False)
+        )
         await session.execute(
             pg_insert(ChannelSettings)
             .values(guild_id=guild_id, channel_id=channel_id, **values)
@@ -132,42 +171,54 @@ async def enable_channel(
         await session.commit()
 
 
-async def disable_channel(
-    session_factory: SessionFactory, guild_id: int, channel_id: int
-) -> None:
-    """소식 끄기. 서버의 마지막 채널이면 비교 기억도 지운다(다시 켜면 첫 확인부터)."""
-    await update_channel(session_factory, guild_id, channel_id, news_alert=False)
+async def _forget_if_silent(session_factory: SessionFactory, guild_id: int) -> None:
+    """소식을 보내는 채널이 없는 서버면 비교 기억을 지운다 — 확인이 돌지 않아 `prune` 이 지우지 못한다."""
     if not await enabled_channels(session_factory, guild_id):
         for realm in Realm:
             await prune(session_factory, guild_id, realm, ())
 
 
-async def is_news_thread(
+async def disable_channel(
     session_factory: SessionFactory, guild_id: int, channel_id: int
 ) -> bool:
-    """봇이 만든 참여자 전용 스레드인지(소식을 끈 채널의 것도 포함)."""
+    """소식 끄기. 켜져 있던 채널(멈춘 것 포함)이면 True."""
     async with session_factory() as session:
-        row = await session.execute(
-            select(ChannelSettings.channel_id).where(
-                ChannelSettings.guild_id == guild_id,
-                ChannelSettings.news_thread_id == channel_id,
-            )
-        )
-        return row.first() is not None
-
-
-async def update_channel(
-    session_factory: SessionFactory, guild_id: int, channel_id: int, **values
-) -> None:
-    """채널 설정의 소식 컬럼 일부 갱신(끄기·현황판·스레드 id)."""
-    async with session_factory() as session:
-        await session.execute(
+        result = await session.execute(
             update(ChannelSettings)
             .where(
                 ChannelSettings.guild_id == guild_id,
                 ChannelSettings.channel_id == channel_id,
+                ChannelSettings.news_alert.is_(True),
             )
-            .values(**values)
+            .values(news_alert=False)
+        )
+        await session.commit()
+    await _forget_if_silent(session_factory, guild_id)
+    return (result.rowcount or 0) > 0
+
+
+async def boards(session_factory: SessionFactory) -> list[tuple[int, int]]:
+    """채널에 남아 있는 옛 참여 현황판 (channel_id, message_id)."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(
+                ChannelSettings.channel_id, ChannelSettings.news_board_message_id
+            ).where(ChannelSettings.news_board_message_id.is_not(None))
+        )
+        return [(channel_id, message_id) for channel_id, message_id in rows]
+
+
+async def forget_board(
+    session_factory: SessionFactory, channel_id: int, message_id: int
+) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            update(ChannelSettings)
+            .where(
+                ChannelSettings.channel_id == channel_id,
+                ChannelSettings.news_board_message_id == message_id,
+            )
+            .values(news_board_message_id=None)
         )
         await session.commit()
 

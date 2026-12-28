@@ -1,14 +1,12 @@
 """`/소식알림`·`/소식설정`과 소식 버튼 (ADR-0031).
 
-설정은 채널이 함께 보는 참여 현황판 하나로 끝낸다. 버튼은 고정 custom_id 라 봇이 재시작해도
-동작하고(ADR-0026), 누른 사람에게만 적용된다. 본인에게만 보이는 것은 등록 입력창과 안내뿐이다.
+버튼은 고정 custom_id 라 봇이 재시작해도 동작하고(ADR-0026), 답은 모두 누른 사람만 본다(ADR-0034).
+채널에 남은 옛 현황판과 옛 소식의 버튼도 여기서 답한다.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections import defaultdict
 from datetime import datetime, timedelta
 
 import discord
@@ -19,9 +17,9 @@ from ..bot.embeds import defer, make_embed
 from ..bot.scope import GUILD_CONTEXTS, GUILD_INSTALLS
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..registration.prompt import NicknameModal
-from ..registration.realm import CHALLENGERS_ENABLED, Realm
-from ..registration.service import get_characters, get_targets
+from ..registration.prompt import KeyModal
+from ..registration.realm import Realm
+from ..registration.service import has_personal_key
 from . import broadcast, service
 from .messages import Scene, around, build_position
 
@@ -37,32 +35,32 @@ _MODAL_TIMEOUT = 600.0
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 
 _TITLE = "서버 소식"
-_NOT_ENABLED = "이 채널은 소식을 받고 있지 않아요. `/소식알림 켜기`로 먼저 켜 주세요."
-_TEXT_ONLY = "참여자만 보기는 일반 텍스트 채널에서만 켤 수 있어요."
-_ADMIN_NOTE = "스레드 관리 권한이 있는 서버 관리자는 참여하지 않아도 볼 수 있어요."
-_IN_THREAD_ONLY = (
-    "이 채널의 소식은 참여자만 봐요. `메이트 소식` 스레드에서 눌러 주세요."
+_JOINED = "소식에 참여하고 있어요. 참여한 친구끼리만 비교해요."
+_NOT_JOINED = (
+    "참여하면 친구들과의 역전·추격·레벨업 소식이 채널에 올라가요."
+    " 참여한 친구끼리만 비교해요."
 )
-_THREAD_FAILED = (
-    "참여자 전용 스레드를 만들지 못해서 지금은 소식을 보낼 수 없어요."
-    " 메이트의 스레드 권한을 확인한 뒤 다시 켜 주세요."
+_KEY_MISSING = "지금은 소식에 나오지 않아요. API 키를 등록하면 참여가 그대로 돌아와요."
+_NO_CHANNEL = "지금은 소식을 올리는 채널이 없어요."
+_PICK_CHANNEL = (
+    "참여자만 보던 방식이 없어져 그 소식은 멈췄어요."
+    " 소식을 올릴 채널에서 `/소식알림 켜기`를 실행해 주세요."
 )
+_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 사람만 바꿀 수 있어요."
+_MEMBERS_ONLY_GONE = (
+    "참여자만 보는 방식은 없어졌어요. 이제 소식은 채널에 공개돼요."
+    " 이 채널에 올려도 괜찮으면 `공개` 옵션 없이 `/소식알림 켜기`를 실행해 주세요."
+)
+_IN_PRIVATE_THREAD = "비공개 스레드에서는 켤 수 없어요. 소식을 올릴 채널에서 켜 주세요."
 # 카드를 파일로 보내므로 파일 첨부까지 필요하다.
 _SEND_PERMISSIONS = {
     "view_channel": "채널 보기",
     "embed_links": "링크 첨부",
     "attach_files": "파일 첨부",
 }
-_THREAD_PERMISSIONS = {
-    "create_private_threads": "비공개 스레드 만들기",
-    "send_messages_in_threads": "스레드에서 메시지 보내기",
-    "manage_threads": "스레드 관리하기",
-}
 
-_POSITION_COOLDOWN = cooldowns.ComponentCooldown(300.0)  # 공개 메시지라 5분에 한 번
+_POSITION_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
 _SETTING_COOLDOWN = cooldowns.ComponentCooldown(2.0)
-# 서버별 잠금 — 동시에 눌러도 옛 명단이 새 현황판을 덮어쓰지 않게 한다(단일 프로세스 전제).
-_BOARD_LOCKS: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
 def _button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.Button:
@@ -70,18 +68,10 @@ def _button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.
     return discord.ui.Button(label=label, custom_id=custom_id, style=style)
 
 
-def message_view(realm: Realm) -> discord.ui.View:
-    """모든 소식에 붙는 버튼. 내 위치는 그 소식의 realm 순위를 보여 준다."""
+def message_view() -> discord.ui.View:
+    """모든 소식에 붙는 버튼."""
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
-    view.add_item(_button("내 위치", _POSITION_IDS[realm]))
     view.add_item(_button("소식 설정", BOARD_ID))
-    return view
-
-
-def board_view() -> discord.ui.View:
-    view = discord.ui.View(timeout=_VIEW_TIMEOUT)
-    view.add_item(_button("소식 참여", JOIN_ID, primary=True))
-    view.add_item(_button("참여 취소", LEAVE_ID))
     return view
 
 
@@ -92,166 +82,93 @@ async def _reply(interaction: discord.Interaction, text: str, **kwargs) -> None:
     )
 
 
-# ── 참여 현황판 ─────────────────────────────────────────────────────────────
+# ── 내 참여 상태 ────────────────────────────────────────────────────────────
 
 
-async def build_board(
-    deps: Deps, guild: discord.Guild, *, private: bool
-) -> discord.Embed:
-    """채널이 함께 보는 참여 명단. 참여하지 않은 사람은 드러내지 않는다."""
-    user_ids = await service.member_ids(deps.session_factory, guild.id)
-    names = broadcast.member_names(guild, user_ids)
-    lines = [
-        "경험치 순위가 바뀌거나 격차가 크게 움직이면 알려 드려요.",
-        "**참여를 누른 친구끼리만** 비교해요.",
-        "",
-    ]
-    counts = []
-    for realm in Realm if CHALLENGERS_ENABLED else (Realm.MAIN,):
-        targets = (
-            await get_targets(
-                deps.session_factory, guild.id, user_ids=list(names), realm=realm
-            )
-            if names
-            else []
-        )
-        counts.append(len(targets))
-        joined = ", ".join(
-            discord.utils.escape_markdown(names[t.discord_user_id]) for t in targets
-        )
-        lines.append(f"**{realm.value}** {joined or '아직 없음'}")
-    if max(counts) < broadcast.MIN_MEMBERS:
-        lines += ["", "같은 서버 구분에 두 명이 모이면 비교를 시작해요."]
-    if private:
-        lines += [
-            "",
-            f"소식은 참여자만 보는 스레드에 올라가요. {_ADMIN_NOTE}"
-            " 다른 채널에서 소식을 켜면 그 채널에도 올라가요.",
-        ]
-    return make_embed(
-        "서버 소식 참여 현황",
-        "\n".join(lines)[:4000],
-        footer="버튼은 누른 사람에게만 적용돼요",
-    )
-
-
-async def _channel_setting(
+async def _pick_channel_notice(
     deps: Deps, interaction: discord.Interaction
-) -> service.NewsChannel | None:
-    """누른 곳의 소식 설정. 비공개 스레드 안이면 그 스레드의 원래 채널 것을 찾는다."""
-    here = interaction.channel_id
-    for channel in await service.enabled_channels(
+) -> str | None:
+    """참여자만 보던 소식이 멈춘 서버면, 서버 관리 권한자에게만 보여 줄 안내."""
+    if interaction.permissions.manage_guild and await service.needs_channel(
         deps.session_factory, interaction.guild_id
     ):
-        if here in (channel.channel_id, channel.thread_id):
-            return channel
+        return _PICK_CHANNEL
     return None
 
 
-async def _post_board(
-    deps: Deps, interaction: discord.Interaction, setting: service.NewsChannel
-) -> None:
-    """현황판을 새로 올리고, 채널에 있던 이전 현황판은 지운다."""
-    embed = await build_board(deps, interaction.guild, private=setting.private)
-    await interaction.response.send_message(embed=embed, view=board_view())
-    if interaction.channel_id != setting.channel_id:
-        return  # 스레드 안에서 연 것은 채널의 현황판을 바꾸지 않는다
-    message = await interaction.original_response()
-    async with _BOARD_LOCKS[setting.guild_id]:
-        current = await _channel_setting(deps, interaction)
-        old_id = current.board_message_id if current else setting.board_message_id
-        await service.update_channel(
-            deps.session_factory,
-            setting.guild_id,
-            setting.channel_id,
-            news_board_message_id=message.id,
-        )
-        try:
-            if old_id is not None:
-                await interaction.channel.get_partial_message(old_id).delete()
-        except discord.HTTPException as exc:
-            log.debug("이전 현황판 삭제 생략: %s", exc)
-        # 올리는 사이에 누가 참여·취소했으면 맞춘다.
-        latest = await build_board(deps, interaction.guild, private=setting.private)
-        if latest != embed:
-            await _edit_board(message, latest)
+async def _status(deps: Deps, interaction: discord.Interaction) -> dict:
+    """누른 사람의 참여 상태와 버튼(본인만 보는 메시지의 내용)."""
+    me = deps.session_factory, interaction.guild_id, interaction.user.id
+    joined = await service.is_member(*me)
+    has_key = await has_personal_key(*me)
+    lines = [_NOT_JOINED if not joined else _JOINED if has_key else _KEY_MISSING]
+    if notice := await _pick_channel_notice(deps, interaction):
+        lines.append(notice)
+    elif not await service.enabled_channels(*me[:2]):
+        lines.append(_NO_CHANNEL)
+
+    view = discord.ui.View(timeout=_VIEW_TIMEOUT)
+    if not (joined and has_key):
+        view.add_item(_button("소식 참여", JOIN_ID, primary=True))
+    if joined:
+        view.add_item(_button("참여 취소", LEAVE_ID))
+    return {"embed": make_embed(_TITLE, "\n".join(lines)), "view": view}
 
 
-async def _edit_board(message, embed: discord.Embed) -> None:
+async def handle_settings(deps: Deps, interaction: discord.Interaction) -> None:
+    await interaction.response.send_message(
+        **await _status(deps, interaction), ephemeral=True
+    )
+
+
+async def _remove_old_board(message: discord.Message | None) -> None:
+    """참여·취소 버튼이 달린 공개 메시지는 옛 현황판뿐이다. 명단이 남지 않게 지운다."""
+    if message is None or message.flags.ephemeral:
+        return
     try:
-        await message.edit(embed=embed, view=board_view())
+        await message.delete()
     except discord.HTTPException as exc:  # 그 사이 지워졌거나 볼 수 없는 채널
-        log.debug("현황판 수정 생략: %s", exc)
+        log.debug("옛 현황판 삭제 생략: %s", exc)
 
 
-async def _sync_threads(
-    deps: Deps, interaction: discord.Interaction, *, present: bool
-) -> None:
-    """참여·취소에 맞춰 이 서버의 비공개 스레드에 초대하거나 내보낸다."""
-    for channel in await service.enabled_channels(
-        deps.session_factory, interaction.guild_id
-    ):
-        if channel.thread_id is None or (present and not channel.private):
-            continue
-        thread, _ = await broadcast.find_thread(interaction.client, channel.thread_id)
-        if thread is not None:
-            await broadcast.set_thread_member(
-                thread, interaction.user.id, present=present
-            )
+async def _show_change(deps: Deps, interaction: discord.Interaction) -> None:
+    """바뀐 참여 상태를 보여 준다. 내 상태 메시지에서 눌렀으면 그 자리에서 바꾼다."""
+    if interaction.message is not None and interaction.message.flags.ephemeral:
+        await interaction.response.edit_message(**await _status(deps, interaction))
+        return
+    await handle_settings(deps, interaction)
+    await _remove_old_board(interaction.message)
 
 
-async def _refresh_boards(deps: Deps, interaction: discord.Interaction) -> None:
-    """누른 현황판과, 이 서버에서 소식을 켠 모든 채널의 현황판을 그 자리에서 고친다."""
-    guild, clicked = interaction.guild, interaction.message
-    async with _BOARD_LOCKS[interaction.guild_id]:
-        boards = {
-            private: await build_board(deps, guild, private=private)
-            for private in (False, True)
-        }
-        here = await _channel_setting(deps, interaction)
-        await _edit_board(clicked, boards[here is not None and here.private])
-        for channel in await service.enabled_channels(deps.session_factory, guild.id):
-            place = interaction.client.get_channel(channel.channel_id)
-            if channel.board_message_id in (None, clicked.id) or place is None:
-                continue
-            board = place.get_partial_message(channel.board_message_id)
-            await _edit_board(board, boards[channel.private])
-
-
-class JoinModal(NicknameModal, title="캐릭터 등록"):
-    """등록하지 않은 사람이 참여를 누르면 뜨는 입력창. 등록되면 참여까지 이어서 한다."""
+class JoinModal(KeyModal, title="소식 참여 · API 키 등록"):
+    """키가 없는 사람이 참여를 누르면 뜨는 입력창. 키가 등록되면 참여까지 이어서 한다."""
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await super().on_submit(interaction)
         deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
-        if await get_characters(
-            deps.session_factory, interaction.guild_id, interaction.user.id
-        ):
-            await _join(deps, interaction)
-
-
-async def _join(deps: Deps, interaction: discord.Interaction) -> None:
-    await service.join(deps.session_factory, interaction.guild_id, interaction.user.id)
-    await _sync_threads(deps, interaction, present=True)
-    await _refresh_boards(deps, interaction)
+        me = deps.session_factory, interaction.guild_id, interaction.user.id
+        if not await has_personal_key(*me):
+            return
+        await service.join(*me)
+        await interaction.followup.send(
+            **await _status(deps, interaction), ephemeral=True
+        )
+        await _remove_old_board(interaction.message)
 
 
 async def handle_join(deps: Deps, interaction: discord.Interaction) -> None:
-    characters = await get_characters(
-        deps.session_factory, interaction.guild_id, interaction.user.id
-    )
-    if not characters:
+    me = deps.session_factory, interaction.guild_id, interaction.user.id
+    if not await has_personal_key(*me):
         await interaction.response.send_modal(JoinModal(timeout=_MODAL_TIMEOUT))
         return
-    await interaction.response.defer()  # 새 메시지 없이 현황판만 바꾼다
-    await _join(deps, interaction)
+    await service.join(*me)
+    await _show_change(deps, interaction)
 
 
 async def handle_leave(deps: Deps, interaction: discord.Interaction) -> None:
-    await interaction.response.defer()
-    await service.leave(deps.session_factory, interaction.guild_id, interaction.user.id)
-    await _sync_threads(deps, interaction, present=False)
-    await _refresh_boards(deps, interaction)
+    me = deps.session_factory, interaction.guild_id, interaction.user.id
+    await service.leave(*me)
+    await _show_change(deps, interaction)
 
 
 # ── 내 위치 ─────────────────────────────────────────────────────────────────
@@ -260,16 +177,8 @@ async def handle_leave(deps: Deps, interaction: discord.Interaction) -> None:
 async def handle_position(
     deps: Deps, interaction: discord.Interaction, realm: Realm
 ) -> None:
-    """누른 사람과 바로 위·아래 친구의 카드를 채널에 올린다."""
+    """옛 소식의 `내 위치` — 누른 사람과 바로 위·아래 친구의 카드를 본인에게만 보여 준다."""
     guild = interaction.guild
-    setting = await _channel_setting(deps, interaction)
-    if setting is None or (
-        setting.private and interaction.channel_id != setting.thread_id
-    ):
-        # 전에 올린 소식의 버튼이라도, 지금 공개하지 않는 채널에는 올리지 않는다.
-        _POSITION_COOLDOWN.reset(interaction)
-        await _reply(interaction, _NOT_ENABLED if setting is None else _IN_THREAD_ONLY)
-        return
     targets, names = await broadcast.member_targets(deps, guild, realm)
     mine = next(
         (t.ocid for t in targets if t.discord_user_id == interaction.user.id), None
@@ -286,7 +195,7 @@ async def handle_position(
         )
         return
 
-    await defer(interaction)
+    await defer(interaction, ephemeral=True)
     now = datetime.now(KST)
     current = await service.fetch_current(deps, targets)
     if mine not in current:
@@ -294,7 +203,8 @@ async def handle_position(
         await interaction.followup.send(
             embed=make_embed(
                 _TITLE, "넥슨에서 기록을 받지 못했어요. 잠시 후 눌러 주세요."
-            )
+            ),
+            ephemeral=True,
         )
         return
     # 이번에 조회하지 못한 친구는 직전 값으로 순위 자리를 지킨다.
@@ -309,7 +219,10 @@ async def handle_position(
             weekly[ocid] = max(roster[ocid].progress - before, 0.0)
     message = await build_position(deps.nexon, mine, scene, weekly)
     await interaction.followup.send(
-        embed=message.embed, files=message.to_files(), view=message_view(realm)
+        embed=message.embed,
+        files=message.to_files(),
+        view=message_view(),
+        ephemeral=True,
     )
 
 
@@ -333,6 +246,10 @@ async def handle_component(interaction: discord.Interaction) -> None:
     if is_position:
         realm = next(r for r, cid in _POSITION_IDS.items() if cid == custom_id)
         await handle_position(deps, interaction, realm)
+        if notice := await _pick_channel_notice(deps, interaction):
+            await interaction.followup.send(
+                embed=make_embed(_TITLE, notice), ephemeral=True
+            )
     elif custom_id == JOIN_ID:
         await handle_join(deps, interaction)
     elif custom_id == LEAVE_ID:
@@ -344,94 +261,59 @@ async def handle_component(interaction: discord.Interaction) -> None:
 # ── 명령 ────────────────────────────────────────────────────────────────────
 
 
-async def handle_settings(deps: Deps, interaction: discord.Interaction) -> None:
-    setting = await _channel_setting(deps, interaction)
-    if setting is None:
-        await _reply(interaction, _NOT_ENABLED)
-        return
-    await _post_board(deps, interaction, setting)
-
-
-def _missing_permissions(
-    interaction: discord.Interaction, *, private: bool
-) -> list[str]:
+def _missing_permissions(interaction: discord.Interaction) -> list[str]:
     """소식을 보내는 데 부족한 봇 권한(디스코드 한국어 이름)."""
     needed = dict(_SEND_PERMISSIONS)
-    if private:
-        needed |= _THREAD_PERMISSIONS
-    elif isinstance(interaction.channel, discord.Thread):
-        name = "send_messages_in_threads"
-        needed[name] = _THREAD_PERMISSIONS[name]
+    if isinstance(interaction.channel, discord.Thread):
+        needed["send_messages_in_threads"] = "스레드에서 메시지 보내기"
     else:
         needed["send_messages"] = "메시지 보내기"
     granted = interaction.app_permissions
     return [label for name, label in needed.items() if not getattr(granted, name)]
 
 
-async def handle_enable(
-    deps: Deps, interaction: discord.Interaction, *, private: bool
-) -> None:
-    guild_id, channel_id = interaction.guild_id, interaction.channel_id
-    channel_type = interaction.channel.type
-    if private and channel_type is not discord.ChannelType.text:
-        await _reply(interaction, _TEXT_ONLY)
+async def handle_enable(deps: Deps, interaction: discord.Interaction) -> None:
+    """이 채널을 소식 채널로 고른다. 전에 켠 다른 채널은 꺼진다."""
+    if not interaction.permissions.manage_guild:
+        await _reply(interaction, _MANAGER_ONLY)
         return
-    if await service.is_news_thread(deps.session_factory, guild_id, channel_id):
-        await _reply(
-            interaction, "여기는 참여자 전용 소식 스레드예요. 원래 채널에서 켜 주세요."
-        )
+    # 디스코드에 남은 옛 명령의 `공개: 참여자만`. 모르는 옵션은 무시되므로 그냥 두면 공개로 켜진다.
+    if interaction.namespace.공개 == "members":
+        await _reply(interaction, _MEMBERS_ONLY_GONE)
         return
-    missing = _missing_permissions(interaction, private=private)
+    if interaction.channel.type is discord.ChannelType.private_thread:
+        await _reply(interaction, _IN_PRIVATE_THREAD)
+        return
+    missing = _missing_permissions(interaction)
     if missing:
-        hint = (
-            "서버 관리자에게 권한을 부탁하거나, `공개: 채널 전체`로 켜 주세요."
-            if private
-            else "서버 관리자에게 권한을 부탁해 주세요."
-        )
         await _reply(
             interaction,
-            f"메이트에게 권한이 더 필요해요: **{', '.join(missing)}**\n{hint}",
+            f"메이트에게 권한이 더 필요해요: **{', '.join(missing)}**\n"
+            "메이트의 권한을 추가한 뒤 다시 켜 주세요.",
         )
         return
     await service.enable_channel(
-        deps.session_factory, guild_id, channel_id, private=private
+        deps.session_factory, interaction.guild_id, interaction.channel_id
     )
-    setting = await _channel_setting(deps, interaction)
-    await _post_board(deps, interaction, setting)
-    if private:
-        await _open_thread(deps, interaction, setting)
-
-
-async def _open_thread(
-    deps: Deps, interaction: discord.Interaction, setting: service.NewsChannel
-) -> None:
-    """참여자 전용 스레드를 준비한다. 전에 쓰던 스레드가 있으면 인원만 맞춰 이어 쓴다."""
-    members = await service.member_ids(deps.session_factory, setting.guild_id)
-    if setting.thread_id is not None:
-        thread, gone = await broadcast.find_thread(
-            interaction.client, setting.thread_id
-        )
-        if thread is not None:
-            await broadcast.align_thread(thread, members)
-        if not gone:
-            return
-    try:
-        await broadcast.create_thread(deps, interaction.channel, members)
-    except discord.HTTPException as exc:  # 다음 소식 때 다시 만들어 본다
-        log.warning("소식 스레드 생성 실패 (channel=%s): %s", setting.channel_id, exc)
-        await interaction.followup.send(
-            embed=make_embed(_TITLE, _THREAD_FAILED), ephemeral=True
-        )
+    await interaction.response.send_message(
+        embed=make_embed(
+            _TITLE,
+            "이제 이 채널에 역전·추격·레벨업 소식을 올려요."
+            " 참여한 친구끼리만 비교해요.",
+        ),
+        view=message_view(),
+    )
 
 
 async def handle_disable(deps: Deps, interaction: discord.Interaction) -> None:
-    setting = await _channel_setting(deps, interaction)
-    if setting is None:
+    if not interaction.permissions.manage_guild:
+        await _reply(interaction, _MANAGER_ONLY)
+        return
+    if not await service.disable_channel(
+        deps.session_factory, interaction.guild_id, interaction.channel_id
+    ):
         await _reply(interaction, "이 채널은 소식을 받고 있지 않았어요.")
         return
-    await service.disable_channel(
-        deps.session_factory, setting.guild_id, setting.channel_id
-    )
     await interaction.response.send_message(
         embed=make_embed(
             _TITLE,
@@ -450,32 +332,19 @@ def setup(bot: discord.Client) -> None:
         description="참여한 친구들의 역전·추격·레벨업 소식을 이 채널에 보냅니다.",
         allowed_installs=GUILD_INSTALLS,
         allowed_contexts=GUILD_CONTEXTS,
+        # 디스코드 설정에서 서버가 바꿀 수 있는 값이라 실행할 때도 확인한다.
+        default_permissions=discord.Permissions(manage_guild=True),
     )
 
     @group.command(
-        name="켜기", description="이 채널에 서버 소식을 켭니다 (권한 불필요)."
-    )
-    @app_commands.rename(visibility="공개")
-    @app_commands.describe(
-        visibility="소식을 볼 사람 (참여자만 = 비공개 스레드) · 미지정 시 채널 전체"
-    )
-    @app_commands.choices(
-        visibility=[
-            app_commands.Choice(name="채널 전체", value="channel"),
-            app_commands.Choice(name="참여자만", value="members"),
-        ]
+        name="켜기",
+        description="서버 소식을 이 채널에 올립니다. 다른 채널에 켠 소식은 꺼집니다.",
     )
     @cooldowns.settings_cooldown()
-    async def on(
-        interaction: discord.Interaction,
-        visibility: app_commands.Choice[str] | None = None,
-    ) -> None:
-        private = visibility is not None and visibility.value == "members"
-        await handle_enable(deps, interaction, private=private)
+    async def on(interaction: discord.Interaction) -> None:
+        await handle_enable(deps, interaction)
 
-    @group.command(
-        name="끄기", description="이 채널의 서버 소식을 끕니다 (권한 불필요)."
-    )
+    @group.command(name="끄기", description="이 채널의 서버 소식을 끕니다.")
     @cooldowns.settings_cooldown()
     async def off(interaction: discord.Interaction) -> None:
         await handle_disable(deps, interaction)
@@ -484,7 +353,7 @@ def setup(bot: discord.Client) -> None:
 
     @tree.command(
         name="소식설정",
-        description="서버 소식 참여 현황판을 채널에 올립니다. 여기서 참여하거나 취소해요.",
+        description="서버 소식 참여 상태를 보고 참여하거나 취소합니다. 본인에게만 보여요.",
     )
     @app_commands.allowed_installs(guilds=True, users=False)
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
