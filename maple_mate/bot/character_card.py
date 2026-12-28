@@ -15,7 +15,6 @@ from .canvas import (
     SIZE_HERO,
     SIZE_NOTE,
     SIZE_SMALL,
-    SIZE_TITLE,
     TILE,
     WIDTH,
     Canvas,
@@ -54,9 +53,7 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
     rows = -(-len(tiles) // columns)
     c = Canvas(_W, _HEADER + rows * (tile_h + _GAP) - _GAP + _PAD)
 
-    c.text(_PAD, 22, "내 캐릭터", SIZE_TITLE, NAME, bold=True, anchor="la")
-    x = _PAD + c.width("내 캐릭터", SIZE_TITLE, True) + 10
-    c.text(x, 28, f"{len(tiles)} / {limit}", SIZE_SMALL, MUTED, anchor="la")
+    c.heading(22, "내 캐릭터", f"{len(tiles)} / {limit}")
 
     for i, tile in enumerate(tiles):
         x = _PAD + (i % columns) * (tile_w + _GAP)

@@ -1,0 +1,224 @@
+"""카드 변형과 상태 화면을 한 장에 모은다 (#97). 이름과 수치는 지어낸 값이다.
+
+실행(레포 루트):
+    PYTHONPATH=. uv run python scripts/card_gallery.py
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Callable
+from pathlib import Path
+
+import discord
+from PIL import Image
+
+from maple_mate.bot import status
+from maple_mate.bot.canvas import (
+    IMG_BG,
+    NAME,
+    PANEL,
+    SCALE,
+    SIZE_BODY,
+    SIZE_TITLE,
+    TEXT,
+    WIDTH,
+    Canvas,
+)
+from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
+from maple_mate.bot.podium_card import Stand, render_podium
+from maple_mate.bot.rank_card import RankCell, render_rank_page
+from maple_mate.bot.solo_card import render_solo
+from maple_mate.bot.status import Missing, missing_lines
+from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
+
+_ROOT = Path(__file__).resolve().parents[1]
+_OUT = _ROOT / "docs/mockups/card-variants/gallery.png"
+_CHARACTERS = _ROOT / "site/scripts/characters"
+
+LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
+CHALLENGERS = "챌린저스"
+STALE = "12월 28일 09:40 기준 · 지금 값이 아니에요"
+
+# 순위 순서대로 (캐릭터, 별명, 전투력, 억 단위 값, 그림, 걷는 표정)
+_FRIENDS = [
+    ("핑크빈", "수찬", "4억 8210만", 4.821, "archer", "E09"),
+    ("돌의정령", "지우", "4억 1050만", 4.105, "warrior", "E01"),
+    ("주황버섯", "하늘", "3억 2400만", 3.24, "thief", "E01"),
+    ("슬라임", "도윤", "3억 380만", 3.038, "arc", "E01"),
+    ("별사탕", "서연", "2억 9100만", 2.91, "pirate", ""),
+    ("단풍이", "민지", "2억 8700만", 2.87, "mage", "E02"),
+    ("예티", "준호", "2억 4100만", 2.41, "warrior", "E01"),
+    ("초록달팽이", "", "1억 9800만", 1.98, "thief", "E01"),
+    ("와일드보어", "", "1억 5200만", 1.52, "archer", "E02"),
+    ("루팡", "", "9870만", 0.987, "arc", "E01"),
+]
+
+
+def _picture(look: str) -> bytes:
+    return (_CHARACTERS / f"{look}_A00_E02.png").read_bytes()
+
+
+def _stand(place: int, *, top: int = 1, **kwargs) -> Stand:
+    """place = 순위. top = 이 카드에서 가장 높은 사람의 순위."""
+    name, owner, power, value, look, emotion = _FRIENDS[place - 1]
+    frames = [
+        (_CHARACTERS / f"{look}_A02.{i}_{emotion}.png").read_bytes()
+        for i in range(FRAME_COUNT)
+    ]
+    ratio = value / _FRIENDS[top - 1][3]
+    given = {"value": power, "rank": place, "accent": place == 1} | kwargs
+    return Stand(name, owner, ratio=ratio, frames=frames, **given)
+
+
+def _cell(place: int, **kwargs) -> RankCell:
+    name, _, power, _, look, _ = _FRIENDS[place - 1]
+    given = {"value": power, "rank": place, "accent": place == 1} | kwargs
+    return RankCell(name=name, image=_picture(look), **given)
+
+
+def _podium(*stands: Stand, cells=(), badge=None) -> bytes:
+    return render_podium(stands, cells=cells, badge=badge, frame_ms=FRAME_MS)
+
+
+def _level(*places: int, me: int = 0, caption="", badge=None) -> bytes:
+    """뒤 → 앞. 나(me 위)와 바로 위 친구 사이만 주황, 이름과 점은 1위만 주황."""
+    runners = []
+    for place in places:
+        name, *_, look, _ = _FRIENDS[place - 1]
+        value, first = 288.9 - place * 0.35, place == 1
+        detail = f"Lv.{int(value)} ({int(value % 1 * 100)}%) · {place}위"
+        runners.append(Runner(name, detail, value, _picture(look), "", first, first))
+    gaps = [Gap("0.35레벨 차", back == me) for back in places[:-1]]
+    return render_race_card(RaceCard(runners, gaps, caption, badge))
+
+
+def _solo(name="단풍이", value="2억 8700만", look="mage", **kwargs) -> bytes:
+    image = _picture(look) if look else None
+    return render_solo(name, "Lv.285 (34%)", "전투력", value, image=image, **kwargs)
+
+
+def _hardest_podium() -> bytes:
+    stands = [
+        Stand(LONG, LONG * 2, BIG, 1, rank, tied=True, accent=rank == 1, mine=True)
+        for rank in (2, 1, 3)
+    ]
+    cells = [RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)]
+    return _podium(*stands, cells=cells, badge=f"{CHALLENGERS} · {STALE}")
+
+
+def _hardest_level() -> bytes:
+    runners = [Runner(LONG, "Lv.299 (99%) · 19위", 299 + i / 3, None) for i in range(3)]
+    gaps = [Gap("거의 동률"), Gap("100.5레벨 차", True)]
+    badge = f"{CHALLENGERS} · {STALE}"
+    return render_race_card(
+        RaceCard(runners, gaps, "지난 7일 동안 0.4레벨 올랐어요", badge)
+    )
+
+
+def _hardest_page() -> bytes:
+    cells = [
+        RankCell(r, LONG, BIG, None, True, r == 1, r == 100)
+        for r in (1, 1, 98, 99, 100)
+    ]
+    return render_rank_page("전투력 전체 순위", 120, cells)
+
+
+# 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 전 카드 갤러리(#98)가 이어 쓴다.
+SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
+    "한 명": lambda: _solo(caption="친구가 참여하면 여기에서 함께 비교해요"),
+    "한 명, 마지막 값": lambda: _solo(badge=STALE),
+    "한 명, 긴 이름과 그림 없음": lambda: _solo(LONG, BIG, None, badge=CHALLENGERS),
+    "두 명": lambda: _podium(_stand(2, mine=True), _stand(1)),
+    "두 명, 1위 없음": lambda: _podium(_stand(7, top=6), _stand(6, top=6, mine=True)),
+    "두 명, 레벨": lambda: _level(2, 1, me=2, badge=STALE),
+    "시상대, 내가 2위": lambda: _podium(_stand(2, mine=True), _stand(1), _stand(3)),
+    "시상대, 내가 6위": lambda: _podium(
+        _stand(2),
+        _stand(1),
+        _stand(3),
+        cells=[_cell(5), _cell(6, mine=True), _cell(7)],
+        badge=f"{CHALLENGERS} · {STALE}",
+    ),
+    "시상대, 내가 4위": lambda: _podium(
+        _stand(2), _stand(1), _stand(3), cells=[_cell(4, mine=True), _cell(5)]
+    ),
+    "시상대, 공동 1위": lambda: _podium(
+        _stand(2, top=2, value="4억 8210만", rank=1, tied=True, accent=True),
+        _stand(1, tied=True),
+        _stand(3),
+        badge=CHALLENGERS,
+    ),
+    "시상대, 공동 3위": lambda: _podium(
+        _stand(2),
+        _stand(1),
+        _stand(3, tied=True),
+        cells=[_cell(4, value="3억 2400만", rank=3, tied=True, mine=True), _cell(5)],
+    ),
+    "시상대, 긴 이름과 그림 없음": _hardest_podium,
+    "레벨, 1위 있음": lambda: _level(
+        3, 2, 1, me=2, caption="지난 7일 동안 0.4레벨 올랐어요"
+    ),
+    "레벨, 1위 없음": lambda: _level(7, 6, 5, me=6),
+    "레벨, 나 없음": lambda: _level(3, 2, 1, badge=CHALLENGERS),
+    "레벨, 긴 이름과 그림 없음": _hardest_level,
+    "전체 순위, 10명": lambda: render_rank_page(
+        "전투력 전체 순위", 10, [_cell(i, mine=i == 6) for i in range(1, 11)]
+    ),
+    "전체 순위, 마지막 쪽": lambda: render_rank_page(
+        "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], badge=STALE
+    ),
+    "전체 순위, 긴 이름과 그림 없음": _hardest_page,
+    "빈 상태": lambda: status.empty("API 키를 한 번 등록하면 바로 비교할 수 있어요"),
+    "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
+    "오류": lambda: status.error("지금은 넥슨 점검 중이라 새로 불러올 수 없어요"),
+    "일부 누락": lambda: status.notice(
+        "\n".join(
+            missing_lines(
+                [
+                    ("민지", Missing.NOT_UPDATED),
+                    ("수아", Missing.NEW_CHARACTER),
+                    ("하늘", Missing.NEW_CHARACTER),
+                ]
+            )
+        )
+    ),
+}
+
+
+def _embed(embed: discord.Embed) -> Image.Image:
+    """디스코드 임베드 모양 — 왼쪽 색 줄과 글."""
+    lines = embed.description.split("\n")
+    c = Canvas(WIDTH, 32 + len(lines) * 30, embed.color.to_rgb())
+    c.box(6, 0, WIDTH, c.image.height, 0, PANEL)
+    for i, line in enumerate(lines):
+        c.text(24, 18 + i * 30, c.printable(line), SIZE_BODY, TEXT, anchor="la")
+    return c.image
+
+
+def sheet(samples: dict[str, Callable[[], bytes | discord.Embed]]) -> Image.Image:
+    """예시를 세 줄로 늘어놓는다. 가장 짧은 줄부터 채운다."""
+    pad, head = 40, 44
+    width = WIDTH // SCALE
+    placed, bottoms = [], [pad] * 3
+    for name, draw in samples.items():
+        sample = draw()
+        if isinstance(sample, bytes):
+            image = Image.open(io.BytesIO(sample)).convert("RGB")
+        else:
+            image = _embed(sample)
+        column = bottoms.index(min(bottoms))
+        placed.append((name, image, pad + column * (width + pad), bottoms[column]))
+        bottoms[column] += head + image.height / SCALE**2 + pad
+    c = Canvas(pad + 3 * (width + pad), round(max(bottoms)), IMG_BG)
+    for name, image, x, y in placed:
+        c.text(x, y, name, SIZE_TITLE, NAME, bold=True, anchor="la")
+        c.image.paste(
+            image.reduce(SCALE), (round(x * SCALE), round((y + head) * SCALE))
+        )
+    return c.image
+
+
+if __name__ == "__main__":
+    sheet(SAMPLES).save(_OUT, optimize=True)
+    print(_OUT)
