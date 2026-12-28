@@ -363,6 +363,16 @@ async def test_spec_cache_never_mixes_snapshots_of_one_character(monkeypatch):
         assert calls["n"] == 4
 
 
+async def test_fresh_basic_bypasses_cache():
+    calls: dict[str, int] = {}
+    async with _client(_spec_handler(calls)) as client:
+        await client.character_basic("oc1")
+        await client.character_basic("oc1", fresh=True)  # 서버 소식: 항상 새로 조회
+        assert calls["n"] == 2
+        await client.character_basic("oc1")
+    assert calls["n"] == 2
+
+
 async def test_spec_cache_keeps_concurrent_responses():
     calls: dict[str, int] = {}
     async with _client(_spec_handler(calls)) as client:

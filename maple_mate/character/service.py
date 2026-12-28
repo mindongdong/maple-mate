@@ -29,7 +29,7 @@ class SymbolSummary:
 
 @dataclass(frozen=True)
 class BestPower:
-    """표시용 전투력(ADR-0031)."""
+    """표시용 전투력(ADR-0032)."""
 
     value: int | None
     estimated: bool  # True=최고 프리셋 계산값, False=7일 최고값(대체)
@@ -57,7 +57,7 @@ class SpecInfo:
     image_url: str | None = (
         None  # 캐릭터 외형 이미지 주소 — 단일 상세의 동작 GIF(ADR-0030)
     )
-    best_power: BestPower | None = None  # 최고 프리셋 전투력(ADR-0031)
+    best_power: BestPower | None = None  # 최고 프리셋 전투력(ADR-0032)
 
 
 def _to_int(value: object) -> int:
@@ -225,7 +225,7 @@ def hexa_stat_triples(hexamatrix_stat: dict) -> tuple[tuple[int, int, int], ...]
 
 # ── 주간(7일) 최고 전투력 (date 별 character/stat + 인메모리 캐시) ────────────────
 #
-# 최고 프리셋을 계산할 수 없을 때의 대체값(ADR-0031). 지난 7일치 스냅샷의 최댓값을 취하면 그 주에
+# 최고 프리셋을 계산할 수 없을 때의 대체값(ADR-0032). 지난 7일치 스냅샷의 최댓값을 취하면 그 주에
 # 메인(보스) 프리셋을 한 번이라도 켰던 날의 높은 전투력을 잡아낸다. 과거 일자 스냅샷은 불변이라
 # (ocid,date) 키로 영구 캐시한다.
 
@@ -327,7 +327,7 @@ async def _fetch_power_materials(
 async def fetch_best_power(
     nexon: NexonClient, ocid: str, today: date, *, cache: CombatPowerCache | None = None
 ) -> BestPower:
-    """최고 프리셋 전투력. 계산할 수 없으면 7일 최고값으로 대체한다(ADR-0031)."""
+    """최고 프리셋 전투력. 계산할 수 없으면 7일 최고값으로 대체한다(ADR-0032)."""
     basic = await nexon.character_basic(ocid)
     issue: str | None = None
     partial = False  # 재료를 일부만 받음

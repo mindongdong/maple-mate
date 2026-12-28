@@ -49,7 +49,7 @@ _SPEC_SECTIONS = ("전투력", "어빌리티", "장착 심볼", "HEXA 코어", "
 
 
 def _render_power(info: SpecInfo) -> str:
-    """전투력 줄 + 기준 안내(ADR-0031). 현재 세팅이 최고가 아니면 현재값도 보여 준다."""
+    """전투력 줄 + 기준 안내(ADR-0032). 현재 세팅이 최고가 아니면 현재값도 보여 준다."""
     best = info.best_power
     if best is None:
         return f"전투력 **{format_eok(info.combat_power)}**"
@@ -147,7 +147,7 @@ async def fetch_spec_outcomes(
         best = await service.fetch_best_power(
             deps.nexon, ocid, today, cache=deps.combat_power_cache
         )
-        if best.issue:  # 패치로 계산이 어긋나면 운영 요약에 드러난다(ADR-0031)
+        if best.issue:  # 패치로 계산이 어긋나면 운영 요약에 드러난다(ADR-0032)
             await error_log.record(
                 deps.session_factory,
                 error_type="power_estimate",
@@ -182,7 +182,7 @@ async def build_spec_comparison(
     컬럼: 순위·캐릭터·전투력·HEXA 코어(타입별 묶음)·HEXA 스탯(숫자). 어빌리티·심볼 제외.
     """
 
-    # 전투력 = 최고 프리셋 기준(ADR-0031): 표시·정렬·금색강조 모두 이 값 기준.
+    # 전투력 = 최고 프리셋 기준(ADR-0032): 표시·정렬·금색강조 모두 이 값 기준.
     def _power(outcome) -> int:
         best = outcome.data.best_power
         return best.value if best is not None and best.value is not None else -1
@@ -261,7 +261,7 @@ async def build_spec_comparison(
     )
 
 
-# `/스펙` 무인자 상한(ADR-0008 개정) — 1명당 넥슨 ≈16콜(최신 6 + 최고 프리셋 재료 10, ADR-0031)이라
+# `/스펙` 무인자 상한(ADR-0008 개정) — 1명당 넥슨 ≈16콜(최신 6 + 최고 프리셋 재료 10, ADR-0032)이라
 # 아이템·유니온(10)보다 좁게 잡는다. 5명 ≈ 80콜 ≈ 20초(개발 단계 4req/s 기준).
 SPEC_UNSPECIFIED_CAP = 5
 

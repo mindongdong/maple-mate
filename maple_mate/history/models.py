@@ -1,7 +1,7 @@
 """history_cache ORM — 이력류 원본 JSON 캐시 (design §5②).
 
 PK = (account_key, type, date). account_key = 개인 API 키에서 만든 계정 식별자(ADR-0024 — 이력은 키=계정
-단위라 캐릭터 ocid 앵커를 대체). 과거 일자=불변, 오늘(KST)=5분 TTL.
+단위라 캐릭터 ocid 앵커를 대체). 오늘(KST)=5분 TTL, 과거 일자=그 날이 끝난 뒤 받은 것만 확정본.
 TTL 판정 로직은 같은 도메인의 cache.py 순수함수가 담당. Phase 1 은 테이블만 생성.
 """
 

@@ -30,7 +30,7 @@ PERSONAL_KEY_THROTTLE = 0.2
 # 30분 stale 무해(작업지시서 D5). date 지정 호출은 비캐시(CombatPowerCache 담당).
 SPEC_CACHE_TTL = 30 * 60
 # 같은 캐릭터의 응답은 이 시간(초) 안에 받은 것끼리만 함께 쓴다 — 시점이 다른 장비·스탯이 섞이면
-# 전투력 계산이 틀어진다(ADR-0031).
+# 전투력 계산이 틀어진다(ADR-0032).
 SPEC_SNAPSHOT_WINDOW = 60
 # 캐시에 두는 캐릭터·길드 수 상한. 캐릭터 1명이 약 0.7MB(대부분 장비).
 SPEC_CACHE_MAX = 100
@@ -335,9 +335,13 @@ class NexonClient:
     # date=None 이면 쿼리에서 빠진다 → 200 + 응답 date:null(최신 스냅샷).
     # OPENAPI00009("data not ready") 는 호출자가 "전일 미생성"으로 안내(에러 아님).
 
-    async def _spec(self, path: str, ocid: str, date: str | None = None) -> dict:
+    async def _spec(
+        self, path: str, ocid: str, date: str | None = None, *, fresh: bool = False
+    ) -> dict:
         if date is not None:  # 과거 스냅샷 조회는 비캐시(기존 CombatPowerCache 담당)
             return await self._request(path, ocid=ocid, date=date)
+        if fresh:  # 전투력 재료와 시점이 섞이지 않게 캐시에 넣지도 않는다
+            return await self._request(path, ocid=ocid)
         return await self._cached(path, ocid, ocid=ocid)
 
     async def _cached(self, path: str, key: str, **params: object) -> dict:
@@ -365,8 +369,13 @@ class NexonClient:
         """이 캐릭터의 캐시를 버린다 — 일부만 받은 응답이 다음 조회와 섞이지 않게."""
         self._spec_cache.pop(ocid, None)
 
-    async def character_basic(self, ocid: str, date: str | None = None) -> dict:
-        return await self._spec("maplestory/v1/character/basic", ocid, date)
+    async def character_basic(
+        self, ocid: str, date: str | None = None, *, fresh: bool = False
+    ) -> dict:
+        """fresh=True 면 캐시를 쓰지 않는다 — 15분마다 비교하는 서버 소식용(ADR-0031)."""
+        return await self._spec(
+            "maplestory/v1/character/basic", ocid, date, fresh=fresh
+        )
 
     async def character_stat(self, ocid: str, date: str | None = None) -> dict:
         return await self._spec("maplestory/v1/character/stat", ocid, date)
@@ -401,7 +410,7 @@ class NexonClient:
     async def union_champion(self, ocid: str, date: str | None = None) -> dict:
         return await self._spec("maplestory/v1/user/union-champion", ocid, date)
 
-    # ── 최고 프리셋 전투력 재료 (ADR-0031) — 최신 스냅샷만 쓴다 ─────────────
+    # ── 최고 프리셋 전투력 재료 (ADR-0032) — 최신 스냅샷만 쓴다 ─────────────
 
     async def character_hyper_stat(self, ocid: str) -> dict:
         return await self._spec("maplestory/v1/character/hyper-stat", ocid)
