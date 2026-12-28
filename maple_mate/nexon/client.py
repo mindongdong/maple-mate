@@ -29,6 +29,11 @@ PERSONAL_KEY_THROTTLE = 0.2
 # 최신(date 무지정) 스펙 응답 캐시 TTL(초). 스펙류는 일 단위(D-1) 스냅샷이라
 # 30분 stale 무해(작업지시서 D5). date 지정 호출은 비캐시(CombatPowerCache 담당).
 SPEC_CACHE_TTL = 30 * 60
+# 같은 캐릭터의 응답은 이 시간(초) 안에 받은 것끼리만 함께 쓴다 — 시점이 다른 장비·스탯이 섞이면
+# 전투력 계산이 틀어진다(ADR-0032).
+SPEC_SNAPSHOT_WINDOW = 60
+# 캐시에 두는 캐릭터·길드 수 상한. 캐릭터 1명이 약 0.7MB(대부분 장비).
+SPEC_CACHE_MAX = 100
 
 
 class _ThrottleBucket:
@@ -87,8 +92,8 @@ class NexonClient:
         self._image_cache: dict[
             str, bytes
         ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 영구 캐시)
-        # 최신 스펙 단기 캐시(D5): (path, ocid) → (응답, 저장 시각 monotonic).
-        self._spec_cache: dict[tuple[str, str], tuple[dict, float]] = {}
+        # 최신 스펙 단기 캐시(D5): ocid 또는 길드 키 → (첫 조회 시각 monotonic, path → 응답).
+        self._spec_cache: dict[str, tuple[float, dict[str, dict]]] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -335,19 +340,39 @@ class NexonClient:
     ) -> dict:
         if date is not None:  # 과거 스냅샷 조회는 비캐시(기존 CombatPowerCache 담당)
             return await self._request(path, ocid=ocid, date=date)
-        cached = self._spec_cache.get((path, ocid))
-        if cached is not None and not fresh:
-            data, stored_at = cached
-            if time.monotonic() - stored_at < SPEC_CACHE_TTL:
-                return data
-        data = await self._request(path, ocid=ocid, date=None)
-        self._spec_cache[(path, ocid)] = (data, time.monotonic())
+        if fresh:  # 전투력 재료와 시점이 섞이지 않게 캐시에 넣지도 않는다
+            return await self._request(path, ocid=ocid)
+        return await self._cached(path, ocid, ocid=ocid)
+
+    async def _cached(self, path: str, key: str, **params: object) -> dict:
+        now = time.monotonic()
+        started, responses = self._spec_cache.get(key, (now, {}))
+        if path in responses and now - started < SPEC_CACHE_TTL:
+            return responses[path]
+        if key not in self._spec_cache or now - started >= SPEC_SNAPSHOT_WINDOW:
+            self._new_snapshot(key, now)
+        responses = self._spec_cache[key][1]
+        responses[path] = data = await self._request(path, **params)
         return data
+
+    def _new_snapshot(self, key: str, now: float) -> None:
+        """key 의 옛 응답을 통째로 버리고 새로 시작. 만료·초과분도 오래된 순으로 정리한다."""
+        self._spec_cache.pop(key, None)
+        self._spec_cache[key] = (now, {})
+        while (
+            len(self._spec_cache) > SPEC_CACHE_MAX
+            or now - next(iter(self._spec_cache.values()))[0] >= SPEC_CACHE_TTL
+        ):
+            del self._spec_cache[next(iter(self._spec_cache))]
+
+    def forget(self, ocid: str) -> None:
+        """이 캐릭터의 캐시를 버린다 — 일부만 받은 응답이 다음 조회와 섞이지 않게."""
+        self._spec_cache.pop(ocid, None)
 
     async def character_basic(
         self, ocid: str, date: str | None = None, *, fresh: bool = False
     ) -> dict:
-        """fresh=True 면 캐시를 읽지 않는다 — 15분마다 비교하는 서버 소식용(ADR-0031)."""
+        """fresh=True 면 캐시를 쓰지 않는다 — 15분마다 비교하는 서버 소식용(ADR-0031)."""
         return await self._spec(
             "maplestory/v1/character/basic", ocid, date, fresh=fresh
         )
@@ -384,6 +409,39 @@ class NexonClient:
 
     async def union_champion(self, ocid: str, date: str | None = None) -> dict:
         return await self._spec("maplestory/v1/user/union-champion", ocid, date)
+
+    # ── 최고 프리셋 전투력 재료 (ADR-0032) — 최신 스냅샷만 쓴다 ─────────────
+
+    async def character_hyper_stat(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/character/hyper-stat", ocid)
+
+    async def character_set_effect(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/character/set-effect", ocid)
+
+    async def character_pet_equipment(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/character/pet-equipment", ocid)
+
+    async def character_beginner_skill(self, ocid: str) -> dict:
+        """0차 스킬(정령의 축복·연합의 의지 등)."""
+        return await self._cached(
+            "maplestory/v1/character/skill", ocid, ocid=ocid, character_skill_grade="0"
+        )
+
+    async def union_raider(self, ocid: str) -> dict:
+        return await self._spec("maplestory/v1/user/union-raider", ocid)
+
+    async def guild(self, name: str, world: str) -> dict:
+        """길드명+월드 → 길드 기본 정보(길드 스킬 포함)."""
+        found = await self._cached(
+            "maplestory/v1/guild/id",
+            f"{world}/{name}",
+            guild_name=name,
+            world_name=world,
+        )
+        oguild_id = found["oguild_id"]
+        return await self._cached(
+            "maplestory/v1/guild/basic", oguild_id, oguild_id=oguild_id
+        )
 
     # ── 스케줄러 알리미 (개인 키 + ocid, 오늘=date 무지정) ───────────────────
     #

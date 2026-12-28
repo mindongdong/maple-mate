@@ -283,6 +283,36 @@ async def test_spec_cache_keyed_by_path_and_ocid():
     assert calls["n"] == 3
 
 
+async def test_guild_resolves_id_then_basic_and_caches():
+    seen: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/guild/id"):
+            return httpx.Response(200, json={"oguild_id": "g1"})
+        return httpx.Response(200, json={"guild_skill": []})
+
+    async with _client(handler) as client:
+        assert await client.guild("길드", "루나") == {"guild_skill": []}
+        await client.guild("길드", "루나")  # 같은 길드원 재조회 → HTTP 0회
+    assert seen == [
+        ("/maplestory/v1/guild/id", {"guild_name": "길드", "world_name": "루나"}),
+        ("/maplestory/v1/guild/basic", {"oguild_id": "g1"}),
+    ]
+
+
+async def test_beginner_skill_requests_grade_zero():
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={})
+
+    async with _client(handler) as client:
+        await client.character_beginner_skill("oc1")
+    assert seen == [{"ocid": "oc1", "character_skill_grade": "0"}]
+
+
 async def test_spec_cache_expires_after_ttl(monkeypatch):
     from maple_mate.nexon import client as client_mod
 
@@ -303,6 +333,69 @@ async def test_spec_cache_expires_after_ttl(monkeypatch):
         clock["t"] += 2
         await client.character_basic("oc1")  # TTL 경과 → 재조회
     assert calls["n"] == 2
+
+
+class _Clock:
+    now = 1000.0
+
+    @classmethod
+    def monotonic(cls) -> float:
+        return cls.now
+
+
+async def test_spec_cache_never_mixes_snapshots_of_one_character(monkeypatch):
+    from maple_mate.nexon import client as client_mod
+
+    monkeypatch.setattr(client_mod, "time", _Clock)
+    monkeypatch.setattr(_Clock, "now", 1000.0)
+    calls: dict[str, int] = {}
+    async with _client(_spec_handler(calls)) as client:
+        await client.character_item_equipment("oc1")
+        _Clock.now += 20 * 60
+        await client.character_stat("oc1")  # 새 시점 → 옛 장비 응답을 버린다
+        await client.character_item_equipment("oc1")
+        assert calls["n"] == 3
+        await client.character_stat("oc1")
+        await client.character_item_equipment("oc1")
+        assert calls["n"] == 3
+        client.forget("oc1")
+        await client.character_stat("oc1")
+        assert calls["n"] == 4
+
+
+async def test_fresh_basic_bypasses_cache():
+    calls: dict[str, int] = {}
+    async with _client(_spec_handler(calls)) as client:
+        await client.character_basic("oc1")
+        await client.character_basic("oc1", fresh=True)  # 서버 소식: 항상 새로 조회
+        assert calls["n"] == 2
+        await client.character_basic("oc1")
+    assert calls["n"] == 2
+
+
+async def test_spec_cache_keeps_concurrent_responses():
+    calls: dict[str, int] = {}
+    async with _client(_spec_handler(calls)) as client:
+        for _ in range(2):
+            await asyncio.gather(
+                client.character_stat("oc1"), client.character_ability("oc1")
+            )
+    assert calls["n"] == 2
+
+
+async def test_spec_cache_drops_expired_and_excess_characters(monkeypatch):
+    from maple_mate.nexon import client as client_mod
+
+    monkeypatch.setattr(client_mod, "time", _Clock)
+    monkeypatch.setattr(_Clock, "now", 1000.0)
+    monkeypatch.setattr(client_mod, "SPEC_CACHE_MAX", 2)
+    async with _client(_spec_handler({})) as client:
+        for ocid in ("oc1", "oc2", "oc3"):
+            await client.character_stat(ocid)
+        assert list(client._spec_cache) == ["oc2", "oc3"]
+        _Clock.now += client_mod.SPEC_CACHE_TTL
+        await client.character_stat("oc4")
+        assert list(client._spec_cache) == ["oc4"]
 
 
 async def test_spec_with_date_is_not_cached():

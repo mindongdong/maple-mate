@@ -11,6 +11,7 @@ import asyncio
 import io
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 
 import discord
@@ -27,6 +28,7 @@ from ..bot.comparison_tabs import (
 from ..bot.embeds import defer, make_embed
 from ..bot.modes import MODE_CHOICES, MODE_DESCRIBE, parse_mode
 from ..dependencies import Deps
+from ..error_log import service as error_log
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration import service as reg
@@ -46,9 +48,20 @@ log = logging.getLogger(__name__)
 _SPEC_SECTIONS = ("전투력", "어빌리티", "장착 심볼", "HEXA 코어", "HEXA 스탯")
 
 
+def _render_power(info: SpecInfo) -> str:
+    """전투력 줄 + 기준 안내(ADR-0032). 현재 세팅이 최고가 아니면 현재값도 보여 준다."""
+    best = info.best_power
+    if best is None:
+        return f"전투력 **{format_eok(info.combat_power)}**"
+    basis = "최고 프리셋 기준(계산값)" if best.estimated else "최근 7일 최고값"
+    if info.combat_power and str(best.value) != info.combat_power:
+        basis += f" · 현재 세팅 {format_eok(info.combat_power)}"
+    return f"전투력 **{format_eok(best.value)}**\n{basis}"
+
+
 def _render_spec_section(section: str, info: SpecInfo) -> str:
     if section == "전투력":
-        return f"Lv.**{info.level if info.level is not None else '—'}** {info.job or ''}\n전투력 **{format_eok(info.combat_power)}**"
+        return f"Lv.**{info.level if info.level is not None else '—'}** {info.job or ''}\n{_render_power(info)}"
     if section == "어빌리티":
         grade = info.ability_grade or "—"
         lines = "\n".join(f"· {value}" for value in info.abilities) or "—"
@@ -127,12 +140,30 @@ async def fetch_spec_outcomes(
     deps: Deps, targets: list[reg.Target], *, command: str = "스펙"
 ) -> list[reg.TargetOutcome]:
     """대상들의 스펙 조회(부분 성공 허용) — `/스펙`·`/내캐릭터 스펙` 공유."""
+    today = datetime.now(KST).date()
+
+    async def fetch(ocid: str) -> SpecInfo:
+        info = await service.fetch_spec(deps.nexon, ocid)
+        best = await service.fetch_best_power(
+            deps.nexon, ocid, today, cache=deps.combat_power_cache
+        )
+        if best.issue:  # 패치로 계산이 어긋나면 운영 요약에 드러난다(ADR-0032)
+            await error_log.record(
+                deps.session_factory,
+                error_type="power_estimate",
+                command=command,
+                target_ocid=ocid,
+                retry_count=0,
+                detail=best.issue[:500],
+            )
+        return replace(info, best_power=best)
+
     return await reg.fetch_each(
         targets=targets,
         nexon=deps.nexon,
         session_factory=deps.session_factory,
         command=command,
-        fetch=lambda ocid: service.fetch_spec(deps.nexon, ocid),
+        fetch=fetch,
     )
 
 
@@ -151,29 +182,10 @@ async def build_spec_comparison(
     컬럼: 순위·캐릭터·전투력·HEXA 코어(타입별 묶음)·HEXA 스탯(숫자). 어빌리티·심볼 제외.
     """
 
-    def _latest_power(outcome) -> int:
-        try:
-            return int(outcome.data.combat_power)
-        except (TypeError, ValueError):
-            return -1
-
-    # 전투력 = 지난 7일 중 최고치(A안): 표시·정렬·금색강조 모두 이 값 기준. (ocid,date) 인메모리
-    # 캐시(과거 스냅샷 불변). 활성 프리셋 단일값 한계를 시간으로 우회 — 그 주 메인 프리셋 켠 날을 잡음.
-    today = datetime.now(KST).date()
-    weekly: dict[str, int | None] = {}
-    for o in successes:
-        latest = _latest_power(o)
-        weekly[o.target.ocid] = await service.fetch_weekly_max_power(
-            deps.nexon,
-            o.target.ocid,
-            today,
-            cache=deps.combat_power_cache,
-            latest=latest if latest >= 0 else None,
-        )
-
+    # 전투력 = 최고 프리셋 기준(ADR-0032): 표시·정렬·금색강조 모두 이 값 기준.
     def _power(outcome) -> int:
-        value = weekly.get(outcome.target.ocid)
-        return value if value is not None else -1
+        best = outcome.data.best_power
+        return best.value if best is not None and best.value is not None else -1
 
     ranked = sorted(successes, key=_power, reverse=True)
     # 단일 수치 컬럼(전투력)만 최고 행 금색 강조. HEXA 코어·스탯은 다중값이라 제외.
@@ -204,7 +216,9 @@ async def build_spec_comparison(
         info = o.data
         by_type = dict(info.hexa_core_by_type)
         triples = info.hexa_stat_triples
-        power_text = format_eok(weekly.get(o.target.ocid))
+        power_text = format_eok(p if (p := _power(o)) >= 0 else None)
+        if info.best_power is not None and not info.best_power.estimated:
+            power_text += "*"
         rows.append(
             [
                 str(rank),
@@ -229,6 +243,10 @@ async def build_spec_comparison(
                 ),
             ]
         )
+    basis = "전투력 = 최고 프리셋 기준(계산값)"
+    if any(o.data.best_power and not o.data.best_power.estimated for o in ranked):
+        basis += " · * = 최근 7일 최고값"
+    footer = f"{basis}\n{footer}"
     # 표 PNG 렌더(CPU)는 워커 스레드로 — 이벤트루프 비차단(D6).
     return await asyncio.to_thread(
         comparison.table_image_message,
@@ -243,8 +261,8 @@ async def build_spec_comparison(
     )
 
 
-# `/스펙` 무인자 상한(ADR-0008 개정) — 1명당 넥슨 ≈13콜(최신 6 + 7일 전투력 7)이라
-# 아이템·유니온(10)보다 좁게 잡는다. 5명 ≈ 65콜 ≈ 16초(전역 4req/s).
+# `/스펙` 무인자 상한(ADR-0008 개정) — 1명당 넥슨 ≈16콜(최신 6 + 최고 프리셋 재료 10, ADR-0032)이라
+# 아이템·유니온(10)보다 좁게 잡는다. 5명 ≈ 80콜 ≈ 20초(개발 단계 4req/s 기준).
 SPEC_UNSPECIFIED_CAP = 5
 
 

@@ -6,19 +6,34 @@ date 무지정(최신 ready). `/아이템` 장비 파싱은 item.py 로 분리.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError
+from ..registration.realm import is_challengers
+from .combat_power import EstimateError, PowerMaterials, estimate_best_power
 
 log = logging.getLogger(__name__)
+
+# 계산 재료 조회 제한(초) — 넘으면 재시도를 기다리지 않고 7일 최고값으로 대체한다.
+POWER_MATERIALS_TIMEOUT = 20.0
 
 
 @dataclass(frozen=True)
 class SymbolSummary:
     counts: tuple[tuple[str, int], ...]  # (분류, 개수) — 아케인/사크레드/어센틱/기타
+
+
+@dataclass(frozen=True)
+class BestPower:
+    """표시용 전투력(ADR-0032)."""
+
+    value: int | None
+    estimated: bool  # True=최고 프리셋 계산값, False=7일 최고값(대체)
+    issue: str | None = None  # 대체 사유 중 운영자가 봐야 할 것(없으면 None)
 
 
 @dataclass(frozen=True)
@@ -42,6 +57,7 @@ class SpecInfo:
     image_url: str | None = (
         None  # 캐릭터 외형 이미지 주소 — 단일 상세의 동작 GIF(ADR-0030)
     )
+    best_power: BestPower | None = None  # 최고 프리셋 전투력(ADR-0032)
 
 
 def _to_int(value: object) -> int:
@@ -209,9 +225,9 @@ def hexa_stat_triples(hexamatrix_stat: dict) -> tuple[tuple[int, int, int], ...]
 
 # ── 주간(7일) 최고 전투력 (date 별 character/stat + 인메모리 캐시) ────────────────
 #
-# 전투력은 character/stat 의 활성 프리셋·단일 스냅샷 값뿐이라 "프리셋별 최고"는 불가(API 한계).
-# 대신 지난 7일치 스냅샷을 각각 조회해 최댓값을 취하면, 그 주에 메인(보스) 프리셋을 한 번이라도
-# 켰던 날의 높은 전투력을 잡아낸다. 과거 일자 스냅샷은 불변이라 (ocid,date) 키로 영구 캐시한다.
+# 최고 프리셋을 계산할 수 없을 때의 대체값(ADR-0032). 지난 7일치 스냅샷의 최댓값을 취하면 그 주에
+# 메인(보스) 프리셋을 한 번이라도 켰던 날의 높은 전투력을 잡아낸다. 과거 일자 스냅샷은 불변이라
+# (ocid,date) 키로 영구 캐시한다.
 
 CombatPowerCache = dict[tuple[str, str], int]
 WEEKLY_DAYS = 7
@@ -277,6 +293,64 @@ async def fetch_weekly_max_power(
         if power is not None:
             candidates.append(power)
     return max(candidates) if candidates else None
+
+
+async def _fetch_power_materials(
+    nexon: NexonClient, ocid: str, basic: dict
+) -> PowerMaterials:
+    """계산 재료 조회 — `/스펙`이 이미 부른 항목은 클라이언트 단기 캐시로 재사용된다."""
+
+    async def guild() -> dict:
+        name = basic.get("character_guild_name")
+        return await nexon.guild(name, basic["world_name"]) if name else {}
+
+    responses = await asyncio.gather(
+        nexon.character_stat(ocid),
+        nexon.character_item_equipment(ocid),
+        nexon.character_set_effect(ocid),
+        nexon.character_hyper_stat(ocid),
+        nexon.character_ability(ocid),
+        nexon.character_hexamatrix_stat(ocid),
+        nexon.character_symbol_equipment(ocid),
+        nexon.character_pet_equipment(ocid),
+        nexon.character_beginner_skill(ocid),
+        nexon.union_raider(ocid),
+        nexon.union_artifact(ocid),
+        nexon.union_champion(ocid),
+        guild(),
+    )
+    return PowerMaterials(
+        basic["character_class"], basic["character_level"], *responses
+    )
+
+
+async def fetch_best_power(
+    nexon: NexonClient, ocid: str, today: date, *, cache: CombatPowerCache | None = None
+) -> BestPower:
+    """최고 프리셋 전투력. 계산할 수 없으면 7일 최고값으로 대체한다(ADR-0032)."""
+    basic = await nexon.character_basic(ocid)
+    issue: str | None = None
+    partial = False  # 재료를 일부만 받음
+    # 챌린저스 월드는 API 에 수치가 없는 시즌 버프가 있어 계산하지 않는다.
+    if not is_challengers(basic.get("world_name")):
+        try:
+            async with asyncio.timeout(POWER_MATERIALS_TIMEOUT):
+                materials = await _fetch_power_materials(nexon, ocid, basic)
+            power = await asyncio.to_thread(estimate_best_power, materials)
+            return BestPower(power, estimated=True)
+        except (EstimateError, NexonAPIError, TimeoutError) as exc:
+            log.info("최고 프리셋 전투력 계산 불가(%s): %r", ocid, exc)
+            partial = not isinstance(exc, EstimateError)
+            # 7일 이상 미접속이면 스탯만 옛 기록이라 점검에 걸리는 게 정상 — 운영 기록 제외.
+            if basic.get("access_flag") != "false":
+                issue = str(exc) or "계산 재료 조회 시간 초과"
+    raw = extract_combat_power(await nexon.character_stat(ocid))
+    if partial:  # 이미 받은 스탯은 위에서 쓰고, 나머지가 다음 조회와 섞이지 않게 비운다
+        nexon.forget(ocid)
+    value = await fetch_weekly_max_power(
+        nexon, ocid, today, cache=cache, latest=_to_int(raw) if raw else None
+    )
+    return BestPower(value, estimated=False, issue=issue)
 
 
 async def fetch_spec(nexon: NexonClient, ocid: str) -> SpecInfo:
