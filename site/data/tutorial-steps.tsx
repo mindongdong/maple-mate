@@ -102,11 +102,10 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   {
     chapter: '등록 없이 되는 것',
     title: '초대 직후, 등록 없이 바로 되는 것',
-    sub: '세 가지 알림은 등록 없이 지금 바로 켤 수 있어요.',
+    sub: '두 가지 알림은 등록 없이 지금 바로 켤 수 있어요.',
     media: { type: 'image', node: <AlertsDemo /> },
     layout: 'doors',
     commands: [
-      { name: '경험치알림' },
       { name: '공지알림' },
       { name: '썬데이알림' },
     ],
@@ -211,9 +210,8 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       { name: '스케줄러', visibility: 'private' },
       { name: '공지알림', visibility: 'private', label: '공지알림 켜기/끄기' },
       { name: '썬데이알림', visibility: 'private', label: '썬데이알림 켜기/끄기' },
-      { name: '경험치알림', visibility: 'private', label: '경험치알림 켜기/끄기' },
     ],
-    broadcasts: ['공지 알림', '썬데이 알림', '경험치 리더보드'],
+    broadcasts: ['공지 알림', '썬데이 알림'],
   },
   // ---- 8. 완료 ----
   {
