@@ -1,6 +1,6 @@
 """정기 알림 토글 공통 본체 단위테스트 — 대상(채널/개인) 분기 + 권한 제거 (ADR-0017).
 
-handle_toggle 은 경험치·공지·썬데이가 공유한다. 가짜 AlertSpec·Interaction 으로 호출하고
+handle_toggle 은 공지·썬데이가 공유한다. 가짜 AlertSpec·Interaction 으로 호출하고
 channel set / DM subscribe 분기, 끄기 전부, 멱등 미구독, 권한 없는 유저 통과, 길드 가드를 검증한다.
 """
 
@@ -47,7 +47,7 @@ def _deps():
 
 def _spec(set_channel) -> AlertSpec:
     return AlertSpec(
-        kind="exp",
+        kind="notice",
         title="테스트 알림",
         set_channel=set_channel,
         channel_on="채널 켜짐",
@@ -117,7 +117,7 @@ async def test_on_personal_target_subscribes(monkeypatch):
         _deps(), interaction, _spec(set_channel), enabled=True, target=_personal()
     )
     assert set_calls == []  # 채널 토글 안 함
-    assert sub == [(1, 10, "exp")]  # 본인 DM 구독
+    assert sub == [(1, 10, "notice")]  # 본인 DM 구독
     [sent] = interaction.response.sent
     assert "개인 켜짐" in sent["embed"].description
 
@@ -134,7 +134,7 @@ async def test_off_default_clears_both(monkeypatch):
         _deps(), interaction, _spec(set_channel), enabled=False, target=None
     )
     assert set_calls == [{"guild_id": 1, "channel_id": 100, "enabled": False}]
-    assert unsub == [(1, 10, "exp")]
+    assert unsub == [(1, 10, "notice")]
     [sent] = interaction.response.sent
     desc = sent["embed"].description
     assert "채널 꺼짐" in desc and "개인 꺼짐" in desc
@@ -150,7 +150,7 @@ async def test_off_personal_idempotent_when_not_subscribed(monkeypatch):
     await handle_toggle(
         _deps(), interaction, _spec(set_channel), enabled=False, target=_personal()
     )
-    assert unsub == [(1, 10, "exp")]
+    assert unsub == [(1, 10, "notice")]
     [sent] = interaction.response.sent
     assert "켜져 있지 않았어요" in sent["embed"].description  # 멱등 안내
 

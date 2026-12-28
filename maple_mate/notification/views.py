@@ -7,14 +7,16 @@ security.auth.verify_operator_token, 발송 오케스트레이션은 scheduler.m
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, ValidationError
 
 from ..security.auth import verify_operator_token
 from .scheduler import manual_broadcast_sunday
 from .service import SundayEvent
 
 router = APIRouter()
+
+MAX_BODY_BYTES = 64 * 1024
 
 
 class SundayBroadcastBody(BaseModel):
@@ -44,8 +46,26 @@ def _to_event(body: SundayBroadcastBody) -> SundayEvent:
     )
 
 
+async def _read_body(request: Request) -> SundayBroadcastBody:
+    """본문을 상한까지만 읽어 검증한다. 넘으면 413, 형식이 틀리면 422.
+
+    인증을 통과한 요청만 읽도록 핸들러 인자가 아니라 여기서 직접 읽는다(#145).
+    """
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="body too large")
+    try:
+        return SundayBroadcastBody.model_validate_json(raw)
+    except ValidationError as exc:
+        detail = exc.errors(include_url=False, include_input=False)
+        raise HTTPException(status_code=422, detail=detail) from None
+
+
 @router.post("/sunday/broadcast", dependencies=[Depends(verify_operator_token)])
-async def manual_sunday(body: SundayBroadcastBody, request: Request) -> dict[str, int]:
+async def manual_sunday(request: Request) -> dict[str, int]:
+    body = await _read_body(request)
     sent, total = await manual_broadcast_sunday(
         request.app.state.bot, request.app.state.deps, _to_event(body)
     )

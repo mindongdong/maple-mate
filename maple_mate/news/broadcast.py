@@ -22,14 +22,9 @@ from ..registration.service import Target, get_targets
 from . import service
 from .messages import Message, Scene, build_message, day_word
 from .rules import Event, Kind, days_until_overtake, detect, ranking
-from .service import NewsChannel
 
 log = logging.getLogger(__name__)
 
-THREAD_NAME = "메이트 소식"
-_THREAD_ARCHIVE_MINUTES = (
-    10080  # 7일(디스코드 최댓값). 보관돼도 새 소식을 보내면 다시 열린다
-)
 MIN_MEMBERS = 2
 # 레벨업을 알리기 시작하는 레벨. 챌린저스는 시즌 서버라 285 를 넘는 사람이 적다.
 LEVEL_FROM = {Realm.MAIN: 285, Realm.CHALLENGERS: 280}
@@ -112,6 +107,13 @@ async def check_guild(
         return None
     current = await service.fetch_current(deps, targets, cache)
     prev, pairs = await service.load_state(deps.session_factory, guild.id, realm)
+    # 레벨은 내려가지 않는다 — 낮아졌으면 넥슨이 돌려준 옛 값이라 조회 실패로 본다.
+    # 저장하면 다음 확인에서 같은 레벨업과 추월이 다시 나온다.
+    current = {
+        ocid: c
+        for ocid, c in current.items()
+        if ocid not in prev or c.entry.level >= prev[ocid].level
+    }
     entries = {ocid: c.entry for ocid, c in current.items()}
     today = (now - timedelta(hours=OVERNIGHT_HOUR)).date()
     events, changed = detect(
@@ -138,113 +140,32 @@ async def check_guild(
     return await build_message(deps.nexon, events, scene, overnight=overnight)
 
 
-# ── 보낼 곳 ─────────────────────────────────────────────────────────────────
-
-
-async def create_thread(
-    deps: Deps, channel: discord.TextChannel, user_ids: Sequence[int]
-) -> discord.Thread:
-    """참여자만 보는 비공개 스레드를 만들고 참여자를 초대한다. 권한이 없으면 Forbidden."""
-    thread = await channel.create_thread(
-        name=THREAD_NAME,
-        type=discord.ChannelType.private_thread,
-        invitable=False,
-        auto_archive_duration=_THREAD_ARCHIVE_MINUTES,
-    )
-    await service.update_channel(
-        deps.session_factory, channel.guild.id, channel.id, news_thread_id=thread.id
-    )
-    for user_id in user_ids:
-        await set_thread_member(thread, user_id, present=True)
-    return thread
-
-
-async def set_thread_member(
-    thread: discord.Thread, user_id: int, *, present: bool
-) -> None:
-    """스레드 초대·내보내기. 채널을 못 보는 사람 등은 앱로그만 남긴다."""
-    user = discord.Object(id=user_id)
-    try:
-        if thread.archived:  # 보관된 스레드는 먼저 연다
-            await thread.edit(archived=False)
-        await (thread.add_user(user) if present else thread.remove_user(user))
-    except discord.HTTPException as exc:
-        log.warning("소식 스레드 인원 변경 실패 (thread=%s): %s", thread.id, exc)
-
-
-async def align_thread(thread: discord.Thread, user_ids: Sequence[int]) -> None:
-    """스레드 인원을 지금 참여자와 맞춘다 — 꺼 둔 사이에 참여하거나 취소한 사람을 반영한다."""
-    try:
-        present = {m.id for m in await thread.fetch_members()}
-    except discord.HTTPException as exc:
-        log.warning("소식 스레드 인원 조회 실패 (thread=%s): %s", thread.id, exc)
-        return
-    present.discard(thread.guild.me.id)
-    for user_id in present - set(user_ids):
-        await set_thread_member(thread, user_id, present=False)
-    for user_id in set(user_ids) - present:
-        await set_thread_member(thread, user_id, present=True)
-
-
-async def find_thread(
-    bot: discord.Client, thread_id: int
-) -> tuple[discord.Thread | None, bool]:
-    """(스레드, 지워졌는지). 일시 장애면 (None, False) — 새로 만들지 않는다."""
-    channel = bot.get_channel(thread_id)
-    if channel is not None:
-        return channel, False  # type: ignore[return-value]
-    try:
-        return await bot.fetch_channel(thread_id), False  # type: ignore[return-value]
-    except discord.NotFound:
-        return None, True
-    except discord.HTTPException as exc:
-        log.warning("소식 스레드 해석 실패 (thread=%s): %s", thread_id, exc)
-        return None, False
-
-
-async def _destination(
-    bot: discord.Client, deps: Deps, target: NewsChannel
-) -> discord.abc.Messageable | None:
-    if target.private and target.thread_id is not None:
-        thread, gone = await find_thread(bot, target.thread_id)
-        if not gone:
-            return thread
-    channel = await _resolve_channel(bot, target.guild_id, target.channel_id)
-    if not target.private or channel is None:
-        return channel
-    # 스레드가 지워졌다 → 다시 만든다. 채널에 대신 올리지 않는다(참여자만 보기로 한 소식이다).
-    members = await service.member_ids(deps.session_factory, target.guild_id)
-    try:
-        return await create_thread(deps, channel, members)  # type: ignore[arg-type]
-    except discord.HTTPException as exc:
-        log.warning("소식 스레드 재생성 실패 (channel=%s): %s", target.channel_id, exc)
-        return None
+# ── 발송 ────────────────────────────────────────────────────────────────────
 
 
 async def _send(
     bot: discord.Client,
-    deps: Deps,
-    channels: Sequence[NewsChannel],
+    channels: Sequence[tuple[int, int]],
     messages: Mapping[Realm, Message],
 ) -> int:
     from .commands import message_view  # 순환 import 회피
 
     sent = 0
-    for target in channels:
+    for guild_id, channel_id in channels:
         try:
-            destination = await _destination(bot, deps, target)
-            if destination is None:
+            channel = await _resolve_channel(bot, guild_id, channel_id)
+            if channel is None:
                 continue
-            for realm, message in messages.items():
-                await destination.send(
+            for message in messages.values():
+                await channel.send(
                     embed=message.embed,
                     files=message.to_files(),
-                    view=message_view(realm),
+                    view=message_view(),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 sent += 1
         except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
-            log.warning("소식 발송 실패 (channel=%s): %s", target.channel_id, exc)
+            log.warning("소식 발송 실패 (channel=%s): %s", channel_id, exc)
     return sent
 
 
@@ -260,17 +181,30 @@ async def _members_ready(guild: discord.Guild) -> bool:
     return True
 
 
+async def _remove_boards(bot: discord.Client, deps: Deps) -> None:
+    """채널에 남은 옛 참여 현황판을 지운다 — 나중에 참여를 취소한 사람의 이름도 계속 보인다."""
+    for channel_id, message_id in await service.boards(deps.session_factory):
+        channel = bot.get_partial_messageable(channel_id)
+        try:
+            await channel.get_partial_message(message_id).delete()
+        except Exception as exc:
+            log.warning("옛 현황판 삭제 실패 (channel=%s): %s", channel_id, exc)
+            if getattr(exc, "status", None) not in (400, 403, 404):
+                continue  # 일시 오류 — 다음 확인 때 다시 지운다
+        await service.forget_board(deps.session_factory, channel_id, message_id)
+
+
 async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     """소식을 켠 서버를 돌며 확인·발송한다. 켠 채널이 없으면 넥슨을 호출하지 않는다."""
-    channels = await service.enabled_channels(deps.session_factory)
-    by_guild: dict[int, list[NewsChannel]] = {}
-    for channel in channels:
-        by_guild.setdefault(channel.guild_id, []).append(channel)
+    await _remove_boards(bot, deps)
+    by_guild: dict[int, list[tuple[int, int]]] = {}
+    for guild_id, channel_id in await service.enabled_channels(deps.session_factory):
+        by_guild.setdefault(guild_id, []).append((guild_id, channel_id))
 
     now = datetime.now(KST)
     cache: dict[str, dict] = {}  # 여러 서버에 등록된 같은 캐릭터는 한 번만 조회
     sent = 0
-    for guild_id, targets in by_guild.items():
+    for guild_id, channels in by_guild.items():
         guild = bot.get_guild(guild_id)
         if guild is None or not await _members_ready(guild):
             continue
@@ -284,7 +218,7 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
             if message is not None:
                 messages[realm] = message
         if messages:
-            sent += await _send(bot, deps, targets, messages)
+            sent += await _send(bot, channels, messages)
     if by_guild:
         log.info(
             "소식 확인: 서버 %d · 캐릭터 %d · 발송 %d", len(by_guild), len(cache), sent

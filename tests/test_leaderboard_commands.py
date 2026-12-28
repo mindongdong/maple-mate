@@ -1,4 +1,4 @@
-"""`/경험치`·`/경험치알림` 명령 계층 단위테스트 (Discord/DB mock).
+"""`/경험치` 명령 계층 단위테스트 (Discord/DB mock).
 
 푸터 라벨, 명령 분기(미등록/데이터 없음 → 안내, 그래프 발송), 토글 권한 가드·upsert 호출을
 검증한다. 실제 발송·select 시각은 라이브 확인(작업지시서 테스트 전략).
@@ -239,16 +239,6 @@ async def test_leaderboard_specified_does_not_use_server_build(monkeypatch):
         deps=object(), interaction=interaction, members=[_member(7)]
     )
     assert called["server"] is False
-
-
-# ── /경험치알림 스펙 배선 (대상 분기 본체는 test_notification_toggle 에서 검증) ──
-
-
-def test_exp_alert_spec_wires_exp_kind_and_channel_setter():
-    # 경험치 알림 스펙이 exp 구독 kind·채널 토글 함수에 묶여 있는지(통일 패턴, ADR-0017).
-    assert commands._EXP_SPEC.kind == commands.channel_service.KIND_EXP
-    assert commands._EXP_SPEC.set_channel is commands.channel_service.set_exp_alert
-    assert commands._EXP_SPEC.title == "경험치 알림"
 
 
 # ── build_payload: 스냅샷 0건 → None · 1명 표시 · 기준일 폴백 ─────────────────

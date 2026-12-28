@@ -5,7 +5,7 @@
  * 튜토리얼 전용 스타일은 app/tutorial.css(.mm-tut-*)에 둔다.
  */
 import * as React from 'react'
-import { ArrowDown, Bell, Copy, Eye, Globe, Sun, TrendingUp } from 'lucide-react'
+import { ArrowDown, Bell, Copy, Eye, Globe, Sun } from 'lucide-react'
 import { MushroomFull, MushroomMark } from './Mushroom'
 
 /* ---- 공용 조각: 디스코드 대화 라인 ---- */
@@ -95,7 +95,7 @@ export function SlashDemo() {
   )
 }
 
-/* ---- S4: 등록 없이 바로 — 알림 3종 미리보기 ---- */
+/* ---- S4: 등록 없이 바로 — 알림 2종 미리보기 ---- */
 
 const ALERTS = [
   {
@@ -103,7 +103,6 @@ const ALERTS = [
     label: '공지 알림',
     body: '일정 시간마다 공지를 확인해서 새로 생기면 발송해요',
   },
-  { icon: TrendingUp, label: '경험치 리더보드', body: '매일 오전 10시에 자동 발송해요' },
   {
     icon: Sun,
     label: '썬데이 메이플',
