@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # 개발 보고
 
-1. 최신 `renewal`에서 `uv run --frozen python ops/agent_loop.py report`를 실행한다. 읽기만 한다. GitHub에 쓰지 않는다.
+1. 최신 `epic/ops`에서 `uv run --frozen python ops/agent_loop.py report`를 실행한다. 읽기만 한다. GitHub에 쓰지 않는다.
 2. 막힌 이슈의 질문이 잘려 있거나 무엇을 묻는지 모르겠으면 `uv run --frozen python ops/agent_loop.py context <번호>`로 읽는다.
 3. 아래 순서로 쓴다. 해당이 없는 묶음은 뺀다.
 

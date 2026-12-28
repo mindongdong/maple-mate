@@ -1013,12 +1013,16 @@ def tick(monkeypatch, tmp_path):
 def test_tick_runs_one_stage_in_a_new_session(tick, monkeypatch):
     monkeypatch.setenv("DISCORD_TOKEN", "secret")
     monkeypatch.setenv("RAILWAY_TOKEN", "secret")
+    monkeypatch.setenv("GH_TOKEN", "for-gh")  # 단계 세션의 context가 gh를 쓴다
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "for-claude")
     github = FakeGitHub(issue(1, "stage:plan"), issue(2, "stage:plan"))
     (session,) = tick(github, PASS["plan"])
     assert session["args"][:3] == ["claude", "-p", "/stage-plan 1"]
     assert "--strict-mcp-config" in session["args"]
     assert {"Bash(git push:*)", "Bash(railway:*)"} < set(session["args"])
     assert "secret" not in session["env"].values() and "PATH" in session["env"]
+    assert session["env"]["GH_TOKEN"] == "for-gh"
+    assert session["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "for-claude"
     assert github.labels(1) == {"stage:dev"}
     assert github.labels(2) == {"stage:plan"}
 
@@ -1048,7 +1052,8 @@ def test_tick_counts_a_session_without_a_result(tick):
 
 def test_tick_counts_a_timeout(tick):
     github = FakeGitHub(issue(1, "stage:plan"))
-    tick(github, error=subprocess.TimeoutExpired("claude", 1))
+    log = usage_event(five_hour=(0.5, 60))  # 한도에 닿은 적은 없다
+    tick(github, log=log, error=subprocess.TimeoutExpired("claude", 1))
     assert loop.failures(github.comments[1], []) == 1
 
 
@@ -1219,6 +1224,107 @@ def test_stage_session_can_commit_but_not_push(clone):
     assert git("push", "origin", "HEAD:refs/heads/issue-1").returncode != 0
 
 
+# ── 한 이슈에서 멈춘 큐 ──
+
+SERVER_ERROR = json.dumps(
+    {"type": "result", "is_error": True, "num_turns": 1, "api_error_status": 529}
+)
+
+
+@pytest.fixture
+def stall(tick, tmp_path):
+    """서버 오류로 끝나는 tick 한 번. hours를 주면 처음 실패한 때를 그만큼 앞으로 옮긴다."""
+
+    def run(github, hours=0.0):
+        if hours:
+            first = time.time() - hours * 3600
+            os.utime(tmp_path / "work" / "stalled", (first, first))
+        with pytest.raises(SystemExit):
+            tick(github, log=SERVER_ERROR)
+
+    return run
+
+
+def stalls(github, number=1) -> list[str]:
+    bodies = [item["body"] for item in github.comments[number]]
+    return [body for body in bodies if body.startswith("<!-- loop:stall:")]
+
+
+def test_a_queue_stuck_on_one_issue_is_reported_once(tick, stall, tmp_path):
+    github = FakeGitHub(issue(1, "stage:plan"), issue(2, "stage:plan"))
+    stall(github)
+    stall(github, hours=2.9)
+    assert github.writes == []
+    stall(github, hours=3.1)
+    stall(github)
+    (body,) = stalls(github)
+    assert "loop.log" in body and str(tmp_path) not in body and "529" not in body
+    assert github.labels() == {"stage:plan"}  # blocked를 붙이면 다음 이슈도 막힌다
+
+    def section():
+        return loop.report(loop.all_issues(), {}, MORNING).split("## 막힌 이슈")[1]
+
+    assert "#1 " in section().split("## ")[0]
+    tick(github, PASS["plan"])
+    assert "#1 " not in section().split("## ")[0]
+
+
+def test_a_success_or_another_issue_starts_the_stall_clock_again(tick, stall, tmp_path):
+    github = FakeGitHub(issue(1, "stage:plan"), issue(2, "stage:plan"))
+    stall(github)
+    tick(github, PASS["plan"])
+    assert not (tmp_path / "work" / "stalled").exists()
+    stall(github)
+    assert stalls(github) == []
+    github.issues[1]["labels"].append({"name": "blocked"})
+    stall(github, hours=5)  # 이제 2번이 처음 실패했다
+    assert stalls(github, 1) == stalls(github, 2) == []
+
+
+def test_waiting_at_the_cap_is_not_a_stall(tick, stall, tmp_path):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    stall(github)
+    until = int(time.time()) - NOW + 600
+    (tmp_path / "logs" / "9-dev.jsonl").write_text(usage_event(seven_day=(0.9, until)))
+    assert len(tick(github)) == 1  # 앞의 stall이 연 세션뿐이다
+    assert not (tmp_path / "work" / "stalled").exists()
+
+
+def test_a_stall_comment_that_fails_keeps_the_first_error(tick, stall, tmp_path):
+    def broken(path, method="GET", body=None):
+        if path == "issues/1/comments":
+            raise subprocess.CalledProcessError(1, "gh")
+        return github(path, method, body)
+
+    github = FakeGitHub(issue(1, "stage:plan"))
+    stall(github)
+    stall(broken, hours=4)  # CalledProcessError가 아니라 SystemExit으로 끝난다
+    assert stalls(github) == []
+    stall(github)
+    assert len(stalls(github)) == 1
+
+
+def test_waiting_for_the_limit_is_a_cut_not_a_failure(tick, tmp_path):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    until = int(time.time()) - NOW - 60  # 기다려서 풀린 뒤다
+    log = "\n".join(
+        [
+            limit_event(
+                rateLimitType="five_hour", status="rejected", resetsAt=NOW + until
+            ),
+            usage_event(five_hour=(0.1, until + 18_000)),
+        ]
+    )
+    for count in range(1, loop.MAX_CUTS + 1):
+        assert "blocked" not in github.labels()
+        with pytest.raises(SystemExit):
+            tick(github, log=log, error=subprocess.TimeoutExpired("claude", 1))
+        if count < loop.MAX_CUTS:
+            assert (tmp_path / "work" / "1-plan").exists()  # 이어서 한다
+    assert loop.failures(github.comments[1], []) == 0
+    assert "blocked" in github.labels()
+
+
 # ── 사용률 ──
 
 NOW = 1_800_000_000
@@ -1318,12 +1424,73 @@ def test_usage_keeps_the_last_known_value_when_a_new_log_has_none(
     }
 
 
+def test_usage_ignores_logs_without_a_value(monkeypatch, tmp_path):
+    monkeypatch.setattr(loop, "HOME", tmp_path)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "a.jsonl").write_text(usage_event(seven_day=(0.9, 900)))
+    os.utime(logs / "a.jsonl", (1, 1))
+    for number in range(25):
+        (logs / f"b{number}.jsonl").write_text('{"type": "result"}\n')
+    assert loop.usage(NOW) == {"seven_day": (90, NOW + 900)}
+    assert loop.usage_read_at() == 1
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        *(("utilization", bad) for bad in ("Infinity", "NaN", "1e999")),
+        *(("resetsAt", bad) for bad in ("Infinity", "-Infinity", "NaN", "1e999")),
+        ("resetsAt", "1.8e12"),  # 밀리초
+    ],
+)
+def test_impossible_numbers_drop_only_that_window(tick, tmp_path, capsys, field, bad):
+    until = int(time.time()) + 600
+    window = {"utilization": 0.9, "resetsAt": until}
+    good = {"utilization": 0.3, "resetsAt": until}
+    line = limit_event(unifiedWindows={"seven_day": window | {field: "?"}, "x": good})
+    (tmp_path / "logs").mkdir()
+    log = tmp_path / "logs" / "9-dev.jsonl"
+    log.write_text(line.replace('"?"', bad))
+    assert loop.usage(until - 1) == {"x": (30, until)}
+    github = FakeGitHub(issue(1, "stage:plan"))
+    assert len(tick(github, PASS["plan"])) == 1
+    loop.main(["report"])
+    assert "x 30%" in capsys.readouterr().out
+
+
+def test_report_and_pause_say_when_the_usage_was_read(tick, tmp_path, monkeypatch):
+    monkeypatch.setattr(loop.time, "time", lambda: NOW)
+    (tmp_path / "logs").mkdir()
+    log = tmp_path / "logs" / "9-dev.jsonl"
+    log.write_text(usage_event(seven_day=(0.9, 600)))
+    read = datetime(2026, 12, 29, 8, 12, tzinfo=loop.KST).timestamp()
+    os.utime(log, (read, read))
+    (tmp_path / "logs" / "new.jsonl").write_text("{}")  # 사용률이 없는 기록
+    tick(FakeGitHub(issue(1, "stage:plan")))
+    (stopped,) = (tmp_path / "logs").glob("stopped-*.md")
+    assert "12/29 08:12에 읽음" in stopped.read_text()
+
+
+def test_pause_does_not_overwrite_the_first_report(tick, tmp_path, monkeypatch):
+    monkeypatch.setattr(loop.time, "time", lambda: NOW)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "9-dev.jsonl").write_text(usage_event(seven_day=(0.9, 600)))
+    github = FakeGitHub(issue(1, "stage:plan"))
+    tick(github)
+    (stopped,) = (tmp_path / "logs").glob("stopped-*.md")
+    stopped.write_text("처음 남긴 보고")
+    tick(github)
+    assert stopped.read_text() == "처음 남긴 보고"
+
+
 def test_usage_text():
     text = loop.usage_text({"five_hour": (23, NOW), "seven_day": (90, NOW + 60)})
     assert "5시간 23%" in text and "주간 90%" in text
     assert "열지 않는다" in text and "17:01" in text  # 한국 시간
     assert "열지 않는다" not in loop.usage_text({"five_hour": (84, NOW)})
     assert "읽지 못했다" in loop.usage_text({})
+    assert "읽음" not in loop.usage_text({"five_hour": (84, NOW)}) + loop.usage_text({})
 
 
 def test_tick_stops_at_the_cap_and_resumes_after_the_reset(tick, tmp_path, monkeypatch):
@@ -1404,6 +1571,41 @@ def test_report(monkeypatch):
     assert "#9 dev" in parts["다음 이슈"] and "머지 전 승인" in parts["다음 이슈"]
     assert "#7 " in parts["고르지 못한 이슈"] and "#8 " not in parts["고르지 못한 이슈"]
     assert github.writes == []
+
+
+def test_report_leaves_out_outsiders(monkeypatch):
+    stranger = {"user": {"login": "stranger"}}
+    outside = issue(5, "stage:plan", "blocked", title="외부 이슈", **stranger)
+    github = FakeGitHub(
+        outside, issue(6, "stage:plan", "blocked"), pr=pull(title="외부 PR", **stranger)
+    )
+    github.comments[5] = [comment("외부 이슈의 댓글")]
+    github.comments[6] = [
+        comment("소유자의 말"),
+        comment("<!-- loop:question:plan:x -->\n외부 댓글", "stranger"),
+    ]
+    monkeypatch.setattr(loop, "gh", github)
+    text = loop.report(loop.all_issues(), {}, MORNING)
+    assert "소유자의 말" in text
+    assert "외부" not in text and "#5" not in text and "#50" not in text
+
+
+def test_a_stall_does_not_hide_why_an_issue_is_blocked(monkeypatch):
+    github = FakeGitHub(issue(1, "stage:plan", "blocked"))
+    github.comments[1] = [
+        comment("<!-- loop:cut:plan:x -->\n다섯 번 끊겼다"),
+        comment("<!-- loop:stall:plan:1 -->\n멈췄다"),
+    ]
+    monkeypatch.setattr(loop, "gh", github)
+    text = loop.report(loop.all_issues(), {}, MORNING)
+    assert "다섯 번 끊겼다" in text and "멈췄다" not in text
+
+
+def test_an_outsider_cannot_fake_a_stall(monkeypatch):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    github.comments[1] = [comment("<!-- loop:stall:plan:1 -->\n멈췄다", "stranger")]
+    monkeypatch.setattr(loop, "gh", github)
+    assert "멈췄다" not in loop.report(loop.all_issues(), {}, MORNING)
 
 
 def test_report_with_nothing_to_say(monkeypatch, tmp_path, capsys):

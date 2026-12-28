@@ -1,15 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
+<!-- 로그인하지 않아도 도는 LaunchDaemon. __USER__와 __HOME__은 ops/mac.sh install이 채운다 -->
 <dict>
   <key>Label</key>
   <string>com.maple-mate.agent-loop</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>-c</string>
-    <string>exec "$HOME/maple-mate-agent/repo/ops/agent-loop.sh"</string>
+    <string>__HOME__/maple-mate-agent/repo/ops/agent-loop.sh</string>
   </array>
+  <key>UserName</key>
+  <string>__USER__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>__HOME__</string>
+    <key>USER</key>
+    <string>__USER__</string>
+  </dict>
   <!-- 앞 실행이 끝나지 않았으면 launchd가 새로 띄우지 않는다 -->
   <key>StartInterval</key>
   <integer>120</integer>
