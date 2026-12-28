@@ -30,5 +30,5 @@ disable-model-invocation: true
 ## 결과
 
 ```json
-{"result": "pass", "comment": "## 구현 계획\n…", "next": "dev", "prereqs": []}
+{"issue": $ARGUMENTS, "result": "pass", "comment": "## 구현 계획\n…", "next": "dev", "prereqs": []}
 ```

@@ -1,7 +1,7 @@
 """에이전트 루프 — 이슈의 stage: 라벨을 보고 다음 단계를 고르고, 끝난 단계를 GitHub에 옮긴다.
 
   next                      다음 이슈와 건너뛴 이유 (쓰기 없음)
-  context <n>               믿는 계정이 쓴 본문과 댓글만 (쓰기 없음)
+  context <n>               믿는 계정이 쓴 본문과 댓글만. PR 번호도 된다 (쓰기 없음)
   finish <n> <단계> <파일>  결과 파일대로 댓글, 푸시, PR, 머지, 라벨
   tick                      맥미니용. 위 셋을 이어서 한 단계만 돈다
 
@@ -12,6 +12,7 @@ GitHub에 쓰는 것은 finish와 tick뿐이다. 단계 세션은 쓰지 않고 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -28,11 +29,23 @@ STAGES = ("plan", "design", "dev", "review")
 JOBS = ("lint", "test", "migrations")
 SECURITY = ("권한", "비밀", "입력", "엔드포인트")
 MAX_FAILURES = 2
+MAX_ERRORS = 3  # 같은 결과를 옮기다 난 예외
+MAX_CUTS = 5  # 실패로 세지 않는 끊김, 이슈마다
+MAX_TITLE, MAX_RESULT = 256, 60_000  # GitHub의 한도는 제목 256자, 글 65,536자
 SESSION_SECONDS = 8 * 3600
 CI_CHECKS, CI_INTERVAL = 120, 30  # 60분
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT.parent  # 맥미니에서 work/와 logs/가 놓이는 곳
+
+# 단계 세션이 실수로 GitHub나 Railway에 쓰지 않게 한다. 푸시는 session_env도 막는다
+NO_COMMANDS = (
+    "git push|railway|gh pr|gh issue|gh label|gh release"
+    "|gh repo|gh workflow|gh secret|gh auth"
+)
+NO_API_FLAGS = "-X|--method|--input|-f |-F |field"
+BANNED = [f"Bash({command}:*)" for command in NO_COMMANDS.split("|")]
+BANNED += [f"Bash(gh api *{flag}*)" for flag in NO_API_FLAGS.split("|")]
 
 
 class Task(NamedTuple):
@@ -42,6 +55,10 @@ class Task(NamedTuple):
     base: str
     approval: str  # auto | approve
     due: str
+
+
+class Stopped(SystemExit):
+    """이슈가 바뀌어 이 결과를 쓸 수 없다. 결과를 버리고 새 세션으로 다시 한다."""
 
 
 # ── 바깥 ──
@@ -308,6 +325,14 @@ def foreign_reason(number: int, base: str, pr: dict) -> str | None:
     return None
 
 
+CODE = re.compile(r"^(?!tests/|docs/).*(\.(py|tsx?|ya?ml|toml|example)|Dockerfile)$")
+SENSITIVE = re.compile(
+    r"^[+-].*(intents|permissions=|default_permissions"
+    r"|KeyCipher|FERNET|ENCRYPTION|crypt\w*\(|account_key\()",
+    re.M | re.I,
+)
+
+
 def owner_reason(pr: dict, files: list[dict]) -> str | None:
     """바뀐 파일만 보고 알 수 있는, 소유자 승인이 필요한 이유."""
     if len(files) != pr["changed_files"]:
@@ -318,13 +343,20 @@ def owner_reason(pr: dict, files: list[dict]) -> str | None:
             return f"DB 마이그레이션: {file['filename']}"
         if "security/" in names:
             return f"키·암호화: {file['filename']}"
-        if not re.search(r"^(maple_mate|site)/.*\.(py|tsx?)$", file["filename"]):
+        if re.search(r"(^| )(\.github|\.claude|ops)/", names, re.I):
+            return f"CI나 에이전트 루프: {file['filename']}"
+        if not CODE.search(file["filename"]):
             continue
         if "patch" not in file:
             return f"너무 커서 내용을 읽지 못했다: {file['filename']}"
-        if re.search(r"^[+-].*(intents|permissions=)", file["patch"], re.M | re.I):
-            return f"봇 권한: {file['filename']}"
+        if SENSITIVE.search(file["patch"]):
+            return f"봇 권한이나 키·암호화: {file['filename']}"
     return None
+
+
+def is_loop_file(name: str) -> bool:
+    """단계 결과가 놓이는 .loop/인가. 맥은 대소문자를 가리지 않는다."""
+    return name.split("/")[0].lower() == ".loop"
 
 
 def merge_verdict(
@@ -342,6 +374,8 @@ def merge_verdict(
         return "blocked", "열린 PR이 아니다"
     if pr["head"]["sha"] != reviewed:
         return "reject", "검토한 커밋이 PR의 마지막 커밋이 아니다"
+    if any(is_loop_file(f["filename"]) and f.get("status") != "removed" for f in files):
+        return "reject", "`.loop/`가 커밋돼 있다"
     if ci_state(check_runs) != "success":
         return "reject", f"CI의 {', '.join(JOBS)}가 모두 성공하지 않았다"
     if pr["mergeable"] is not True:
@@ -365,6 +399,10 @@ def result_problem(stage: str, data: object) -> str | None:
         return "결과가 객체가 아니다"
     if not filled(data.get("comment")):
         return "comment가 비어 있다"
+    if "issue" not in data:
+        return "issue에 이슈 번호가 있어야 한다"
+    if len(json.dumps(data, ensure_ascii=False)) > MAX_RESULT:
+        return f"결과가 {MAX_RESULT}자를 넘는다"
     kind = data.get("result")
     if kind == "blocked" or (kind == "reject" and stage == "review"):
         return None
@@ -382,6 +420,8 @@ def result_problem(stage: str, data: object) -> str | None:
             filled(pr.get("title")) and filled(pr.get("body"))
         ):
             return "pr의 title과 body가 있어야 한다"
+        if len(pr["title"]) > MAX_TITLE:
+            return f"pr의 title이 {MAX_TITLE}자를 넘는다"
     if stage == "review":
         security = data.get("security")
         if not isinstance(security, dict) or not all(
@@ -400,7 +440,7 @@ def read_result(stage: str, path: Path) -> tuple[dict, str | None]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except ValueError:
         return {}, "결과 파일을 읽을 수 없다"
-    return data, result_problem(stage, data)
+    return data if isinstance(data, dict) else {}, result_problem(stage, data)
 
 
 def run_id(path: Path) -> str:
@@ -478,31 +518,77 @@ def wait_ci(number: int, sha: str) -> str | None:
     return "CI가 60분 안에 끝나지 않았다"
 
 
-def finish(number: int, stage: str, path: Path) -> None:
-    """한 단계의 결과를 GitHub에 옮긴다. 라벨을 마지막에 바꿔, 끊겨도 다시 실행할 수 있다."""
-    issue = gh(f"issues/{number}")
+def fail(number: int, stage: str, run: str, reason: str, back: str = "") -> None:
+    """실패 1회. 두 번째면 blocked. back이 있으면 그 단계로 되돌린다."""
+    say(number, "fail", stage, run, f"**{stage} 실패**\n\n{reason}")
+    count = failures(comments_of(number), events_of(number))
+    set_stage(number, back or stage, blocked=count >= MAX_FAILURES)
+
+
+def current_issue(number: int, stage: str, path: Path) -> dict:
+    """이슈를 새로 읽고, 이 결과를 지금 옮겨도 되는지 본다. 아니면 멈춘다.
+
+    결과를 쓴 뒤 blocked나 단계 라벨이 한 번이라도 바뀌었으면, 지금은 원래대로여도
+    그사이 소유자가 남긴 말을 읽지 않은 결과다.
+    """
+    issue, events = gh(f"issues/{number}"), events_of(number)
+    changed = [
+        event["created_at"]
+        for event in events
+        if event["event"] in ("labeled", "unlabeled")
+        and re.match(r"blocked$|stage:", event["label"]["name"])
+    ]
     problem = issue_problem(issue)
     if not problem and to_task(issue).stage != stage:
         problem = f"지금 단계가 {stage}가 아님"
-    if not problem and labeled_by(events_of(number), f"stage:{stage}") not in TRUSTED:
+    if not problem and labeled_by(events, f"stage:{stage}") not in TRUSTED:
         problem = "단계 라벨을 믿는 계정이 붙이지 않음"
+    if not problem and path.is_file():
+        written = time.gmtime(path.stat().st_mtime)
+        if max(changed) > time.strftime("%Y-%m-%dT%H:%M:%SZ", written):
+            problem = "결과를 쓴 뒤 라벨이 바뀜"
     if problem:
-        raise SystemExit(f"#{number}: {problem}. 아무것도 쓰지 않았다")
+        raise Stopped(f"#{number}: {problem}. 이 결과는 쓰지 않는다")
+    return issue
 
-    task, run, cwd = to_task(issue), run_id(path), path.resolve().parents[1]
+
+def finish_counted(number: int, stage: str, path: Path) -> None:
+    """finish. 같은 결과로 거듭 예외가 나면 실패로 세어, 이슈 하나가 큐를 멈추지 않게 한다."""
+    try:
+        finish(number, stage, path)
+    except Exception as error:
+        run, log = run_id(path), path.with_name("errors")
+        log.parent.mkdir(exist_ok=True)
+        with log.open("a") as out:
+            out.write(f"{run}\n")
+        if log.read_text().split().count(run) < MAX_ERRORS:
+            raise
+        print(f"#{number}: {error!r}")
+        reason = f"결과를 GitHub에 옮기다 {MAX_ERRORS}번 오류가 났다. 자세한 것은 실행 기록에 있다."
+        fail(number, stage, run, reason)
+
+
+def finish(number: int, stage: str, path: Path) -> None:
+    """한 단계의 결과를 GitHub에 옮긴다. 라벨을 마지막에 바꿔, 끊겨도 다시 실행할 수 있다."""
+    path = path.absolute()
+    cwd = path.parents[1]
+    if path != cwd / ".loop" / "result.json" or not cwd.is_dir():
+        raise SystemExit(f"작업 폴더의 .loop/result.json이 아니다: {path}")
+    issue = current_issue(number, stage, path)
+    task, run = to_task(issue), run_id(path)
     data, problem = read_result(stage, path)
-
-    def fail(reason: str, back: str = stage) -> None:
-        say(number, "fail", stage, run, f"**{stage} 실패**\n\n{reason}")
-        count = failures(comments_of(number), events_of(number))
-        set_stage(number, back, blocked=count >= MAX_FAILURES)
+    if data.get("issue", number) != number:
+        raise Stopped(f"#{number}: 다른 이슈의 결과다. 아무것도 쓰지 않았다")
+    maker = "dev" if stage == "review" else stage  # 작업을 고칠 단계
 
     def wait_for_owner(kind: str, text: str) -> None:
         say(number, kind, stage, run, text)
         set_stage(number, stage, blocked=True)
 
+    if any(map(is_loop_file, git(cwd, "ls-tree", "--name-only", "HEAD").split("\n"))):
+        return fail(number, stage, run, "`.loop/`가 커밋돼 있다. 지운다", maker)
     if problem:
-        return fail(problem)
+        return fail(number, stage, run, problem)
     text = data["comment"]
     if data["result"] == "blocked":
         return wait_for_owner("question", text)
@@ -514,7 +600,8 @@ def finish(number: int, stage: str, path: Path) -> None:
             if trusted(item) and item["number"] in data.get("prereqs", [])
         }
         if number in titles or len(titles) != len(set(data.get("prereqs", []))):
-            return fail(f"prereqs에 쓸 수 없는 번호가 있다: {data['prereqs']}")
+            reason = f"prereqs에 쓸 수 없는 번호가 있다: {data['prereqs']}"
+            return fail(number, stage, run, reason)
         if titles:
             body = add_prereqs(body_of(issue), titles)
             gh(f"issues/{number}", "PATCH", {"body": body})
@@ -523,13 +610,13 @@ def finish(number: int, stage: str, path: Path) -> None:
 
     if stage == "design":
         if problem := push_branch(cwd, task):
-            return fail(problem)
+            return fail(number, stage, run, problem)
         say(number, "done", stage, run, f"{text}\n\n브랜치: `issue-{number}`")
         return set_stage(number, "dev")
 
     if stage == "dev":
         if problem := push_branch(cwd, task):
-            return fail(problem)
+            return fail(number, stage, run, problem)
         pr = find_pr(number)
         content = {
             "title": data["pr"]["title"],
@@ -540,8 +627,10 @@ def finish(number: int, stage: str, path: Path) -> None:
         else:
             head = {"head": f"issue-{number}", "base": task.base}
             pr = gh("pulls", "POST", content | head)
-        if problem := wait_ci(pr["number"], git(cwd, "rev-parse", "HEAD")):
-            return fail(problem)
+        problem = wait_ci(pr["number"], git(cwd, "rev-parse", "HEAD"))
+        current_issue(number, stage, path)
+        if problem:
+            return fail(number, stage, run, problem)
         say(number, "done", stage, run, f"{text}\n\nPR: #{pr['number']}")
         return set_stage(number, "review")
 
@@ -550,28 +639,23 @@ def finish(number: int, stage: str, path: Path) -> None:
         rows = "\n".join(f"- {item}: {found}" for item, found in checks.items())
         text += f"\n\n**보안 체크**\n\n{rows}"
     if data["result"] == "reject":
-        return fail(text, back="dev")
+        return fail(number, stage, run, text, maker)
     pr = find_pr(number)
     if not pr:
-        return fail("검토할 PR이 없다", back="dev")
+        return fail(number, stage, run, "검토할 PR이 없다", maker)
     reviewed = git(cwd, "rev-parse", "HEAD")
     if pr["head"]["sha"] == reviewed:
         wait_ci(pr["number"], reviewed)
-    # 기다리는 동안 바뀌었을 수 있으니 이슈와 PR을 새로 읽고 판단한다
-    issue = gh(f"issues/{number}")
-    if problem := issue_problem(issue):
-        raise SystemExit(f"#{number}: {problem}. 머지하지 않았다")
+    # 기다리는 동안 바뀌었을 수 있으니 PR과 이슈를 새로 읽고 판단한다
     pr = gh(f"pulls/{pr['number']}")
+    files = gh(f"pulls/{pr['number']}/files?per_page=100")
+    checks = check_runs_of(reviewed)
+    issue = current_issue(number, stage, path)
     action, reason = merge_verdict(
-        to_task(issue),
-        pr,
-        gh(f"pulls/{pr['number']}/files?per_page=100"),
-        check_runs_of(reviewed),
-        reviewed,
-        data["needs_approval"],
+        to_task(issue), pr, files, checks, reviewed, data["needs_approval"]
     )
     if action == "reject":
-        return fail(f"{text}\n\n머지하지 않음: {reason}", back="dev")
+        return fail(number, stage, run, f"{text}\n\n머지하지 않음: {reason}", maker)
     if action == "blocked":
         return wait_for_owner("question", f"{text}\n\n머지하지 않음: {reason}")
     if action == "approval":
@@ -618,15 +702,20 @@ def close_merged(issues: list[dict]) -> None:
 def session_env() -> dict[str, str]:
     """단계 세션에 넘길 환경 변수. 여기 없는 이름(봇 토큰, 키, DB 주소)은 가지 않는다."""
     names = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"}
-    return {
+    kept = {
         name: value
         for name, value in os.environ.items()
         if name in names or name.startswith("CLAUDE_CODE_")
     }
+    return kept | {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "remote.origin.pushurl",
+        "GIT_CONFIG_VALUE_0": "/dev/null",
+    }
 
 
-def account_problem(log: str) -> bool:
-    """이슈 탓이 아닌 종료인가: 사용량 한도, 로그인 만료, 서버 오류. 실패로 세지 않는다."""
+def session_end(log: str) -> dict:
+    """세션 기록의 마지막 result 이벤트."""
     end = {}
     for line in log.splitlines():
         try:
@@ -635,11 +724,36 @@ def account_problem(log: str) -> bool:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
             end = event
+    return end
+
+
+def account_problem(end: dict) -> bool:
+    """이슈 탓이 아닌 종료인가: 사용량 한도, 로그인 만료, 서버 오류. 실패로 세지 않는다."""
     status = end.get("api_error_status") or 0
-    never_started = end.get("num_turns", 0) <= 1
     return bool(end.get("is_error")) and (
-        status in (401, 403, 429) or status >= 500 or never_started
+        status in (401, 403, 429) or status >= 500 or not started(end)
     )
+
+
+def started(end: dict) -> bool:
+    return end.get("num_turns", 0) > 1
+
+
+def cuts_file(number: int) -> Path:
+    return HOME / "work" / f"{number}.cuts"
+
+
+def count_cut(task: Task) -> None:
+    """실패로 세지 않는 끊김을 센다. 한 이슈에서 거듭되면 큐를 막지 않게 blocked를 붙인다."""
+    cuts = cuts_file(task.number)
+    with cuts.open("a") as out:
+        out.write("x")
+    if cuts.stat().st_size < MAX_CUTS:
+        return
+    text = f"**{task.stage} 중단**\n\n세션이 {MAX_CUTS}번 끊겼거나 결과를 쓰지 못했다."
+    say(task.number, "cut", task.stage, str(time.time_ns()), text)
+    gh(f"issues/{task.number}/labels", "POST", {"labels": ["blocked"]})
+    cuts.unlink()
 
 
 def tick() -> None:
@@ -660,11 +774,18 @@ def tick() -> None:
         git(ROOT, "worktree", "prune")
         start = remote_branch(ROOT, task.number) or f"origin/{task.base}"
         git(ROOT, "worktree", "add", "--detach", str(work), start)
+        # 브랜치에 커밋된 결과를 이번 세션의 결과로 잘못 받지 않는다
+        git(work, "rm", "-rfq", "--ignore-unmatch", ":(icase).loop")
     if not result.exists():
         run_session(task, work)
-    finish(task.number, task.stage, result)
-    result.unlink(missing_ok=True)
+    try:
+        finish_counted(task.number, task.stage, result)
+    except Stopped:
+        git(ROOT, "worktree", "remove", "--force", str(work))
+        count_cut(task)
+        raise
     git(ROOT, "worktree", "remove", "--force", str(work))
+    cuts_file(task.number).unlink(missing_ok=True)
 
 
 def run_session(task: Task, work: Path) -> None:
@@ -674,6 +795,7 @@ def run_session(task: Task, work: Path) -> None:
     print(f"#{task.number} {task.stage} 시작: {log}", flush=True)
     args = ["claude", "-p", f"/stage-{task.stage} {task.number}"]
     args += ["--permission-mode", "auto", "--permission-prompts", "none"]
+    args += ["--disallowedTools", *BANNED]
     args += ["--strict-mcp-config", "--output-format", "stream-json", "--verbose"]
     with log.open("w", encoding="utf-8") as out:
         try:
@@ -687,12 +809,25 @@ def run_session(task: Task, work: Path) -> None:
             )
         except subprocess.TimeoutExpired:
             print("시간이 지나 끊었다")
-    finished = (work / ".loop" / "result.json").exists()
-    if not finished and account_problem(log.read_text("utf-8", "replace")):
+    end = session_end(log.read_text("utf-8", "replace"))
+    if not (work / ".loop" / "result.json").exists() and account_problem(end):
+        # 시작도 못 한 것은 한도나 로그인 탓이라 모든 이슈가 같다. 세면 큐가 다 막힌다
+        if started(end):
+            count_cut(task)
         raise SystemExit(f"계정이나 서버 문제로 끊겼다. 다음에 이어서 한다: {log}")
 
 
 # ── 명령 ──
+
+
+def lock():
+    """한 번에 하나만 돈다. 돌려준 파일이 열려 있는 동안 잠긴다."""
+    file = (HOME / "agent-loop.lock").open("w")
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("이미 돌고 있다") from None
+    return file
 
 
 def print_next() -> None:
@@ -732,11 +867,13 @@ def main(argv: list[str] | None = None) -> None:
         issue = gh(f"issues/{args.number}")
         print(render_context(issue, comments_of(args.number)))
     elif args.command == "finish":
-        close_merged(all_issues())
-        finish(args.number, args.stage, args.result)
-        args.result.unlink(missing_ok=True)  # 다음 세션이 결과 없이 끝나면 알아채게
+        with lock():
+            close_merged(all_issues())
+            finish_counted(args.number, args.stage, args.result)
+            args.result.unlink(missing_ok=True)  # 다음 세션이 결과 없이 끝나면 알아채게
     else:
-        tick()
+        with lock():
+            tick()
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ disable-model-invocation: true
 ## 할 일
 
 1. `git diff origin/<머지할 브랜치>...HEAD`로 바뀐 것을 모두 읽는다.
-2. 완료 기준을 하나씩 직접 확인한다. PR의 설명을 근거로 삼지 않는다.
+2. PR의 글은 `uv run --frozen python ops/agent_loop.py context <PR 번호>`로 읽는다. 번호는 이슈의 개발 댓글에 있다. 완료 기준을 하나씩 직접 확인하고, PR의 설명을 근거로 삼지 않는다.
 3. 테스트와 린트를 돌린다. 새 테스트가 구현을 지우면 실패하는지, 기존 테스트가 약해지지 않았는지 본다.
 4. 화면이 바뀌면 렌더해서 시안, `DESIGN.md`, `PRODUCT.md`의 화면 체크리스트·성능 예산과 맞춘다.
 5. 아래 보안 체크를 한다.
@@ -44,6 +44,7 @@ disable-model-invocation: true
 
 ```json
 {
+  "issue": $ARGUMENTS,
   "result": "pass",
   "comment": "완료 기준별 확인 결과와 제안",
   "security": {"권한": "…", "비밀": "…", "입력": "…", "엔드포인트": "…"},

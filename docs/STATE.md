@@ -61,7 +61,7 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 
 이슈의 `stage:` 라벨을 보고 `plan` → `design` → `dev` → `review` → 머지를 돌린다. 판단과 GitHub 쓰기는 [ops/agent_loop.py](../ops/agent_loop.py), 단계의 일은 [.claude/skills/](../.claude/skills/)의 `stage-*`가 한다. `blocked`를 붙이면 멈추고, 떼면 그 단계부터 이어진다.
 
-지금은 클라우드의 총괄 세션이 돌린다. 맥미니에는 아직 등록하지 않았다 (#162). **한 번에 한 곳에서만 돌린다.** 두 곳에서 돌면 같은 이슈를 함께 잡는다.
+지금은 클라우드의 총괄 세션이 돌린다. 맥미니에는 아직 등록하지 않았다 (#162). **한 번에 한 곳에서만 돌린다.** 두 곳에서 돌면 같은 이슈를 함께 잡는다. 같은 클론에서 겹쳐 실행하는 것은 파일 잠금이 막는다.
 
 ### 클라우드
 
@@ -70,7 +70,7 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 1. `uv run --frozen python ops/agent_loop.py next`의 첫 이슈를 고른다.
 2. `git worktree add --detach <폴더> <시작점>`. 시작점은 `origin/issue-<번호>`, 없으면 `origin/<머지할 브랜치>`다.
 3. 새 세션에 폴더와 이슈 번호를 주고 `.claude/skills/stage-<단계>/SKILL.md`를 읽고 따르게 한다.
-4. `uv run --frozen python ops/agent_loop.py finish <번호> <단계> <폴더>/.loop/result.json`. CI를 최대 60분 기다린다. 끊기면 같은 명령을 다시 실행한다.
+4. `uv run --frozen python ops/agent_loop.py finish <번호> <단계> <폴더>/.loop/result.json`. CI를 최대 60분 기다린다. 끊기면 같은 명령을 다시 실행한다. "이 결과는 쓰지 않는다"로 끝나면 이슈가 바뀐 것이다. 폴더를 지우고 처음부터 다시 한다.
 
 ### 맥미니
 

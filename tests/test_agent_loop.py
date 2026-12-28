@@ -5,7 +5,9 @@ GitHub, git, claude는 부르지 않는다. 쓰기는 FakeGitHub에 남은 기�
 
 from __future__ import annotations
 
+import fcntl
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,6 +19,12 @@ OWNER = "mindongdong"
 SHA = "a" * 40
 AUTO = "필요 없다"
 APPROVE = "머지 전에 소유자 승인이 필요하다"
+
+
+@pytest.fixture(autouse=True)
+def allow_push(monkeypatch):
+    """단계 세션 안에서 돌려도 임시 저장소에는 푸시할 수 있게 한다."""
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
 
 
 def milestone(branch: str = "renewal", due: str | None = "2026-12-30T00:00:00Z"):
@@ -375,6 +383,18 @@ def test_waits_for_the_owner():
         {"filename": "maple_mate/bot/client.py", "patch": "-    intents.members = 0"},
         {"filename": "site/lib/site.ts", "patch": "+ 'authorize?permissions=8'"},
         {"filename": "maple_mate/big.py"},  # 너무 커서 내용이 오지 않은 파일
+        {"filename": ".github/workflows/ci.yml", "patch": "-1"},
+        {"filename": ".claude/skills/stage-review/SKILL.md", "patch": "-1"},
+        {"filename": "ops/agent_loop.py", "patch": "-1"},
+        {"filename": "x.py", "previous_filename": "ops/agent_loop.py", "patch": ""},
+        {"filename": "maple_mate/a.py", "patch": "+    token = box.encrypt(key)"},
+        {"filename": "maple_mate/a.py", "patch": "-cipher = KeyCipher(key)"},
+        {"filename": "maple_mate/config.py", "patch": "+FERNET_MASTER_KEY = 1"},
+        {"filename": "scripts/a.py", "patch": "+ENCRYPTION_KEY = 1"},
+        {
+            "filename": "maple_mate/panel/commands.py",
+            "patch": "-    @app_commands.default_permissions(manage_guild=True)",
+        },
     ],
 )
 def test_sensitive_files_need_the_owner(file):
@@ -386,8 +406,16 @@ def test_ordinary_files_do_not_need_the_owner():
         {"filename": "maple_mate/bot/client.py", "patch": " intents.members\n+x = 1"},
         {"filename": "docs/intents.md", "patch": "+intents"},
         {"filename": "docs/a.png"},
+        {"filename": "maple_mate/laps.py", "patch": " KeyCipher\n+laps/ops = 1"},
+        {"filename": "tests/test_a.py", "patch": "+KeyCipher(key)"},
     ]
-    assert verdict(pull(changed_files=3), files) == "merge"
+    assert verdict(pull(changed_files=5), files) == "merge"
+
+
+@pytest.mark.parametrize("name", [".loop/result.json", ".LOOP/result.json", ".loop"])
+def test_never_merges_a_committed_result(name):
+    assert verdict(files=[{"filename": name, "status": "added"}]) == "reject"
+    assert verdict(files=[{"filename": name, "status": "removed"}]) == "merge"
 
 
 def test_unseen_files_need_the_owner():
@@ -403,10 +431,16 @@ SECURITY = {
     "엔드포인트": "x",
 }
 PASS = {
-    "plan": {"result": "pass", "comment": "계획", "next": "dev"},
-    "design": {"result": "pass", "comment": "시안"},
-    "dev": {"result": "pass", "comment": "구현", "pr": {"title": "t", "body": "b"}},
+    "plan": {"issue": 1, "result": "pass", "comment": "계획", "next": "dev"},
+    "design": {"issue": 1, "result": "pass", "comment": "시안"},
+    "dev": {
+        "issue": 1,
+        "result": "pass",
+        "comment": "구현",
+        "pr": {"title": "t", "body": "b"},
+    },
     "review": {
+        "issue": 1,
         "result": "pass",
         "comment": "통과",
         "security": SECURITY,
@@ -418,7 +452,7 @@ PASS = {
 @pytest.mark.parametrize("stage", loop.STAGES)
 def test_complete_results_are_accepted(stage):
     assert loop.result_problem(stage, PASS[stage]) is None
-    question = {"result": "blocked", "comment": "질문"}
+    question = {"issue": 1, "result": "blocked", "comment": "질문"}
     assert loop.result_problem(stage, question) is None
 
 
@@ -433,6 +467,9 @@ def test_complete_results_are_accepted(stage):
         ("dev", {"result": "reject"}),
         ("dev", {"pr": None}),
         ("dev", {"pr": {"title": "", "body": "b"}}),
+        ("dev", {"pr": {"title": "x" * 257, "body": "b"}}),
+        ("dev", {"pr": {"title": "t", "body": "b" * 60_000}}),
+        ("review", {"security": SECURITY | {"더": "b" * 60_000}}),
         ("review", {"security": None}),
         ("review", {"security": SECURITY | {"입력": ""}}),
         ("review", {"security": {k: v for k, v in SECURITY.items() if k != "비밀"}}),
@@ -444,8 +481,9 @@ def test_incomplete_results_are_refused(stage, change):
     assert loop.result_problem(stage, PASS[stage] | change)
 
 
-def test_result_must_be_an_object():
+def test_result_must_be_an_object_with_an_issue_number():
     assert loop.result_problem("plan", ["pass"])
+    assert loop.result_problem("plan", {"result": "blocked", "comment": "질문"})
 
 
 # ── 단계 끝내기 ──
@@ -461,6 +499,7 @@ class FakeGitHub:
         self.runs = runs()
         self.files = FILES
         self.labeler = OWNER
+        self.events: list[dict] = []  # 이슈에 지금 붙은 라벨 말고 더 있는 기록
         self.writes: list[tuple[str, str]] = []
         self.clock = 0
 
@@ -482,10 +521,10 @@ class FakeGitHub:
                     "event": "labeled",
                     "actor": {"login": self.labeler},
                     "label": label,
-                    "created_at": "2026-12-28T00:00:00Z",
+                    "created_at": "2026-12-01T00:00:00Z",
                 }
                 for label in self.issues[number]["labels"]
-            ]
+            ] + self.events
         if parts[2:] == ["comments"]:
             if method == "POST":
                 self.clock += 1
@@ -493,8 +532,8 @@ class FakeGitHub:
                 self.comments[number].append(comment(body["body"], at=at))
             return self.comments[number]
         if parts[2:] == ["labels"]:
-            assert method == "PUT"
-            self.issues[number]["labels"] = [{"name": n} for n in body["labels"]]
+            old = self.issues[number]["labels"] if method == "POST" else []
+            self.issues[number]["labels"] = old + [{"name": n} for n in body["labels"]]
         elif method == "PATCH":
             self.issues[number].update(body)
         return self.issues[number]
@@ -527,9 +566,11 @@ def finish(monkeypatch, tmp_path):
 
     def git(cwd, *args):
         calls.append(args)
-        return {"rev-parse": SHA, "rev-list": "1"}.get(args[0], "")
+        answers = {"rev-parse": SHA, "rev-list": "1", "ls-tree": run.tree}
+        return answers.get(args[0], "")
 
     monkeypatch.setattr(loop, "git", git)
+    monkeypatch.setattr(loop, "HOME", tmp_path)
     monkeypatch.setattr(loop.time, "sleep", lambda seconds: None)
 
     def run(github: FakeGitHub, stage: str, result: object = None, number: int = 1):
@@ -543,33 +584,45 @@ def finish(monkeypatch, tmp_path):
         loop.finish(number, stage, path)
 
     run.git = calls
+    run.tree = "maple_mate\nops"
     return run
 
 
-def test_push_branch_with_real_git(tmp_path):
-    def git(cwd, *args):
-        who = ("-c", "user.name=t", "-c", "user.email=t@t")
-        run = subprocess.run(
-            ["git", "-C", str(cwd), *who, *args], check=True, capture_output=True
-        )
-        return run.stdout.decode().strip()
+def real_git(cwd, *args) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t")
+    run = subprocess.run(
+        ["git", "-C", str(cwd), *who, *args], check=True, capture_output=True
+    )
+    return run.stdout.decode().strip()
 
-    remote, work = tmp_path / "remote.git", tmp_path / "work"
-    git(tmp_path, "init", "-q", "--bare", "-b", "renewal", str(remote))
-    git(tmp_path, "clone", "-q", str(remote), str(work))
-    git(work, "commit", "-q", "--allow-empty", "-m", "처음")
-    git(work, "push", "-q", "origin", "HEAD:refs/heads/renewal")
+
+@pytest.fixture
+def clone(tmp_path):
+    """renewal 하나가 있는 원격과 그 클론."""
+    remote, work = tmp_path / "remote.git", tmp_path / "home" / "repo"
+    work.parent.mkdir()
+    real_git(tmp_path, "init", "-q", "--bare", "-b", "renewal", str(remote))
+    real_git(tmp_path, "clone", "-q", str(remote), str(work))
+    (work / ".gitignore").write_text(".loop/\n")
+    real_git(work, "add", "-A")
+    real_git(work, "commit", "-q", "-m", "처음")
+    real_git(work, "push", "-q", "origin", "HEAD:refs/heads/renewal")
+    return work
+
+
+def test_push_branch_with_real_git(clone):
+    remote = clone.parents[1] / "remote.git"
     task = loop.Task(1, "t", "dev", "renewal", "auto", "")
-    assert loop.push_branch(work, task) == "커밋이 없다"
+    assert loop.push_branch(clone, task) == "커밋이 없다"
 
-    git(work, "commit", "-q", "--allow-empty", "-m", "작업")
-    assert loop.push_branch(work, task) is None
-    pushed = git(remote, "rev-parse", "issue-1")
-    assert pushed == git(work, "rev-parse", "HEAD")
+    real_git(clone, "commit", "-q", "--allow-empty", "-m", "작업")
+    assert loop.push_branch(clone, task) is None
+    pushed = real_git(remote, "rev-parse", "issue-1")
+    assert pushed == real_git(clone, "rev-parse", "HEAD")
 
-    git(work, "commit", "-q", "--amend", "--allow-empty", "-m", "다시 쓴 작업")
-    assert "담고 있지 않다" in loop.push_branch(work, task)  # 덮어쓰지 않는다
-    assert git(remote, "rev-parse", "issue-1") == pushed
+    real_git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "다시 쓴 작업")
+    assert "담고 있지 않다" in loop.push_branch(clone, task)  # 덮어쓰지 않는다
+    assert real_git(remote, "rev-parse", "issue-1") == pushed
 
 
 def test_plan_moves_to_the_next_stage(finish):
@@ -584,6 +637,13 @@ def test_plan_writes_missing_prerequisites(finish):
     github = FakeGitHub(issue(1, "stage:plan"), issue(8))
     finish(github, "plan", PASS["plan"] | {"prereqs": [8]})
     assert "- 이슈8 (#8)" in github.issues[1]["body"]
+
+
+def test_context_reads_a_pull_request_too(monkeypatch, capsys):
+    pr = issue(50, pull_request={}, milestone=None, body="바뀐 것")
+    monkeypatch.setattr(loop, "gh", FakeGitHub(pr))
+    loop.main(["context", "50"])
+    assert "바뀐 것" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("bad", [1, 77])
@@ -651,7 +711,7 @@ def test_review_pass_merges_and_closes(finish):
 
 def test_review_reject_returns_to_dev(finish):
     github = FakeGitHub(issue(1, "stage:review"), pr=pull())
-    finish(github, "review", {"result": "reject", "comment": "고칠 것"})
+    finish(github, "review", {"issue": 1, "result": "reject", "comment": "고칠 것"})
     assert github.labels() == {"stage:dev"}
     assert "고칠 것" in github.comments[1][0]["body"]
     assert ("PUT", "pulls/50/merge") not in github.writes
@@ -687,28 +747,98 @@ def test_review_without_a_pull_request_goes_back(finish):
 
 def test_question_blocks_without_counting_a_failure(finish):
     github = FakeGitHub(issue(1, "stage:plan"))
-    finish(github, "plan", {"result": "blocked", "comment": "무엇으로 할까?"})
+    question = {"issue": 1, "result": "blocked", "comment": "무엇으로 할까?"}
+    finish(github, "plan", question)
     assert github.labels() == {"stage:plan", "blocked"}
     assert loop.failures(github.comments[1], []) == 0
 
 
+def label_event(event: str, name: str, at: str) -> dict:
+    return {
+        "event": event,
+        "actor": {"login": OWNER},
+        "label": {"name": name},
+        "created_at": at,
+    }
+
+
+def owner_blocks(github):
+    github.issues[1]["labels"].append({"name": "blocked"})
+
+
+def owner_blocks_and_unblocks(github):
+    github.events = [label_event("unlabeled", "blocked", "2099-01-01T00:00:00Z")]
+
+
+def owner_goes_back_to_plan(github):
+    github.issues[1]["labels"] = [{"name": "stage:plan"}]
+
+
+def outsider_relabels(github):
+    github.labeler = "stranger"
+
+
 @pytest.mark.parametrize("stage", ["dev", "review"])
-def test_blocked_added_while_waiting_for_ci_wins(monkeypatch, finish, stage):
+@pytest.mark.parametrize(
+    "change",
+    [
+        owner_blocks,
+        owner_blocks_and_unblocks,
+        owner_goes_back_to_plan,
+        outsider_relabels,
+    ],
+)
+def test_changes_while_waiting_for_ci_stop_the_result(
+    monkeypatch, finish, stage, change
+):
     github = FakeGitHub(issue(1, f"stage:{stage}"), pr=pull())
     github.runs = []
 
-    def owner_blocks(seconds):
-        github.issues[1]["labels"].append({"name": "blocked"})
+    def wait(seconds):
+        change(github)
         github.runs = runs()
 
-    monkeypatch.setattr(loop.time, "sleep", owner_blocks)
-    if stage == "review":
-        with pytest.raises(SystemExit):
-            finish(github, stage, PASS[stage])
-    else:
+    monkeypatch.setattr(loop.time, "sleep", wait)
+    with pytest.raises(loop.Stopped):
         finish(github, stage, PASS[stage])
-    assert "blocked" in github.labels()
     assert ("PUT", "pulls/50/merge") not in github.writes
+    assert ("PUT", "issues/1/labels") not in github.writes
+    assert github.comments[1] == []
+
+
+def test_result_older_than_a_label_change_is_not_used(finish):
+    github = FakeGitHub(issue(1, "stage:review"), pr=pull())
+    owner_blocks_and_unblocks(github)
+    with pytest.raises(loop.Stopped):
+        finish(github, "review", PASS["review"])
+    assert github.writes == []
+
+
+@pytest.mark.parametrize(("stage", "back"), [("dev", "dev"), ("review", "dev")])
+def test_committed_result_is_refused(finish, stage, back):
+    github = FakeGitHub(issue(1, f"stage:{stage}"), pr=pull())
+    finish.tree = "maple_mate\n.Loop"
+    finish(github, stage, PASS[stage])
+    assert github.labels() == {f"stage:{back}"}
+    assert "loop:fail" in github.comments[1][0]["body"]
+    assert "push" not in [call[0] for call in finish.git]
+    assert ("PUT", "pulls/50/merge") not in github.writes
+
+
+def test_result_of_another_issue_is_refused(finish):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    with pytest.raises(loop.Stopped):
+        finish(github, "plan", PASS["plan"] | {"issue": 2})
+    assert github.writes == []
+
+
+@pytest.mark.parametrize("path", ["없는 폴더/.loop/result.json", ".loop/reslt.json"])
+def test_wrong_result_path_is_not_a_failure(monkeypatch, tmp_path, path):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    monkeypatch.setattr(loop, "gh", github)
+    with pytest.raises(SystemExit):
+        loop.finish_counted(1, "plan", tmp_path / path)
+    assert github.writes == []
 
 
 def test_finish_command_uses_a_result_only_once(monkeypatch, finish, tmp_path):
@@ -717,6 +847,11 @@ def test_finish_command_uses_a_result_only_once(monkeypatch, finish, tmp_path):
     path = tmp_path / ".loop" / "result.json"
     path.parent.mkdir()
     path.write_text(json.dumps(PASS["plan"]))
+    with (tmp_path / "agent-loop.lock").open("w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit):  # 다른 실행이 도는 중
+            loop.main(["finish", "1", "plan", str(path)])
+    assert github.writes == []
     loop.main(["finish", "1", "plan", str(path)])
     assert github.labels() == {"stage:dev"}
     assert not path.exists()
@@ -794,6 +929,8 @@ def tick(monkeypatch, tmp_path):
     def git(cwd, *args):
         if args[:2] == ("worktree", "add"):
             Path(args[-2]).mkdir(parents=True)
+        if args[:2] == ("worktree", "remove"):
+            shutil.rmtree(args[-1])
         return {"rev-parse": SHA, "rev-list": "1"}.get(args[0], "")
 
     monkeypatch.setattr(loop, "git", git)
@@ -805,7 +942,7 @@ def tick(monkeypatch, tmp_path):
             if error:
                 raise error
             if result:
-                (cwd / ".loop").mkdir()
+                (cwd / ".loop").mkdir(exist_ok=True)
                 (cwd / ".loop" / "result.json").write_text(json.dumps(result))
 
         monkeypatch.setattr(loop, "gh", github)
@@ -823,6 +960,7 @@ def test_tick_runs_one_stage_in_a_new_session(tick, monkeypatch):
     (session,) = tick(github, PASS["plan"])
     assert session["args"][:3] == ["claude", "-p", "/stage-plan 1"]
     assert "--strict-mcp-config" in session["args"]
+    assert {"Bash(git push:*)", "Bash(railway:*)"} < set(session["args"])
     assert "secret" not in session["env"].values() and "PATH" in session["env"]
     assert github.labels(1) == {"stage:dev"}
     assert github.labels(2) == {"stage:plan"}
@@ -868,6 +1006,88 @@ def test_tick_finishes_a_leftover_result_without_a_new_session(tick, tmp_path):
     assert tick(github) == []
     assert github.labels() == {"stage:dev"}
     assert not path.exists()
+
+
+def test_tick_drops_a_stale_result_and_starts_a_new_session(tick, tmp_path):
+    path = tmp_path / "work" / "1-review" / ".loop" / "result.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(PASS["review"]))
+    github = FakeGitHub(issue(1, "stage:review"), pr=pull())
+    owner_blocks_and_unblocks(github)
+    with pytest.raises(loop.Stopped):
+        tick(github)
+    assert not path.exists() and github.writes == []
+    github.events = []
+    rejected = {"issue": 1, "result": "reject", "comment": "다시 봤다"}
+    assert len(tick(github, rejected)) == 1
+    assert github.labels() == {"stage:dev"}
+
+
+def test_repeated_write_errors_count_as_a_failure(tick):
+    def broken(path, method="GET", body=None):
+        if method == "PATCH":
+            raise subprocess.CalledProcessError(1, "gh")
+        return github(path, method, body)
+
+    github = FakeGitHub(issue(1, "stage:dev"), issue(2, "stage:plan"), pr=pull())
+    for _ in range(loop.MAX_ERRORS - 1):
+        with pytest.raises(subprocess.CalledProcessError):
+            tick(broken, PASS["dev"])
+    assert github.comments[1] == []
+    sessions = tick(broken, PASS["dev"])
+    assert len(sessions) == 1  # 같은 결과를 다시 옮겨 봤을 뿐이다
+    assert loop.failures(github.comments[1], []) == 1
+
+
+@pytest.mark.parametrize(
+    ("turns", "blocked"),
+    [
+        (40, True),
+        (1, False),  # 시작도 못 한 것은 모든 이슈가 같으니 세지 않는다
+    ],
+)
+def test_repeated_cuts_block_only_a_session_that_had_started(tick, turns, blocked):
+    github = FakeGitHub(issue(1, "stage:plan"))
+    end = {"type": "result", "is_error": True, "num_turns": turns}
+    for _ in range(loop.MAX_CUTS):
+        assert "blocked" not in github.labels()
+        with pytest.raises(SystemExit):
+            tick(github, log=json.dumps(end | {"api_error_status": 529}))
+    assert ("blocked" in github.labels()) is blocked
+    assert loop.failures(github.comments[1], []) == 0
+
+
+def test_tick_opens_a_review_even_if_the_branch_has_a_result(clone, monkeypatch):
+    (clone / ".loop").mkdir()
+    (clone / ".loop" / "result.json").write_text(json.dumps(PASS["review"]))
+    real_git(clone, "add", "-f", ".loop/result.json")
+    real_git(clone, "commit", "-q", "-m", "결과까지 커밋")
+    real_git(clone, "push", "-q", "origin", "HEAD:refs/heads/issue-1")
+    sessions = []
+    github = FakeGitHub(issue(1, "stage:review"), pr=pull())
+    monkeypatch.setattr(loop, "gh", github)
+    monkeypatch.setattr(loop, "ROOT", clone)
+    monkeypatch.setattr(loop, "HOME", clone.parent)
+
+    def session(task, work):
+        sessions.append(sorted(path.name for path in work.iterdir()))
+
+    monkeypatch.setattr(loop, "run_session", session)
+    loop.tick()
+    assert sessions == [[".git", ".gitignore"]]
+    assert ("PUT", "pulls/50/merge") not in github.writes
+    assert github.labels() == {"stage:dev"}
+
+
+def test_stage_session_can_commit_but_not_push(clone):
+    def git(*args):
+        who = ("-c", "user.name=t", "-c", "user.email=t@t")
+        run = ["git", "-C", str(clone), *who, *args]
+        return subprocess.run(run, env=loop.session_env(), capture_output=True)
+
+    assert git("commit", "--allow-empty", "-m", "작업").returncode == 0
+    assert git("fetch", "origin").returncode == 0
+    assert git("push", "origin", "HEAD:refs/heads/issue-1").returncode != 0
 
 
 # ── 명령줄 ──

@@ -30,6 +30,7 @@ PR은 스크립트가 연다. `title`은 `feat: … (#번호)`처럼 레포의 �
 
 ```json
 {
+  "issue": $ARGUMENTS,
   "result": "pass",
   "comment": "바뀐 것과 남은 것",
   "pr": {"title": "feat: … (#번호)", "body": "Before: …\n\nAfter: …\n\n## 확인\n…"}
