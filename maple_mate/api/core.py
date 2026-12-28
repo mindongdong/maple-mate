@@ -18,7 +18,7 @@ api_router.include_router(sunday_router)  # 수동 썬데이 발송 POST /sunday
 
 
 def create_app(deps: Deps) -> FastAPI:
-    app = FastAPI(title="maple-mate", docs_url=None, redoc_url=None)
+    app = FastAPI(title="maple-mate", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = deps  # 도메인 views 에서 request.app.state.deps 로 접근
 
     @app.get("/health")
