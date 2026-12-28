@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
@@ -169,6 +170,71 @@ def test_missing_guild_effect_is_detected_and_restored():
     assert estimate_best_power(on) == pytest.approx(_HUNT_POWER * 3, abs=3)
 
 
+def test_low_but_normal_ratio_is_not_mistaken_for_missing_guild_effect():
+    # 프리셋이 하나뿐이면 현재값 그대로여야 한다(비율 1.0 = 정상 기록 범위의 아래쪽).
+    only = {"preset_no": 1, "item_equipment": _HUNT, "item_equipment_preset_1": _HUNT}
+    guild = {"guild_skill": [{"skill_name": "", "skill_effect": "데미지 30% 증가"}]}
+    power = round(54000 * 1.3) + 1
+    m = _with_power(_materials(equipment=only, guild=guild), power)
+    assert estimate_best_power(m) == power
+
+
+def test_liberation_final_damage_follows_each_preset_weapon():
+    def weapon(name):
+        return _item(name, "무기", attack_power=1000)
+
+    old, genesis = [weapon("낡은 무기")], [weapon("제네시스 스피어")]
+    for worn, other, power, expected in (
+        (old, genesis, 61560, 61560 * 1.1),
+        (genesis, old, 61560 * 1.1, 61560 * 1.1),
+    ):
+        m = _materials(
+            equipment={
+                "preset_no": 1,
+                "item_equipment": worn,
+                "item_equipment_preset_1": worn,
+                "item_equipment_preset_2": other,
+            },
+            set_effect={
+                "set_effect": [
+                    {
+                        "set_name": "에테르넬 세트(전사)",
+                        "total_set_count": 1,
+                        "set_effect_info": [],
+                    }
+                ]
+                if worn is genesis
+                else []
+            },
+        )
+        best = estimate_best_power(_with_power(m, round(power)))
+        assert best == pytest.approx(expected, abs=2)
+
+
+def test_zero_attack_becomes_estimate_error():
+    bare = {"preset_no": 1, "item_equipment": [_item("맨손 모자")]}
+    with pytest.raises(EstimateError, match="ZeroDivisionError"):
+        estimate_best_power(_with_power(_materials(equipment=bare), 1000))
+
+
+@pytest.mark.parametrize(
+    ("option", "known"),
+    [("보스 몬스터 데미지 +30%", False), ("올스탯 +15, 공격력 +10", True)],
+)
+def test_unknown_equipment_set_is_rejected_but_pet_set_is_not(option, known):
+    entry = {
+        "set_name": "처음 보는 세트",
+        "total_set_count": 3,
+        "set_effect_info": [{"set_count": 3, "set_option": option}],
+    }
+    m = _with_power(_materials(set_effect={"set_effect": [entry]}), _HUNT_POWER)
+    if known:
+        assert estimate_best_power(m) > _HUNT_POWER
+    else:
+        with pytest.raises(EstimateError, match="처음 보는 세트"):
+            estimate_best_power(m)
+
+
 def test_self_check_rejects_ratio_out_of_range():
     with pytest.raises(EstimateError, match="비율 이탈"):
         estimate_best_power(_with_power(_materials(), _HUNT_POWER * 3))
@@ -317,12 +383,17 @@ class _Nexon:
             "access_flag": "true",
         } | basic
         self.dated = 0
+        self.forgotten = []
+
+    def forget(self, ocid):
+        self.forgotten.append(ocid)
 
     async def character_basic(self, ocid):
         return self._basic
 
     async def character_stat(self, ocid, date=None):
         if date is None:
+            assert not self.forgotten  # 받아 둔 스탯을 쓰기 전에 캐시를 비우면 안 된다
             return self._m.stat
         self.dated += 1
         return {"final_stat": [{"stat_name": "전투력", "stat_value": self._past}]}
@@ -385,6 +456,20 @@ async def test_material_fetch_failure_falls_back():
     nexon.union_raider = broken
     best = await fetch_best_power(nexon, "o", _TODAY)
     assert best.value == 90000 and not best.estimated and best.issue
+    assert nexon.forgotten == ["o"]  # 일부만 받은 재료는 다음 조회에 섞지 않는다
+
+
+async def test_stalled_material_falls_back_within_time_limit(monkeypatch):
+    monkeypatch.setattr(service, "POWER_MATERIALS_TIMEOUT", 0.01)
+    nexon = _Nexon(_with_power(_materials(), _HUNT_POWER))
+
+    async def stalled(ocid):
+        await asyncio.sleep(5)
+
+    nexon.union_raider = stalled
+    best = await fetch_best_power(nexon, "o", _TODAY)
+    assert best.value == 90000 and not best.estimated
+    assert "시간 초과" in best.issue
 
 
 # ── 표시·운영 기록 ───────────────────────────────────────────────────────────
@@ -413,7 +498,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
 
     async def fake_best(nexon, ocid, today, *, cache=None):
         return BestPower(
-            5, estimated=False, issue="세트 개수 불일치" if ocid == "bad" else None
+            5, estimated=False, issue="오류" * 1000 if ocid == "bad" else None
         )
 
     recorded = []
@@ -435,6 +520,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     assert [o.data.best_power.value for o in outcomes] == [5, 5]
     [row] = recorded
     assert (row["error_type"], row["target_ocid"]) == ("power_estimate", "bad")
+    assert len(row["detail"]) == 500  # 운영 요약 임베드 필드 상한(1,024자) 보호
 
 
 async def test_comparison_sorts_by_best_power_and_marks_fallback(monkeypatch):

@@ -154,7 +154,7 @@ async def fetch_spec_outcomes(
                 command=command,
                 target_ocid=ocid,
                 retry_count=0,
-                detail=best.issue,
+                detail=best.issue[:500],
             )
         return replace(info, best_power=best)
 

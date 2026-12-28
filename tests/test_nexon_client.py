@@ -335,6 +335,59 @@ async def test_spec_cache_expires_after_ttl(monkeypatch):
     assert calls["n"] == 2
 
 
+class _Clock:
+    now = 1000.0
+
+    @classmethod
+    def monotonic(cls) -> float:
+        return cls.now
+
+
+async def test_spec_cache_never_mixes_snapshots_of_one_character(monkeypatch):
+    from maple_mate.nexon import client as client_mod
+
+    monkeypatch.setattr(client_mod, "time", _Clock)
+    monkeypatch.setattr(_Clock, "now", 1000.0)
+    calls: dict[str, int] = {}
+    async with _client(_spec_handler(calls)) as client:
+        await client.character_item_equipment("oc1")
+        _Clock.now += 20 * 60
+        await client.character_stat("oc1")  # 새 시점 → 옛 장비 응답을 버린다
+        await client.character_item_equipment("oc1")
+        assert calls["n"] == 3
+        await client.character_stat("oc1")
+        await client.character_item_equipment("oc1")
+        assert calls["n"] == 3
+        client.forget("oc1")
+        await client.character_stat("oc1")
+        assert calls["n"] == 4
+
+
+async def test_spec_cache_keeps_concurrent_responses():
+    calls: dict[str, int] = {}
+    async with _client(_spec_handler(calls)) as client:
+        for _ in range(2):
+            await asyncio.gather(
+                client.character_stat("oc1"), client.character_ability("oc1")
+            )
+    assert calls["n"] == 2
+
+
+async def test_spec_cache_drops_expired_and_excess_characters(monkeypatch):
+    from maple_mate.nexon import client as client_mod
+
+    monkeypatch.setattr(client_mod, "time", _Clock)
+    monkeypatch.setattr(_Clock, "now", 1000.0)
+    monkeypatch.setattr(client_mod, "SPEC_CACHE_MAX", 2)
+    async with _client(_spec_handler({})) as client:
+        for ocid in ("oc1", "oc2", "oc3"):
+            await client.character_stat(ocid)
+        assert list(client._spec_cache) == ["oc2", "oc3"]
+        _Clock.now += client_mod.SPEC_CACHE_TTL
+        await client.character_stat("oc4")
+        assert list(client._spec_cache) == ["oc4"]
+
+
 async def test_spec_with_date_is_not_cached():
     calls: dict[str, int] = {}
     async with _client(_spec_handler(calls)) as client:

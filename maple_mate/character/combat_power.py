@@ -31,8 +31,9 @@ _KOREAN_STATS = {
 }
 
 # 자가 점검: 실제 전투력 ÷ 계산값. 48개 직업 실측이 직업과 무관하게 중앙값 1.14 주변에 모인다(ADR-0031).
-_RATIO_CENTER = 1.14
 _RATIO_RANGE = (0.95, 1.4)
+# 길드 스킬을 포함한 비율이 이보다 낮으면 길드 스킬이 빠진 채 기록된 날로 본다(정상 기록의 실측 최저 1.009).
+_GUILD_MISSING_RATIO = 1.0
 
 # HEXA 스탯 메인 레벨(0~10) → 서브 1레벨 대비 배수.
 _HEXA_MAIN = (0, 1, 2, 3, 4, 6, 8, 10, 13, 16, 20)
@@ -65,7 +66,7 @@ class PowerMaterials:
     hexa_stat: dict
     symbol: dict
     pet: dict
-    skill: dict  # 0차 스킬(축복·해방 최종 데미지)
+    skill: dict  # 0차 스킬(축복·연합의 의지)
     raider: dict
     artifact: dict
     champion: dict
@@ -187,6 +188,18 @@ _SETS: dict[str, tuple[str, dict[int, str]]] = {
             7: "공격력 +20, 마력 +20",
         },
     ),
+    "도전자의 장비 세트": (
+        r"^도전자의",
+        {
+            2: "올스탯 +20, 최대 HP +1000, 공격력 +20, 마력 +20",
+            3: "최대 HP +1500, 공격력 +20, 마력 +20",
+            4: "올스탯 +30, 최대 HP +1500, 공격력 +20, 마력 +20, 보스 몬스터 데미지 +10%",
+            5: "공격력 +25, 마력 +25, 보스 몬스터 데미지 +10%",
+            6: "공격력 +30, 마력 +30",
+            7: "공격력 +30, 마력 +30, 보스 몬스터 데미지 +10%",
+            8: "공격력 +30, 마력 +30",
+        },
+    ),
     "루타비스 세트": (  # 원문은 직업군별 주·부스탯만 +20, 공격력/마력 중 하나만 +50
         r"^(하이네스|이글아이|트릭스터|파프니르)",
         {
@@ -226,6 +239,16 @@ _SETS: dict[str, tuple[str, dict[int, str]]] = {
             10: "올스탯 +20, 최대 HP +500, 공격력 +20, 마력 +20, 보스 몬스터 데미지 +10%",
         },
     ),
+    "광휘의 보스 세트": (
+        r"^(불멸의 유산|근원의 속삭임|황홀한 악몽|죽음의 맹세|오만의 원죄)",
+        {
+            2: "올스탯 +20, 최대 HP +500, 공격력 +20, 마력 +20, 보스 몬스터 데미지 +15%",
+            3: "올스탯 +20, 최대 HP +500, 공격력 +20, 마력 +20",
+            4: "올스탯 +20, 최대 HP +500, 공격력 +20, 마력 +20, 크리티컬 데미지 +5%",
+            5: "올스탯 +20, 최대 HP +500, 공격력 +20, 마력 +20, 보스 몬스터 데미지 +15%",
+            6: "올스탯 +20, 최대 HP +500, 공격력 +20, 마력 +20, 크리티컬 데미지 +7.5%",
+        },
+    ),
     "보스 장신구 세트": (
         r"^(응축된 힘|아쿠아틱 레터|블랙빈 마크|파풀라투스 마크|지옥의 불꽃|데아 시두스"
         r"|실버블라썸|고귀한 이피아|가디언 엔젤 링|매커네이터|도미네이터|(카오스 )?혼테일의 목걸이"
@@ -238,13 +261,28 @@ _SETS: dict[str, tuple[str, dict[int, str]]] = {
         },
     ),
 }
-_ARMOR_SETS = ("아케인셰이드 세트", "앱솔랩스 세트", "루타비스 세트", "마이스터 세트")
+_ARMOR_SETS = (
+    "아케인셰이드 세트",
+    "앱솔랩스 세트",
+    "루타비스 세트",
+    "마이스터 세트",
+    "도전자의 장비 세트",
+)
 _LUCKY_HAT = "카오스 벨룸의 헬름"
 
 
 def _set_label(name: str) -> str:
     """'에테르넬 세트(전사)' → '에테르넬 세트'."""
     return re.sub(r"\(.*\)", "", name).strip()
+
+
+def _is_liberated(items: Iterable[dict]) -> bool:
+    """해방 무기 착용 여부 — 럭키 아이템이자 최종 데미지 10%의 조건."""
+    return any(
+        i["item_equipment_slot"] == "무기"
+        and i["item_name"].startswith(("제네시스", "데스티니"))
+        for i in items
+    )
 
 
 def count_sets(items: Iterable[dict]) -> Counter:
@@ -264,11 +302,7 @@ def count_sets(items: Iterable[dict]) -> Counter:
             if re.search(pattern, name):
                 counts[label] += 1
                 break
-    liberated = any(
-        i["item_equipment_slot"] == "무기"
-        and i["item_name"].startswith(("제네시스", "데스티니"))
-        for i in items
-    )
+    liberated = _is_liberated(items)
     counts["에테르넬 세트"] += liberated
     lucky: tuple[str, ...] = _ARMOR_SETS if liberated else ()
     if any(i["item_name"] == _LUCKY_HAT for i in items):
@@ -336,8 +370,14 @@ def _equipment_total(
             if need <= count:
                 total.add_text(option, m.level)
     for entry in other_sets:  # 펫·코디 등 장비 프리셋과 무관한 세트는 현재 효과 유지
-        for info in entry["set_effect_info"]:
-            total.add_text(info["set_option"], m.level)
+        total += _set_effect_total(entry, m.level)
+    return total
+
+
+def _set_effect_total(entry: dict, level: int) -> _Total:
+    total = _Total()
+    for info in entry["set_effect_info"]:
+        total.add_text(info["set_option"], level)
     return total
 
 
@@ -476,7 +516,7 @@ def _union_totals(m: PowerMaterials) -> dict[int, _Total]:
 
 
 def _score(t: _Total, job: str, main: str, kind: str, level: int) -> float:
-    """전투력 계산값(해방 최종 데미지 등 프리셋과 무관한 배수는 제외)."""
+    """전투력 계산값(최종 데미지·직업 고유 배수는 제외)."""
 
     def stat(name: str) -> float:
         return math.floor(t.flat[name] * (1 + t.pct[name] / 100)) + t.fixed[name]
@@ -509,7 +549,14 @@ def estimate_best_power(m: PowerMaterials) -> int:
     """
     try:
         return _estimate(m)
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+    except (
+        KeyError,
+        IndexError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        ArithmeticError,
+    ) as exc:
         raise EstimateError(f"응답 해석 실패: {exc!r}") from exc
 
 
@@ -542,6 +589,11 @@ def _estimate(m: PowerMaterials) -> int:
     other_sets = [
         e for e in m.set_effect["set_effect"] if _set_label(e["set_name"]) not in _SETS
     ]
+    # 펫·코디 세트는 공격력·스탯만 준다 → 데미지를 주는 모르는 세트는 새 장비 세트로 본다.
+    for entry in other_sets:
+        effect = _set_effect_total(entry, m.level)
+        if effect.damage or effect.critical:
+            raise EstimateError(f"규칙표에 없는 장비 세트: {entry['set_name']}")
 
     equipment = {
         n: _equipment_total(m, n, kind, other_sets)
@@ -556,18 +608,15 @@ def _estimate(m: PowerMaterials) -> int:
     def score(preset: tuple[int, int, int, int], extra: _Total) -> float:
         e, h, a, u = preset
         total = common + extra + equipment[e] + hyper[h] + ability[a] + union[u]
-        return _score(total, m.job, main, kind, m.level)
+        final_damage = 1.1 if _is_liberated(_preset_items(m, e)) else 1.0
+        return final_damage * _score(total, m.job, main, kind, m.level)
 
-    # 길드 스킬이 빠진 채 기록되는 날이 있다 → 비율이 중앙값에 가까운 쪽을 현재 상태로 본다.
-    multiplier = _multiplier(m)
-    ratios = {
-        with_guild: actual
-        / multiplier
-        / score(active, guild if with_guild else _Total())
-        for with_guild in (True, False)
-    }
-    applied_guild = min(ratios, key=lambda g: abs(math.log(ratios[g] / _RATIO_CENTER)))
-    ratio = ratios[applied_guild]
+    zero = 1.287 if m.job == "제로" else 1.0  # 제로 고유 배수(실측)
+    ratio = actual / zero / score(active, guild)
+    if ratio < _GUILD_MISSING_RATIO:
+        without_guild = actual / zero / score(active, _Total())
+        if _RATIO_RANGE[0] <= without_guild <= _RATIO_RANGE[1]:
+            ratio = without_guild
     if not _RATIO_RANGE[0] <= ratio <= _RATIO_RANGE[1]:
         raise EstimateError(f"전투력 비율 이탈({m.job}): {ratio:.3f}")
 
@@ -575,11 +624,4 @@ def _estimate(m: PowerMaterials) -> int:
         score(preset, guild)
         for preset in itertools.product(equipment, hyper, ability, union)
     )
-    return max(actual, round(ratio * multiplier * best))
-
-
-def _multiplier(m: PowerMaterials) -> float:
-    """자가 점검용 배수 — 해방 최종 데미지 10%, 제로 고유 배수(실측)."""
-    names = {s["skill_name"] for s in m.skill.get("character_skill") or []}
-    value = 1.1 if names & {"파괴의 얄다바오트", "초월 : 결전의 의지"} else 1.0
-    return value * 1.287 if m.job == "제로" else value
+    return max(actual, round(ratio * zero * best))
