@@ -37,7 +37,6 @@ _MODAL_TIMEOUT = 600.0
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 
 _TITLE = "서버 소식"
-_NOT_READY = "서버 소식은 아직 준비 중이에요. 조금만 기다려 주세요."
 _NOT_ENABLED = "이 채널은 소식을 받고 있지 않아요. `/소식알림 켜기`로 먼저 켜 주세요."
 _TEXT_ONLY = "참여자만 보기는 일반 텍스트 채널에서만 켤 수 있어요."
 _ADMIN_NOTE = "스레드 관리 권한이 있는 서버 관리자는 참여하지 않아도 볼 수 있어요."
@@ -372,9 +371,6 @@ def _missing_permissions(
 async def handle_enable(
     deps: Deps, interaction: discord.Interaction, *, private: bool
 ) -> None:
-    if not deps.config.news_enabled:
-        await _reply(interaction, _NOT_READY)
-        return
     guild_id, channel_id = interaction.guild_id, interaction.channel_id
     channel_type = interaction.channel.type
     if private and channel_type is not discord.ChannelType.text:

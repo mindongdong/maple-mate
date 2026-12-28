@@ -520,19 +520,18 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
-    if deps.config.news_enabled:  # 서비스 단계 앱 키 전제(ADR-0031)
-        from ..news.broadcast import run_news_job
+    from ..news.broadcast import run_news_job  # 순환 import 회피
 
-        scheduler.add_job(
-            run_news_job,
-            trigger=CronTrigger(hour=NEWS_HOUR, minute=NEWS_MINUTE, timezone=KST_ZONE),
-            args=[bot, deps],
-            id="news",
-            name="서버 소식",
-            misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다
-            coalesce=True,
-            max_instances=1,
-        )
+    scheduler.add_job(
+        run_news_job,
+        trigger=CronTrigger(hour=NEWS_HOUR, minute=NEWS_MINUTE, timezone=KST_ZONE),
+        args=[bot, deps],
+        id="news",
+        name="서버 소식",
+        misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
     log.info(
         "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",

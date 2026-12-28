@@ -380,7 +380,6 @@ def _interaction(
     custom_id="",
     user_id=1,
     at=0.0,
-    enabled=True,
     channel=None,
     message=None,
     channels=None,
@@ -398,7 +397,6 @@ def _interaction(
     deps = SimpleNamespace(
         session_factory=object(),
         nexon=object(),
-        config=SimpleNamespace(news_enabled=enabled),
     )
     return SimpleNamespace(
         data={"custom_id": custom_id},
@@ -491,13 +489,6 @@ async def test_board_hides_nothing_but_participants(store):
     embed = await commands.build_board(DEPS, _guild(), private=True)
     assert "두 명이 모이면" in embed.description
     assert "서버 관리자는 참여하지 않아도" in embed.description
-
-
-async def test_enable_requires_the_flag(store):
-    interaction = _interaction(enabled=False)
-    await commands.handle_enable(interaction.client.deps, interaction, private=False)
-    assert interaction.response.sent[0]["ephemeral"] is True
-    assert "준비 중" in interaction.response.sent[0]["embed"].description
 
 
 async def test_private_enable_lists_missing_permissions(store):
