@@ -9,11 +9,13 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
+from PIL import Image
 
 from .errors import ErrorClass, NexonAPIError, classify
 
@@ -34,6 +36,31 @@ SPEC_CACHE_TTL = 30 * 60
 SPEC_SNAPSHOT_WINDOW = 60
 # 캐시에 두는 캐릭터·길드 수 상한. 캐릭터 1명이 약 0.7MB(대부분 장비).
 SPEC_CACHE_MAX = 100
+
+# 여는 이미지의 상한. 캐릭터 그림이 300×300, 약 15KB 다(ADR-0030).
+IMAGE_MAX_BYTES = 1_000_000
+IMAGE_MAX_SIDE = 1000  # 한 변(px)
+IMAGE_FORMATS = ("PNG", "GIF", "JPEG", "WEBP")
+
+
+# 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
+# 답한 오류는 ok, 그 밖은 unavailable.
+_MAINTENANCE_CODES = {"OPENAPI00010", "OPENAPI00011"}
+_APP_KEY_STATES = {
+    ErrorClass.AUTH_INVALID: "rejected",
+    ErrorClass.RATE_LIMIT: "limited",
+    ErrorClass.DATA_NOT_READY: "ok",
+    ErrorClass.INVALID_PARAM: "ok",
+    ErrorClass.INVALID_ID: "ok",
+}
+
+
+def _app_key_state(exc: Exception) -> str:
+    if not isinstance(exc, NexonAPIError):  # 200인데 JSON이 아님
+        return "unavailable"
+    if exc.code in _MAINTENANCE_CODES:
+        return "maintenance"
+    return _APP_KEY_STATES.get(exc.error_class, "unavailable")
 
 
 class _ThrottleBucket:
@@ -62,6 +89,23 @@ def _extract_error(response: httpx.Response) -> tuple[str | None, str | None]:
     return None, str(body)
 
 
+def _bad_image(reason: str) -> NexonAPIError:
+    """받았지만 쓸 수 없는 이미지. 다시 받아도 같아 재시도하지 않는다."""
+    return NexonAPIError(
+        "IMAGE_FETCH", reason, http_status=200, error_class=ErrorClass.TIMEOUT
+    )
+
+
+def _check_image(data: bytes) -> None:
+    """형식과 크기 확인. 헤더만 읽고 픽셀은 풀지 않는다."""
+    try:
+        width, height = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS).size
+    except Exception as exc:  # Pillow 는 깨진 파일에 SyntaxError·EOFError 도 던진다
+        raise _bad_image("열 수 없는 이미지") from exc
+    if max(width, height) > IMAGE_MAX_SIDE:
+        raise _bad_image(f"크기 초과({width}×{height})")
+
+
 class NexonClient:
     def __init__(
         self,
@@ -85,6 +129,12 @@ class NexonClient:
             timeout=timeout,
             transport=transport,
         )
+        # 이미지는 별도 연결로 받는다. 압축해 보내면 푼 크기를 미리 알 수 없어 원본 그대로 받는다.
+        self._image_client = httpx.AsyncClient(
+            headers={"accept-encoding": "identity"},
+            timeout=timeout,
+            transport=transport,
+        )
         # 키별 스로틀 버킷(ADR-0004): None=앱 키, 그 외=해당 개인 키. in-memory 라
         # 단일 프로세스 전제(단계 3 분산 시 Redis 리미터로 대체). entry 수는
         # 활성 개인 키 수(≈등록 유저 수) 수준이라 정리 로직 불요.
@@ -92,11 +142,14 @@ class NexonClient:
         self._image_cache: dict[
             str, bytes
         ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 영구 캐시)
+        # 앱 키로 한 마지막 호출의 (상태, 시각). 아직 부른 적이 없으면 None.
+        self.app_key_result: tuple[str, datetime] | None = None
         # 최신 스펙 단기 캐시(D5): ocid 또는 길드 키 → (첫 조회 시각 monotonic, path → 응답).
         self._spec_cache: dict[str, tuple[float, dict[str, dict]]] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
+        await self._image_client.aclose()
 
     async def __aenter__(self) -> "NexonClient":
         return self
@@ -123,6 +176,19 @@ class NexonClient:
         self, path: str, *, api_key: str | None = None, **params: object
     ) -> dict:
         """GET 호출. 스로틀 + 재시도. 비정상 응답은 NexonAPIError 로 raise."""
+        try:
+            data = await self._send(path, api_key, params)
+        except Exception as exc:
+            if api_key is None:
+                self.app_key_result = (_app_key_state(exc), datetime.now(KST))
+            raise
+        if api_key is None:
+            self.app_key_result = ("ok", datetime.now(KST))
+        return data
+
+    async def _send(
+        self, path: str, api_key: str | None, params: dict[str, object]
+    ) -> dict:
         query = {k: v for k, v in params.items() if v is not None}
         headers = {"x-nxopen-api-key": api_key} if api_key else None
         attempt = 0
@@ -170,6 +236,7 @@ class NexonClient:
 
         API 데이터 호출과 달리 스로틀/에러분류 미적용 — 정적 자산이라 단순 GET + 네트워크 재시도.
         실패는 NexonAPIError(TIMEOUT)로 raise (호출자가 잡아 아이콘 없이 렌더).
+        봇이 여는 외부 이미지는 모두 여기를 지난다 — 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
 
         cache=False: 영구 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
         max_retry: 재시도 횟수(미지정 = 클라이언트 기본). 꾸밈용은 0 으로 빨리 포기한다.
@@ -181,8 +248,7 @@ class NexonClient:
         attempt = 0
         while True:
             try:
-                response = await self._client.get(url)
-                response.raise_for_status()
+                data = await self._download_image(url)
             except (
                 httpx.HTTPError
             ) as exc:  # Timeout/Transport/HTTPStatus/InvalidURL 등 전부
@@ -196,18 +262,26 @@ class NexonClient:
                     http_status=None,
                     error_class=ErrorClass.TIMEOUT,
                 ) from exc
-            # 비이미지 응답(점검 HTML 등)은 캐시 오염 방지 위해 실패 처리 — 캐시하지 않음.
-            content_type = response.headers.get("content-type", "")
-            if not content_type.startswith("image/"):
-                raise NexonAPIError(
-                    "IMAGE_FETCH",
-                    f"비이미지 응답({content_type or '미상'})",
-                    http_status=response.status_code,
-                    error_class=ErrorClass.TIMEOUT,
-                )
+            _check_image(data)
             if cache:
-                self._image_cache[url] = response.content
-            return response.content
+                self._image_cache[url] = data
+            return data
+
+    async def _download_image(self, url: str) -> bytes:
+        """이미지 본문을 상한까지만 받는다."""
+        async with self._image_client.stream("GET", url) as response:
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "")
+            if not content_type.startswith("image/"):  # 점검 HTML 등
+                raise _bad_image(f"비이미지 응답({content_type or '미상'})")
+            if response.headers.get("content-encoding", "identity") != "identity":
+                raise _bad_image("압축된 응답")
+            data = bytearray()
+            async for chunk in response.aiter_bytes():
+                data += chunk
+                if len(data) > IMAGE_MAX_BYTES:
+                    raise _bad_image("용량 초과")
+            return bytes(data)
 
     # ── Phase 1 에서 쓰는 엔드포인트 ──────────────────────────────────
 

@@ -16,6 +16,9 @@ from zoneinfo import ZoneInfo
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..bot import emojis
 from ..bot.dm import send_dm
@@ -25,9 +28,11 @@ from ..error_log import service as error_log
 from ..error_log import summary as ops_summary
 from ..history import service as history_cache
 from ..leaderboard import service as leaderboard_service
+from ..news.rules import DAY_START_HOUR
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from . import notice_service, service
+from .models import NoticeState
 from .notice_service import NoticeItem
 from .service import SundayEvent
 
@@ -49,7 +54,7 @@ NOTICE_MINUTE = "0,30"
 # 운영 요약: 매일 09:00 KST.
 OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE = 9, 0
 
-# 경험치 리더보드: 매일 10:00 KST(작업지시서 #7). 10:00 D-1 미준비면 그 캐릭만 그날 제외.
+# 경험치 기록: 매일 10:00 KST(작업지시서 #7). 발송은 없다. 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
 # 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
 EXP_MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 59 * 60
@@ -60,7 +65,12 @@ EMBEDS_PER_MESSAGE = 10
 SCHEDULER_REMINDER_MINUTE = 0
 
 # 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
-NEWS_HOUR, NEWS_MINUTE = "0,8-23", "*/15"
+NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
+
+# 잡의 마지막 실행 시각은 notice_state 에 `job:<id>` 행의 updated_at 으로 둔다(#154).
+JOB_KEY = "job:"
+# 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
+JOB_LATE_AFTER = timedelta(hours=1)
 
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
@@ -457,52 +467,120 @@ async def run_notice_job(bot: discord.Client, deps: Deps) -> None:
     )
 
 
+async def _run_once(
+    job_id: str,
+    job: Callable[[discord.Client, Deps], Awaitable[None]],
+    bot: discord.Client,
+    deps: Deps,
+) -> None:
+    """DB 잠금을 잡은 봇만 잡을 실행한다 — 배포로 봇 두 개가 함께 떠 있으면 같은 알림이 두 번 나간다.
+
+    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다. 예외 없이 끝난 잡만
+    시작한 시각을 남긴다.
+    """
+    lock = func.pg_try_advisory_xact_lock(func.hashtext(JOB_KEY + job_id))
+    async with deps.session_factory() as session:
+        if not await session.scalar(select(lock)):
+            log.info("잡 스킵: 다른 봇이 실행 중 (%s)", job_id)
+            return
+        started = datetime.now(KST)
+        await job(bot, deps)
+        await session.execute(
+            pg_insert(NoticeState)
+            .values(category=JOB_KEY + job_id, updated_at=started)
+            .on_conflict_do_update(
+                index_elements=["category"], set_={"updated_at": started}
+            )
+        )
+        await session.commit()
+
+
+async def last_runs(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> dict[str, datetime]:
+    """잡 id → 마지막으로 예외 없이 끝난 실행의 시작 시각."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(NoticeState.category, NoticeState.updated_at).where(
+                NoticeState.category.startswith(JOB_KEY)
+            )
+        )
+        return {category.removeprefix(JOB_KEY): at for category, at in rows}
+
+
+def job_states(
+    scheduler: AsyncIOScheduler,
+    runs: dict[str, datetime] | None,
+    since: datetime,
+    now: datetime,
+) -> dict[str, dict[str, str | None]]:
+    """`/health`용 잡별 상태. since 는 봇이 뜬 시각으로, 기록이 없는 잡은 이때부터 늦음을 센다.
+
+    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown.
+    """
+    states: dict[str, dict[str, str | None]] = {}
+    for job in scheduler.get_jobs():
+        last = (runs or {}).get(job.id)
+        due = job.trigger.get_next_fire_time(last or since, now)
+        if runs is None:
+            state = "unknown"
+        elif now > due + JOB_LATE_AFTER:
+            state = "late"
+        else:
+            state = "ok" if last else "waiting"
+        states[job.id] = {
+            "state": state,
+            "last_run": last and last.astimezone(KST).isoformat(timespec="seconds"),
+        }
+    return states
+
+
 def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     """KST 스케줄러 생성 + 썬데이·공지 잡 등록 후 시작."""
     scheduler = AsyncIOScheduler(timezone=KST_ZONE)
     scheduler.add_job(
-        run_sunday_job,
+        _run_once,
         trigger=CronTrigger(
             day_of_week=SUNDAY_DOW,
             hour=SUNDAY_HOUR,
             minute=SUNDAY_MINUTE,
             timezone=KST_ZONE,
         ),
-        args=[bot, deps],
+        args=["sunday", run_sunday_job, bot, deps],
         id="sunday",
         name="썬데이 알림",
         misfire_grace_time=MISFIRE_GRACE_SAME_DAY,
         coalesce=True,
     )
     scheduler.add_job(
-        run_notice_job,
+        _run_once,
         trigger=CronTrigger(minute=NOTICE_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["notice", run_notice_job, bot, deps],
         id="notice",
         name="공지 알림",
         coalesce=True,
         max_instances=1,  # 마커 read-modify-write 가 비트랜잭션이라 중복 실행 시 중복 발송 위험 → 명시.
     )
     scheduler.add_job(
-        run_ops_summary_job,
+        _run_once,
         trigger=CronTrigger(
             hour=OPS_SUMMARY_HOUR, minute=OPS_SUMMARY_MINUTE, timezone=KST_ZONE
         ),
-        args=[bot, deps],
+        args=["ops_summary", run_ops_summary_job, bot, deps],
         id="ops_summary",
         name="운영 요약",
         coalesce=True,
         max_instances=1,
     )
     # 파일 비대화·순환 import 방지를 위해 잡 함수는 여기서 지연 import(작업지시서 #7).
-    from ..leaderboard.broadcast import run_leaderboard_job
+    from ..leaderboard.broadcast import run_exp_snapshot_job
 
     scheduler.add_job(
-        run_leaderboard_job,
+        _run_once,
         trigger=CronTrigger(hour=EXP_HOUR, minute=EXP_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
-        id="leaderboard",
-        name="경험치 리더보드",
+        args=["exp_snapshot", run_exp_snapshot_job, bot, deps],
+        id="exp_snapshot",
+        name="경험치 기록",
         misfire_grace_time=EXP_MISFIRE_GRACE_SAME_DAY,
         coalesce=True,
         max_instances=1,
@@ -512,9 +590,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..scheduler.broadcast import run_scheduler_reminder_job
 
     scheduler.add_job(
-        run_scheduler_reminder_job,
+        _run_once,
         trigger=CronTrigger(minute=SCHEDULER_REMINDER_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["scheduler_reminder", run_scheduler_reminder_job, bot, deps],
         id="scheduler_reminder",
         name="스케줄러 알리미",
         coalesce=True,
@@ -523,9 +601,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..news.broadcast import run_news_job  # 순환 import 회피
 
     scheduler.add_job(
-        run_news_job,
+        _run_once,
         trigger=CronTrigger(hour=NEWS_HOUR, minute=NEWS_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["news", run_news_job, bot, deps],
         id="news",
         name="서버 소식",
         misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다

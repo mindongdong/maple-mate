@@ -1,0 +1,17 @@
+#!/bin/bash
+# launchd가 2분마다 부르는 진입점. 최신 renewal의 스크립트로 한 단계만 돌리고 끝난다.
+# 전용 클론에서만 쓴다. 켜고 끄는 법: docs/STATE.md
+set -eu
+
+main() { # 아래 checkout이 이 파일을 바꿔도 끝까지 읽은 내용으로 돈다
+  export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  export LANG=en_US.UTF-8
+  cd "$(dirname "$0")/.."
+  mkdir -p ../logs
+  exec >>../logs/loop.log 2>&1
+  git fetch --quiet --prune origin
+  git checkout --quiet --detach origin/renewal
+  exec uv run --frozen python ops/agent_loop.py tick
+}
+
+main

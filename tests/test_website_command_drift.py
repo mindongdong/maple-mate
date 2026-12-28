@@ -51,7 +51,6 @@ _EXPECTED_VISIBILITY = {
     # 알림 토글 그룹 — 응답은 전부 ephemeral(발송물은 채널 공개, 별도 broadcasts 로 표기).
     "공지알림": "private",
     "썬데이알림": "private",
-    "경험치알림": "private",
 }
 
 # 트리에는 있지만 사이트 카드에서 의도적으로 뺀 명령.

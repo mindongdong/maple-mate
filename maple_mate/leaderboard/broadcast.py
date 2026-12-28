@@ -1,9 +1,8 @@
-"""경험치 리더보드 Discord 잡 어댑터 + 명령 본체 공유 (작업지시서 빌드 단위 #5).
+"""경험치 리더보드 산출물 빌더 + 매일 기록 잡 (작업지시서 빌드 단위 #5).
 
-전달-무관 service 위에 Discord 발송과 스케줄을 얹는 얇은 어댑터. `build_payload` 는 `/경험치`
-명령과 매일 10시 잡이 공유하는 산출물 빌더(기간 — 기본 30일 — 레벨 추이 그래프 PNG). `run_leaderboard_job` 은
-채널·개인 구독자 0이면 스킵(넥슨 콜 없음) → 길드별 멱등 백필 → D-1 적재 → build_payload →
-채널 발송 + 개인 DM(부분실패 앱로그, 썬데이 패턴, ADR-0017). prune 는 09:00 운영 잡에 편승.
+`build_payload` 는 `/경험치` 명령의 산출물 빌더(기간 — 기본 30일 — 레벨 추이 그래프 PNG).
+`run_exp_snapshot_job` 은 매일 10시에 서버별 멱등 백필 → D-1 적재만 한다. 정기 발송은 없다
+(ADR-0034, #129). prune 는 09:00 운영 잡에 편승.
 """
 
 from __future__ import annotations
@@ -17,16 +16,13 @@ from datetime import date, datetime
 
 import discord
 
-from ..bot import emojis, leaderboard_image
-from ..bot.dm import send_dm
+from ..bot import leaderboard_image
 from ..bot.embeds import DATA_SOURCE
 from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
-from ..notification import service as channel_service
-from ..notification.scheduler import _resolve_channel
-from ..registration.realm import CHALLENGERS_ENABLED, Realm, is_challengers, realm_title
+from ..registration.realm import Realm, is_challengers, realm_title
 from ..registration.service import Target, get_all_character_targets, get_targets
 from . import service
 
@@ -42,7 +38,7 @@ _GRAPH_FILE = "leaderboard_graph.png"
 
 @dataclass(frozen=True)
 class LeaderboardPayload:
-    """발송 산출물(잡·명령 공유). 기간 레벨 추이 그래프 PNG 원시 바이트 + 임베드 + 기준일.
+    """`/경험치`·`/내캐릭터 경험치` 산출물. 기간 레벨 추이 그래프 PNG 원시 바이트 + 임베드 + 기준일.
 
     `discord.File` 은 `BytesIO` 를 소비하므로 채널당 신규 파일 객체가 필요하다.
     `to_files()` 로 매 발송마다 fresh `discord.File` 을 생성한다.
@@ -220,8 +216,7 @@ async def build_payload(
 ) -> LeaderboardPayload | None:
     """서버 리더보드 payload — get_targets(realm) = **대표 캐릭터 행만** 표시(결과 불변, ADR-0018).
 
-    `/경험치` 명령과 매일 10시 잡이 공유한다(작업지시서 #5). realm 별로 완전 분리(결정 8) — 각각
-    독립 MIN_RANKED 게이트. 수집은 등록 전 캐릭터로 확장됐지만(결정 5) 표시는 유저당 대표 1캐릭
+    realm 별로 완전 분리(결정 8) — 각각 독립 MIN_RANKED 게이트. 수집은 등록 전 캐릭터로 확장됐지만(결정 5) 표시는 유저당 대표 1캐릭
     유지 — 코어의 (user, ocid) 필터가 나머지 캐릭터 행을 걸러낸다.
     """
     targets = await get_targets(deps.session_factory, guild_id, realm=realm)
@@ -246,8 +241,7 @@ async def build_specified_payload(
 ) -> LeaderboardPayload | None:
     """대상 지정 `/경험치` payload — 지정 유저들의 **대표 캐릭터만** 그래프(정렬 (레벨, exp%) 유지).
 
-    무인자 리더보드(`build_payload`)와 달리 Top-10 상한이 무의미(≤5명)하고 매일 발송·DM 구독과
-    무관하다. 미등록·데이터 없는 지정 유저는 빼고 표시하고 빠진 인원을 임베드에 안내한다. 전원 불가면
+    무인자 리더보드(`build_payload`)와 달리 Top-10 상한이 무의미(≤5명)하다. 미등록·데이터 없는 지정 유저는 빼고 표시하고 빠진 인원을 임베드에 안내한다. 전원 불가면
     None(호출자가 안내). 온디맨드 백필(ensure_guild_data)은 호출자가 무인자와 동일하게 선행한다.
     """
     targets = await get_targets(
@@ -278,7 +272,7 @@ async def refresh_guild(
 
     `backfill` 은 멱등(이미 있는 날만 건너뜀)이라 매 실행 호출한다 — 봇 미가동일이나 뒤늦게
     추가된 realm(챌린저스)의 공백이 매 잡마다 자가복구된다(정상 상태 넥슨 0콜). 이어 D-1 을
-    무조건 재적재해 어제 마감값을 신선화한다. `run_leaderboard_job` 과 `ensure_guild_data` 공용.
+    무조건 재적재해 어제 마감값을 신선화한다.
     """
     await service.backfill(
         deps, guild_id, targets
@@ -302,99 +296,23 @@ async def ensure_guild_data(
         await service.backfill(deps, guild_id, targets)
 
 
-async def _ready_payloads(
-    bot: discord.Client,
-    deps: Deps,
-    guild_id: int,
-    payloads: dict[tuple[int, Realm], LeaderboardPayload | None],
-) -> list[LeaderboardPayload]:
-    """그 길드의 발송 가능한 realm payload 목록(본서버 → 챌린저스). (길드, realm)별 메모이즈.
+async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
+    """매일 10시 잡: 봇이 있는 서버마다 등록 캐릭터 전부의 경험치를 기록한다. 발송은 없다.
 
-    같은 길드에 채널·구독자가 여럿이어도 DB 조회 + PNG 렌더를 realm 당 한 번만 수행한다.
-    리더보드는 realm 별 2개 완전 분리(결정 8) — 각각 MIN_RANKED 게이트를 통과한 것만 담는다.
+    기록은 `/경험치` 그래프와 소식의 `며칠 만에 바뀐 순위`(news.service.days_led)가 읽는다.
     """
-    ready: list[LeaderboardPayload] = []
-    # 챌린저스 비활성(realm.CHALLENGERS_ENABLED) 시 본서버 리더보드만 발송.
-    realms = (Realm.MAIN, Realm.CHALLENGERS) if CHALLENGERS_ENABLED else (Realm.MAIN,)
-    for realm in realms:
-        key = (guild_id, realm)
-        if key not in payloads:
-            payload = await build_payload(bot, deps, guild_id, realm)
-            if payload is not None:  # 자동 발송분에만 마스코트를 붙인다(ADR-0029)
-                payload.embed.title = f"{payload.embed.title} {emojis.get('cheer')}"
-            payloads[key] = payload
-        if payloads[key] is not None:
-            ready.append(payloads[key])
-    return ready
-
-
-async def run_leaderboard_job(bot: discord.Client, deps: Deps) -> None:
-    """매일 10시 잡: 채널·구독자 0이면 스킵 / 길드별 멱등 백필 → D-1 적재 → 채널 발송 + 개인 DM.
-
-    채널 발송(channel_settings.exp_alert)과 병행해 개인 DM 구독자(notification_subscription
-    kind=exp)에게도 같은 산출물을 DM 한다(ADR-0017). 경험치는 길드별 리더보드라 (guild, user)별로
-    보낸다(공지·썬데이의 글로벌 디듀프와 달리 디듀프 없음). payload 는 채널과 공유(추가 페치 0).
-    """
-    session_factory = deps.session_factory
-    channels = await channel_service.enabled_exp_channels(session_factory)
-    dm_subs = await channel_service.dm_subscribers(
-        session_factory, channel_service.KIND_EXP
-    )
-    if not channels and not dm_subs:
-        log.info("경험치 잡 스킵: 알림 켠 채널·구독자 없음(넥슨 호출 안 함)")
-        return
-
-    now = datetime.now(KST)
-    ref_date = service.yesterday_kst(now)
-    # 적재 대상 길드 = 채널 길드 ∪ 개인 구독자 길드(구독자만 있는 길드도 신선화).
-    guild_ids = {guild_id for guild_id, _ in channels} | {
-        guild_id for guild_id, _ in dm_subs
-    }
-
-    for guild_id in guild_ids:
-        # 수집 = 등록 전 캐릭터(realm 무관 — 각 캐릭터가 자기 realm 으로 저장됨, ADR-0018 결정 5).
-        targets = await get_all_character_targets(session_factory, guild_id)
-        if not targets:
+    ref_date = service.yesterday_kst(datetime.now(KST))
+    guilds = collected = missed = 0
+    for guild in bot.guilds:
+        try:
+            # 수집 = 등록 전 캐릭터(realm 무관 — 각 캐릭터가 자기 realm 으로 저장됨, ADR-0018 결정 5).
+            targets = await get_all_character_targets(deps.session_factory, guild.id)
+            if not targets:
+                continue
+            missed += await refresh_guild(deps, guild.id, targets, ref_date)
+        except Exception:  # 한 서버의 오류가 다음 서버의 기록을 막지 않는다
+            log.exception("경험치 기록 실패 (guild=%s)", guild.id)
             continue
-        skipped = await refresh_guild(deps, guild_id, targets, ref_date)
-        if skipped:
-            log.info("경험치 적재: 길드 %s 미준비 %d명 제외", guild_id, skipped)
-
-    payloads: dict[tuple[int, Realm], LeaderboardPayload | None] = {}
-
-    # 채널 발송
-    sent = 0
-    for guild_id, channel_id in channels:
-        ready = await _ready_payloads(bot, deps, guild_id, payloads)
-        if not ready:  # 두 realm 모두 스냅샷 0건 → 그 채널 생략(Q10 개정)
-            continue
-        channel = await _resolve_channel(bot, guild_id, channel_id)
-        if channel is None:
-            continue
-        for payload in ready:  # 본서버 → 챌린저스 순(있는 것만)
-            try:
-                await channel.send(embed=payload.embed, files=payload.to_files())
-                sent += 1
-            except discord.HTTPException as exc:  # 발송 실패는 앱로그만(썬데이 패턴)
-                log.warning(
-                    "경험치 발송 실패 (guild=%s channel=%s): %s",
-                    guild_id,
-                    channel_id,
-                    exc,
-                )
-
-    # 개인 DM 발송(길드별 — 다른 길드 = 다른 리더보드라 user 디듀프 없음).
-    dm_sent = 0
-    for guild_id, user_id in dm_subs:
-        for payload in await _ready_payloads(bot, deps, guild_id, payloads):
-            if await send_dm(
-                bot, user_id, embed=payload.embed, files=payload.to_files()
-            ):
-                dm_sent += 1
-    log.info(
-        "경험치 발송: 채널 %d건 (채널 %d) · 개인 DM %d건 (구독 %d)",
-        sent,
-        len(channels),
-        dm_sent,
-        len(dm_subs),
-    )
+        guilds += 1
+        collected += len(targets)
+    log.info("경험치 기록: 서버 %d · 캐릭터 %d (미준비 %d)", guilds, collected, missed)

@@ -84,6 +84,23 @@ async def test_resolve_ocid_missing_nickname_returns_message():
     assert ocid is None and "찾을 수 없" in err
 
 
+@pytest.mark.parametrize("name", ["", "가" * 13, "가" * 6000])
+async def test_resolve_ocid_rejects_impossible_length_without_a_call(name):
+    nexon = FakeNexon()
+
+    async def must_not_be_called(_name):
+        raise AssertionError("넥슨을 부르면 안 된다")
+
+    nexon.get_ocid = must_not_be_called  # type: ignore[assignment]
+    ocid, err = await service.resolve_ocid(nexon, name)
+    assert ocid is None and "찾을 수 없" in err
+
+
+async def test_resolve_ocid_message_does_not_echo_the_input():
+    _, err = await service.resolve_ocid(FakeNexon(), "**<@1>**")
+    assert "<@1>" not in err
+
+
 async def test_resolve_ocid_api_error_returns_retry_message():
     nexon = FakeNexon(raise_on_verify=None)
 

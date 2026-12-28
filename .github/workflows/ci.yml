@@ -6,6 +6,12 @@ on:
   push:
     branches: [main, renewal, "epic/*"]
 
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.32"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -14,9 +20,12 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run ruff check .
@@ -25,9 +34,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       # 표 이미지 렌더링 테스트용 한글 폰트 (canvas._FONT_CANDIDATES 리눅스 경로)
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
@@ -53,10 +65,56 @@ jobs:
       # raw postgresql:// 로 주입 — env.py 의 normalize_db_url(asyncpg 정규화)을 실연결로 검증
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run alembic upgrade head
       - run: uv run alembic check
+
+  secrets:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # 규칙이 망가지면 아무것도 못 찾고 초록이 된다. 방금 만든 가짜 키를 잡는지 먼저 본다
+      - name: 가짜 키로 규칙 확인
+        run: |
+          fake=$(mktemp -d)
+          echo "live_$(openssl rand -hex 48)" > "$fake/nexon-api-key"
+          openssl rand -base64 32 | tr '+/' '-_' > "$fake/fernet-key"
+          for rule in nexon-api-key fernet-key; do
+            code=0
+            docker run --rm -v "$PWD:/repo:ro" -v "$fake:/fake:ro" "$IMAGE" \
+              dir "/fake/$rule" --config /repo/.github/gitleaks.toml \
+              --enable-rule "$rule" --redact --exit-code 9 || code=$?
+            # 9는 찾았다는 뜻이다. 0은 못 찾은 것, 나머지는 실행 오류다
+            [ "$code" = 9 ] || { echo "::error::$rule: $code"; exit 1; }
+          done
+      - name: 이 브랜치의 기록 전체
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
+          git /repo --log-opts=HEAD --config /repo/.github/gitleaks.toml --redact -v
+
+  # PR에서만 돈다. 새 취약점이 공개된 날 main의 CI가 빨개져 배포를 막지 않게 한다
+  deps:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - run: >-
+          docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
+          scan source --config /repo/.github/osv-scanner.toml
+          --lockfile /repo/uv.lock --lockfile /repo/site/package-lock.json

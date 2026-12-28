@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -75,7 +76,7 @@ async def test_overtake_card_and_text():
     assert message.embed.title == "수찬 님이 동민 님의 경험치를 앞질렀어요"
     assert message.embed.description == "동민 님, 분발하세요!"
     assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
-    assert message.embed.image.url == "attachment://news.png"
+    assert message.embed.image.url == "attachment://news-main.png"
     assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 840)
     # 뒤처진 사람은 엎드려 울고 앞선 사람은 점프한다. 무기는 뺀다.
     assert "action=A04&emotion=E03&wmotion=W04" in nexon.urls[0]
@@ -108,6 +109,40 @@ async def test_overnight_digest_and_overflow():
     assert len(lines) == 6 and lines[-1] == "외 2건"
 
 
+async def test_digest_after_an_outage():
+    events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
+
+    async def title(events, *, overnight):
+        message = await build_message(
+            _Nexon(), events, _scene(), overnight=overnight, recovered=True
+        )
+        return message.embed.title
+
+    assert await title(events, overnight=False) == "그동안의 소식 2건"
+    # 밤과 점검이 이어졌으면 멈춘 동안 전부를 가리킨다.
+    assert await title(events, overnight=True) == "그동안의 소식 2건"
+    alone = await title([OVERTAKE], overnight=False)
+    assert alone == "수찬 님이 동민 님의 경험치를 앞질렀어요"
+
+
+async def test_attachments_of_both_realms_fit_in_one_message(monkeypatch):
+    async def gif(nexon, url):
+        return b"GIF"
+
+    monkeypatch.setattr(messages, "character_gif", gif)
+    for event in (OVERTAKE, Event(Kind.LEVEL_UP, "a", level=288)):
+        names = []
+        for realm in Realm:
+            message = await build_message(
+                _Nexon(), [event], _scene(realm), overnight=False
+            )
+            [(name, _)] = message.files
+            shown = message.embed.image.url or message.embed.thumbnail.url
+            assert shown == f"attachment://{name}"
+            names.append(name)
+        assert len(set(names)) == 2
+
+
 async def test_challengers_title_prefix():
     message = await build_message(
         _Nexon(), [OVERTAKE], _scene(Realm.CHALLENGERS), overnight=False
@@ -126,7 +161,7 @@ async def test_level_up_text(monkeypatch):
     assert message.embed.description == (
         "함께하는 친구 중 두 번째예요.\n다음은 진혁 님, 1레벨 남았어요."
     )
-    assert message.embed.thumbnail.url == "attachment://character.gif"
+    assert message.embed.thumbnail.url == "attachment://news-main.gif"
 
 
 async def test_forecast_and_previous_gap_on_approach():
@@ -203,3 +238,20 @@ def test_to_entry_handles_missing_values():
     # 경험치가 비면 0% 가 아니라 조회 실패 — 0% 로 보면 다음 확인에서 가짜 역전이 난다.
     assert to_entry({"character_level": 288, "character_exp_rate": None}) is None
     assert to_entry({"character_level": None}) is None
+
+
+async def test_names_are_escaped_in_title_and_body():
+    rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
+    scene = replace(_scene(), names=dict.fromkeys(NAMES, rough))
+    single = await build_message(_Nexon(fail=True), [OVERTAKE], scene, overnight=False)
+    night = await build_message(_Nexon(), [OVERTAKE] * 2, scene, overnight=True)
+    level_up = await build_message(
+        _Nexon(), [Event(Kind.LEVEL_UP, "a", level=288)], scene, overnight=False
+    )
+    position = await build_position(_Nexon(fail=True), "a", scene, {"a": 0.28})
+    for message in (single, night, level_up, position):
+        text = f"{message.embed.title}\n{message.embed.description}"
+        assert escaped in text and rough not in text.replace(escaped, "")
+        assert "<@1>" not in text.replace(r"\<@1>", "")
+    assert single.embed.title.startswith(f"{escaped} 님이 {escaped} 님의")
+    assert position.embed.title.startswith(f"{escaped} 님은")

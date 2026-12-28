@@ -13,6 +13,7 @@ from discord import app_commands
 
 from ..bot import comparison, cooldowns, table_image
 from ..bot.embeds import defer, make_embed
+from ..bot.names import safe_name
 from ..character.commands import select_unspecified, send_with_tabs
 from ..dependencies import Deps
 from ..registration import service as reg
@@ -119,7 +120,7 @@ async def build_union_message(
         target = successes[0].target
         embed = make_embed("유니온", footer=footer)
         embed.add_field(
-            name=target.nickname,
+            name=safe_name(target.nickname),
             # 게스트(태그 없음)는 빈 첫 줄 없이 본문부터.
             value="\n".join(
                 p

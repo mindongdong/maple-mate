@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import discord
 import pytest
 from discord import app_commands
 
@@ -73,7 +74,7 @@ async def test_command_group_cooldown_attached(bot, name, per):
     assert await check(_interaction(at=per + 0.1)) is True
 
 
-@pytest.mark.parametrize("group", ["경험치알림", "공지알림", "썬데이알림"])
+@pytest.mark.parametrize("group", ["소식알림", "공지알림", "썬데이알림"])
 async def test_alert_group_subcommand_cooldowns(bot, group):
     """통일 알림 그룹(ADR-0017)은 켜기·끄기 서브커맨드마다 설정 쿨다운(5초)을 가진다."""
     g = bot.tree.get_command(group)
@@ -166,3 +167,19 @@ async def test_other_errors_do_not_message_user(caplog):
     assert not interaction.response.sent
     assert not interaction.followup.sent
     assert any("슬래시 커맨드 오류" in r.message for r in caplog.records)
+
+
+async def test_removed_command_is_answered_privately(bot):
+    """디스코드에 남은 옛 `/경험치알림` 을 실행해도 '응답하지 않음'으로 끝나지 않는다(#129)."""
+    interaction = _error_interaction()
+    interaction.data = {
+        "name": "경험치알림",
+        "options": [{"type": 1, "name": "켜기", "options": []}],
+    }
+    with pytest.raises(app_commands.CommandNotFound) as exc:
+        await bot.tree._call(interaction)
+    interaction.type = discord.InteractionType.application_command
+    await on_app_command_error(interaction, exc.value)
+    [sent] = interaction.response.sent
+    assert sent["ephemeral"] is True
+    assert "없어졌거나 바뀐 명령" in sent["embed"].description

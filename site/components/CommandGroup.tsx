@@ -49,8 +49,6 @@ function embedFor(name: string): { node: ReactNode; caption: string } | null {
       return { node: shot('scheduler.png', '스케줄러 숙제 카드 — 오늘 남은 숙제 체크리스트'), caption: '/스케줄러 · 본인만' }
     case '스케줄러알림':
       return { node: <AlertEmbed title="스케줄러 숙제 알림" line="매일 정한 시각에 숙제 체크리스트를 개인 DM으로 보냅니다." sub="대상: 본인 DM · 켜기 · 끄기" />, caption: '/스케줄러알림 · 매일 정한 시각 DM' }
-    case '경험치알림':
-      return { node: <AlertEmbed title="경험치 리더보드 알림" line="매일 정한 시각에 리더보드를 이 채널 또는 본인 DM으로 보냅니다." />, caption: '/경험치알림' }
     case '공지알림':
       return { node: <AlertEmbed title="메이플 공지 알림" line="새 공지·업데이트가 올라오면 알려드려요." />, caption: '/공지알림' }
     case '썬데이알림':

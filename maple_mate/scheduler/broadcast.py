@@ -18,6 +18,7 @@ from datetime import datetime
 import discord
 
 from ..bot.dm import send_dm
+from ..bot.names import safe_name
 from ..bot.scheduler_card import card_summary_line, render_scheduler_card
 from ..dependencies import Deps
 from ..nexon.client import KST
@@ -48,7 +49,7 @@ async def build_card_payload(
     (임베드 셸 없음). 카테고리 파생·todo-first·excluded 필터·전부완료 상태색·챌린저스 뱃지는 카드
     렌더러가 보존한다. 페치는 불변(표시 전용).
     """
-    content = card_summary_line(hw, excluded)
+    content = safe_name(card_summary_line(hw, excluded))
     png = await asyncio.to_thread(render_scheduler_card, hw, now, excluded)
     return content, png
 

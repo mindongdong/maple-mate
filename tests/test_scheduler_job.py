@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 
+from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.scheduler import broadcast
-from maple_mate.scheduler.service import Subscription
+from maple_mate.scheduler.service import ContentItem, Homework, Subscription
 
 
 def _deps(**over):
@@ -184,3 +186,19 @@ async def test_job_continues_when_dm_blocked(monkeypatch):
     monkeypatch.setattr(broadcast, "send_dm", send_dm)
     await broadcast.run_scheduler_reminder_job(bot=object(), deps=_deps())
     assert attempted == [10, 11]  # 차단된 10 이후에도 11 시도(전체 계속)
+
+
+async def test_character_name_is_escaped_in_the_dm_text(monkeypatch):
+    monkeypatch.setattr(broadcast, "render_scheduler_card", lambda *args: b"png")
+    homework = Homework(
+        character_name="**<@1>**",
+        world_name="스카니아",
+        character_level=285,
+        daily=[ContentItem("몬스터파크", 2, 14)],
+        weekly=[],
+        boss=[],
+        weekly_boss_clear_count=0,
+        weekly_boss_clear_limit=0,
+    )
+    content, _ = await broadcast.build_card_payload(homework, datetime.now(KST))
+    assert content == r"\*\*\<@1>\*\* — 남은 숙제 1개 (0/1 완료)"

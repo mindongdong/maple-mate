@@ -39,6 +39,7 @@ from ..registration.service import (
 from . import table_image
 from .command_links import link_commands
 from .embeds import EmbedPaginator, append_source, format_footer, make_embed
+from .names import safe_name
 
 _MAX_FIELD = 1024
 
@@ -101,7 +102,7 @@ def highest_indices(values: Sequence[float | None]) -> set[int]:
 
 def owner_legend(targets: list[Target]) -> str:
     """이미지 위 범례: '닉 @주인 · 닉2 @주인2' (클릭 태그). 닉↔디스코드 유저 매핑."""
-    parts = [f"{t.nickname} {mention(t)}".strip() for t in targets]
+    parts = [f"{safe_name(t.nickname)} {mention(t)}".strip() for t in targets]
     return "👤 " + "  ·  ".join(parts) if parts else ""
 
 
@@ -438,7 +439,11 @@ def data_footer(raw_date: str | None, now: datetime | None = None) -> str:
 
 
 def _failure_lines(outcomes: list[TargetOutcome]) -> list[str]:
-    return [f"• **{o.target.nickname}** — {o.error}" for o in outcomes if not o.ok]
+    return [
+        f"• **{safe_name(o.target.nickname)}** — {o.error}"
+        for o in outcomes
+        if not o.ok
+    ]
 
 
 def _clip(value: str) -> str:

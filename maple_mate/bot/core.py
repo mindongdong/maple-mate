@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -22,6 +23,13 @@ from .cooldowns import cooldown_embed
 from .embeds import make_embed
 
 log = logging.getLogger(__name__)
+
+# 디스코드가 연결을 끊고 다시 붙는 일은 평소에도 있다. 이보다 길어야 끊긴 것으로 본다.
+DISCONNECT_GRACE = 60.0
+
+_MSG_OLD_COMMAND = (
+    "없어졌거나 바뀐 명령이에요. 지금 쓸 수 있는 명령은 `/가이드`에서 볼 수 있어요."
+)
 
 
 async def on_app_command_error(
@@ -46,6 +54,16 @@ async def on_app_command_error(
             embed=make_embed("대상 지정", str(error)), ephemeral=True
         )
         return
+    # 디스코드 화면에 남아 있는 옛 명령 — 답하지 않으면 '응답하지 않음'으로만 보인다.
+    if isinstance(
+        error, app_commands.CommandNotFound | app_commands.CommandSignatureMismatch
+    ):
+        log.warning("없어졌거나 바뀐 명령 실행: %s", error)
+        if interaction.type is discord.InteractionType.application_command:
+            await interaction.response.send_message(
+                embed=make_embed("명령 안내", _MSG_OLD_COMMAND), ephemeral=True
+            )
+        return
     command = interaction.command.qualified_name if interaction.command else "?"
     log.error("슬래시 커맨드 오류 (/%s): %s", command, error, exc_info=error)
 
@@ -65,9 +83,10 @@ class MapleMateBot(discord.Client):
         self._dev_guild_id = dev_guild_id
         self.tree = app_commands.CommandTree(self)
         self.tree.error(on_app_command_error)  # 쿨다운 ephemeral 안내 + 최종 안전망
-        self._scheduler: AsyncIOScheduler | None = (
+        self.scheduler: AsyncIOScheduler | None = (
             None  # 봇이 소유(setup_hook 시작 / close 종료)
         )
+        self._disconnected_at: float | None = None
 
     async def setup_hook(self) -> None:
         self._register_commands()
@@ -88,8 +107,8 @@ class MapleMateBot(discord.Client):
         command_links.register(synced)  # 안내 문구의 `/명령` → 누르는 링크(ADR-0026)
         await emojis.sync(self)  # 움직이는 이모지 — 없는 것만 올림(ADR-0029)
         # 알림 스케줄러를 1회 시작(setup_hook 은 재연결과 무관하게 한 번만 호출됨, Q7).
-        if self._scheduler is None:
-            self._scheduler = start_scheduler(self, self.deps)
+        if self.scheduler is None:
+            self.scheduler = start_scheduler(self, self.deps)
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
         """고정 custom_id 버튼 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 하는 버튼(ADR-0026)."""
@@ -102,9 +121,9 @@ class MapleMateBot(discord.Client):
             await handle_news(interaction)
 
     async def close(self) -> None:
-        if self._scheduler is not None:
-            shutdown_scheduler(self._scheduler)
-            self._scheduler = None
+        if self.scheduler is not None:
+            shutdown_scheduler(self.scheduler)
+            self.scheduler = None
         await super().close()
 
     def _register_commands(self) -> None:
@@ -130,7 +149,7 @@ class MapleMateBot(discord.Client):
         setup_potential(self)  # /잠재
         # /비틱은 효용 낮아 봇에서 숨김(ADR-0017 작업지시서 #1). bitik/ 코드·테스트는 보존 —
         # 부활 시 setup_bitik import + 호출 두 줄만 되돌리면 됨.
-        setup_leaderboard(self)  # /경험치 · /경험치알림
+        setup_leaderboard(self)  # /경험치
         setup_scheduler(self)  # /스케줄러 · /스케줄러알림 (per-user DM 구독)
         setup_notification(self)  # /썬데이
         setup_news(self)  # /소식알림 · /소식설정
@@ -140,3 +159,23 @@ class MapleMateBot(discord.Client):
     async def on_ready(self) -> None:
         user = self.user
         log.info("봇 온라인: %s (id=%s)", user, getattr(user, "id", "?"))
+
+    async def on_disconnect(self) -> None:
+        # 다시 붙기에 실패할 때마다 또 온다. 처음 끊긴 때만 적는다.
+        if self._disconnected_at is None:
+            self._disconnected_at = time.monotonic()
+
+    async def on_connect(self) -> None:
+        self._disconnected_at = None
+
+    async def on_resumed(self) -> None:
+        self._disconnected_at = None
+
+    def discord_state(self) -> str:
+        """`/health`용 연결 상태. `is_ready()`는 한 번 준비되면 끊겨도 참이라 끊긴 시각을 함께 본다."""
+        if not self.is_ready():
+            return "starting"
+        since = self._disconnected_at
+        if since is not None and time.monotonic() - since > DISCONNECT_GRACE:
+            return "disconnected"
+        return "ok"

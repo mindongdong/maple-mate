@@ -41,6 +41,8 @@ Vercel 은 이 저장소의 **하위 디렉터리** `site/` 를 루트로 배포
 - **zod 핀**: `nextra@4.6.1` 은 `zod ^4.1.12` 를 선언하지만, 최신 `zod@4.4.x` 에서 `z.custom()` 의
   `undefined` 처리가 바뀌어 Nextra `Layout` 의 `children` 스키마가 `"expected nonoptional, received undefined"`
   로 깨진다. → `site/package.json` 의 `overrides.zod = "4.1.12"` 로 고정. Nextra 상향 시 재검토.
+- **postcss 덮어쓰기**: Next 15가 취약한 `postcss@8.4.31`에 묶여 있어 `overrides.postcss = "^8.5.23"`으로 올린다.
+  Next가 스스로 올리면 지운다.
 - **검색 비활성**: MVP 는 `next.config.mjs` 에서 `search: false`(Pagefind 미도입). 후속 활성 시
   `-D pagefind` 추가 + postbuild 인덱싱.
 - **스크린샷**: 명령 카드/히어로의 디스코드 임베드는 현재 **CSS 목업 플레이스홀더**(실데이터 금지 원칙 준수).
