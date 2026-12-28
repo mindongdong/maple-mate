@@ -118,3 +118,14 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
           scan source --config /repo/.github/osv-scanner.toml
           --lockfile /repo/uv.lock --lockfile /repo/site/package-lock.json
+
+  # 마이그레이션이 든 PR은 승인받아도 빨갛다. 푸시에서 돌면 머지한 뒤의 브랜치까지 빨개진다
+  migration-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 2  # PR의 머지 커밋과 그 부모
+          persist-credentials: false
+      - run: bash ops/migration_gate.sh

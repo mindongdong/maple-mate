@@ -348,7 +348,7 @@ def owner_reason(pr: dict, files: list[dict]) -> str | None:
         return "바뀐 파일을 모두 읽지 못했다"
     for file in files:
         names = f"{file['filename']} {file.get('previous_filename', '')}"
-        if "alembic/" in names:
+        if "alembic/" in names or "alembic.ini" in names:
             return f"DB 마이그레이션: {file['filename']}"
         if "security/" in names:
             return f"키·암호화: {file['filename']}"
