@@ -1,6 +1,6 @@
 # 서버 소식 알림 작업지시서
 
-> **상태:** 기획 확정(2026-12-28), 구현 전.
+> **상태:** 기획 확정(2026-12-28). 이력 캐시 수정과 1번 PR 범위(경험치 소식) 구현 완료 — [ADR-0031](./adr/0031-server-news.md). 전투력·강화 소식은 구현 전.
 >
 > **먼저 읽을 것:** 이 문서 → [ADR-0017](./adr/0017-notification-unification-and-dm-subscription.md)(알림 통일) → [ADR-0020](./adr/0020-exp-snapshot-basic-single-source.md)(경험치 소스) → [ADR-0024](./adr/0024-history-cache-account-key.md)(이력 캐시) → [ADR-0004](./adr/0004-per-key-throttle-buckets.md)(호출 한도)
 
@@ -213,11 +213,11 @@ flowchart LR
 
 | 테이블 | 키 | 값 |
 |---|---|---|
-| `channel_settings`(기존) | | `news_alert`, `news_board_message_id`, `news_thread_id`(없으면 채널 전체) 추가 |
-| `news_preference` | 서버, 유저 | `joined`(기본 false), `enhance_scope`(`none`/`success`/`all`) |
-| `news_state` | 서버, realm, ocid | 레벨, 경험치 진행도, 최고 전투력과 계산 방식, 확인 시각 |
-| `news_pair_state` | 서버, realm, 기준(`exp`/`power`), ocid 두 개(정렬) | 선두 ocid, 기준 격차, 마지막 발송일, 마지막 추월일 |
-| `news_history_mark` | 서버, 유저, 종류 | 마지막으로 처리한 기록 시각 |
+| `channel_settings`(기존) | | `news_alert`, `news_private`(참여자만), `news_board_message_id`, `news_thread_id` 추가 |
+| `news_member` | 서버, 유저 | 행이 있으면 참여. 3번 PR에서 `enhance_scope`(`none`/`success`/`all`) 추가 |
+| `news_state` | 서버, realm, ocid | 레벨, 경험치 진행도. 2번 PR에서 최고 전투력과 계산 방식 추가 |
+| `news_pair_state` | 서버, realm, ocid 두 개(정렬) | 선두 ocid, 기준 격차, 마지막 발송일, 마지막 추월일. 2번 PR에서 기준(`exp`/`power`)을 키에 추가 |
+| `news_history_mark`(3번 PR) | 서버, 유저, 종류 | 마지막으로 처리한 기록 시각 |
 
 - 키 삭제 시 `enhance_scope`를 `none`으로 되돌리고 `news_history_mark`를 지운다.
 - 캐릭터 삭제 시 그 ocid의 상태를 지운다.
