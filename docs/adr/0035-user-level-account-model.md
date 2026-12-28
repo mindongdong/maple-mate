@@ -23,7 +23,8 @@ flowchart LR
     E["user_exp_snapshot<br/>일별 경험치"]
   end
   subgraph G["서버 단위"]
-    M["news_member<br/>참여 동의"]
+    M["news_member<br/>참여 동의 · 강화/파괴 소식"]
+    W["guild_welcome<br/>환영한 기록"]
     CS["channel_settings<br/>소식 채널 · 공개 범위"]
     ST["news_state · news_pair_state<br/>소식 판정 기억"]
   end
@@ -32,6 +33,7 @@ flowchart LR
   P --- S
   C --- E
   P -->|서버마다 동의| M
+  M -->|처음 참여| W
   M --> ST
   CS --> ST
 ```
@@ -43,10 +45,16 @@ flowchart LR
 | `user_notification` | `discord_user_id, kind` | `kind`는 `notice`, `sunday` |
 | `user_scheduler_subscription` | `discord_user_id` | `hour`, `excluded_categories` |
 | `user_exp_snapshot` | `discord_user_id, ocid, snapshot_date` | 지금의 `exp_snapshot`에서 `guild_id`만 뺀다 |
+| `news_member`(기존) | `guild_id, discord_user_id` | `enhance_news`, `destroy_news`를 더한다 |
+| `guild_welcome` | `guild_id, discord_user_id` | `welcomed_at` |
 
 1. **키·캐릭터·대표·개인 알림은 유저에 하나다.** DM도 같은 데이터를 쓰고 `guild_id=0`은 없앤다.
 2. **서버에는 참여 동의와 소식 설정만 남는다.** 동의는 비교와 소식을 함께 허락한다. 테이블은 `news_member`를 이름
    그대로 쓴다. 뜻만 넓어지고, 이름을 바꾸면 이전 버전으로 되돌릴 때 깨진다.
+   - **강화 소식과 파괴 소식은 서버마다 끈다.** 참여를 서버마다 정하므로 같은 행에 둔다. 새로 참여하면 둘 다 켜진 상태다.
+     참여를 취소하면 이 설정도 지워진다.
+   - **환영한 기록은 `guild_welcome`에 따로 둔다.** 참여를 취소해도 남아, 다시 참여할 때 환영을 또 올리지 않는다.
+     `news_member`는 이전 버전이 행이 있으면 참여로 읽으므로, 취소한 사람의 행을 거기에 남기지 않는다.
 3. **비교와 소식의 대상은 한 조건으로 정한다.** 지금 그 서버의 멤버이고, 그 서버의 참여 동의가 있고, 키가 있고,
    `key_invalid_at`이 비어 있다. 서버를 떠나도 동의 행은 남으므로 멤버인지 따로 확인한다.
 4. **캐릭터는 계정의 레벨 상위 10개를 자동으로 저장한다.** 갱신할 때 10위 밖으로 밀린 캐릭터는 뺀다. 단,
@@ -72,7 +80,7 @@ stateDiagram-v2
 | 미등록 | 키 없음 | 제외 | 있으면 유지 |
 | 사용중 | `key_registered_at` 기록. 다른 키로 교체하면 새 시각으로. 이관된 키는 비움 | 동의한 서버에서 포함 | 유지 |
 | 무효 | `key_invalid_at` 기록, 그 키로 더 호출하지 않음 | 제외 | 유지. 재등록하면 그대로 복귀 |
-| 삭제 | 유저 단위 행과 모든 서버의 참여 동의, 이력 캐시 삭제 | 제외 | 함께 삭제 |
+| 삭제 | 유저 단위 행과 모든 서버의 참여 동의·환영 기록, 이력 캐시 삭제. 다시 등록하면 새 유저로 보고 환영한다 | 제외 | 함께 삭제 |
 
    키를 삭제하면 서버마다 `참여 취소`와 같은 처리를 한다. 비공개 스레드와 참여 현황판은 리뉴얼에서
    없어지지만([ADR-0034](0034-single-compare-command.md)), 남아 있는 동안에는 스레드에서 내보내고 현황판도 고친다. 행만
