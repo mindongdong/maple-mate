@@ -11,10 +11,24 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from .canvas import ACCENT, DARK, LINE, MUTED, NAME, Canvas, foot_y, load_character
+from .canvas import (
+    ACCENT,
+    DARK,
+    LINE,
+    MUTED,
+    NAME,
+    SIZE_BODY,
+    SIZE_NOTE,
+    SIZE_SMALL,
+    WIDTH,
+    Canvas,
+    foot_y,
+    load_character,
+)
+from .tokens import PX
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_W = 780
+_W = WIDTH
 _FLOOR_FROM_BOTTOM = 100  # 바닥선 아래 이름 자리
 _BASE_HEIGHT = 46  # 전투력 글씨가 들어가는 단상 기본 높이
 _RATIO_HEIGHT = 74  # 1위 대비 비율만큼 더하는 높이
@@ -94,18 +108,18 @@ def _draw(climbers: Sequence[Climber], figures: list, frame: int) -> Image.Image
             top,
             x + column,
             floor,
-            8,
+            PX["radius-sm"],
             ACCENT if first else LINE,
             corners=(True, True, False, False),
         )
         center = x + column / 2
         color = DARK if first else NAME
-        c.text(center, top + 12, climber.power_text, 19, color, bold=True)
+        c.text(center, top + 12, climber.power_text, SIZE_SMALL, color, bold=True)
         rank_color = ACCENT if first else MUTED
-        c.text(center, floor + 13, f"{i + 1}위", 17, rank_color, bold=True)
-        name = c.fit(climber.name, 20, True, column + gap - 4)
-        c.text(center, floor + 35, name, 20, NAME, bold=True)
-        owner = c.fit(c.printable(climber.owner), 16, False, column + gap - 4)
-        c.text(center, floor + 62, owner, 16, MUTED)
+        c.text(center, floor + 13, f"{i + 1}위", SIZE_NOTE, rank_color, bold=True)
+        name = c.fit(climber.name, SIZE_BODY, True, column + gap - 4)
+        c.text(center, floor + 35, name, SIZE_BODY, NAME, bold=True)
+        owner = c.fit(c.printable(climber.owner), SIZE_NOTE, False, column + gap - 4)
+        c.text(center, floor + 62, owner, SIZE_NOTE, MUTED)
     c.box(34, floor, _W - 34, floor + 3, 1, LINE)
     return c.image
