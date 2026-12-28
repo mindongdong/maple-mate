@@ -1,6 +1,6 @@
 # ADR-0003 — CD 게이팅: Render autoDeploy + GitHub branch protection
 
-- **상태:** 채택 (Accepted)
+- **상태:** 채택 (Accepted). main 보호 규칙과 Render 배포는 [에픽 단위 배포 정책](../../CLAUDE.md#배포-정책)(#178, 2026-12-29)으로 대체됐다. 본문은 당시 기록이다.
 - **일자:** 2026-06-09
 - **관련 문서:** [deploy-plan.md](../deploy-plan.md) §1(배포 아키텍처), [cicd-work-order.md](../cicd-work-order.md)(구현), [../render.yaml](../render.yaml), [../Dockerfile](../Dockerfile)
 - **이력:** CI/CD 구축 그릴링 세션(2026-06-09)에서 D1 결정으로 확정.

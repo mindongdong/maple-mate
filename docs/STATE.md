@@ -1,0 +1,65 @@
+# maple-mate 현재 상태
+
+운영 환경과 진행 중인 에픽의 기준 문서다. 규칙은 [CLAUDE.md](../CLAUDE.md), 이슈별 진행은 GitHub 이슈에 있다. 값이 바뀌면 바꾸는 PR에서 같이 고친다.
+
+마지막 확인: 2026-12-28
+
+## 운영 환경
+
+| 항목 | 상태 | 근거 |
+| --- | --- | --- |
+| 봇 배포 | Railway. main에 병합하면 바로 운영에 배포된다 | #178 |
+| 빌드 | `Dockerfile` | [railway.json](../railway.json) |
+| 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 인스턴스를 늘리면 알림이 두 번 나간다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [docker-compose.yml](../docker-compose.yml) |
+| 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다 | [Dockerfile](../Dockerfile) |
+| 헬스체크 | `/health`. 고정 응답이라 DB나 디스코드 연결이 끊겨도 정상으로 나온다. 고치는 이슈는 #154 | [railway.json](../railway.json), [api/core.py](../maple_mate/api/core.py) |
+| 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
+| 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다 | #138, #157 |
+| DB 백업 | **백업 일정이 없다.** 백업은 1개뿐이고 2027-01-12에 만료된다 | #159 (2026-12-28 확인) |
+| Railway 접근 | 권한은 계정 단위이고 프로젝트 토큰은 쓸 수 없다. 커넥터로 상태, 배포 목록, 로그, 웹훅, 백업 일정을 다룰 수 있고 롤백 도구는 없다. 에이전트에게 여는 범위는 아직 정하지 않았다 | #136 (2026-12-28 확인) |
+| 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다 | [.env.example](../.env.example) |
+| 사이트 | `site/` 폴더를 Vercel에 배포한다 | #134, [배포 런북](website-deploy-runbook.md) |
+
+## 확인 필요
+
+아직 확인하지 못한 값이다. 추측하지 않고, 확인하면 근거와 함께 위 표로 옮긴다.
+
+| 항목 | 참고 | 이슈 |
+| --- | --- | --- |
+| 지금 운영에 배포된 커밋 | | #136 |
+| `NEXON_THROTTLE` 운영 값 | 넥슨 서비스 단계 앱 키라면 0.02여야 한다. 코드 기본값은 0.25다 (`PRODUCT.md`의 성능 예산, `.env.example`) | #152 |
+| 운영 DB의 위치와 버전 | 로컬과 CI는 Postgres 16이다 | #153, #159 |
+| Railway가 CI 통과를 기다리는지 | | #137 |
+| Vercel의 운영 브랜치와 도메인 | | #134 |
+
+## 진행 중인 에픽
+
+지금은 **리뉴얼** 에픽의 "기반" 마일스톤이다.
+
+| 에픽 | 마일스톤 | 브랜치 | main 병합 | 버전 |
+| --- | --- | --- | --- | --- |
+| 리뉴얼 | 기반, 온보딩, 비교와 화면, 스케줄러, 소식, 사이트와 지표, Railway, 보안, 배포 | `renewal` | 2027-01-10 | 1.0.0 |
+| 무인 운영 | 무인 운영, 넥슨 업데이트 대응 | `epic/ops` (`renewal`에서 딴다. 아직 없다) | 2027-01-13 | 1.1.0 |
+| 이후의 에픽 | 에픽마다 새 마일스톤 | `epic/<이름>` | 에픽이 끝날 때 | 1.2.0부터 |
+
+테스트 봇이 따라갈 브랜치는 `renewal`이다. 자동 배포는 아직 없다 (#101).
+
+## 작업 현황
+
+```bash
+# 지금 마일스톤("기반", 1번)의 열린 이슈
+gh api --paginate 'repos/mindongdong/maple-mate/issues?milestone=1&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+# 소유자의 답이나 승인을 기다리는 이슈
+gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+```
+
+`gh issue list`는 클라우드의 Claude Code 세션에서 막혀 있어 쓰지 않는다. 마일스톤 번호는 `gh api repos/mindongdong/maple-mate/milestones --jq '.[] | "\(.number) \(.title)"'`로 본다.
+
+소유자가 준비하는 이슈: #101 (테스트 봇 토큰과 Railway 테스트 환경), #179 (유저 설치 DM 확인)
+
+## 낡은 문서
+
+아래는 지금과 다르다. #153에서 정리한다.
+
+- `render.yaml`, `docs/deploy-*.md`, `docs/cicd-*.md`: 예전 배포처인 Render 기준이다.
+- `maple-discord-bot-design.md`: 호스팅이 자체 서버(Mac Mini)로 적혀 있다.
