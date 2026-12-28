@@ -54,7 +54,6 @@ class Config:
     admin_channel_id: int
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
-    news_enabled: bool = False  # 서버 소식(ADR-0031) — 서비스 단계 앱 키가 전제
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -114,7 +113,6 @@ class Config:
             admin_channel_id=ints["ADMIN_CHANNEL_ID"],
             dev_guild_id=opt_ints["DEV_GUILD_ID"],
             nexon_throttle=nexon_throttle,
-            news_enabled=(env.get("NEWS_ENABLED") or "").strip().lower() == "true",
         )
 
 
