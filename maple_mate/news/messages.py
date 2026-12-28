@@ -1,6 +1,6 @@
 """서버 소식 문구·카드 조립 (ADR-0031). 판정 결과(Event)를 디스코드 임베드로 바꾼다.
 
-앞선 사람은 축하하고 뒤처진 사람은 응원한다. 실력을 평가하거나 놀리는 말은 쓰지 않는다.
+문장은 `bot/texts.py` 에 있다.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from datetime import datetime
 
 import discord
 
+from ..bot import texts
 from ..bot.canvas import load_character
 from ..bot.embeds import BRAND_COLOR, append_source, format_footer
 from ..bot.names import safe_name
@@ -47,28 +48,16 @@ _LABELS = {
     Kind.APPROACH: "추격",
     Kind.WIDEN: "벌리기",
 }
-# {other} = 뒤처진(또는 쫓기는) 사람. 같은 소식이 반복돼도 지루하지 않게 돌려 쓴다.
-_TAILS = {
-    Kind.OVERTAKE: (
-        "{other} 님, 분발하세요!",
-        "{other} 님, 다시 따라잡을 수 있어요!",
-        "{other} 님의 반격을 기다릴게요.",
-    ),
-    Kind.RECLAIM: (
-        "이 승부, 아직 끝나지 않았어요.",
-        "{other} 님, 다시 한번 가 볼까요?",
-        "엎치락뒤치락, 다음은 누구 차례일까요?",
-    ),
-    Kind.APPROACH: (
-        "{other} 님, 뒤를 조심하세요!",
-        "{other} 님, 발소리가 들리지 않나요?",
-        "{other} 님, 조금만 더 달려 볼까요?",
-    ),
-    Kind.WIDEN: (
-        "{other} 님, 다음 사냥을 응원해요.",
-        "{other} 님, 아직 늦지 않았어요.",
-        "{other} 님, 천천히 따라가 봐요.",
-    ),
+_HEADLINES = {
+    Kind.OVERTAKE: texts.NEWS_OVERTAKE,
+    Kind.APPROACH: texts.NEWS_APPROACH,
+    Kind.WIDEN: texts.NEWS_WIDEN,
+}
+_CHEERS = {
+    Kind.OVERTAKE: texts.NEWS_OVERTAKE_CHEERS,
+    Kind.RECLAIM: texts.NEWS_RECLAIM_CHEERS,
+    Kind.APPROACH: texts.NEWS_APPROACH_CHEERS,
+    Kind.WIDEN: texts.NEWS_WIDEN_CHEERS,
 }
 _DAY_WORDS = {
     1: "하루",
@@ -79,7 +68,7 @@ _DAY_WORDS = {
     6: "엿새",
     7: "일주일",
 }
-_ORDINALS = ("가장 먼저", "두 번째", "세 번째", "네 번째", "다섯 번째")
+_ORDINALS = {2: "두 번째", 3: "세 번째", 4: "네 번째", 5: "다섯 번째"}
 
 
 @dataclass(frozen=True)
@@ -104,7 +93,7 @@ class Scene:
     now: datetime
     # 맨 앞 소식에만 쓰는 덧붙임. 자료가 없으면 비운다.
     caption: str = ""  # 카드 막대 아래 한 줄("67일 만에 바뀐 1위")
-    forecast: str = ""  # 추격 본문 앞 한 문장("이 속도면 …")
+    forecast: str = ""  # 추격 본문 앞 한 문장("이 속도면 …"). 마침표는 이을 때 찍는다
 
 
 def day_word(days: int) -> str:
@@ -131,31 +120,34 @@ def level_label(entry: Entry) -> str:
 
 
 def headline(event: Event, names: Mapping[str, str]) -> str:
-    actor = f"{names[event.actor]} 님"
+    actor = names[event.actor]
     if event.kind is Kind.LEVEL_UP:
-        return f"{actor} {event.level} 달성!"
-    others = " · ".join(names[o] for o in event.others) + " 님"
-    if event.kind is Kind.OVERTAKE:
-        return f"{actor}이 {others}의 경험치를 앞질렀어요"
+        return texts.NEWS_LEVEL_UP.format(actor=actor, level=event.level)
     if event.kind is Kind.RECLAIM:
-        return f"{actor}이 {day_word(event.days)} 만에 자리를 되찾았어요"
-    if event.kind is Kind.APPROACH:
-        return f"{actor}이 {others}을 바짝 따라붙었어요"
-    return f"{actor}이 {others}과 경험치 차이를 벌렸어요"
+        return texts.NEWS_RECLAIM.format(actor=actor, days=day_word(event.days))
+    others = " · ".join(names[o] for o in event.others)
+    return _HEADLINES[event.kind].format(actor=actor, others=others)
 
 
 def _level_up_text(event: Event, scene: Scene) -> str:
     place = level_place(scene.roster.values(), event.level)
-    ordinal = _ORDINALS[place - 1] if place <= len(_ORDINALS) else f"{place}번째"
-    lines = [f"함께하는 친구 중 {ordinal}{'예요' if place > 1 else ' 도착했어요'}."]
+    if place == 1:
+        lines = [texts.NEWS_LEVEL_UP_FIRST]
+    else:
+        ordinal = _ORDINALS.get(place, f"{place}번째")
+        lines = [texts.NEWS_LEVEL_UP_PLACE.format(ordinal=ordinal)]
     behind = [
         o for o in ranking(scene.roster) if scene.roster[o].progress < event.level
     ]
     if behind:
         name = safe_name(scene.names[behind[0]])
-        left = format_gap(event.level - scene.roster[behind[0]].progress)
-        left = f"{left} 남았어요" if left.endswith("레벨") else "곧 도착해요"
-        lines.append(f"다음은 {name} 님, {left}.")
+        gap = format_gap(event.level - scene.roster[behind[0]].progress)
+        text = (
+            texts.NEWS_LEVEL_UP_NEXT
+            if gap.endswith("레벨")
+            else texts.NEWS_LEVEL_UP_NEXT_SOON
+        )
+        lines.append(text.format(name=name, gap=gap))
     return "\n".join(lines)
 
 
@@ -164,8 +156,8 @@ def _body(event: Event, scene: Scene) -> str:
     if event.kind is Kind.LEVEL_UP:
         return _level_up_text(event, scene)
     other = safe_name(scene.names[event.others[0]])
-    tail = random.choice(_TAILS[event.kind]).format(other=other)
-    return f"{scene.forecast} {tail}" if scene.forecast else tail
+    cheer = random.choice(_CHEERS[event.kind]).format(other=other)
+    return f"{scene.forecast}. {cheer}" if scene.forecast else cheer
 
 
 def _detail(ocid: str, scene: Scene) -> str:
@@ -188,7 +180,9 @@ async def _runners(
     images = await asyncio.gather(
         *(pose_image(nexon, scene.current[o].image_url, *pose) for o, pose in cast)
     )
-    if any(load_character(image) is None for image in images):
+    lost = sum(load_character(image) is None for image in images)
+    if lost:
+        log.warning("소식 카드 그림 %d/%d장 없음 — 글로 보냄", lost, len(images))
         return None
     return [
         Runner(
@@ -232,7 +226,7 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
         caption = scene.caption
     else:
         gap = gap_label(event.gap)
-        caption = f"전에는 {gap_label(event.previous_gap)}"
+        caption = texts.NEWS_CAPTION_BEFORE.format(gap=gap_label(event.previous_gap))
     return await _render(
         RaceCard(runners, [Gap(gap, True)], caption=caption, badge=_badge(scene.realm))
     )
@@ -269,7 +263,8 @@ async def build_message(
 
     shown = events[:MAX_EVENTS]
     if (overnight or recovered) and len(events) > 1:
-        title = f"{'그동안의' if recovered else '밤사이'} 소식 {len(events)}건"
+        text = texts.NEWS_RECOVERED if recovered else texts.NEWS_OVERNIGHT
+        title = text.format(count=len(events))
         lines = [line(e) for e in shown]
     else:
         title = headline(top, escaped)
@@ -322,8 +317,8 @@ async def build_position(
             for o in reversed(cast)
             if o in weekly
         )
-        lines.append(f"최근 7일 동안 {gains} 올랐어요.")
-    title = f"{safe_name(scene.names[me])} 님은 지금 경험치 {place}위"
+        lines.append(texts.NEWS_WEEKLY.format(gains=gains))
+    title = texts.NEWS_POSITION.format(name=safe_name(scene.names[me]), place=place)
 
     poses = {-1: _POSE_BELOW, 0: _POSE_ME, 1: _POSE_ABOVE}
     runners = (
