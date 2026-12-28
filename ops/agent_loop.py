@@ -3,7 +3,8 @@
   next                      다음 이슈와 건너뛴 이유 (쓰기 없음)
   context <n>               믿는 계정이 쓴 본문과 댓글만. PR 번호도 된다 (쓰기 없음)
   finish <n> <단계> <파일>  결과 파일대로 댓글, 푸시, PR, 머지, 라벨
-  tick                      맥미니용. 위 셋을 이어서 한 단계만 돈다
+  report                    보고에 쓸 사실: 머지, 승인 대기, 막힘, 사용률, 다음 (쓰기 없음)
+  tick                      맥미니용. next, 단계 세션, finish를 이어서 한 단계만 돈다
 
 GitHub에 쓰는 것은 finish와 tick뿐이다. 단계 세션은 쓰지 않고 결과 파일만 남긴다.
 판단이 서지 않으면 고르지 않고, 머지하지 않는다.
@@ -18,8 +19,10 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -34,7 +37,10 @@ MAX_ERRORS = 3  # 같은 결과를 옮기다 난 예외
 MAX_CUTS = 5  # 실패로 세지 않는 끊김, 이슈마다
 MAX_TITLE, MAX_RESULT = 256, 60_000  # GitHub의 한도는 제목 256자, 글 65,536자
 SESSION_SECONDS = 8 * 3600
+COMMAND_SECONDS = 300  # gh와 git 한 번
 CI_CHECKS, CI_INTERVAL = 120, 30  # 60분
+CAP = 85  # 사용률 %. 넘지 않을 선 90에서 돌던 세션이 더 쓸 몫을 뺐다
+KST = timezone(timedelta(hours=9))
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT.parent  # 맥미니에서 work/와 logs/가 놓이는 곳
@@ -65,18 +71,42 @@ class Stopped(SystemExit):
 # ── 바깥 ──
 
 
+def call(args: list[str], text: str | None = None) -> str:
+    """바깥 명령 한 번. 멎으면 끊는다. 오류 글은 찍고 예외에도 남긴다."""
+    try:
+        return subprocess.run(
+            args,
+            input=text,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_SECONDS,
+        ).stdout
+    except subprocess.CalledProcessError as error:
+        print(error.stderr, file=sys.stderr)
+        raise
+
+
+OUTAGE = re.compile(
+    r"HTTP (401|429|5\d\d)|rate limit|gh auth login|error connecting|dial tcp"
+    r"|timeout|timed out|Authentication failed|could not read (Username|Password)"
+    r"|unable to access|Permission denied \(publickey\)",
+    re.I,
+)
+
+
+def outage(error: Exception) -> bool:
+    """로그인이나 네트워크 문제인가. 어느 이슈든 같으니 실패로 세지 않고 다시 해 본다."""
+    return isinstance(error, subprocess.TimeoutExpired) or bool(
+        OUTAGE.search(getattr(error, "stderr", None) or "")
+    )
+
+
 def gh(path: str, method: str = "GET", body: dict | None = None):
     """gh api 한 번. GET은 모든 페이지를 합치고, 쓰는 값은 JSON으로 표준 입력에 넣는다."""
     args = ["gh", "api", f"repos/{REPO}/{path}", "--method", method]
     args += ["--paginate", "--slurp"] if method == "GET" else ["--input", "-"]
-    text = subprocess.run(
-        args,
-        input=None if method == "GET" else json.dumps(body or {}),
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    ).stdout
-    data = json.loads(text)
+    data = json.loads(call(args, None if method == "GET" else json.dumps(body or {})))
     if method != "GET":
         return data
     if isinstance(data[0], list):
@@ -85,9 +115,7 @@ def gh(path: str, method: str = "GET", body: dict | None = None):
 
 
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(cwd), *args], check=True, stdout=subprocess.PIPE, text=True
-    ).stdout.strip()
+    return call(["git", "-C", str(cwd), *args]).strip()
 
 
 # ── 이슈 읽기 ──
@@ -300,6 +328,7 @@ def failures(comments: list[dict], events: list[dict]) -> int:
 def required_jobs(files: list[dict]) -> tuple[str, ...]:
     """머지에 필요한 CI 작업. 새로 공개된 취약점이 상관없는 PR을 막지 않게 한다."""
     changed = {file["filename"] for file in files}
+    changed |= {file.get("previous_filename") for file in files}
     return (*JOBS, "deps") if changed & LOCKS else JOBS
 
 
@@ -334,10 +363,11 @@ def foreign_reason(number: int, base: str, pr: dict) -> str | None:
 
 CODE = re.compile(r"^(?!tests/|docs/).*(\.(py|tsx?|ya?ml|toml|example)|Dockerfile)$")
 SENSITIVE = re.compile(
-    # default_permissions는 명령을 쓸 수 있는 사람을 좁힌다. 지우거나 바꿀 때만 본다
+    # default_permissions는 명령을 쓸 수 있는 사람을 좁힌다. 지우거나 바꾸거나
+    # 모두에게 열 때만 본다
     r"^[+-].*(intents|(?<!default_)permissions="
     r"|KeyCipher|FERNET|ENCRYPTION|crypt\w*\(|account_key\()"
-    r"|^-.*default_permissions",
+    r"|^-.*default_permissions|^\+.*default_permissions\W*None",
     re.M | re.I,
 )
 
@@ -354,6 +384,8 @@ def owner_reason(pr: dict, files: list[dict]) -> str | None:
             return f"키·암호화: {file['filename']}"
         if re.search(r"(^| )(\.github|\.claude|ops)/", names, re.I):
             return f"CI나 에이전트 루프: {file['filename']}"
+        if re.search(r"(^|[ /])\.git(leaksignore|attributes)( |$)", names, re.I):
+            return f"비밀 스캔의 범위: {file['filename']}"
         if not CODE.search(file["filename"]):
             continue
         if "patch" not in file:
@@ -568,6 +600,8 @@ def finish_counted(number: int, stage: str, path: Path) -> None:
     try:
         finish(number, stage, path)
     except Exception as error:
+        if outage(error):
+            raise
         run, log = run_id(path), path.with_name("errors")
         log.parent.mkdir(exist_ok=True)
         with log.open("a") as out:
@@ -702,9 +736,144 @@ def merged_waiting(issues: list[dict]) -> list[tuple[dict, dict]]:
     return found
 
 
-def close_merged(issues: list[dict]) -> None:
+def close_merged(issues: list[dict]) -> set[int]:
+    """머지된 이슈를 닫고, 닫지 못한 번호를 돌려준다. 하나가 실패해도 나머지는 닫는다."""
+    failed = set()
     for issue, pr in merged_waiting(issues):
-        close_issue(issue, pr)
+        try:
+            close_issue(issue, pr)
+        except Exception as error:
+            print(f"#{issue['number']}을 닫지 못했다: {error!r}")
+            failed.add(issue["number"])
+    return failed
+
+
+# ── 사용률 ──
+
+
+def read_windows(lines: Iterable[str]) -> dict[str, tuple[int, float]]:
+    """세션 기록에서 읽은 창별 마지막 값: 사용률 %와 초기화 시각."""
+    found = {}
+    for line in lines:
+        if "rate_limit_event" not in line:
+            continue
+        try:
+            info = json.loads(line)["rate_limit_info"]
+            windows = {info.get("rateLimitType"): info}
+            windows |= info.get("unifiedWindows") or {}
+            for name, window in windows.items():
+                used, reset = window.get("utilization"), window.get("resetsAt")
+                if window.get("status") == "rejected":
+                    used = max(used or 0, 1)
+                # overage는 유료 추가 사용량이다. 초기화 시각이 없으면 영영 멈출 수 있어 뺀다
+                if name != "overage" and used is not None and reset is not None:
+                    found[str(name)] = (round(used * 100), float(reset))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return found
+
+
+def usage(now: float) -> dict[str, tuple[int, float]]:
+    """최근 세션 기록의 창별 사용률. 초기화 시각이 지난 창은 0. 비었으면 읽지 못한 것이다."""
+    logs = sorted((HOME / "logs").glob("*.jsonl"), key=lambda log: log.stat().st_mtime)
+    found = {}
+    for log in logs[-20:]:
+        with log.open(encoding="utf-8", errors="replace") as lines:
+            found |= read_windows(lines)
+    return {
+        name: (used if reset > now else 0, reset)
+        for name, (used, reset) in found.items()
+    }
+
+
+def resume_at(windows: dict[str, tuple[int, float]]) -> float | None:
+    """상한에 닿았으면 다시 시작할 시각."""
+    return max((reset for used, reset in windows.values() if used >= CAP), default=None)
+
+
+def usage_text(windows: dict[str, tuple[int, float]]) -> str:
+    if not windows:
+        return "읽지 못했다. 세션은 한 번에 하나만 돈다"
+    names = {"five_hour": "5시간", "seven_day": "주간"}
+    text = ", ".join(f"{names.get(n, n)} {used}%" for n, (used, _) in windows.items())
+    if until := resume_at(windows):
+        at = datetime.fromtimestamp(until, KST)
+        text += f". {CAP}%에 닿아 {at:%m/%d %H:%M}까지 새 세션을 열지 않는다"
+    return text
+
+
+# ── 보고 ──
+
+
+def last_word(comments: list[dict]) -> str:
+    """막힌 이유가 적힌 댓글: 루프가 남긴 마지막 질문·승인·실패, 없으면 마지막 댓글."""
+    texts = [item["body"] for item in comments if trusted(item)]
+    marked = [t for t in texts if re.match(r"<!-- loop:(?!done)", t)]
+    return (marked or texts or ["이유를 적은 댓글이 없다"])[-1]
+
+
+def quoted(text: str) -> str:
+    text = re.sub(r"^<!-- loop:.*\n", "", text)[:1200].strip()
+    return "\n".join(f"  > {line}" for line in text.splitlines())
+
+
+def report(
+    issues: list[dict], windows: dict[str, tuple[int, float]], now: datetime
+) -> str:
+    """보고에 쓸 사실만 모은다. 다듬는 것은 dev-report 스킬이 한다."""
+    # 08:50쯤 만드는 아침 보고 사이에 빠지는 시간이 없게 전날 08:30부터 본다
+    day = now.astimezone(KST).replace(hour=8, minute=30, second=0, microsecond=0)
+    since = f"{(day - timedelta(days=1)).astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
+
+    def line(item: dict, more: str = "") -> str:
+        title = item["title"] if trusted(item) else "(외부 글)"
+        return f"- #{item['number']} {title}{more}"
+
+    def after(item: dict, key: str) -> bool:
+        return (item.get(key) or "") >= since
+
+    ready, skipped = ready_queue(issues)
+    approvals, blocked = [], []
+    for issue in issues:
+        labels = label_names(issue)
+        if issue["state"] != "open" or "blocked" not in labels or not trusted(issue):
+            continue
+        why = last_word(comments_of(issue["number"]))
+        stopped = re.match(r"<!-- loop:(fail|cut):", why)
+        group = approvals if "stage:review" in labels and not stopped else blocked
+        group.append(f"{line(issue)}\n{quoted(why)}")
+    sections = {
+        "머지된 PR": [
+            line(item)
+            for item in issues
+            if after(item.get("pull_request") or {}, "merged_at")
+        ],
+        "닫힌 이슈": [
+            line(item)
+            for item in issues
+            if "pull_request" not in item
+            and item["state"] == "closed"
+            and after(item, "closed_at")
+        ],
+        "승인을 기다리는 이슈": approvals,
+        "열린 PR": [
+            line(pr, f" ({pr['head']['ref']} → {pr['base']['ref']})")
+            for pr in gh("pulls?state=open&per_page=100")
+            if trusted(pr)
+        ],
+        "막힌 이슈": blocked,
+        "사용률": [usage_text(windows)],
+        "다음 이슈": task_lines(ready[:5]) or ["할 이슈가 없다"],
+        "고르지 못한 이슈": [
+            f"- #{number} {reason}"
+            for number, reason in skipped
+            if "찾지 못함" in reason or "비어 있음" in reason or "알 수 없" in reason
+        ],
+    }
+    out = [f"# 개발 보고 {now.astimezone(KST):%Y-%m-%d %H:%M} (전날 08:30부터)"]
+    for name, lines in sections.items():
+        out.append(f"## {name}\n\n" + ("\n".join(lines) or "없음"))
+    return "\n\n".join(out)
 
 
 # ── 맥미니 ──
@@ -769,17 +938,20 @@ def count_cut(task: Task) -> None:
 
 def tick() -> None:
     """한 단계만 돌리고 끝난다. 다음은 launchd가 다시 부른다."""
-    issues = all_issues()
+    issues, failed = all_issues(), set()
     if merged_waiting(issues):
-        close_merged(issues)
+        failed = close_merged(issues)
         issues = all_issues()
-    ready, _ = ready_queue(issues)
+    ready = [task for task in ready_queue(issues)[0] if task.number not in failed]
     if not ready:
         print("할 이슈가 없다")
         return
     task = ready[0]
     work = HOME / "work" / f"{task.number}-{task.stage}"
     result = work / ".loop" / "result.json"
+    windows = usage(time.time())
+    if not result.exists() and (until := resume_at(windows)):
+        return pause(until, issues, windows)
     git(ROOT, "fetch", "--prune", "origin")
     if not work.exists():  # 있으면 중간에 끊긴 작업이다. 이어서 한다
         git(ROOT, "worktree", "prune")
@@ -797,6 +969,15 @@ def tick() -> None:
         raise
     git(ROOT, "worktree", "remove", "--force", str(work))
     cuts_file(task.number).unlink(missing_ok=True)
+
+
+def pause(until: float, issues: list[dict], windows: dict) -> None:
+    """상한에서 새 세션을 열지 않는다. 보고는 멈출 때 한 번만 남긴다. 풀리면 launchd가 이어 간다."""
+    print(usage_text(windows))
+    name = f"stopped-{datetime.fromtimestamp(until, KST):%m%d-%H%M}.md"
+    path = HOME / "logs" / name
+    if not path.exists():
+        path.write_text(report(issues, windows, datetime.now(KST)), encoding="utf-8")
 
 
 def run_session(task: Task, work: Path) -> None:
@@ -841,15 +1022,22 @@ def lock():
     return file
 
 
+def task_lines(tasks: list[Task]) -> list[str]:
+    return [
+        f"- #{task.number} {task.stage} → {task.base}"
+        f"{' · 머지 전 승인' if task.approval == 'approve' else ''} · {task.title}"
+        for task in tasks
+    ]
+
+
 def print_next() -> None:
     issues = all_issues()
     for issue, pr in merged_waiting(issues):
         print(f"닫을 이슈: #{issue['number']} (#{pr['number']} 머지됨)")
     ready, skipped = ready_queue(issues)
     print("## 할 순서" if ready else "할 이슈가 없다")
-    for task in ready:
-        wait = " · 머지 전 승인" if task.approval == "approve" else ""
-        print(f"- #{task.number} {task.stage} → {task.base}{wait} · {task.title}")
+    for line in task_lines(ready):
+        print(line)
     print("\n## 건너뜀")
     for number, reason in skipped:
         print(f"- #{number} {reason}")
@@ -865,6 +1053,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="에이전트 루프")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("next")
+    commands.add_parser("report")
     commands.add_parser("tick")
     commands.add_parser("context").add_argument("number", type=issue_number)
     done = commands.add_parser("finish")
@@ -874,6 +1063,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "next":
         print_next()
+    elif args.command == "report":
+        print(report(all_issues(), usage(time.time()), datetime.now(KST)))
     elif args.command == "context":
         issue = gh(f"issues/{args.number}")
         print(render_context(issue, comments_of(args.number)))

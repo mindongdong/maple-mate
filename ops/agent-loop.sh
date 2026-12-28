@@ -6,6 +6,10 @@ set -eu
 main() { # 아래 checkout이 이 파일을 바꿔도 끝까지 읽은 내용으로 돈다
   export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   export LANG=en_US.UTF-8
+  export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 # 1분 멎으면 끊는다
+  # 세션이 한도에 닿으면 안에서 기다린다. 6시간 넘게 남았으면(주간 한도) 끝내고, 풀린 뒤 이어서 한다
+  export CLAUDE_CODE_RETRY_WATCHDOG=1
+  export CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=21600000
   cd "$(dirname "$0")/.."
   mkdir -p ../logs
   exec >>../logs/loop.log 2>&1
