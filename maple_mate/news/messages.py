@@ -118,6 +118,12 @@ def format_gap(gap: float) -> str:
     return f"{text.removesuffix('.0')}레벨"
 
 
+def gap_label(gap: float) -> str:
+    """'0.8레벨 차' — 사실상 같으면 '거의 동률'."""
+    text = format_gap(gap)
+    return f"{text} 차" if text.endswith("레벨") else text
+
+
 def level_label(entry: Entry) -> str:
     percent = min(int((entry.progress - entry.level) * 100 + 1e-6), 99)
     return f"Lv.{entry.level} ({percent}%)"
@@ -145,10 +151,10 @@ def _level_up_text(event: Event, scene: Scene) -> str:
         o for o in ranking(scene.roster) if scene.roster[o].progress < event.level
     ]
     if behind:
-        left = event.level - scene.roster[behind[0]].progress
-        lines.append(
-            f"다음은 {scene.names[behind[0]]} 님, {format_gap(left)} 남았어요."
-        )
+        name = discord.utils.escape_markdown(scene.names[behind[0]])
+        left = format_gap(event.level - scene.roster[behind[0]].progress)
+        left = f"{left} 남았어요" if left.endswith("레벨") else "곧 도착해요"
+        lines.append(f"다음은 {name} 님, {left}.")
     return "\n".join(lines)
 
 
@@ -156,7 +162,8 @@ def _body(event: Event, scene: Scene) -> str:
     """맨 앞 소식 아래에 덧붙이는 말."""
     if event.kind is Kind.LEVEL_UP:
         return _level_up_text(event, scene)
-    tail = random.choice(_TAILS[event.kind]).format(other=scene.names[event.others[0]])
+    other = discord.utils.escape_markdown(scene.names[event.others[0]])
+    tail = random.choice(_TAILS[event.kind]).format(other=other)
     return f"{scene.forecast} {tail}" if scene.forecast else tail
 
 
@@ -180,6 +187,7 @@ async def _runners(
             detail=_detail(ocid, scene),
             value=scene.roster[ocid].progress,
             image=image,
+            alt_name=scene.current[ocid].nickname,
         )
         for (ocid, _), image in zip(cast, images, strict=True)
     ]
@@ -211,8 +219,8 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
         gap = "역전!" if event.kind is Kind.OVERTAKE else "다시 역전!"
         caption = scene.caption
     else:
-        gap = f"{format_gap(event.gap)} 차"
-        caption = f"전에는 {format_gap(event.previous_gap)} 차"
+        gap = gap_label(event.gap)
+        caption = f"전에는 {gap_label(event.previous_gap)}"
     return await _render(
         RaceCard(runners, [gap], caption=caption, badge=_badge(scene.realm))
     )

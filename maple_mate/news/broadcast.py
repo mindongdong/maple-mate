@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -34,7 +35,8 @@ MIN_MEMBERS = 2
 LEVEL_FROM = {Realm.MAIN: 285, Realm.CHALLENGERS: 280}
 FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
-OVERNIGHT_HOUR = 8  # 하루의 첫 확인 시각
+OVERNIGHT_HOUR = 8  # 하루의 첫 확인 시각. '하루 1건'의 하루도 여기서 바뀐다
+_CHUNK_TIMEOUT = 30.0
 
 
 def member_names(guild: discord.Guild, user_ids: Sequence[int]) -> dict[int, str]:
@@ -78,18 +80,18 @@ async def _forecast(deps: Deps, event: Event, scene: Scene) -> str:
 
 
 async def _caption(deps: Deps, guild_id: int, event: Event, scene: Scene) -> str:
-    """역전 카드의 막대 아래 한 줄."""
-    place = ranking(scene.roster).index(event.actor) + 1
-    if event.kind is Kind.RECLAIM:
-        return f"{day_word(event.days)} 만에 되찾은 {place}위"
-    led = await service.days_led(
-        deps.session_factory,
-        guild_id,
-        event.others[0],
-        event.actor,
-        scene.now.date(),
-    )
-    return f"{led}일 만에 바뀐 {place}위" if led else f"이제 {place}위"
+    """역전 카드의 막대 아래 한 줄. 날짜는 두 사람 사이의 순위만 센 것이다."""
+    if event.kind is Kind.OVERTAKE:
+        led = await service.days_led(
+            deps.session_factory,
+            guild_id,
+            event.others[0],
+            event.actor,
+            scene.now.date(),
+        )
+        if led:
+            return f"{led}일 만에 바뀐 순위"
+    return f"이제 {ranking(scene.roster).index(event.actor) + 1}위"
 
 
 async def check_guild(
@@ -101,14 +103,19 @@ async def check_guild(
 ) -> Message | None:
     """한 서버·한 realm 을 확인하고 상태를 저장한다. 보낼 소식이 있으면 메시지."""
     targets, names = await member_targets(deps, guild, realm)
-    await service.prune(deps.session_factory, guild.id, realm, names)
-    if len(targets) < MIN_MEMBERS:
+    comparable = len(targets) >= MIN_MEMBERS
+    # 비교를 쉬는 동안의 값은 남기지 않는다 — 재개할 때 묵은 변화가 쏟아진다.
+    await service.prune(
+        deps.session_factory, guild.id, realm, names if comparable else ()
+    )
+    if not comparable:
         return None
     current = await service.fetch_current(deps, targets, cache)
     prev, pairs = await service.load_state(deps.session_factory, guild.id, realm)
     entries = {ocid: c.entry for ocid, c in current.items()}
+    today = (now - timedelta(hours=OVERNIGHT_HOUR)).date()
     events, changed = detect(
-        prev, entries, pairs, today=now.date(), level_from=LEVEL_FROM[realm]
+        prev, entries, pairs, today=today, level_from=LEVEL_FROM[realm]
     )
     # 발송이 실패해도 같은 소식을 되풀이하지 않도록 먼저 저장한다.
     await service.save_state(deps.session_factory, guild.id, realm, entries, changed)
@@ -158,6 +165,8 @@ async def set_thread_member(
     """스레드 초대·내보내기. 채널을 못 보는 사람 등은 앱로그만 남긴다."""
     user = discord.Object(id=user_id)
     try:
+        if thread.archived:  # 보관된 스레드는 먼저 연다
+            await thread.edit(archived=False)
         await (thread.add_user(user) if present else thread.remove_user(user))
     except discord.HTTPException as exc:
         log.warning("소식 스레드 인원 변경 실패 (thread=%s): %s", thread.id, exc)
@@ -222,11 +231,11 @@ async def _send(
 
     sent = 0
     for target in channels:
-        destination = await _destination(bot, deps, target)
-        if destination is None:
-            continue
-        for realm, message in messages.items():
-            try:
+        try:
+            destination = await _destination(bot, deps, target)
+            if destination is None:
+                continue
+            for realm, message in messages.items():
                 await destination.send(
                     embed=message.embed,
                     files=message.to_files(),
@@ -234,9 +243,21 @@ async def _send(
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 sent += 1
-            except discord.HTTPException as exc:
-                log.warning("소식 발송 실패 (channel=%s): %s", target.channel_id, exc)
+        except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
+            log.warning("소식 발송 실패 (channel=%s): %s", target.channel_id, exc)
     return sent
+
+
+async def _members_ready(guild: discord.Guild) -> bool:
+    """멤버 목록이 갖춰졌는지. 없으면 한 번 받아 온다 — 비어 있으면 전원이 떠난 것처럼 보인다."""
+    if guild.chunked:
+        return True
+    try:
+        await asyncio.wait_for(guild.chunk(), _CHUNK_TIMEOUT)
+    except (discord.DiscordException, TimeoutError) as exc:
+        log.warning("멤버 목록 수신 실패 — 소식 건너뜀 (guild=%s): %s", guild.id, exc)
+        return False
+    return True
 
 
 async def run_news_job(bot: discord.Client, deps: Deps) -> None:
@@ -251,8 +272,7 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     sent = 0
     for guild_id, targets in by_guild.items():
         guild = bot.get_guild(guild_id)
-        # 멤버 목록이 아직 없으면 전원이 떠난 것처럼 보인다 → 이번 회차는 건너뛴다.
-        if guild is None or not guild.chunked:
+        if guild is None or not await _members_ready(guild):
             continue
         messages: dict[Realm, Message] = {}
         for realm in Realm:

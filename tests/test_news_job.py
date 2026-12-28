@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import discord
+import httpx
 import pytest
 
 from maple_mate.news import broadcast, commands, service
@@ -58,6 +60,7 @@ class _Store:
         self.channels: list[NewsChannel] = []
         self.updates: list[dict] = []
         self.fetched = 0
+        self.threads: set[int] = set()
 
         async def member_ids(sf, guild_id):
             return list(self.members)
@@ -70,7 +73,10 @@ class _Store:
             ]
 
         async def prune(sf, guild_id, realm, ocids):
-            self.pruned.append((realm, sorted(ocids)))
+            keep = set(ocids)
+            self.pruned.append((realm, sorted(keep)))
+            self.entries = {o: v for o, v in self.entries.items() if o in keep}
+            self.pairs = {k: v for k, v in self.pairs.items() if set(k) <= keep}
 
         async def fetch_current(deps, targets, cache=None):
             self.fetched += len(targets)
@@ -95,6 +101,9 @@ class _Store:
 
         async def update_channel(sf, guild_id, channel_id, **values):
             self.updates.append(values)
+
+        async def is_news_thread(sf, guild_id, channel_id):
+            return channel_id in self.threads
 
         for name, fake in list(locals().items()):
             if callable(fake) and hasattr(service, name):
@@ -139,7 +148,7 @@ async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     assert await _check() is not None
     events, scene, overnight = built[0]
     assert [e.actor for e in events] == ["o2"]
-    assert scene.caption == "67일 만에 바뀐 1위"
+    assert scene.caption == "67일 만에 바뀐 순위"
     assert scene.names == {"o1": "동민", "o2": "수찬"}
     assert overnight is False
     # 같은 값으로 다시 확인하면(봇 재시작 포함) 되풀이하지 않는다.
@@ -159,12 +168,32 @@ async def test_realms_never_mix(store, built):
     assert store.fetched == 0  # 본서버는 한 명뿐
     await _check(realm=Realm.CHALLENGERS)
     assert set(store.entries) == {"o2", "o3"}
-    assert store.pruned == [(Realm.MAIN, ["o1"]), (Realm.CHALLENGERS, ["o2", "o3"])]
+    assert store.pruned == [(Realm.MAIN, []), (Realm.CHALLENGERS, ["o2", "o3"])]
 
 
 async def test_departed_member_is_dropped(store, built):
-    await _check(guild=_guild({1: "동민"}))
-    assert store.pruned == [(Realm.MAIN, ["o1"])]
+    store.members = [1, 2, 3]
+    await _check(guild=_guild({1: "동민", 3: "진혁"}))
+    assert store.pruned == [(Realm.MAIN, ["o1", "o3"])]
+
+
+async def test_stale_state_is_dropped_while_nobody_to_compare(store, built):
+    # 혼자 남은 동안의 묵은 값으로 재개 첫 확인에 레벨업·역전이 쏟아지면 안 된다.
+    await _check()
+    store.members = [1]
+    await _check()
+    assert store.entries == {} and store.pairs == {}
+    store.members, store.progress["o1"] = [1, 3], 291.0
+    assert await _check() is None
+
+
+async def test_a_day_starts_at_eight(store, built):
+    # 자정 직후의 재역전은 같은 날로 보아 걸러진다("하루 만에"가 아니다).
+    store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
+    assert await _check(now=NOW.replace(hour=23, minute=45)) is not None
+    store.progress["o1"] = 288.4
+    midnight = (NOW + timedelta(days=1)).replace(hour=0, minute=15)
+    assert await _check(now=midnight) is None
 
 
 async def test_failed_character_keeps_its_state(store, built):
@@ -205,12 +234,14 @@ async def test_forecast(store, built, monkeypatch):
 
 
 class _Dest:
-    def __init__(self, id=100, fail=False):
+    archived = False
+
+    def __init__(self, id=100, fail=None):
         self.id, self.fail, self.sent = id, fail, []
 
     async def send(self, **kwargs):
         if self.fail:
-            raise _http(discord.Forbidden, 403)
+            raise self.fail
         self.sent.append(kwargs)
 
 
@@ -222,19 +253,28 @@ async def test_job_without_channels_calls_nothing(store):
 
 async def test_job_skips_guild_until_members_are_loaded(store):
     store.channels = [_channel()]
-    bot = SimpleNamespace(get_guild=lambda gid: _guild(chunked=False))
+    guild = _guild(chunked=False)
+
+    async def chunk():
+        raise discord.ClientException("아직")
+
+    guild.chunk = chunk
+    bot = SimpleNamespace(get_guild=lambda gid: guild)
     await broadcast.run_news_job(bot, DEPS)
     assert store.pruned == []  # 전원이 떠난 것으로 오해해 기억을 지우지 않는다
 
 
-async def test_job_sends_and_one_failure_does_not_stop_others(store, monkeypatch):
+@pytest.mark.parametrize("error", [_http(discord.Forbidden, 403), OSError("끊김")])
+async def test_job_sends_and_one_failure_does_not_stop_others(
+    store, monkeypatch, error
+):
     async def check_guild(deps, guild, realm, now, cache):
         if realm is Realm.MAIN:
             return Message(discord.Embed(title="본"))
         raise RuntimeError("boom")
 
     monkeypatch.setattr(broadcast, "check_guild", check_guild)
-    bad, good = _Dest(100, fail=True), _Dest(200)
+    bad, good = _Dest(100, fail=error), _Dest(200)
     store.channels = [_channel(channel_id=100), _channel(channel_id=200)]
     bot = SimpleNamespace(
         get_guild=lambda gid: _guild(), get_channel={100: bad, 200: good}.get
@@ -288,6 +328,20 @@ async def test_private_news_never_falls_back_to_the_channel(store):
     assert await broadcast._destination(bot, DEPS, target) is None
 
 
+async def test_archived_thread_is_reopened_before_changing_members():
+    calls = []
+
+    async def edit(**kwargs):
+        calls.append(kwargs)
+
+    async def remove_user(user):
+        calls.append(user.id)
+
+    thread = SimpleNamespace(id=1, archived=True, edit=edit, remove_user=remove_user)
+    await broadcast.set_thread_member(thread, 7, present=False)
+    assert calls == [{"archived": False}, 7]
+
+
 # ── 버튼·명령 ───────────────────────────────────────────────────────────────
 
 
@@ -308,17 +362,38 @@ class _Response:
         self.deferred += 1
 
 
-def _interaction(custom_id="", user_id=1, at=0.0, enabled=True, channel=None):
-    edits, followups = [], []
+class _Board:
+    """현황판 메시지. 수정하는 사이에 다른 클릭이 끼어들 수 있게 한 번 양보한다."""
 
-    async def edit(**kwargs):
-        edits.append(kwargs["embed"].description)
+    def __init__(self, id=555):
+        self.id, self.texts, self.deleted = id, [], False
+
+    async def edit(self, *, embed, view):
+        await asyncio.sleep(0)
+        self.texts.append(embed.description)
+
+    async def delete(self):
+        self.deleted = True
+
+
+def _interaction(
+    custom_id="",
+    user_id=1,
+    at=0.0,
+    enabled=True,
+    channel=None,
+    message=None,
+    channels=None,
+    permissions=None,
+):
+    followups = []
+    message = message or _Board()
 
     async def send(**kwargs):
         followups.append(kwargs)
 
     async def original_response():
-        return SimpleNamespace(id=555)
+        return message
 
     deps = SimpleNamespace(
         session_factory=object(),
@@ -333,13 +408,13 @@ def _interaction(custom_id="", user_id=1, at=0.0, enabled=True, channel=None):
         channel_id=100,
         channel=channel,
         user=SimpleNamespace(id=user_id),
-        client=SimpleNamespace(deps=deps),
-        message=SimpleNamespace(edit=edit),
+        client=SimpleNamespace(deps=deps, get_channel=(channels or {}).get),
+        message=message,
         response=_Response(),
         followup=SimpleNamespace(send=send),
         original_response=original_response,
-        app_permissions=discord.Permissions.none(),
-        edits=edits,
+        app_permissions=permissions or discord.Permissions.none(),
+        edits=message.texts,
         followups=followups,
     )
 
@@ -348,6 +423,7 @@ def _interaction(custom_id="", user_id=1, at=0.0, enabled=True, channel=None):
 def fresh_cooldowns():
     commands._POSITION_COOLDOWN._buckets.clear()
     commands._SETTING_COOLDOWN._buckets.clear()
+    commands._BOARD_LOCKS.clear()
 
 
 @pytest.fixture
@@ -390,7 +466,7 @@ async def test_leaving_removes_from_dormant_threads_too(membership, monkeypatch)
     changed = []
 
     async def find_thread(bot, thread_id):
-        return SimpleNamespace(id=thread_id), False
+        return _Dest(thread_id), False
 
     async def set_thread_member(thread, user_id, *, present):
         changed.append((thread.id, user_id, present))
@@ -425,27 +501,116 @@ async def test_enable_requires_the_flag(store):
 
 
 async def test_private_enable_lists_missing_permissions(store):
-    channel = object.__new__(discord.TextChannel)
-    interaction = _interaction(channel=channel)
+    interaction = _interaction(channel=_text_channel())
     await commands.handle_enable(interaction.client.deps, interaction, private=True)
     text = interaction.response.sent[0]["embed"].description
     assert "비공개 스레드 만들기" in text and "공개: 채널 전체" in text
+    assert "파일 첨부" in text  # 카드는 파일로 보낸다
+
+
+def _text_channel(type=discord.ChannelType.text, **kwargs):
+    return SimpleNamespace(type=type, guild=SimpleNamespace(id=9), **kwargs)
+
+
+async def test_private_enable_is_only_for_plain_text_channels(store):
+    # 공지 채널도 discord.TextChannel 이지만 비공개 스레드를 만들 수 없다.
+    channel = _text_channel(discord.ChannelType.news)
+    interaction = _interaction(channel=channel, permissions=discord.Permissions.all())
+    await commands.handle_enable(interaction.client.deps, interaction, private=True)
+    text = interaction.response.sent[0]["embed"].description
+    assert "일반 텍스트 채널" in text and store.channels == []
+
+
+async def test_enable_is_refused_inside_the_news_thread(store):
+    store.threads = {100}  # 원래 채널의 소식은 꺼져 있어도 스레드는 남아 있다
+    interaction = _interaction(
+        channel=_text_channel(discord.ChannelType.private_thread),
+        permissions=discord.Permissions.all(),
+    )
+    await commands.handle_enable(interaction.client.deps, interaction, private=False)
+    assert "원래 채널에서" in interaction.response.sent[0]["embed"].description
+
+
+async def test_private_enable_reports_a_failed_thread(store, monkeypatch):
+    async def enable_channel(sf, guild_id, channel_id, *, private):
+        store.channels = [_channel(private=private)]
+
+    async def create_thread(**kwargs):
+        raise _http(discord.Forbidden, 403)
+
+    monkeypatch.setattr(service, "enable_channel", enable_channel)
+    interaction = _interaction(
+        channel=_text_channel(create_thread=create_thread, id=100),
+        permissions=discord.Permissions.all(),
+    )
+    await commands.handle_enable(interaction.client.deps, interaction, private=True)
+    assert "ephemeral" not in interaction.response.sent[0]  # 현황판은 공개
+    assert "만들지 못해서" in interaction.followups[0]["embed"].description
+    assert interaction.followups[0]["ephemeral"] is True
+
+
+async def test_turning_off_the_last_channel_forgets_everything(store):
+    store.entries = {"o1": _entry(288.3)}
+    await service.disable_channel(object(), 9, 100)
+    assert store.updates == [{"news_alert": False}] and store.entries == {}
+
+
+async def test_simultaneous_clicks_leave_the_right_list(membership):
+    board = _Board()
+    membership.members = [1]
+    a = _interaction(commands.JOIN_ID, user_id=2, message=board)
+    b = _interaction(commands.JOIN_ID, user_id=3, message=board)
+    await asyncio.gather(commands.handle_component(a), commands.handle_component(b))
+    assert "동민, 수찬, 진혁" in board.texts[-1]
+
+
+async def test_leaving_inside_the_thread_also_updates_the_channel_board(membership):
+    board = _Board(444)
+    channel = SimpleNamespace(get_partial_message=lambda mid: board)
+    membership.channels = [_channel(private=True, board_message_id=444, thread_id=None)]
+    interaction = _interaction(commands.LEAVE_ID, user_id=1, channels={100: channel})
+    await commands.handle_component(interaction)
+    assert "동민" not in board.texts[-1] and "동민" not in interaction.edits[-1]
+
+
+async def test_position_never_leaks_private_news_to_the_channel(store):
+    # 공개로 쓰다가 참여자만으로 바꾼 채널에 남은 예전 버튼.
+    for setting in ([_channel(private=True, thread_id=300)], []):
+        store.channels = setting
+        interaction = _interaction("mm:news:position:main")
+        await commands.handle_component(interaction)
+        assert interaction.followups == [] and store.fetched == 0
+        assert interaction.response.sent[0]["ephemeral"] is True
+
+
+async def test_position_keeps_the_place_of_a_friend_whose_check_failed(
+    store, monkeypatch
+):
+    async def progress_on(deps, ocid, day):
+        return None
+
+    async def build_position(nexon, me, scene, weekly):
+        assert set(scene.roster) == {"o1", "o2"} and "o2" not in scene.current
+        return Message(discord.Embed(title="위치"))
+
+    monkeypatch.setattr(service, "progress_on", progress_on)
+    monkeypatch.setattr(commands, "build_position", build_position)
+    store.channels = [_channel()]
+    store.entries = {"o2": _entry(288.34), "gone": _entry(295.0)}
+    store.progress = {"o1": 288.30}
+    interaction = _interaction("mm:news:position:main")
+    await commands.handle_component(interaction)
+    assert interaction.followups[0]["embed"].title == "위치"
 
 
 async def test_new_board_replaces_the_old_one(store):
-    deleted = []
-
-    async def delete():
-        deleted.append(True)
-
-    channel = SimpleNamespace(
-        get_partial_message=lambda mid: SimpleNamespace(delete=delete)
-    )
+    old = _Board(444)
+    channel = SimpleNamespace(get_partial_message=lambda mid: old)
     store.channels = [_channel(board_message_id=444)]
     interaction = _interaction(commands.BOARD_ID, channel=channel)
     await commands.handle_component(interaction)
     assert "ephemeral" not in interaction.response.sent[0]  # 채널에 공개
-    assert store.updates == [{"news_board_message_id": 555}] and deleted == [True]
+    assert store.updates == [{"news_board_message_id": 555}] and old.deleted
 
 
 async def test_position_is_public_and_limited(store, monkeypatch):
@@ -458,6 +623,7 @@ async def test_position_is_public_and_limited(store, monkeypatch):
 
     monkeypatch.setattr(service, "progress_on", progress_on)
     monkeypatch.setattr(commands, "build_position", build_position)
+    store.channels = [_channel()]
     first = _interaction("mm:news:position:main")
     await commands.handle_component(first)
     assert first.followups[0]["embed"].title == "위치"
@@ -471,6 +637,7 @@ async def test_position_is_public_and_limited(store, monkeypatch):
 
 
 async def test_position_for_non_participant_does_not_use_the_cooldown(store):
+    store.channels = [_channel()]
     for at in (0, 1):
         interaction = _interaction("mm:news:position:main", user_id=3, at=at)
         await commands.handle_component(interaction)
@@ -481,3 +648,26 @@ async def test_other_components_are_ignored(store):
     interaction = _interaction("mm:panel:exp")
     await commands.handle_component(interaction)
     assert not interaction.response.is_done()
+
+
+# ── 넥슨 조회(실제 클라이언트) ──────────────────────────────────────────────
+
+
+async def test_checks_do_not_reuse_the_spec_cache():
+    # /스펙 용 30분 캐시를 쓰면 사람마다 다른 시점의 값이 섞여 없던 역전이 생긴다.
+    from maple_mate.nexon.client import NexonClient
+
+    rates = iter(["33.0", "40.0"])
+
+    def handler(request):
+        return httpx.Response(
+            200, json={"character_level": 288, "character_exp_rate": next(rates)}
+        )
+
+    nexon = NexonClient("k", throttle=0.0, transport=httpx.MockTransport(handler))
+    deps = SimpleNamespace(session_factory=object(), nexon=nexon)
+    target = [Target(9, 1, "닉", "o1")]
+    first = await service.fetch_current(deps, target)
+    second = await service.fetch_current(deps, target)
+    assert (first["o1"].entry.progress, second["o1"].entry.progress) == (288.33, 288.4)
+    await nexon.aclose()

@@ -51,7 +51,11 @@ def test_newcomer_is_silent_even_when_ahead_of_everyone():
         level_from=285,
     )
     assert events == []
-    assert pairs == {("a", "c"): PairState(leader="c", anchor=7.0)}
+    # 이웃이 아닌 쌍도 선두는 기억하고, 기준 격차는 비워 둔다.
+    assert pairs == {
+        ("a", "c"): PairState(leader="c", anchor=7.0),
+        ("b", "c"): PairState(leader="c", anchor=None),
+    }
 
 
 def test_overtake():
@@ -170,7 +174,7 @@ def test_becoming_neighbors_resets_the_anchor():
     events, pairs = run(
         {"a": 290.0, "c": 289.0, "b": 288.0},
         {"a": 290.0, "c": 291.0, "b": 288.1},
-        {AB: PairState("a", 9.0), ("a", "c"): PairState("a", 1.0)},
+        {AB: PairState("a", None), ("a", "c"): PairState("a", 1.0)},
     )
     assert kinds(events) == [(Kind.OVERTAKE, "c", ("a",))]
     assert pairs[AB].anchor == 1.9
@@ -212,3 +216,50 @@ def test_helpers():
     assert days_until_overtake(0.79, 0.08) == 10
     assert days_until_overtake(0.01, 0.5) == 1
     assert days_until_overtake(0.5, 0.0) is None
+
+
+class _Sim:
+    """여러 회차를 이어서 돌린다. 값에 None 을 주면 그 회차 조회 실패."""
+
+    def __init__(self, today=DAY, level_from=999) -> None:
+        self.entries, self.pairs = {}, {}
+        self.today, self.level_from = today, level_from
+
+    def check(self, **values):
+        cur = {k: e(v) for k, v in values.items() if v is not None}
+        self.entries = {k: v for k, v in self.entries.items() if k in values}
+        self.pairs = {k: v for k, v in self.pairs.items() if set(k) <= set(values)}
+        events, changed = detect(
+            self.entries, cur, self.pairs, today=self.today, level_from=self.level_from
+        )
+        self.entries.update(cur)
+        self.pairs.update(changed)
+        return kinds(events)
+
+
+def test_a_drop_stays_silent_on_the_following_checks():
+    sim = _Sim()
+    sim.check(a=289.0, b=288.0)
+    assert sim.check(a=288.4, b=288.0) == []  # 앞선 a 가 사망으로 하락
+    assert sim.check(a=288.4, b=288.0) == []  # 아무도 움직이지 않은 다음 회차
+    sim = _Sim()
+    sim.check(a=289.0, b=288.0)
+    assert sim.check(a=289.0, b=287.4) == []
+    assert sim.check(a=289.0, b=287.4) == []
+
+
+def test_someone_leaving_from_the_middle_resets_the_anchor():
+    sim = _Sim()
+    sim.check(a=290.0, b=287.0)
+    sim.check(a=290.0, b=287.0, c=289.0)
+    sim.check(a=290.0, b=288.6, c=289.6)
+    assert sim.check(a=290.0, b=288.6) == []  # c 가 참여 취소
+    assert sim.check(a=290.0, b=288.7) == []  # 옛 기준 3.0 으로 추격이 나오면 안 된다
+    assert sim.pairs[AB].anchor == 1.4
+
+
+def test_passing_someone_whose_check_failed_is_reported_later():
+    sim = _Sim()
+    sim.check(a=290.0, b=289.0, c=288.0)
+    assert sim.check(a=None, b=289.0, c=291.0) == [(Kind.OVERTAKE, "c", ("b",))]
+    assert sim.check(a=290.0, b=289.0, c=291.0) == [(Kind.OVERTAKE, "c", ("a",))]

@@ -31,6 +31,7 @@ class Current:
 
     entry: Entry
     image_url: str | None
+    nickname: str = ""  # 서버 별명을 카드에 그릴 수 없을 때(이모지뿐) 대신 쓴다
 
 
 @dataclass(frozen=True)
@@ -45,14 +46,14 @@ class NewsChannel:
 
 
 def to_entry(basic: Mapping) -> Entry | None:
-    """character/basic 응답 → Entry. 레벨이 비면 None(점검·미준비)."""
+    """character/basic 응답 → Entry. 레벨이나 경험치가 비면 None(조회 실패로 다룬다)."""
     level = basic.get("character_level")
+    try:
+        rate = float(basic.get("character_exp_rate"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None  # 0% 로 보면 다음 확인에서 없던 역전이 생긴다
     if level is None:
         return None
-    try:
-        rate = float(basic.get("character_exp_rate") or 0)
-    except (TypeError, ValueError):
-        rate = 0.0
     return Entry(level=int(level), progress=round(int(level) + rate / 100, 4))
 
 
@@ -129,6 +130,30 @@ async def enable_channel(
             )
         )
         await session.commit()
+
+
+async def disable_channel(
+    session_factory: SessionFactory, guild_id: int, channel_id: int
+) -> None:
+    """소식 끄기. 서버의 마지막 채널이면 비교 기억도 지운다(다시 켜면 첫 확인부터)."""
+    await update_channel(session_factory, guild_id, channel_id, news_alert=False)
+    if not await enabled_channels(session_factory, guild_id):
+        for realm in Realm:
+            await prune(session_factory, guild_id, realm, ())
+
+
+async def is_news_thread(
+    session_factory: SessionFactory, guild_id: int, channel_id: int
+) -> bool:
+    """봇이 만든 참여자 전용 스레드인지(소식을 끈 채널의 것도 포함)."""
+    async with session_factory() as session:
+        row = await session.execute(
+            select(ChannelSettings.channel_id).where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.news_thread_id == channel_id,
+            )
+        )
+        return row.first() is not None
 
 
 async def update_channel(
@@ -258,10 +283,10 @@ async def fetch_current(
     """
     seen = {} if cache is None else cache
 
-    async def fetch(ocid: str) -> dict:
+    async def fetch(ocid: str) -> tuple[str, dict]:
         if ocid not in seen:
-            seen[ocid] = await deps.nexon.character_basic(ocid)
-        return seen[ocid]
+            seen[ocid] = await deps.nexon.character_basic(ocid, fresh=True)
+        return ocid, seen[ocid]
 
     outcomes = await fetch_each(
         targets=targets,
@@ -272,10 +297,16 @@ async def fetch_current(
     )
     result: dict[str, Current] = {}
     for outcome in outcomes:
-        entry = to_entry(outcome.data) if outcome.ok else None
-        if entry is not None:
-            result[outcome.target.ocid] = Current(
-                entry=entry, image_url=outcome.data.get("character_image")
+        if not outcome.ok:
+            continue
+        ocid, basic = outcome.data
+        entry = to_entry(basic)
+        # ocid 가 바뀐 캐릭터는 다음 확인에서 새 ocid 로 첫 확인을 한다.
+        if entry is not None and ocid == outcome.target.ocid:
+            result[ocid] = Current(
+                entry=entry,
+                image_url=basic.get("character_image"),
+                nickname=basic.get("character_name") or "",
             )
     return result
 

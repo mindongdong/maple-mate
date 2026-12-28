@@ -42,10 +42,13 @@ class Entry:
 
 @dataclass(frozen=True)
 class PairState:
-    """두 캐릭터 사이의 기억. anchor = 이웃이 된 때 또는 마지막 소식 때의 격차."""
+    """두 캐릭터 사이의 기억. anchor = 이웃이 된 때 또는 마지막 소식 때의 격차.
+
+    이웃이 아닌 동안은 anchor 가 None 이고, 다시 이웃이 되면 그때 격차로 새로 잡는다.
+    """
 
     leader: str
-    anchor: float
+    anchor: float | None
     last_sent: date | None = None
     flipped_on: date | None = None
 
@@ -99,12 +102,12 @@ def detect(
 
     - prev 에 없는 캐릭터(첫 확인)는 이벤트를 만들지 않고 상태만 생긴다.
     - 상대 값이 내려가서 생긴 변화는 이벤트로 보지 않는다(사망 페널티 등).
+    - 추격·벌리기는 주인공의 값이 이번 확인에서 올랐을 때만이다.
     - 같은 두 사람의 소식은 하루 1건. 걸러진 추월도 선두 기록은 갱신한다.
     """
     roster = {**prev, **cur}  # 실패한 캐릭터도 순위 자리는 지킨다
     order = ranking(roster, prev)
     neighbors = {pair_key(a, b) for a, b in pairwise(order)}
-    was_neighbor = {pair_key(a, b) for a, b in pairwise(ranking(prev))}
 
     changed: dict[PairKey, PairState] = {}
     overtaken: dict[str, list[tuple[str, int | None]]] = {}
@@ -117,9 +120,9 @@ def detect(
             if ahead not in cur or behind not in cur:
                 continue
             gap = _gap(cur[ahead], cur[behind])
+            anchor = gap if key in neighbors else None
             if ahead not in prev or behind not in prev:
-                if key in neighbors:
-                    changed[key] = PairState(leader=ahead, anchor=gap)
+                changed[key] = PairState(leader=ahead, anchor=anchor)
                 continue
 
             rose = {o: cur[o].progress > prev[o].progress for o in (ahead, behind)}
@@ -142,7 +145,7 @@ def detect(
                     overtaken.setdefault(ahead, []).append((behind, since))
                 changed[key] = PairState(
                     leader=ahead,
-                    anchor=gap,
+                    anchor=anchor,
                     last_sent=today
                     if genuine
                     else (state.last_sent if state else None),
@@ -150,12 +153,13 @@ def detect(
                 )
                 continue
 
-            if key not in neighbors:
+            if state is None:
+                changed[key] = PairState(leader=leader, anchor=anchor)
                 continue
-            if state is None or key not in was_neighbor:
-                # 새로 이웃이 됐다 → 지금 격차를 기준으로 삼는다.
-                base = state or PairState(leader=ahead, anchor=gap)
-                changed[key] = replace(base, leader=ahead, anchor=gap)
+            if anchor is None or state.anchor is None:
+                # 이웃에서 벗어났거나 새로 이웃이 됐다 → 기준을 지우거나 새로 잡는다.
+                if state.anchor != anchor:
+                    changed[key] = replace(state, anchor=anchor)
                 continue
             if state.last_sent == today:
                 continue
@@ -164,13 +168,13 @@ def detect(
             if (
                 gap <= state.anchor * APPROACH_RATIO
                 and state.anchor - gap >= MIN_CHANGE
-                and (rose[behind] or not fell[ahead])
+                and rose[behind]
             ):
                 kind, actor, other = Kind.APPROACH, behind, ahead
             elif (
                 gap >= state.anchor * WIDEN_RATIO
                 and gap - state.anchor >= MIN_CHANGE
-                and (rose[ahead] or not fell[behind])
+                and rose[ahead]
             ):
                 kind, actor, other = Kind.WIDEN, ahead, behind
             if kind is not None:

@@ -51,6 +51,7 @@ class Runner:
     detail: str  # "Lv.288 (34%) · 1위"
     value: float  # 막대 위 위치
     image: bytes
+    alt_name: str = ""  # name 에 그릴 수 있는 글자가 없을 때
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,13 @@ class _Canvas:
             fill=fill,
             anchor=anchor,
         )
+
+    def printable(self, text: str) -> str:
+        """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다."""
+        font = self.font(27, True)
+        missing = bytes(font.getmask("\U0010ffff"))
+        kept = (c for c in text if c == " " or bytes(font.getmask(c)) != missing)
+        return " ".join("".join(kept).split())
 
     def fit(self, text: str, size: int, bold: bool, limit: int) -> str:
         """폭을 넘으면 말줄임표로 줄인다(긴 서버 별명)."""
@@ -140,7 +148,8 @@ def render_race_card(card: RaceCard) -> bytes:
     for i, runner in enumerate(card.runners):
         highlight = card.focus is not None and i == focus
         limit = _NAME_WIDTH[count]
-        name = c.fit(runner.name, 27, True, limit)
+        name = c.printable(runner.name) or runner.alt_name
+        name = c.fit(name, 27, True, limit)
         c.text(
             centers[i], _BASE_Y + 14, name, 27, EXP if highlight else _NAME, bold=True
         )

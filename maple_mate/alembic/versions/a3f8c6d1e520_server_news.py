@@ -53,7 +53,7 @@ def upgrade() -> None:
         sa.Column("ocid_a", sa.String(length=128), nullable=False),
         sa.Column("ocid_b", sa.String(length=128), nullable=False),
         sa.Column("leader", sa.String(length=128), nullable=False),
-        sa.Column("anchor", sa.Float(), nullable=False),
+        sa.Column("anchor", sa.Float(), nullable=True),
         sa.Column("last_sent", sa.Date(), nullable=True),
         sa.Column("flipped_on", sa.Date(), nullable=True),
         sa.PrimaryKeyConstraint("guild_id", "realm", "ocid_a", "ocid_b"),

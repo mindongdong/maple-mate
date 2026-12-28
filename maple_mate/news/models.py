@@ -44,6 +44,6 @@ class NewsPairState(Base):
     ocid_a: Mapped[str] = mapped_column(String(128), primary_key=True)
     ocid_b: Mapped[str] = mapped_column(String(128), primary_key=True)
     leader: Mapped[str] = mapped_column(String(128), nullable=False)
-    anchor: Mapped[float] = mapped_column(Float, nullable=False)
+    anchor: Mapped[float | None] = mapped_column(Float, nullable=True)  # NULL=이웃 아님
     last_sent: Mapped[date | None] = mapped_column(Date, nullable=True)
     flipped_on: Mapped[date | None] = mapped_column(Date, nullable=True)

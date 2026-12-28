@@ -529,6 +529,7 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
             args=[bot, deps],
             id="news",
             name="서버 소식",
+            misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다
             coalesce=True,
             max_instances=1,
         )

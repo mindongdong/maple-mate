@@ -8,6 +8,7 @@ from datetime import datetime
 import pytest
 from PIL import Image
 
+from maple_mate.bot import news_card
 from maple_mate.character.motion import pose_url
 from maple_mate.news import messages
 from maple_mate.news.messages import Scene, around, build_message, build_position
@@ -150,6 +151,20 @@ async def test_names_cannot_inject_markdown_into_lines():
     assert r"\*\*굵게\*\* 님" in message.embed.description
 
 
+async def test_top_line_escapes_names_too():
+    scene = Scene(
+        **{**_scene().__dict__, "names": {**NAMES, "a": "[x](https://e.vil)"}}
+    )
+    message = await build_message(_Nexon(), [OVERTAKE], scene, overnight=False)
+    assert message.embed.description.startswith(r"\[x]")
+
+
+def test_card_drops_glyphs_the_font_lacks():
+    canvas = news_card._Canvas()
+    assert canvas.printable("🔥수찬🔥 K") == "수찬 K"
+    assert canvas.printable("🔥🔥") == ""  # 카드에서는 캐릭터 닉네임으로 대신한다
+
+
 def test_around_shows_neighbors_from_behind_to_ahead():
     roster = _scene().roster
     assert around(roster, "a") == ["c", "a", "b"]
@@ -171,6 +186,8 @@ def test_formats():
     assert messages.format_gap(0.79) == "0.8레벨"
     assert messages.format_gap(1.0) == "1레벨"
     assert messages.format_gap(0.0046) == "거의 동률"
+    assert messages.gap_label(0.0046) == "거의 동률"
+    assert messages.gap_label(0.79) == "0.8레벨 차"
     assert messages.day_word(3) == "사흘" and messages.day_word(10) == "10일"
 
 
@@ -183,7 +200,6 @@ def test_to_entry_handles_missing_values():
     assert to_entry({"character_level": 288, "character_exp_rate": "34.120"}) == Entry(
         288, 288.3412
     )
-    assert (
-        to_entry({"character_level": 288, "character_exp_rate": None}).progress == 288
-    )
+    # 경험치가 비면 0% 가 아니라 조회 실패 — 0% 로 보면 다음 확인에서 가짜 역전이 난다.
+    assert to_entry({"character_level": 288, "character_exp_rate": None}) is None
     assert to_entry({"character_level": None}) is None
