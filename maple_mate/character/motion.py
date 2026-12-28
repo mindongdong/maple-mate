@@ -35,16 +35,21 @@ _CACHE_MAX = 256
 _cache: OrderedDict[str, bytes] = OrderedDict()  # 캐릭터 이미지 주소 → GIF
 
 
+def _with_query(image_url: str, **overrides: str) -> str:
+    """캐릭터 이미지 주소의 일부 쿼리만 바꾼다. 나머지 쿼리는 유지한다."""
+    parts = urlsplit(image_url)
+    query = [(k, v) for k, v in parse_qsl(parts.query) if k not in overrides]
+    return urlunsplit(parts._replace(query=urlencode([*query, *overrides.items()])))
+
+
 def frame_urls(image_url: str) -> list[str]:
     """캐릭터 이미지 주소 → 동작 프레임 주소들. 기존 쿼리(무기 모션 등)는 유지한다."""
-    parts = urlsplit(image_url)
-    query = [(k, v) for k, v in parse_qsl(parts.query) if k != "action"]
-    return [
-        urlunsplit(
-            parts._replace(query=urlencode([*query, ("action", f"{ACTION}.{i}")]))
-        )
-        for i in range(FRAME_COUNT)
-    ]
+    return [_with_query(image_url, action=f"{ACTION}.{i}") for i in range(FRAME_COUNT)]
+
+
+def pose_url(image_url: str, action: str, emotion: str) -> str:
+    """동작·표정을 지정한 정지 이미지 주소. 무기는 뺀다(W04) — 이펙트가 화면을 덮는다."""
+    return _with_query(image_url, action=action, emotion=emotion, wmotion="W04")
 
 
 def compose_gif(frames: list[bytes]) -> bytes:
@@ -115,3 +120,21 @@ async def character_gif(nexon: NexonClient, image_url: str | None) -> bytes | No
     if len(_cache) > _CACHE_MAX:
         _cache.popitem(last=False)
     return gif
+
+
+async def pose_image(
+    nexon: NexonClient, image_url: str | None, action: str, emotion: str
+) -> bytes | None:
+    """동작·표정을 지정한 정지 이미지 PNG(300×300 투명). 받지 못하면 None."""
+    if not image_url:
+        return None
+    try:
+        return await asyncio.wait_for(
+            nexon.fetch_image(
+                pose_url(image_url, action, emotion), cache=False, max_retry=1
+            ),
+            _TIMEOUT,
+        )
+    except (NexonAPIError, TimeoutError) as exc:
+        log.debug("캐릭터 자세 이미지 생략: %s", exc)
+        return None

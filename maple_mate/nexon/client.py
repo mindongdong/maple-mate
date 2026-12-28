@@ -330,11 +330,13 @@ class NexonClient:
     # date=None 이면 쿼리에서 빠진다 → 200 + 응답 date:null(최신 스냅샷).
     # OPENAPI00009("data not ready") 는 호출자가 "전일 미생성"으로 안내(에러 아님).
 
-    async def _spec(self, path: str, ocid: str, date: str | None = None) -> dict:
+    async def _spec(
+        self, path: str, ocid: str, date: str | None = None, *, fresh: bool = False
+    ) -> dict:
         if date is not None:  # 과거 스냅샷 조회는 비캐시(기존 CombatPowerCache 담당)
             return await self._request(path, ocid=ocid, date=date)
         cached = self._spec_cache.get((path, ocid))
-        if cached is not None:
+        if cached is not None and not fresh:
             data, stored_at = cached
             if time.monotonic() - stored_at < SPEC_CACHE_TTL:
                 return data
@@ -342,8 +344,13 @@ class NexonClient:
         self._spec_cache[(path, ocid)] = (data, time.monotonic())
         return data
 
-    async def character_basic(self, ocid: str, date: str | None = None) -> dict:
-        return await self._spec("maplestory/v1/character/basic", ocid, date)
+    async def character_basic(
+        self, ocid: str, date: str | None = None, *, fresh: bool = False
+    ) -> dict:
+        """fresh=True 면 캐시를 읽지 않는다 — 15분마다 비교하는 서버 소식용(ADR-0031)."""
+        return await self._spec(
+            "maplestory/v1/character/basic", ocid, date, fresh=fresh
+        )
 
     async def character_stat(self, ocid: str, date: str | None = None) -> dict:
         return await self._spec("maplestory/v1/character/stat", ocid, date)

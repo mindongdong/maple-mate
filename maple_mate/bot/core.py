@@ -94,10 +94,12 @@ class MapleMateBot(discord.Client):
     async def on_interaction(self, interaction: discord.Interaction) -> None:
         """고정 custom_id 버튼 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 하는 버튼(ADR-0026)."""
         if interaction.type is discord.InteractionType.component:
+            from ..news.commands import handle_component as handle_news
             from ..panel.commands import handle_component as handle_panel
 
             await register_prompt.handle_component(interaction)
             await handle_panel(interaction)
+            await handle_news(interaction)
 
     async def close(self) -> None:
         if self._scheduler is not None:
@@ -113,6 +115,7 @@ class MapleMateBot(discord.Client):
         from ..history.potential_commands import setup as setup_potential
         from ..leaderboard.commands import setup_leaderboard
         from ..mychar.commands import setup as setup_mychar
+        from ..news.commands import setup as setup_news
         from ..notification.commands import setup as setup_notification
         from ..panel.commands import setup as setup_panel
         from ..registration.commands import setup as setup_registration
@@ -130,6 +133,7 @@ class MapleMateBot(discord.Client):
         setup_leaderboard(self)  # /경험치 · /경험치알림
         setup_scheduler(self)  # /스케줄러 · /스케줄러알림 (per-user DM 구독)
         setup_notification(self)  # /썬데이
+        setup_news(self)  # /소식알림 · /소식설정
         setup_guide(self)  # /가이드 (봇 기능 안내 · /핑 흡수)
         setup_panel(self)  # /패널 · 유저 우클릭 메뉴 (명령 입력 없는 진입점)
 
