@@ -16,6 +16,7 @@ from datetime import datetime
 import discord
 
 from ..bot.embeds import BRAND_COLOR, append_source, format_footer
+from ..bot.names import safe_name
 from ..bot.news_card import RaceCard, Runner, render_race_card
 from ..character.motion import GIF_FILENAME, character_gif, pose_image
 from ..nexon.client import NexonClient
@@ -151,7 +152,7 @@ def _level_up_text(event: Event, scene: Scene) -> str:
         o for o in ranking(scene.roster) if scene.roster[o].progress < event.level
     ]
     if behind:
-        name = discord.utils.escape_markdown(scene.names[behind[0]])
+        name = safe_name(scene.names[behind[0]])
         left = format_gap(event.level - scene.roster[behind[0]].progress)
         left = f"{left} 남았어요" if left.endswith("레벨") else "곧 도착해요"
         lines.append(f"다음은 {name} 님, {left}.")
@@ -162,7 +163,7 @@ def _body(event: Event, scene: Scene) -> str:
     """맨 앞 소식 아래에 덧붙이는 말."""
     if event.kind is Kind.LEVEL_UP:
         return _level_up_text(event, scene)
-    other = discord.utils.escape_markdown(scene.names[event.others[0]])
+    other = safe_name(scene.names[event.others[0]])
     tail = random.choice(_TAILS[event.kind]).format(other=other)
     return f"{scene.forecast} {tail}" if scene.forecast else tail
 
@@ -239,7 +240,7 @@ async def build_message(
     nexon: NexonClient, events: Sequence[Event], scene: Scene, *, overnight: bool
 ) -> Message:
     """소식 1건 이상 → 메시지 1개. 맨 앞 소식만 카드로 그리고 나머지는 한 줄씩 쓴다."""
-    escaped = {o: discord.utils.escape_markdown(n) for o, n in scene.names.items()}
+    escaped = {o: safe_name(n) for o, n in scene.names.items()}
     top = events[0]
 
     def line(event: Event) -> str:
@@ -250,7 +251,7 @@ async def build_message(
         title = f"밤사이 소식 {len(events)}건"
         lines = [line(e) for e in shown]
     else:
-        title = headline(top, scene.names)
+        title = headline(top, escaped)
         lines = [_body(top, scene)]
         if len(shown) > 1:
             lines += ["", *(line(e) for e in shown[1:])]
@@ -294,12 +295,12 @@ async def build_position(
     lines = []
     if weekly:
         gains = ", ".join(
-            f"{discord.utils.escape_markdown(scene.names[o])} 님은 {weekly[o]:.2f}레벨"
+            f"{safe_name(scene.names[o])} 님은 {weekly[o]:.2f}레벨"
             for o in reversed(cast)
             if o in weekly
         )
         lines.append(f"최근 7일 동안 {gains} 올랐어요.")
-    title = f"{scene.names[me]} 님은 지금 경험치 {place}위"
+    title = f"{safe_name(scene.names[me])} 님은 지금 경험치 {place}위"
 
     poses = {-1: _POSE_BELOW, 0: _POSE_ME, 1: _POSE_ABOVE}
     runners = (
@@ -325,8 +326,7 @@ async def build_position(
     )
     if card is None:
         lines += [
-            f"{discord.utils.escape_markdown(scene.names[o])} {_detail(o, scene)}"
-            for o in reversed(cast)
+            f"{safe_name(scene.names[o])} {_detail(o, scene)}" for o in reversed(cast)
         ]
         return Message(_embed(title, "\n".join(lines), scene))
     embed = _embed(title, "\n".join(lines), scene)

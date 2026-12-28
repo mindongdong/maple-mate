@@ -385,6 +385,39 @@ async def test_delete_flow_select_confirm_and_result(monkeypatch):
     assert file.filename == "characters.png"
 
 
+async def test_names_in_messages_are_escaped(monkeypatch):
+    rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
+    view = _view(monkeypatch, [_info("o1", rough, 280, rep=True)])
+
+    async def fake_delete(sf, scope, uid, ocids):
+        return [rough], False
+
+    async def fake_set(sf, scope, uid, ocid):
+        return rough
+
+    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    monkeypatch.setattr(reg_commands.service, "set_representative", fake_set)
+
+    confirm = _click(["o1"])
+    await view._picked_delete(confirm)
+    assert f"⚠️ **{escaped}** 을(를)" in confirm.response.edits[0]["content"]
+    done = _click()
+    await view._confirm_delete(done)
+    assert f"**{escaped}** 삭제했어요" in _final_note(done)
+    picked = _click(["o1"])
+    await view._picked_rep(picked)
+    assert f"**{escaped}** 으로 지정했어요" in _final_note(picked)
+    await view._open_rep(_click())
+    assert any(o.label.startswith(rough) for o in _select(view).options)  # 메뉴는 원문
+
+    interaction = _command_interaction()
+    await reg_commands.handle_set_representative(
+        SimpleNamespace(session_factory=object()), interaction, "o1"
+    )
+    [sent] = interaction.followup.sent
+    assert f"**{escaped}** 으로 지정했어요" in sent["embed"].description
+
+
 async def test_delete_all_reports_unsubscribe(monkeypatch):
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)], reload_to=[])
 

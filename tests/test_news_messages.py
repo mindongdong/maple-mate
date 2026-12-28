@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -203,3 +204,20 @@ def test_to_entry_handles_missing_values():
     # 경험치가 비면 0% 가 아니라 조회 실패 — 0% 로 보면 다음 확인에서 가짜 역전이 난다.
     assert to_entry({"character_level": 288, "character_exp_rate": None}) is None
     assert to_entry({"character_level": None}) is None
+
+
+async def test_names_are_escaped_in_title_and_body():
+    rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
+    scene = replace(_scene(), names=dict.fromkeys(NAMES, rough))
+    single = await build_message(_Nexon(fail=True), [OVERTAKE], scene, overnight=False)
+    night = await build_message(_Nexon(), [OVERTAKE] * 2, scene, overnight=True)
+    level_up = await build_message(
+        _Nexon(), [Event(Kind.LEVEL_UP, "a", level=288)], scene, overnight=False
+    )
+    position = await build_position(_Nexon(fail=True), "a", scene, {"a": 0.28})
+    for message in (single, night, level_up, position):
+        text = f"{message.embed.title}\n{message.embed.description}"
+        assert escaped in text and rough not in text.replace(escaped, "")
+        assert "<@1>" not in text.replace(r"\<@1>", "")
+    assert single.embed.title.startswith(f"{escaped} 님이 {escaped} 님의")
+    assert position.embed.title.startswith(f"{escaped} 님은")

@@ -616,6 +616,16 @@ async def test_add_reports_duplicates_and_unresolved_names():
     assert rec.calls == []
 
 
+async def test_failed_nickname_is_escaped_in_the_reason():
+    ghost = Target(guild_id=1, discord_user_id=0, nickname="**<@1>**", ocid="")
+    resolve, _ = _resolver([], [TargetOutcome(ghost, error="없어요.")])
+    view, _ = _view(resolve=resolve)
+    click = _click()
+    await view.add_nicknames(click, ["**<@1>**"])
+    description = click.followup.sent[0]["embed"].description
+    assert r"• **\*\*\<@1>\*\*** — 없어요." in description
+
+
 async def test_blank_or_too_many_nicknames_are_rejected_before_any_lookup():
     """빈 닉네임 목록은 해석기에서 '서버 전체'를 뜻한다 — 해석기까지 가면 안 된다."""
     resolve, calls = _resolver([_target(7), _target(8)])

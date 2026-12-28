@@ -35,6 +35,8 @@ log = logging.getLogger(__name__)
 
 # 유저당 캐릭터 등록 상한(그릴링 9). 환경 무관 고정 규칙이라 모듈 상수로 둔다.
 MAX_CHARACTERS_PER_USER = 10
+# 메이플 닉네임 최대 글자 수(영문 12자, 한글 6자). 넘으면 없는 닉네임이라 넥슨에 묻지 않는다.
+MAX_NICKNAME_LENGTH = 12
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -79,15 +81,14 @@ async def resolve_ocid(
     nexon: NexonClient, nickname: str
 ) -> tuple[str | None, str | None]:
     """닉 → ocid. 성공 시 (ocid, None), 실패 시 (None, 사용자메시지)."""
+    if not 1 <= len(nickname) <= MAX_NICKNAME_LENGTH:
+        return None, GUEST_NOT_FOUND
     try:
         ocid = await nexon.get_ocid(nickname)
         return ocid, None
     except NexonAPIError as exc:
         if exc.error_class in (ErrorClass.INVALID_PARAM, ErrorClass.INVALID_ID):
-            return (
-                None,
-                f"'{nickname}' 닉네임을 찾을 수 없어요. 닉네임을 확인해 주세요.",
-            )
+            return None, GUEST_NOT_FOUND
         log.warning("ocid 조회 실패: %s", exc)
         return None, "넥슨 API 오류로 등록하지 못했어요. 잠시 후 다시 시도해 주세요."
 
@@ -952,6 +953,16 @@ async def resolve_guest_target(
     가용성 오류(장애·타임아웃·rate limit 등)는 `_fetch_one` 과 같은 기준으로 error_log 에 적재한다
     (운영 요약 집계 — 게스트라 discord_user_id 없음).
     """
+    if len(nickname) > MAX_NICKNAME_LENGTH:
+        return TargetOutcome(
+            target=Target(
+                guild_id=guild_id,
+                discord_user_id=GUEST_USER_ID,
+                nickname=nickname[:MAX_NICKNAME_LENGTH] + "…",
+                ocid="",
+            ),
+            error=GUEST_NOT_FOUND,
+        )
     try:
         ocid = await nexon.get_ocid(nickname)
     except NexonAPIError as exc:

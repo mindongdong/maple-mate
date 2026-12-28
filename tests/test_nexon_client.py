@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import time
 
 import httpx
 import pytest
+from PIL import Image
 
+from maple_mate.nexon import client as client_mod
 from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 
@@ -149,19 +152,24 @@ async def test_timeout_is_retried_then_raises_timeout():
     assert calls["n"] == 3  # 최초 1 + 재시도 2
 
 
+def _image(fmt: str = "PNG", size: tuple[int, int] = (1, 1)) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", size).save(out, fmt)
+    return out.getvalue()
+
+
 async def test_fetch_image_downloads_and_caches():
     calls = {"n": 0}
+    png = _image()
     url = "https://open.api.nexon.com/static/maplestory/item/icon/ABC"
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
-        return httpx.Response(
-            200, content=b"\x89PNG-bytes", headers={"content-type": "image/png"}
-        )
+        return httpx.Response(200, content=png, headers={"content-type": "image/png"})
 
     async with _client(handler) as client:
-        assert await client.fetch_image(url) == b"\x89PNG-bytes"
-        assert await client.fetch_image(url) == b"\x89PNG-bytes"
+        assert await client.fetch_image(url) == png
+        assert await client.fetch_image(url) == png
     assert calls["n"] == 1  # 두 번째는 캐시 → 네트워크 1회만
 
 
@@ -173,6 +181,84 @@ async def test_fetch_image_failure_raises_timeout_class():
         with pytest.raises(NexonAPIError) as exc:
             await client.fetch_image("https://x/icon")
     assert exc.value.error_class is ErrorClass.TIMEOUT
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "GIF", "JPEG", "WEBP"])
+async def test_fetch_image_accepts_supported_formats(fmt):
+    data = _image(fmt, (300, 300))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=data, headers={"content-type": "image/x"})
+
+    async with _client(handler) as client:
+        assert await client.fetch_image("https://x/icon") == data
+
+
+async def test_fetch_image_uses_its_own_connection():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "x-nxopen-api-key" not in request.headers
+        return httpx.Response(
+            200, content=_image(), headers={"content-type": "image/png"}
+        )
+
+    async with _client(handler) as client:
+        await client.fetch_image("https://open.api.nexon.com/static/icon")
+    assert client._client.is_closed and client._image_client.is_closed
+
+
+@pytest.mark.parametrize("cache", [True, False])
+@pytest.mark.parametrize(
+    "body, headers",
+    [
+        pytest.param(b"\x89PNG-bytes", {}, id="깨진 파일"),
+        pytest.param(_image()[:20], {}, id="잘린 헤더"),
+        pytest.param(_image("BMP"), {}, id="지원하지 않는 형식"),
+        pytest.param(_image(size=(1001, 1)), {}, id="넓은 그림"),
+        pytest.param(_image(size=(1, 1001)), {}, id="긴 그림"),
+        pytest.param(_image() + bytes(client_mod.IMAGE_MAX_BYTES), {}, id="큰 용량"),
+        pytest.param(_image(), {"content-encoding": "br"}, id="압축된 응답"),
+    ],
+)
+async def test_fetch_image_rejects_unsafe_image_without_retry_or_cache(
+    body, headers, cache
+):
+    calls = {"n": 0}
+
+    async def stream():
+        yield body
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(
+            200, content=stream(), headers={"content-type": "image/png", **headers}
+        )
+
+    async with _client(handler) as client:
+        for _ in range(2):
+            with pytest.raises(NexonAPIError) as exc:
+                await client.fetch_image("https://x/icon", cache=cache)
+            assert exc.value.code == "IMAGE_FETCH"
+            assert exc.value.error_class is ErrorClass.TIMEOUT
+    assert calls["n"] == 2  # 부를 때마다 한 번씩 — 재시도도 캐시도 없다
+
+
+async def test_fetch_image_stops_reading_an_endless_body():
+    sent = {"bytes": 0}
+
+    async def endless():
+        while True:
+            sent["bytes"] += 65536
+            yield bytes(65536)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=endless(), headers={"content-type": "image/png"}
+        )
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError):
+            await client.fetch_image("https://x/icon")
+    assert sent["bytes"] <= client_mod.IMAGE_MAX_BYTES + 65536
 
 
 # ── 키별 스로틀 버킷 (스케일 튜닝 3-1, ADR-0004) ──────────────────────
