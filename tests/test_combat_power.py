@@ -18,7 +18,7 @@ from maple_mate.character.combat_power import (
     count_sets,
     estimate_best_power,
 )
-from maple_mate.character.service import BestPower, fetch_best_power
+from maple_mate.character.service import BestPower, PowerInfo, fetch_best_power
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.service import Target, TargetOutcome
 
@@ -506,7 +506,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     async def fake_record(session_factory, **fields):
         recorded.append(fields)
 
-    monkeypatch.setattr(service, "fetch_spec", fake_spec)
+    monkeypatch.setattr(service, "fetch_power_info", fake_spec)
     monkeypatch.setattr(service, "fetch_best_power", fake_best)
     monkeypatch.setattr(char_commands.error_log, "record", fake_record)
     targets = [
@@ -516,41 +516,50 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     deps = SimpleNamespace(
         nexon=object(), session_factory=object(), combat_power_cache={}
     )
-    outcomes = await char_commands.fetch_spec_outcomes(deps, targets)
+    outcomes = await char_commands.fetch_spec_outcomes(deps, targets, detail=False)
     assert [o.data.best_power.value for o in outcomes] == [5, 5]
     [row] = recorded
     assert (row["error_type"], row["target_ocid"]) == ("power_estimate", "bad")
     assert len(row["detail"]) == 500  # 운영 요약 임베드 필드 상한(1,024자) 보호
 
 
-async def test_comparison_sorts_by_best_power_and_marks_fallback(monkeypatch):
+async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch):
     captured = {}
 
-    def fake_table(title, headers, rows, targets, *, footer, **_):
-        captured.update(rows=rows, footer=footer)
+    def fake_render(climbers, *, frame_ms):
+        captured["climbers"] = climbers
+        return b"GIF"
 
-    monkeypatch.setattr(char_commands.comparison, "table_image_message", fake_table)
+    async def fake_walk(nexon, image_url, emotion):
+        return [f"{image_url}:{emotion}".encode()]
+
+    monkeypatch.setattr(char_commands.spec_card, "render_spec_card", fake_render)
+    monkeypatch.setattr(char_commands.motion, "walk_frames", fake_walk)
 
     def outcome(name, best):
-        info = SimpleNamespace(
-            combat_power="1",
-            best_power=best,
-            hexa_core_by_type=(),
-            hexa_stat_triples=(),
-        )
+        info = PowerInfo(date=None, image_url=name, best_power=best)
         target = Target(guild_id=1, discord_user_id=None, nickname=name, ocid=name)
         return TargetOutcome(target=target, data=info)
 
     outcomes = [
+        outcome("미상", BestPower(None, estimated=False)),
         outcome("낮음", BestPower(100000000, estimated=False)),
         outcome("높음", BestPower(200000000, estimated=True)),
     ]
-    await char_commands.build_spec_comparison(
-        object(), outcomes, outcomes, title="t", footer="최신 기준"
+    embed, file = await char_commands.build_spec_comparison(
+        SimpleNamespace(nexon=object()),
+        outcomes,
+        outcomes,
+        title="t",
+        footer="최신 기준",
+        caption=lambda t: f"@{t.nickname}",
     )
-    assert [row[1] for row in captured["rows"]] == ["높음", "낮음"]
-    assert captured["rows"][1][2] == "1억*"
-    assert captured["footer"].splitlines() == [
-        "전투력 = 최고 프리셋 기준(계산값) · * = 최근 7일 최고값",
-        "최신 기준",
+    climbers = captured["climbers"]
+    assert [(c.name, c.owner, c.power_text) for c in climbers] == [
+        ("높음", "@높음", "2억"),
+        ("낮음", "@낮음", "1억"),  # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
+        ("미상", "@미상", "—"),
     ]
+    assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
+    assert file.filename == "spec.gif" and embed.image.url == "attachment://spec.gif"
+    assert embed.description is None and embed.footer.text == "최신 기준"

@@ -93,7 +93,7 @@ def _nickname_button() -> discord.ui.Button:
     )
 
 
-def _key_button(label: str = "API 키 등록") -> discord.ui.Button:
+def key_button(label: str = "API 키 등록") -> discord.ui.Button:
     return discord.ui.Button(
         label=label, style=discord.ButtonStyle.primary, custom_id=KEY_BUTTON_ID
     )
@@ -107,10 +107,10 @@ def add_register_buttons(view: discord.ui.View, text: str) -> bool:
     """
     if _NICKNAME_COMMAND in text:
         view.add_item(_nickname_button())
-        view.add_item(_key_button("API 키로 한 번에"))
+        view.add_item(key_button("API 키로 한 번에"))
         return True
     if _KEY_COMMAND in text:
-        view.add_item(_key_button())
+        view.add_item(key_button())
         return True
     return False
 

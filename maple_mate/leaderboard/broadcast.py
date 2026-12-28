@@ -20,11 +20,13 @@ import discord
 from ..bot import emojis, leaderboard_image
 from ..bot.dm import send_dm
 from ..bot.embeds import DATA_SOURCE
+from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.client import KST
+from ..nexon.errors import NexonAPIError
 from ..notification import service as channel_service
 from ..notification.scheduler import _resolve_channel
-from ..registration.realm import CHALLENGERS_ENABLED, Realm
+from ..registration.realm import CHALLENGERS_ENABLED, Realm, realm_title
 from ..registration.service import Target, get_all_character_targets, get_targets
 from . import service
 
@@ -57,54 +59,43 @@ class LeaderboardPayload:
 
 def _footer_text(now_date: date) -> str:
     """기준일 라벨 — 표시 레벨이 character/basic 라이브(오늘 현재)임을 명시 + 넥슨 출처표시(ADR-0011)."""
-    return f"기준: 오늘({now_date:%m/%d}) 현재 · {DATA_SOURCE}"
+    return f"오늘({now_date:%m/%d}) 현재 · {DATA_SOURCE}"
 
 
 def _embed_title(realm: Realm) -> str:
-    """리더보드 제목 — 본서버 '📈 경험치 리더보드', 챌린저스 '🏆 챌린저스 경험치 리더보드'(결정 9)."""
-    prefix = "🏆 챌린저스" if realm is Realm.CHALLENGERS else "📈"
-    return f"{prefix} 경험치 리더보드"
+    return realm_title("경험치 리더보드", realm)
 
 
-# 순위판 메달(Top3) + 임베드·그래프 공통 표기 상한(상위 10명 — 동일 순위 소스로 같은 10명).
-_MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
+# 그래프에 나오는 인원 상한. 1위만 환호하고 나머지는 웃는다(ADR-0033).
 _TOP_N = 10
-
-
-def _level_label(level: int, exp_rate: float | None) -> str:
-    """순위판 레벨 표기 — exp% 보강이 있으면 'Lv.287 (79%)', 없으면 'Lv.287'(ADR-0005 그레이스풀)."""
-    if exp_rate is None:
-        return f"Lv.{level}"
-    return f"Lv.{level} ({min(round(exp_rate), 99)}%)"
-
-
-def _rank_line(row: service.LeaderRow) -> str:
-    """임베드 순위 1행(위치) — 메달 · **닉** · 레벨(exp%)만(ADR-0011)."""
-    badge = _MEDALS.get(row.rank, f"`{row.rank}.`")
-    return f"{badge} **{row.nickname}** — {_level_label(row.level, row.exp_rate)}"
+_FIRST_POSE = ("A00", "E09")
+_POSE = ("A00", "E02")
 
 
 def _build_embed(
-    rows: Sequence[service.LeaderRow],
-    now_date: date,
-    title: str | None = None,
-    *,
-    note: str | None = None,
+    now_date: date, title: str, *, note: str | None = None
 ) -> discord.Embed:
-    """순위판(라이브 레벨 Top10) 텍스트 + 기간 추이 그래프 임베드. 제목 미지정 = 본서버 리더보드.
-
-    note(대상 지정 시 '미등록/데이터 없음' 안내)가 있으면 순위판 위에 한 줄 얹는다.
-    """
-    ranking = "\n".join(_rank_line(r) for r in rows[:_TOP_N])
-    description = f"{note}\n\n{ranking}" if note else ranking
+    """그래프 임베드. note = 대상 지정 시 '미등록/데이터 없음' 안내."""
     embed = discord.Embed(
-        title=title if title is not None else _embed_title(Realm.MAIN),
-        description=description,
-        color=discord.Color.from_rgb(255, 140, 0),
+        title=title, description=note, color=discord.Color.from_rgb(255, 140, 0)
     )
     embed.set_image(url=f"attachment://{_GRAPH_FILE}")
     embed.set_footer(text=_footer_text(now_date))
     return embed
+
+
+async def _face(
+    deps: Deps, row: service.LeaderRow, live: dict[str, tuple[int, float | None]]
+) -> bytes | None:
+    """얼굴로 쓸 캐릭터 그림. 라이브 레벨 조회가 이미 받은 basic 을 캐시에서 다시 읽는다."""
+    if row.ocid not in live:  # 방금 실패한 조회를 되풀이하지 않는다
+        return None
+    try:
+        basic = await deps.nexon.character_basic(row.ocid)
+    except NexonAPIError:
+        return None
+    pose = _FIRST_POSE if row.rank == 1 else _POSE
+    return await pose_image(deps.nexon, basic.get("character_image"), *pose)
 
 
 async def build_targets_payload(
@@ -119,14 +110,14 @@ async def build_targets_payload(
     requested_users: int | None = None,
     period_days: int = service.DEFAULT_PERIOD_DAYS,
 ) -> LeaderboardPayload | None:
-    """Target 리스트 → 최근 스냅샷 게이트 → 라이브 레벨 덮어쓰기 → Top10 순위판+기간 추이 그래프.
+    """Target 리스트 → 최근 스냅샷 게이트 → 라이브 레벨 덮어쓰기 → Top10 기간 추이 그래프.
 
     서버 리더보드(`build_payload`)와 `/내캐릭터 경험치`가 공유하는 코어(ADR-0018). labels =
     ocid → 표시 라벨. 수집이 등록 전 캐릭터로 확장돼도(결정 5) 스냅샷을 targets 의 (user, ocid)
     쌍으로 필터하므로 표시 대상은 호출측이 정한다. 기준일 = 대상들의 **가장 최근 스냅샷 일자**
     (보통 D-1 — 자정~넥슨 전일 데이터 생성 사이엔 D-2 로 자연 폴백, 특정 시각 가정 없음).
     **표시 레벨은 character/basic 라이브(오늘 현재)** 로 덮어쓰고, 그래프 끝에도 오늘 라이브
-    점을 붙여 임베드·그래프가 모두 '현재'로 일치한다(ADR-0011) — 폴백 시에도 신선도 무손실.
+    점을 붙여 선 끝과 얼굴 옆 레벨이 모두 '현재'로 일치한다(ADR-0011) — 폴백 시에도 신선도 무손실.
     정렬·게이트·이력은 스냅샷 기반 유지. 렌더는 to_thread(루프 비차단).
 
     period_days(기본 30) = 그래프 기간. 이력은 달력 앵커 샘플 날짜만 조회·표시하고, 그 빈
@@ -156,7 +147,7 @@ async def build_targets_payload(
         await service.snapshots_on(deps.session_factory, guild_id, ref_date, realm)
     )
 
-    # rows = 기준일 스냅샷 보유 캐릭터의 단일 출처(순위·미준비 제외) — 게이트 + 임베드 순위판의 베이스.
+    # rows = 기준일 스냅샷 보유 캐릭터의 단일 출처(순위·미준비 제외) — 게이트 + 그래프 순위의 베이스.
     rows, _excluded = service.build_rows(today_snaps, labels=labels)
     if len(rows) < min_ranked:  # 스냅샷 수 미달 → 발송/표시 생략
         return None
@@ -168,7 +159,7 @@ async def build_targets_payload(
     )
     display_rows = service.with_live_levels(rows, live)
 
-    # 그래프·순위판과 동일한 상위 _TOP_N(단일 순위 소스 = display_rows)만 기간 이력을 채운다.
+    # 그래프에 나오는 상위 _TOP_N 만 기간 이력을 채운다.
     top_rows = display_rows[:_TOP_N]
     top_ocids = {r.ocid for r in top_rows}
     dates = service.sample_dates(ref_date, period_days)
@@ -176,17 +167,26 @@ async def build_targets_payload(
         deps, guild_id, [t for t in targets if t.ocid in top_ocids], dates=dates
     )
 
-    # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 임베드 순위와 같은 '현재'.
+    # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 얼굴 순위와 같은 '현재'.
     series = await service.history_progress(
         deps.session_factory, guild_id, labels, dates, realm=realm
     )
     series = service.append_live_point(series, labels, live, today)
-    # dict 삽입 순서 = 순위 순서라 렌더러가 1위에 팔레트 선두색을 준다(구조적 일치, 렌더러는 재정렬 안 함).
-    # 단, 기간 내내 exp% 결손이라 그릴 점이 0개인 상위권 캐릭은 순위판엔 뜨지만 그래프 라인은 없다(드묾).
-    top_labels = [r.nickname for r in top_rows]
-    series = {label: series[label] for label in top_labels if label in series}
-    graph_buf = await asyncio.to_thread(
-        leaderboard_image.render_progress_graph, series, ref_date
+    faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
+    blank = [(d, None) for d in [*dates, today]]
+    # 순위순 — 1위가 팔레트 선두색. 기간 내내 exp% 가 없는 사람은 선 없이 얼굴·레벨만 나온다.
+    entries = [
+        leaderboard_image.ExpEntry(
+            name=row.nickname,
+            level=row.level,
+            percent=None if row.exp_rate is None else min(round(row.exp_rate), 99),
+            points=series.get(row.nickname, blank),
+            face=face,
+        )
+        for row, face in zip(top_rows, faces, strict=True)
+    ]
+    graph_png = await asyncio.to_thread(
+        leaderboard_image.render_progress_graph, entries
     )
     # 대상 지정 시: 표시된 유저 수와 요청 수를 비교해 빠진 인원(미등록·데이터 없음)을 한 줄 안내.
     note: str | None = None
@@ -198,8 +198,8 @@ async def build_targets_payload(
             note = f"{dropped}명은 미등록/데이터 없음이라 제외했어요."
 
     return LeaderboardPayload(
-        graph_png=graph_buf.getvalue(),
-        embed=_build_embed(display_rows, today, title, note=note),
+        graph_png=graph_png,
+        embed=_build_embed(today, title, note=note),
         ref_date=ref_date,
     )
 
@@ -237,7 +237,7 @@ async def build_specified_payload(
     realm: Realm = Realm.MAIN,
     period_days: int = service.DEFAULT_PERIOD_DAYS,
 ) -> LeaderboardPayload | None:
-    """대상 지정 `/경험치` payload — 지정 유저들의 **대표 캐릭터만** 순위판+그래프(정렬 (레벨, exp%) 유지).
+    """대상 지정 `/경험치` payload — 지정 유저들의 **대표 캐릭터만** 그래프(정렬 (레벨, exp%) 유지).
 
     무인자 리더보드(`build_payload`)와 달리 Top-10 상한이 무의미(≤5명)하고 매일 발송·DM 구독과
     무관하다. 미등록·데이터 없는 지정 유저는 빼고 표시하고 빠진 인원을 임베드에 안내한다. 전원 불가면

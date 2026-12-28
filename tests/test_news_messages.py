@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 from PIL import Image
 
-from maple_mate.bot import news_card
+from maple_mate.bot.canvas import Canvas
 from maple_mate.character.motion import pose_url
 from maple_mate.news import messages
 from maple_mate.news.messages import Scene, around, build_message, build_position
@@ -160,7 +160,7 @@ async def test_top_line_escapes_names_too():
 
 
 def test_card_drops_glyphs_the_font_lacks():
-    canvas = news_card._Canvas()
+    canvas = Canvas(100, 100)
     assert canvas.printable("🔥수찬🔥 K") == "수찬 K"
     assert canvas.printable("🔥🔥") == ""  # 카드에서는 캐릭터 닉네임으로 대신한다
 

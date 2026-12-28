@@ -107,8 +107,7 @@
        276.50303
       ]
      ]
-    },
-    "2026-07-03"
+    }
    ],
    "kwargs": {}
   }
@@ -123,7 +122,7 @@
    "embeds": [
     {
      "footer": {
-      "text": "기준: 오늘(07/04) 현재 · NEXON Open API"
+      "text": "오늘(07/04) 현재 · NEXON Open API"
      },
      "image": {
       "url": "attachment://leaderboard_graph.png"
@@ -131,7 +130,6 @@
      "flags": 0,
      "color": 16747520,
      "type": "rich",
-     "description": "🥇 **번개해적** — Lv.280 (25%)\n🥈 **달빛기사** — Lv.280 (22%)\n🥉 **눈꽃마법사** — Lv.276 (50%)",
      "title": "🏆 챌린저스 경험치 리더보드"
     }
    ],

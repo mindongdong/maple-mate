@@ -273,6 +273,11 @@ def _click(values=None):
     )
 
 
+class _BasicNexon:
+    async def character_basic(self, ocid: str) -> dict:
+        return {"character_level": 280}
+
+
 def _sync_view(monkeypatch, *, account, registered, back=False, reload_to=None):
     async def fake_get_characters(sf, scope, uid):
         return reload_to if reload_to is not None else registered
@@ -282,7 +287,9 @@ def _sync_view(monkeypatch, *, account, registered, back=False, reload_to=None):
 
     monkeypatch.setattr(reg_commands.service, "get_characters", fake_get_characters)
     monkeypatch.setattr(reg_commands.service, "has_personal_key", fake_has_key)
-    deps = SimpleNamespace(session_factory=object(), nexon=object(), cipher=object())
+    deps = SimpleNamespace(
+        session_factory=object(), nexon=_BasicNexon(), cipher=object()
+    )
     return reg_commands.AccountSyncView(
         deps,
         scope=1,
@@ -426,6 +433,9 @@ async def test_leave_goes_back_or_closes(monkeypatch):
     hub = click.original_edits[-1]["view"]
     assert isinstance(hub, reg_commands.CharacterManageView)
     assert hub.characters == registered and hub._last_interaction is click
+    # 동기화 임베드를 지우고 목록 그림을 다시 붙인다
+    assert click.original_edits[-1]["embed"] is None
+    assert len(click.original_edits[-1]["attachments"]) == 1
 
     async def boom(sf, scope, uid):
         raise RuntimeError("db down")
@@ -539,6 +549,7 @@ async def test_hub_sync_button_swaps_view_or_keeps_hub(monkeypatch):
     await hub._open_sync(click)
     assert click.response.deferred
     assert click.original_edits[-1]["view"] is sentinel_view and hub.is_finished()
+    assert click.original_edits[-1]["attachments"] == []  # 목록 그림은 치운다
     assert sentinel_view._last_interaction is click and built == [{"back": True}]
 
     hub2 = reg_commands.CharacterManageView(

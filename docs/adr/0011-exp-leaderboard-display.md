@@ -70,3 +70,7 @@
 **한계:** 알림 기간 설정이 필요해지면 `/경험치알림 켜기 기간:` 으로 확장한다(충돌 없음).
 
 **영향 파일:** [service.py](../../maple_mate/leaderboard/service.py)(`PERIOD_STEPS`·`sample_dates`·`history_progress(dates)`·`backfill(dates=)`), [broadcast.py](../../maple_mate/leaderboard/broadcast.py)(표시 대상 기간 백필), [leaderboard_image.py](../../maple_mate/bot/leaderboard_image.py)(날짜 비례 X축·날짜 라벨 솎기), [commands.py](../../maple_mate/leaderboard/commands.py)·[mychar/commands.py](../../maple_mate/mychar/commands.py)(`기간` 옵션).
+
+## 개정 (Amendment) — 2026-12-28: 글 순위표 폐기
+
+결정 4(임베드 순위판)를 없앴다. 순위·이름·레벨은 그래프 오른쪽 얼굴 줄이 대신한다. 절대 레벨 그래프, 순위 공식, 상위 10명 상한은 그대로다. 이유는 [ADR-0033](0033-visual-command-results.md) 결정 5에 있다.

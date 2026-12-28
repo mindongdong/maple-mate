@@ -45,19 +45,22 @@ class SpecInfo:
     ability_grade: str | None
     abilities: tuple[str, ...]
     symbols: SymbolSummary
-    hexa_cores: tuple[tuple[str, int, str], ...]  # (코어명, 레벨, 종류) — 단일 상세용
-    hexa_stats: tuple[str, ...]  # 스탯명 포함 라인 — 단일 상세용
-    hexa_core_by_type: tuple[
-        tuple[str, tuple[int, ...]], ...
-    ]  # (타입, (레벨들)) — 비교 색칩용
-    hexa_stat_triples: tuple[
-        tuple[int, int, int], ...
-    ]  # (메인, 서브1, 서브2) — 비교 누적막대용
+    hexa_cores: tuple[tuple[str, int, str], ...]  # (코어명, 레벨, 종류)
+    hexa_stats: tuple[str, ...]  # 스탯명 포함 라인
     date: str | None
     image_url: str | None = (
         None  # 캐릭터 외형 이미지 주소 — 단일 상세의 동작 GIF(ADR-0030)
     )
     best_power: BestPower | None = None  # 최고 프리셋 전투력(ADR-0032)
+
+
+@dataclass(frozen=True)
+class PowerInfo:
+    """비교 카드에 필요한 것만(ADR-0033)."""
+
+    date: str | None
+    image_url: str | None
+    best_power: BestPower | None = None
 
 
 def _to_int(value: object) -> int:
@@ -156,7 +159,7 @@ _HEXA_STAT_KEYS = (
 
 
 def parse_hexa_stats(hexamatrix_stat: dict) -> tuple[str, ...]:
-    """HEXA 스탯 코어 → 'main Lv.x / sub1 Lv.y / sub2 Lv.z' 라인 목록(순수함수, 단일 상세용)."""
+    """HEXA 스탯 코어 → 'main Lv.x / sub1 Lv.y / sub2 Lv.z' 라인 목록(순수함수)."""
     lines: list[str] = []
     for key in _HEXA_STAT_KEYS:
         for core in hexamatrix_stat.get(key) or []:
@@ -173,54 +176,6 @@ def parse_hexa_stats(hexamatrix_stat: dict) -> tuple[str, ...]:
             if parts:
                 lines.append(" / ".join(parts))
     return tuple(lines)
-
-
-# HEXA 코어 타입(실호출 확정: '스킬 코어'·'마스터리 코어'·'강화 코어'·'공용 코어', API 순서 고정).
-# 직업이 달라도 타입별 개수·순서가 같아(스킬2·마스터리4·강화4·공용3=13) 슬롯 라벨로 비교 가능.
-_CORE_TYPE_SHORT = {
-    "스킬 코어": "스킬",
-    "마스터리 코어": "마스터리",
-    "강화 코어": "강화",
-    "공용 코어": "공용",
-}
-
-
-def hexa_core_levels_by_type(
-    hexamatrix: dict,
-) -> tuple[tuple[str, tuple[int, ...]], ...]:
-    """HEXA 코어를 타입별로 묶어 레벨(정수)만 나열(순수함수, 비교 색칩용). 스킬명 제거.
-
-    예: (('스킬', (1, 4)), ('마스터리', (29, 19, 1, 23)), ('강화', (15, 2, 1, 1)),
-    ('공용', (1, 5, 4))). 타입 순서 = API 등장 순(스킬·마스터리·강화·공용).
-    """
-    groups: dict[str, list[int]] = {}
-    order: list[str] = []
-    for core in hexamatrix.get("character_hexa_core_equipment") or []:
-        raw_type = core.get("hexa_core_type", "")
-        short = _CORE_TYPE_SHORT.get(raw_type, raw_type or "코어")
-        if short not in groups:
-            groups[short] = []
-            order.append(short)
-        groups[short].append(_to_int(core.get("hexa_core_level")))
-    return tuple((t, tuple(groups[t])) for t in order)
-
-
-def hexa_stat_triples(hexamatrix_stat: dict) -> tuple[tuple[int, int, int], ...]:
-    """HEXA 스탯 코어를 (메인, 서브1, 서브2) 레벨 정수 튜플로(순수함수, 비교 누적막대용).
-
-    예: ((4, 10, 6), (8, 9, 3), (4, 10, 6)). 코어당 세 값의 합 = 20.
-    """
-    triples: list[tuple[int, int, int]] = []
-    for key in _HEXA_STAT_KEYS:
-        for core in hexamatrix_stat.get(key) or []:
-            triples.append(
-                (
-                    _to_int(core.get("main_stat_level")),
-                    _to_int(core.get("sub_stat_level_1")),
-                    _to_int(core.get("sub_stat_level_2")),
-                )
-            )
-    return tuple(triples)
 
 
 # ── 주간(7일) 최고 전투력 (date 별 character/stat + 인메모리 캐시) ────────────────
@@ -353,8 +308,14 @@ async def fetch_best_power(
     return BestPower(value, estimated=False, issue=issue)
 
 
+async def fetch_power_info(nexon: NexonClient, ocid: str) -> PowerInfo:
+    """비교 카드용 — character/basic 1콜(전투력은 fetch_best_power 가 채운다)."""
+    basic = await nexon.character_basic(ocid)
+    return PowerInfo(date=basic.get("date"), image_url=basic.get("character_image"))
+
+
 async def fetch_spec(nexon: NexonClient, ocid: str) -> SpecInfo:
-    """character basic·stat·ability·symbol·hexamatrix·hexamatrix-stat 조합 (date 무지정)."""
+    """character basic·stat·ability·symbol·hexamatrix·hexamatrix-stat 조합 — 1명 상세용 (date 무지정)."""
     basic = await nexon.character_basic(ocid)
     stat = await nexon.character_stat(ocid)
     ability = await nexon.character_ability(ocid)
@@ -373,8 +334,6 @@ async def fetch_spec(nexon: NexonClient, ocid: str) -> SpecInfo:
         symbols=summarize_symbols(symbol.get("symbol")),
         hexa_cores=parse_hexa_cores(hexa),
         hexa_stats=parse_hexa_stats(hexa_stat),
-        hexa_core_by_type=hexa_core_levels_by_type(hexa),
-        hexa_stat_triples=hexa_stat_triples(hexa_stat),
         date=basic.get("date"),
         image_url=basic.get("character_image"),
     )

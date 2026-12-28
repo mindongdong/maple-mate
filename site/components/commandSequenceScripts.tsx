@@ -42,55 +42,14 @@ export type Run = {
 
 /* ---- 결과 임베드 조각(픽스처 messages[] 카피 그대로) ---- */
 
-function ShotImg({ run, alt }: { run: string; alt: string }) {
+function ShotImg({ run, alt, ext = 'png' }: { run: string; alt: string; ext?: 'png' | 'gif' }) {
   return (
     <img
       className="mm-tut-seq-shot"
-      src={`/shots/demo-${run}.png`}
+      src={`/shots/demo-${run}.${ext}`}
       alt={alt}
       loading="lazy"
     />
-  )
-}
-
-/** 리더보드 순위 한 줄 — **닉** — Lv.X (Y%) (픽스처 description 형식). */
-function RankLine({ nick, lv }: { nick: string; lv: string }) {
-  return (
-    <>
-      <b className="mm-rank-name">{nick}</b>
-      <span className="mm-rank-lv"> — {lv}</span>
-    </>
-  )
-}
-
-/** 랭크 텍스트 임베드(경험치 리더보드 — 메달·**닉** — Lv.X (Y%)). */
-function RankEmbed({
-  title,
-  lines,
-  footer,
-  run,
-  alt,
-}: {
-  title: string
-  lines: { medal: string; node: React.ReactNode }[]
-  footer: string
-  run: string
-  alt: string
-}) {
-  return (
-    <div className="mm-embed">
-      <div className="mm-embed-title">{title}</div>
-      <div className="mm-rank-list">
-        {lines.map((l, i) => (
-          <div className="mm-rank-line" key={i}>
-            <span className="mm-rank-badge">{l.medal}</span>
-            <span>{l.node}</span>
-          </div>
-        ))}
-      </div>
-      <ShotImg run={run} alt={alt} />
-      <div className="mm-embed-footer">{footer}</div>
-    </div>
   )
 }
 
@@ -117,27 +76,29 @@ const FIELD_STARFORCE_SCOPE: EmbedField = {
   ),
 }
 
-/** 표 결과 임베드(스펙·유니온·스타포스·잠재·내캐릭터) — 제목 + 대상줄 + PNG + 푸터. */
-function TableEmbed({
+/** 결과 임베드 — 제목 + 대상줄(그림 안에 이름이 있으면 생략) + 이미지 + 푸터. */
+function ResultEmbed({
   title,
   targets,
   fields,
   footer,
   run,
   alt,
+  ext,
 }: {
   title: string
-  targets: string
+  targets?: string
   fields?: EmbedField[]
   footer: string
   run: string
   alt: string
+  ext?: 'png' | 'gif'
 }) {
   return (
     <div className="mm-embed">
       <div className="mm-embed-title">{title}</div>
-      <div className="mm-tut-seq-targets">👤 {targets}</div>
-      <ShotImg run={run} alt={alt} />
+      {targets && <div className="mm-tut-seq-targets">👤 {targets}</div>}
+      <ShotImg run={run} alt={alt} ext={ext} />
       {fields?.map((f) => (
         <div className="mm-tut-seq-field" key={f.h}>
           <div className="mm-tut-seq-field-name">{f.h}</div>
@@ -188,14 +149,9 @@ export const S6_SCRIPT: Run[] = [
     desc: '레벨 추이 리더보드',
     params: expParams(),
     reply: (
-      <RankEmbed
-        title="📈 경험치 리더보드"
-        lines={[
-          { medal: '🥇', node: <RankLine nick="홍길동전사" lv="Lv.291 (3%)" /> },
-          { medal: '🥈', node: <RankLine nick="불꽃아크" lv="Lv.290 (51%)" /> },
-          { medal: '🥉', node: <RankLine nick="바람궁수" lv="Lv.285 (12%)" /> },
-        ]}
-        footer="기준: 오늘(10/07) 현재 · NEXON Open API"
+      <ResultEmbed
+        title="경험치 리더보드"
+        footer="오늘(10/07) 현재 · NEXON Open API"
         run="exp_main"
         alt="/경험치 리더보드 그래프"
       />
@@ -211,14 +167,9 @@ export const S6_SCRIPT: Run[] = [
       모드: { p: '모드', v: '챌린저스', pick: 'choice', opts: ['본서버', '챌린저스'] },
     }),
     reply: (
-      <RankEmbed
+      <ResultEmbed
         title="🏆 챌린저스 경험치 리더보드"
-        lines={[
-          { medal: '🥇', node: <RankLine nick="번개해적" lv="Lv.280 (25%)" /> },
-          { medal: '🥈', node: <RankLine nick="달빛기사" lv="Lv.280 (22%)" /> },
-          { medal: '🥉', node: <RankLine nick="눈꽃마법사" lv="Lv.276 (50%)" /> },
-        ]}
-        footer="기준: 오늘(07/04) 현재 · NEXON Open API"
+        footer="오늘(07/04) 현재 · NEXON Open API"
         run="exp_challengers"
         alt="/경험치 챌린저스 리더보드 그래프"
       />
@@ -234,12 +185,9 @@ export const S6_SCRIPT: Run[] = [
       유저1: { p: '유저1', v: '@동민', pick: 'member' },
     }),
     reply: (
-      <RankEmbed
-        title="📈 경험치 리더보드"
-        lines={[
-          { medal: '🥇', node: <RankLine nick="바람궁수" lv="Lv.285 (12%)" /> },
-        ]}
-        footer="기준: 오늘(10/07) 현재 · NEXON Open API"
+      <ResultEmbed
+        title="경험치 리더보드"
+        footer="오늘(10/07) 현재 · NEXON Open API"
         run="exp_target"
         alt="/경험치 지정 유저 그래프"
       />
@@ -249,18 +197,18 @@ export const S6_SCRIPT: Run[] = [
   {
     speed: 'fast',
     cmd: '스펙',
-    desc: '전투력·스펙 비교',
+    desc: '전투력 비교',
     params: [
       { p: '유저1', v: '@수찬' },
       { p: '유저2', v: '@동민' },
       { p: '유저3', v: '@진혁' },
     ],
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="스펙 비교"
-        targets="불꽃아크 · 홍길동전사 · 바람궁수"
         footer="최신 기준 · NEXON Open API"
         run="spec_three"
+        ext="gif"
         alt="/스펙 비교 결과 카드"
       />
     ),
@@ -272,7 +220,7 @@ export const S6_SCRIPT: Run[] = [
     desc: '장비 아이템 비교',
     params: [{ p: '부위', v: '무기' }],
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="아이템 — 무기"
         targets="바람궁수 · 홍길동전사 · 불꽃아크"
         footer="등록자 전원(3명)을 비교했어요 · 최신 기준 · NEXON Open API"
@@ -288,7 +236,7 @@ export const S6_SCRIPT: Run[] = [
     desc: '유니온·아티팩트 비교',
     params: [],
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="유니온 비교"
         targets="불꽃아크 · 홍길동전사 · 바람궁수"
         footer="등록자 전원(3명)을 비교했어요 · 2026-07-03 기준 · NEXON Open API"
@@ -304,11 +252,12 @@ export const S6_SCRIPT: Run[] = [
     desc: '내 캐릭터끼리 비교',
     params: [{ p: '항목', v: '스펙' }],
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="내 캐릭터 스펙 비교"
         targets="동민"
         footer="최신 기준 · NEXON Open API"
         run="mychar_spec"
+        ext="gif"
         alt="/내캐릭터 스펙 비교 카드"
       />
     ),
@@ -327,7 +276,7 @@ export const S9_SCRIPT: Run[] = [
     desc: '스타포스 운빨 비교',
     params: starforceParams(),
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="스타포스 운빨 비교"
         targets="동민 · 수찬"
         fields={[
@@ -358,7 +307,7 @@ export const S9_SCRIPT: Run[] = [
       대상1: { p: '대상1', v: '@수찬', pick: 'member' },
     }),
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="스타포스 운빨 비교"
         targets="수찬"
         fields={[FIELD_ACCOUNT_SUM, FIELD_STARFORCE_SCOPE]}
@@ -375,7 +324,7 @@ export const S9_SCRIPT: Run[] = [
     desc: '잠재 메소·큐브 비교',
     params: [{ p: '기간', v: '최근30일' }],
     reply: (
-      <TableEmbed
+      <ResultEmbed
         title="잠재 메소·큐브 비교"
         targets="수찬 · 진혁 · 동민"
         fields={[FIELD_ACCOUNT_SUM]}

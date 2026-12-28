@@ -24,19 +24,30 @@ from typing import Any
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT))  # 레포 루트 기준 실행 — maple_mate 패키지 import
 
+from maple_mate.bot.character_card import (  # noqa: E402
+    CharacterTile,
+    render_character_list,
+    render_registered,
+)
 from maple_mate.bot.item_card import (  # noqa: E402
     CardPotential,
     ItemCard,
     render_item_cards,
 )
-from maple_mate.bot.leaderboard_image import render_progress_graph  # noqa: E402
+from maple_mate.bot.leaderboard_image import (  # noqa: E402
+    ExpEntry,
+    render_progress_graph,
+)
 from maple_mate.bot.scheduler_card import render_scheduler_card  # noqa: E402
+from maple_mate.bot.spec_card import Climber, render_spec_card  # noqa: E402
 from maple_mate.bot.table_image import (  # noqa: E402
     GradeBadges,
     Highlight,
-    NumGrid,
     render_table_image,
 )
+from maple_mate.character.commands import rank_emotions  # noqa: E402
+from maple_mate.character.motion import FRAME_COUNT, FRAME_MS  # noqa: E402
+from maple_mate.character.service import format_eok  # noqa: E402
 from maple_mate.leaderboard.service import (  # noqa: E402
     sample_dates,
 )
@@ -60,6 +71,77 @@ def _icon(name: str) -> bytes:
     같은 렌더러가 만든 칸이라 factor=1 로 재배치되어 원본과 픽셀 동일하게 얹힌다.
     """
     return (_ICONS / f"{name}.png").read_bytes()
+
+
+# 데모 닉 → 외형. 랭킹에 공개된 캐릭터의 모습만 빌렸고 닉·수치는 가상이다.
+_CHARACTERS = Path(__file__).resolve().parent / "characters"
+_LOOKS = {
+    "홍길동전사": "warrior",
+    "불꽃아크": "arc",
+    "바람궁수": "archer",
+    "이글루법사": "mage",
+    "눈꽃마법사": "mage",
+    "캐논슈터": "pirate",
+    "번개해적": "pirate",
+    "나이트로드": "thief",
+    "달빛기사": "thief",
+}
+
+
+def _character(nick: str, action: str, emotion: str) -> bytes:
+    return (_CHARACTERS / f"{_LOOKS[nick]}_{action}_{emotion}.png").read_bytes()
+
+
+def _exp_graph(series: dict[str, list[tuple[date, float]]]) -> bytes:
+    """순위순 {닉: [(날짜, 진행도)]} → 봇과 같은 그래프."""
+    entries = []
+    for i, (nick, points) in enumerate(series.items()):
+        level, rate = divmod(points[-1][1], 1)
+        entries.append(
+            ExpEntry(
+                nick,
+                int(level),
+                min(round(rate * 100), 99),
+                points,
+                _character(nick, "A00", "E09" if i == 0 else "E02"),
+            )
+        )
+    return render_progress_graph(entries)
+
+
+def _spec_card(rows: list[tuple[str, str, int]]) -> bytes:
+    """순위순 (닉, 이름 아래 글씨, 전투력) → 봇과 같은 카드."""
+    climbers = [
+        Climber(
+            nick,
+            caption,
+            power,
+            format_eok(power),
+            [_character(nick, f"A02.{i}", emotion) for i in range(FRAME_COUNT)],
+        )
+        for (nick, caption, power), emotion in zip(rows, rank_emotions(len(rows)))
+    ]
+    return render_spec_card(climbers, frame_ms=FRAME_MS)
+
+
+def build_list() -> bytes:
+    """/캐릭터목록 — 본서버 2 + 챌린저스 1."""
+    rows = [
+        ("홍길동전사", 275, False, True),
+        ("불꽃아크", 268, False, False),
+        ("눈꽃마법사", 270, True, True),
+    ]
+    tiles = [
+        CharacterTile(nick, level, challengers, rep, _character(nick, "A00", "E02"))
+        for nick, level, challengers, rep in rows
+    ]
+    return render_character_list(tiles, 10)
+
+
+def build_registered() -> bytes:
+    """/캐릭터등록 완료."""
+    image = _character("바람궁수", "A06", "E09")
+    return render_registered("바람궁수", 261, "스카니아", image)
 
 
 def build_exp() -> bytes:
@@ -140,55 +222,19 @@ def build_exp() -> bytes:
     series = {
         nick: [(d, v) for d, v in zip(days, track)] for nick, track in tracks.items()
     }
-    return render_progress_graph(series, ref_date=days[-1]).getvalue()
+    ranked = sorted(series.items(), key=lambda kv: kv[1][-1][1], reverse=True)
+    return _exp_graph(dict(ranked))
 
 
 def build_spec() -> bytes:
-    """/스펙 비교표 — 전투력 + HEXA 코어 격자(NumGrid) + 스탯 코어 3종."""
-    core_cols = (("스킬", 2), ("마스터리", 4), ("강화", 4), ("공용", 3))
-    stat_cols = ("스탯 코어 I", "스탯 코어 II", "스탯 코어 III")
-    headers = ["순위", "캐릭터", "전투력", *(name for name, _ in core_cols), *stat_cols]
-    aligns = ["center", "left", "left", *(["center"] * (len(headers) - 3))]
-    # 스탯 코어 3종은 각 칸 합이 20(첫 칸=메인, 볼드). 전투력은 5억 이하.
-    rows = [
+    """/스펙 비교 카드."""
+    return _spec_card(
         [
-            "1",
-            "홍길동전사",
-            Highlight("4.8억"),
-            NumGrid((30, 30), 2),
-            NumGrid((30, 28, 25, 20), 4),
-            NumGrid((30, 30, 28, 24), 4),
-            NumGrid((30, 22, 10), 3),
-            NumGrid((8, 7, 5), 3, bold_first=True, highlight_first=True),
-            NumGrid((7, 9, 4), 3, bold_first=True, highlight_first=True),
-            NumGrid((8, 6, 6), 3, bold_first=True, highlight_first=True),
-        ],
-        [
-            "2",
-            "불꽃아크",
-            "4.1억",
-            NumGrid((30, 28), 2),
-            NumGrid((30, 25, 22, 18), 4),
-            NumGrid((30, 28, 25, 20), 4),
-            NumGrid((28, 20, 8), 3),
-            NumGrid((6, 8, 6), 3, bold_first=True),
-            NumGrid((5, 9, 6), 3, bold_first=True),
-            NumGrid((7, 8, 5), 3, bold_first=True),
-        ],
-        [
-            "3",
-            "바람궁수",
-            "3.2억",
-            NumGrid((28, 25), 2),
-            NumGrid((28, 22, 18, 15), 4),
-            NumGrid((28, 25, 20, 16), 4),
-            NumGrid((25, 18, 6), 3),
-            NumGrid((5, 10, 5), 3, bold_first=True),
-            NumGrid((6, 9, 5), 3, bold_first=True),
-            NumGrid((5, 8, 7), 3, bold_first=True),
-        ],
-    ]
-    return render_table_image(headers, rows, aligns=aligns)
+            ("홍길동전사", "수찬", 482_100_000),
+            ("불꽃아크", "동민", 410_500_000),
+            ("바람궁수", "민지", 324_000_000),
+        ]
+    )
 
 
 def build_union() -> bytes:
@@ -382,9 +428,6 @@ def build_scheduler() -> bytes:
 _MARKERS = {
     # 표(render_table_image) 셀 데코레이터
     "Highlight": lambda d: Highlight(d["text"]),
-    "NumGrid": lambda d: NumGrid(
-        tuple(d["values"]), d["slots"], d["bold_first"], d["highlight_first"]
-    ),
     "GradeBadges": lambda d: GradeBadges(tuple(tuple(it) for it in d["items"])),
     # 아이템 카드(render_item_cards)
     "CardPotential": lambda d: CardPotential(d["grade"], tuple(d["options"])),
@@ -460,13 +503,16 @@ def build_from_fixture(run: str) -> bytes:
     """픽스처 1런 → PNG bytes. 렌더러별로 날짜 문자열만 date/datetime 으로 승격한다."""
     name, args, kwargs = _load_render(run)
     if name == "render_progress_graph":
-        # args = [series{nick: [[iso, level], ...]}, ref_iso] — 날짜 문자열을 date 로.
-        series_raw, ref_iso = args
+        # args = [series{nick: [[iso, level], ...]}] 순위순 — 날짜 문자열을 date 로.
+        (series_raw,) = args
         series = {
             nick: [(date.fromisoformat(d), lvl) for d, lvl in points]
             for nick, points in series_raw.items()
         }
-        return render_progress_graph(series, date.fromisoformat(ref_iso)).getvalue()
+        return _exp_graph(series)
+    if name == "render_spec_card":
+        (rows,) = args
+        return _spec_card(rows)
     if name == "render_table_image":
         headers, rows = args
         return render_table_image(headers, rows, **kwargs)
@@ -483,7 +529,7 @@ def build_from_fixture(run: str) -> bytes:
 
 
 # 픽스처 11런 — 파일명 순서는 §3 대본 흐름(경험치→스펙→아이템→유니온→내캐릭터,
-# 스타포스→잠재→스케줄러)을 따른다. demo-<run>.png 로 출력.
+# 스타포스→잠재→스케줄러)을 따른다. demo-<run>.png(스펙은 .gif)로 출력.
 _FIXTURE_RUNS = [
     "exp_main",
     "exp_challengers",
@@ -509,7 +555,9 @@ def main() -> None:
     _OUT.mkdir(parents=True, exist_ok=True)
     print(f"데모 스크린샷 생성 → {_OUT.relative_to(_ROOT)}")
     _write("exp.png", build_exp())
-    _write("spec.png", build_spec())
+    _write("spec.gif", build_spec())
+    _write("list.png", build_list())
+    _write("registered.png", build_registered())
     _write("union.png", build_union())
     _write("starforce.png", build_starforce())
     _write("potential.png", build_potential())
@@ -517,7 +565,9 @@ def main() -> None:
     _write("scheduler.png", build_scheduler())
     print("데모 애니 픽스처 복원 →")
     for run in _FIXTURE_RUNS:
-        _write(f"demo-{run}.png", build_from_fixture(run))
+        data = build_from_fixture(run)
+        suffix = "gif" if data.startswith(b"GIF") else "png"
+        _write(f"demo-{run}.{suffix}", data)
     print("완료.")
 
 

@@ -47,7 +47,7 @@ class CharacterRegisterResult:
     ok: bool
     nickname: str | None = None
     level: int | None = None
-    character_count: int = 0  # 등록 후 이 유저의 총 캐릭터 수
+    ocid: str | None = None
     error: str | None = None
 
 
@@ -206,10 +206,7 @@ async def register_character(
         )
         await session.commit()
 
-    count = len(existing) + 1 if is_new else len(existing)
-    return CharacterRegisterResult(
-        ok=True, nickname=nickname, level=level, character_count=count
-    )
+    return CharacterRegisterResult(ok=True, nickname=nickname, level=level, ocid=ocid)
 
 
 async def register_key(
@@ -288,6 +285,20 @@ def pick_representative(
         if match is not None:
             return match
     return sorted(pool, key=_auto_key)[0]
+
+
+def realm_representatives(characters: Sequence[CharacterInfo]) -> set[str]:
+    """본서버·챌린저스 각각의 대표 ocid(순수). characters = get_characters 결과(자동 대표 순).
+
+    공개 명령은 realm 마다 pick_representative 로 대표를 따로 고른다. 전체 대표가 그 realm 에
+    없으면 핀이 무시되고 자동 순서의 첫 캐릭터가 대표라, 목록만으로 같은 답이 나온다.
+    """
+    picked: set[str] = set()
+    for realm in Realm:
+        pool = [c for c in characters if in_realm(c.world, realm)]
+        if pool:
+            picked.add(next((c for c in pool if c.is_representative), pool[0]).ocid)
+    return picked
 
 
 async def _load_user_characters(

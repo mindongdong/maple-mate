@@ -122,6 +122,21 @@ async def character_gif(nexon: NexonClient, image_url: str | None) -> bytes | No
     return gif
 
 
+async def walk_frames(
+    nexon: NexonClient, image_url: str | None, emotion: str
+) -> list[bytes]:
+    """표정을 지정한 걷기 프레임 PNG 들(300×300 투명). 하나라도 받지 못하면 빈 목록."""
+    if not image_url:
+        return []
+    frames = await asyncio.gather(
+        *(
+            pose_image(nexon, image_url, f"{ACTION}.{i}", emotion)
+            for i in range(FRAME_COUNT)
+        )
+    )
+    return [] if None in frames else frames
+
+
 async def pose_image(
     nexon: NexonClient, image_url: str | None, action: str, emotion: str
 ) -> bytes | None:

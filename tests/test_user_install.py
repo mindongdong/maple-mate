@@ -74,7 +74,11 @@ def _interaction(
 
 
 def _deps() -> SimpleNamespace:
-    return SimpleNamespace(session_factory=object(), nexon=object(), cipher=object())
+    async def character_basic(ocid):
+        return {"character_level": 280, "world_name": "스카니아"}
+
+    nexon = SimpleNamespace(character_basic=character_basic)
+    return SimpleNamespace(session_factory=object(), nexon=nexon, cipher=object())
 
 
 # ── resolve_scope 4분기 (§3-1) ───────────────────────────────────────────────
@@ -210,7 +214,7 @@ async def test_register_in_dm_uses_workspace_scope(monkeypatch):
         *, nexon, session_factory, guild_id, discord_user_id, nickname
     ):
         captured.update(guild_id=guild_id, discord_user_id=discord_user_id)
-        return SimpleNamespace(ok=True, nickname=nickname, level=280, character_count=1)
+        return SimpleNamespace(ok=True, nickname=nickname, level=280, ocid="o1")
 
     async def fake_has_key(session_factory, guild_id, discord_user_id):
         captured["key_guild_id"] = guild_id
@@ -225,7 +229,7 @@ async def test_register_in_dm_uses_workspace_scope(monkeypatch):
     assert captured["guild_id"] == DM_WORKSPACE_ID
     assert captured["key_guild_id"] == DM_WORKSPACE_ID
     [sent] = interaction.followup.sent
-    assert "등록 완료" in sent["embed"].title
+    assert sent["file"].filename == "registered.png" and sent["ephemeral"]
 
 
 async def test_register_in_foreign_guild_rejected(monkeypatch):

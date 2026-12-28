@@ -109,7 +109,7 @@ async def handle_my_spec(
     await defer(interaction)
 
     outcomes = await character.fetch_spec_outcomes(
-        deps, targets, command="내캐릭터 스펙"
+        deps, targets, detail=len(targets) == 1, command="내캐릭터 스펙"
     )
     successes = [o for o in outcomes if o.ok]
     if not successes:
@@ -138,7 +138,7 @@ async def handle_my_spec(
         outcomes,
         title="내 캐릭터 스펙 비교",
         footer=footer,
-        label=char_label,
+        caption=lambda t: (t.world or "") if is_challengers(t.world) else "",
     )
     embed.description = _owner_line(targets[0])
     await interaction.followup.send(embed=embed, file=file)
@@ -179,7 +179,7 @@ async def handle_my_exp(
     interaction: discord.Interaction,
     period_days: int = exp_service.DEFAULT_PERIOD_DAYS,
 ) -> None:
-    """`/내캐릭터 경험치`: defer 전 0캐릭/DM 판정 → 멱등 백필 → 캐릭별 Top10 순위판+기간 그래프.
+    """`/내캐릭터 경험치`: defer 전 0캐릭/DM 판정 → 멱등 백필 → 캐릭별 Top10 기간 그래프.
 
     `_resolve_my_targets` 를 쓰지 않는다 — 상위 5 절단은 스펙·아이템 전용이고 경험치는
     무인자 = 등록 전체(상한 10 = Top10 파이프라인과 정합, 결정 4). realm 혼합 한 그래프
@@ -211,8 +211,8 @@ async def handle_my_exp(
         deps,
         scope,
         targets,
-        labels={t.ocid: char_label(t) for t in targets},
-        title="📈 내 캐릭터 경험치",
+        labels={t.ocid: t.nickname for t in targets},
+        title="내 캐릭터 경험치",
         min_ranked=1,  # 1캐릭 = 1라인 그래프 허용(graceful)
         realm=None,  # 본서버·챌린저스 혼합(결정 7)
         period_days=period_days,
@@ -223,7 +223,7 @@ async def handle_my_exp(
         )
         return
     embed = payload.embed
-    embed.description = f"{_owner_line(targets[0])}\n\n{embed.description}"
+    embed.description = _owner_line(targets[0])
     await interaction.followup.send(embed=embed, files=payload.to_files())
 
 
@@ -251,7 +251,7 @@ def setup(bot: discord.Client) -> None:
 
     @group.command(
         name="스펙",
-        description="내 등록 캐릭터끼리 전투력·HEXA 스펙을 비교합니다 (미지정 시 전체, 최대 5개).",
+        description="내 등록 캐릭터끼리 전투력을 비교합니다 (미지정 시 전체, 최대 5개).",
     )
     @app_commands.rename(
         char1="캐릭터1",

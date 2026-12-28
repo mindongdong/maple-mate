@@ -143,26 +143,6 @@ def test_render_table_image_returns_valid_png():
     assert img.width > 0 and img.height > 0
 
 
-def test_render_table_image_numgrid_returns_valid_png():
-    # 칸 그리드(코어)·부족분 0채움(공용 2값/3칸)·빈 코어(스탯 III)·볼드 첫칸이 섞여도 렌더 OK.
-    png = table_image.render_table_image(
-        ["순위", "캐릭터", "공용", "스탯 코어 I", "스탯 코어 III"],
-        [
-            [
-                "1",
-                "손바",
-                table_image.NumGrid((1, 1), 3),  # 3칸인데 2값 → 마지막 칸 0
-                table_image.NumGrid((4, 10, 6), 3, bold_first=True),
-                table_image.NumGrid((), 3, bold_first=True),  # 빈 코어 → 0 0 0
-            ],
-        ],
-        aligns=["center", "left", "center", "center", "center"],
-    )
-    assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    img = Image.open(io.BytesIO(png))
-    assert img.width > 0 and img.height > 0
-
-
 def test_highlight_cell_renders_gold_only_when_wrapped():
     # Highlight 셀은 금색(_BEST) 픽셀을 남기고, 일반 문자열 셀은 남기지 않는다.
     def has_gold(png: bytes) -> bool:
@@ -176,24 +156,6 @@ def test_highlight_cell_renders_gold_only_when_wrapped():
     without = table_image.render_table_image(["유니온"], [["9348"]], aligns=["center"])
     assert has_gold(with_highlight)
     assert not has_gold(without)
-
-
-def test_numgrid_highlight_first_renders_gold_only_when_set():
-    # highlight_first=True 면 첫 칸이 금색(_BEST)으로, 아니면 일반색으로 그려진다.
-    def has_gold(png: bytes) -> bool:
-        img = Image.open(io.BytesIO(png)).convert("RGB")
-        colors = img.getcolors(maxcolors=img.width * img.height) or []
-        return any(color == table_image._BEST for _, color in colors)
-
-    highlighted = table_image.render_table_image(
-        ["스탯"],
-        [[table_image.NumGrid((4, 10, 6), 3, bold_first=True, highlight_first=True)]],
-    )
-    plain = table_image.render_table_image(
-        ["스탯"], [[table_image.NumGrid((4, 10, 6), 3, bold_first=True)]]
-    )
-    assert has_gold(highlighted)
-    assert not has_gold(plain)
 
 
 def test_table_image_message_embed_has_legend_and_attachment():

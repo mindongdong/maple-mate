@@ -4,7 +4,7 @@
 - `/캐릭터등록 닉네임` — 메이플 캐릭터를 등록(유저당 N개, 상한 10).
 - `/키등록 api키` — 개인 API 키 등록(유저당 1개, 이력류 조회 개방) → 성공 시 계정 동기화 화면(ADR-0025).
 - `/대표지정 캐릭터` — 공개 명령(스펙·경험치 등)에 쓸 대표 캐릭터 지정(본인 캐릭터 자동완성).
-- `/캐릭터목록` — 등록 캐릭터·레벨·대표·키 등록 여부(ephemeral) + 관리 허브(계정 동기화·삭제·대표 변경·키 삭제,
+- `/캐릭터목록` — 등록 캐릭터 그림·대표(ephemeral, ADR-0033) + 관리 허브(계정 동기화·삭제·대표 변경·키 삭제,
   ADR-0023·0025).
 
 개인 키 노출 최소화를 위해 응답은 항상 ephemeral.
@@ -12,18 +12,28 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 import discord
 from discord import app_commands
 
-from ..bot import cooldowns, emojis
+from ..bot import cooldowns
+from ..bot.character_card import (
+    CharacterTile,
+    render_character_list,
+    render_registered,
+)
 from ..bot.embeds import defer, make_embed
 from ..bot.scope import MSG_UNAVAILABLE, resolve_scope
+from ..character.motion import pose_image
 from ..dependencies import Deps
+from ..nexon.errors import NexonAPIError
 from . import service
-from .prompt import with_register_prompt
+from .prompt import key_button, with_register_prompt
 from .realm import is_challengers
 
 log = logging.getLogger(__name__)
@@ -88,25 +98,15 @@ async def handle_character_register(
     has_key = await service.has_personal_key(
         deps.session_factory, scope, interaction.user.id
     )
-    lines = [
-        f"{emojis.get('cheer')} **{_char_label(result.nickname, result.level)}** 등록 완료"
-        f" — 현재 {result.character_count}개.",
-    ]
-    if result.character_count == 1:
-        lines.append("이 캐릭터가 대표예요. `/대표지정`으로 바꿀 수 있어요.")
-    else:
-        lines.append(
-            "대표는 등록 캐릭터 중 최고 레벨이에요. `/대표지정`으로 바꿀 수 있어요."
-        )
-    if not has_key:
-        lines.append(
-            "스타포스·잠재 등 **이력류**를 보려면 `/키등록`으로 개인 키를 등록하세요."
-        )
-    text = "\n".join(lines)
+    look = await _fetch_look(deps, result.ocid, _JOY_POSE)
+    png = await asyncio.to_thread(
+        render_registered, result.nickname, result.level, look.world, look.image
+    )
     await interaction.followup.send(
-        embed=make_embed("캐릭터 등록 완료", text),
+        file=discord.File(io.BytesIO(png), filename=_REGISTERED_FILE),
         ephemeral=True,
-        **with_register_prompt(text),  # 키 미등록이면 키 등록 버튼(ADR-0026)
+        # 키가 없으면 키 등록 버튼으로 이어 준다(ADR-0026)
+        **({} if has_key else with_register_prompt("`/키등록`")),
     )
 
 
@@ -189,26 +189,65 @@ async def handle_set_representative(
 _NO_CHARACTERS = "등록된 캐릭터가 없어요. `/캐릭터등록`으로 먼저 등록해 주세요."
 
 
-def character_list_embed(
-    characters: list[service.CharacterInfo], has_key: bool, note: str | None = None
-) -> discord.Embed:
-    """`/캐릭터목록` 허브 임베드(순수) — 안내/결과 줄(note) + 캐릭터 목록 + 키 상태."""
-    lines = [note, ""] if note else []
-    if characters:
-        for c in characters:
-            mark = " 👑 대표" if c.is_representative else ""
-            lines.append(f"• {_char_label(c.nickname, c.level, c.world)}{mark}")
-    else:
-        lines.append(_NO_CHARACTERS)
-    lines.append("")
-    lines.append(
-        "개인 키: 등록됨 (이력류 조회 가능)"
-        if has_key
-        else "개인 키: 미등록 (`/키등록`으로 이력류 조회 개방)"
-    )
-    return make_embed(
-        f"캐릭터 목록 ({len(characters)}/{service.MAX_CHARACTERS_PER_USER})",
-        "\n".join(lines),
+# ── 캐릭터 그림 (ADR-0033) ─────────────────────────────────────────────────
+
+_LIST_FILE = "characters.png"
+_REGISTERED_FILE = "registered.png"
+_STAND_POSE = ("A00", "E02")
+_JOY_POSE = ("A06", "E09")  # 점프 + 환호
+_LOOK_TIMEOUT = 8.0  # 넥슨이 느려도 관리 버튼은 나오게(초)
+
+
+@dataclass(frozen=True)
+class _Look:
+    """넥슨에서 받은 지금 모습. 조회에 실패하면 전부 None."""
+
+    level: int | None = None
+    world: str | None = None
+    image: bytes | None = None
+
+
+async def _fetch_look(deps: Deps, ocid: str, pose: tuple[str, str]) -> _Look:
+    try:
+        async with asyncio.timeout(_LOOK_TIMEOUT):
+            basic = await deps.nexon.character_basic(ocid)
+    except (NexonAPIError, TimeoutError) as exc:
+        log.debug("캐릭터 그림 생략 ocid=%s: %s", ocid, exc)
+        return _Look()
+    image = await pose_image(deps.nexon, basic.get("character_image"), *pose)
+    return _Look(basic.get("character_level"), basic.get("world_name"), image)
+
+
+async def render_list(
+    deps: Deps,
+    characters: list[service.CharacterInfo],
+    looks: dict[str, _Look],
+) -> bytes | None:
+    """캐릭터 목록 그림. 캐릭터가 없으면 None.
+
+    looks = 화면이 열려 있는 동안 쓰는 그림 보관함 — 없는 캐릭터만 새로 받아 채운다.
+    """
+    if not characters:
+        return None
+    new = [c.ocid for c in characters if c.ocid not in looks]
+    fetched = await asyncio.gather(*(_fetch_look(deps, o, _STAND_POSE) for o in new))
+    looks.update(zip(new, fetched, strict=True))
+
+    representatives = service.realm_representatives(characters)
+    tiles = [
+        CharacterTile(
+            name=c.nickname,
+            level=looks[c.ocid].level or c.level,
+            challengers=is_challengers(c.world),
+            representative=c.ocid in representatives,
+            image=looks[c.ocid].image,
+        )
+        for c in characters
+    ]
+    # 본서버 먼저, 각각 레벨 높은 순(화면에 보이는 레벨 기준)
+    tiles.sort(key=lambda t: (t.challengers, -(t.level or 0)))
+    return await asyncio.to_thread(
+        render_character_list, tiles, service.MAX_CHARACTERS_PER_USER
     )
 
 
@@ -224,7 +263,7 @@ _AUTO_REP = "__auto__"  # 대표 변경 Select 의 '자동(최고 레벨)' 값 �
 class _ManagedView(discord.ui.View):
     """관리 화면 공통 — 같은 메시지를 상태별로 다시 그리고, DB 작업은 먼저 응답 후 처리한다(ADR-0023 결정 8).
 
-    하위 클래스가 `_embed(note)`·`_reload()`·`_render_home()` 를 구현한다.
+    하위 클래스가 `_embed(note)`(또는 `_screen`)·`_reload()`·`_render_home()` 를 구현한다.
     """
 
     def __init__(self, deps: Deps, *, scope: int, user_id: int) -> None:
@@ -273,13 +312,21 @@ class _ManagedView(discord.ui.View):
         self._render_home()
         await self._show(interaction, None)
 
+    def _screen(self, note: str | None) -> dict:
+        """메시지 글 부분(edit 계열 kwargs)."""
+        return {"embed": self._embed(note)}
+
+    def _files(self) -> dict:
+        """재조회 뒤 바꿔 끼울 첨부(edit 계열 kwargs)."""
+        return {}
+
     async def _show(self, interaction: discord.Interaction, note: str | None) -> None:
         """DB 작업 없는 화면 전환 — 즉시 같은 메시지 교체. 작업 진행 중이면 조용히 확인만."""
         if self.busy:
             await interaction.response.defer()
             return
         self._last_interaction = interaction
-        await interaction.response.edit_message(embed=self._embed(note), view=self)
+        await interaction.response.edit_message(**self._screen(note), view=self)
 
     async def _act(
         self,
@@ -302,7 +349,9 @@ class _ManagedView(discord.ui.View):
             done = True
             await self._reload()
             self._render_home()
-            await interaction.edit_original_response(embed=self._embed(note), view=self)
+            await interaction.edit_original_response(
+                **self._screen(note), **self._files(), view=self
+            )
         except Exception:
             log.exception("캐릭터 관리 작업 실패")
             self._pending = []
@@ -314,7 +363,7 @@ class _ManagedView(discord.ui.View):
             )
             try:
                 await interaction.edit_original_response(
-                    embed=self._embed(message), view=self
+                    **self._screen(message), view=self
                 )
             except discord.HTTPException:
                 pass
@@ -345,7 +394,12 @@ class CharacterManageView(_ManagedView):
         super().__init__(deps, scope=scope, user_id=user_id)
         self.characters = characters
         self.has_key = has_key
+        self.looks: dict[str, _Look] = {}
+        self.picture: bytes | None = None  # load_picture 가 채운다
         self._render_home()
+
+    async def load_picture(self) -> None:
+        self.picture = await render_list(self._deps, self.characters, self.looks)
 
     # ── 상태별 컴포넌트 ────────────────────────────────────────────────────
 
@@ -353,15 +407,14 @@ class CharacterManageView(_ManagedView):
         self.clear_items()
         none = not self.characters
         red, grey = discord.ButtonStyle.danger, discord.ButtonStyle.secondary
-        self._button(
-            "🔄 계정 동기화",
-            discord.ButtonStyle.primary,
-            self._open_sync,
-            disabled=not self.has_key,
-        )
+        if self.has_key:
+            self._button("🔄 계정 동기화", discord.ButtonStyle.primary, self._open_sync)
+        else:
+            self.add_item(key_button())  # 클릭은 on_interaction 이 받는다(ADR-0026)
         self._button("🗑️ 캐릭터 삭제", red, self._open_delete, disabled=none)
         self._button("👑 대표 변경", grey, self._open_rep, disabled=none)
-        self._button("🔑 키 삭제", red, self._open_key, disabled=not self.has_key)
+        if self.has_key:
+            self._button("🔑 키 삭제", red, self._open_key)
 
     def _render_delete_select(self) -> None:
         self.clear_items()
@@ -387,13 +440,24 @@ class CharacterManageView(_ManagedView):
         )
         self._button("취소", discord.ButtonStyle.secondary, self._cancel)
 
-    def _embed(self, note: str | None) -> discord.Embed:
-        return character_list_embed(self.characters, self.has_key, note)
+    def _screen(self, note: str | None) -> dict:
+        """그림은 첨부로 두고 안내·확인 문구만 글로 쓴다. 임베드는 비운다(동기화 실패 안내 제거)."""
+        empty = None if self.characters else _NO_CHARACTERS
+        return {"content": "\n\n".join(filter(None, [note, empty])), "embed": None}
+
+    def _files(self) -> dict:
+        return {"attachments": self.files()}
+
+    def files(self) -> list[discord.File]:
+        if self.picture is None:
+            return []
+        return [discord.File(io.BytesIO(self.picture), filename=_LIST_FILE)]
 
     async def _reload(self) -> None:
         sf = self._deps.session_factory
         self.characters = await service.get_characters(sf, self._scope, self._user_id)
         self.has_key = await service.has_personal_key(sf, self._scope, self._user_id)
+        await self.load_picture()
 
     # ── 콜백 ───────────────────────────────────────────────────────────────
 
@@ -414,7 +478,9 @@ class CharacterManageView(_ManagedView):
                 return
             view._last_interaction = interaction
             self.stop()  # 허브 타임아웃이 동기화 화면을 지우지 않도록
-            await interaction.edit_original_response(embed=embed, view=view)
+            await interaction.edit_original_response(
+                content=None, embed=embed, attachments=[], view=view
+            )
         finally:
             self.busy = False
 
@@ -747,8 +813,9 @@ class AccountSyncView(_ManagedView):
                 has_key=has_key,
             )
             hub._last_interaction = interaction
+            await hub.load_picture()
             await interaction.edit_original_response(
-                embed=character_list_embed(characters, has_key), view=hub
+                **hub._screen(None), **hub._files(), view=hub
             )
         except Exception:
             log.exception("캐릭터 목록 복귀 실패")
@@ -859,8 +926,10 @@ async def handle_character_list(deps: Deps, interaction: discord.Interaction) ->
         characters=characters,
         has_key=has_key,
     )
+    await view.load_picture()
     view.message = await interaction.followup.send(
-        embed=character_list_embed(characters, has_key),
+        content=view._screen(None)["content"],
+        files=view.files(),
         view=view,
         ephemeral=True,
         wait=True,

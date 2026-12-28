@@ -378,8 +378,8 @@ async def test_guard_failure_has_no_view(monkeypatch):
 async def test_tab_builders_route_to_domain_builders(monkeypatch):
     seen: dict = {}
 
-    async def fake_spec(deps, targets, missing, *, notes=(), realm=None):
-        seen["spec"] = (targets, notes, realm)
+    async def fake_spec(deps, targets, missing, *, notes=(), realm=None, guild=None):
+        seen["spec"] = (targets, notes, realm, guild)
         return "spec"
 
     async def fake_item(deps, targets, missing, slot, *, notes=(), self_id, realm=None):
@@ -394,12 +394,12 @@ async def test_tab_builders_route_to_domain_builders(monkeypatch):
     monkeypatch.setattr(char_commands, "build_item_message", fake_item)
     monkeypatch.setattr(union_commands, "build_union_message", fake_union)
 
-    builders = char_commands.make_tab_builders(object(), 7, Realm.CHALLENGERS)
+    builders = char_commands.make_tab_builders(object(), 7, Realm.CHALLENGERS, "GUILD")
     assert await builders["spec"]([_target(1)], [], ["n"], None) == "spec"
     assert await builders["item"]([], [], [], "장갑") == "item"
     assert await builders["union"]([], [], ["u"], None) == "union"
     assert seen == {
-        "spec": ([_target(1)], ["n"], Realm.CHALLENGERS),  # realm 전달
+        "spec": ([_target(1)], ["n"], Realm.CHALLENGERS, "GUILD"),
         "item": ("장갑", 7, Realm.CHALLENGERS),
         "union": ["u"],
     }
@@ -463,7 +463,7 @@ async def test_union_builder_all_failed_has_no_file(monkeypatch):
 
 
 async def test_spec_builder_all_failed_has_no_file(monkeypatch):
-    async def fake_fetch(deps, targets, *, command="스펙"):
+    async def fake_fetch(deps, targets, *, detail, command="스펙"):
         return [TargetOutcome(target=t, error="조회 실패") for t in targets]
 
     monkeypatch.setattr(char_commands, "fetch_spec_outcomes", fake_fetch)
@@ -481,7 +481,7 @@ async def test_spec_handler_attaches_view_with_selected_targets(monkeypatch):
     async def fake_resolve(session_factory, guild_id, members, realm=None):
         return list(registrants), []
 
-    async def fake_build(deps, targets, missing, *, notes=(), realm=None):
+    async def fake_build(deps, targets, missing, *, notes=(), realm=None, guild=None):
         captured["targets"] = list(targets)
         return ComparisonMessage(discord.Embed(title="스펙"))
 
@@ -497,7 +497,7 @@ async def test_spec_handler_attaches_view_with_selected_targets(monkeypatch):
     view = sent["view"]
     assert view.current == "spec"
     assert view._targets == captured["targets"] and len(view._targets) == 5
-    assert "랜덤 5명" in view._notes[0]  # 탭 전환에도 같은 안내 재사용
+    assert view._notes[0] == "등록자 7명 중 5명"  # 탭 전환에도 같은 안내 재사용
 
 
 async def test_item_handler_attaches_view_with_slot(monkeypatch):
@@ -730,7 +730,7 @@ async def test_reroll_button_is_hidden_when_everyone_fits(
         everyone = [_target(uid) for uid in range(1, registered + 1)]
         return [t for t in everyone if not members or t.discord_user_id == 1], []
 
-    async def fake_build(deps, targets, missing, *, notes=(), realm=None):
+    async def fake_build(deps, targets, missing, *, notes=(), realm=None, guild=None):
         return ComparisonMessage(discord.Embed(title="스펙"))
 
     monkeypatch.setattr(comparison, "resolve_targets", fake_resolve)
@@ -834,7 +834,7 @@ async def test_retargeters_follow_origin_command_rules(monkeypatch):
     assert calls[-1] == (["m"], ["n"], Realm.CHALLENGERS, "아이템")
     targets, _missing, notes = await reroll("spec")
     assert len(targets) == 5 and 1 in [t.discord_user_id for t in targets]
-    assert "랜덤 5명" in notes[0]
+    assert notes[0] == "등록자 12명 중 5명"
     targets, _missing, _notes = await reroll("item")
     assert len(targets) == 10
 
