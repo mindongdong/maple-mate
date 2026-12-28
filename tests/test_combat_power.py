@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from maple_mate.character import combat_power as cp
@@ -19,6 +20,8 @@ from maple_mate.character.combat_power import (
     estimate_best_power,
 )
 from maple_mate.character.service import BestPower, PowerInfo, fetch_best_power
+from maple_mate.nexon import client as client_module
+from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.service import Target, TargetOutcome
 
@@ -563,3 +566,46 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
     assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
     assert file.filename == "spec.gif" and embed.image.url == "attachment://spec.gif"
     assert embed.description is None and embed.footer.text == "최신 기준"
+
+
+async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
+    monkeypatch,
+):
+    """`/캐릭터목록`이 받아 둔 옛 basic 과 새 재료를 섞지 않는다(ADR-0032).
+
+    섞이면 새 묶음에 basic 이 빠져, 다음 조회가 재료 전부를 다시 부른다.
+    """
+    now, level, calls = [1000.0], [279], []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rsplit("/", 1)[1]
+        calls.append(path)
+        if path == "basic":
+            body = {"character_class": "x", "world_name": "스카니아"}
+            return httpx.Response(200, json={**body, "character_level": level[0]})
+        power = {"stat_name": "전투력", "stat_value": "5"}
+        return httpx.Response(200, json={"final_stat": [power]})
+
+    levels = []
+
+    def fake_estimate(materials):
+        levels.append(materials.level)
+        return 5
+
+    monkeypatch.setattr(client_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(service, "estimate_best_power", fake_estimate)
+    nexon = NexonClient("k", throttle=0, transport=httpx.MockTransport(handle))
+
+    async def compare():
+        now[0] += 300
+        calls.clear()
+        await service.fetch_power_info(nexon, "o")
+        await fetch_best_power(nexon, "o", date(2026, 12, 28), cache={})
+
+    await nexon.character_basic("o")  # 목록·경험치가 basic 만 받아 둔 상태
+    level[0] = 280
+    await compare()
+    assert levels == [280] and calls.count("basic") == 1
+    await compare()
+    assert calls == []  # 30분 안에는 다시 부르지 않는다
+    await nexon.aclose()

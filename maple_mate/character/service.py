@@ -309,7 +309,12 @@ async def fetch_best_power(
 
 
 async def fetch_power_info(nexon: NexonClient, ocid: str) -> PowerInfo:
-    """비교 카드용 — character/basic 1콜(전투력은 fetch_best_power 가 채운다)."""
+    """비교 카드용 — 날짜·외형만(전투력은 fetch_best_power 가 채운다).
+
+    basic 은 다른 화면이 미리 받아 둔 옛 응답일 수 있다. 어차피 쓸 stat 을 먼저 불러 응답 묶음을
+    새로 시작하면, basic 도 전투력 재료와 같은 때의 값이 된다(ADR-0032).
+    """
+    await nexon.character_stat(ocid)
     basic = await nexon.character_basic(ocid)
     return PowerInfo(date=basic.get("date"), image_url=basic.get("character_image"))
 

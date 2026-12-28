@@ -69,6 +69,14 @@ def test_single_day_of_history():
     _open(render_progress_graph([ExpEntry("신규", 287, 50, day)]))
 
 
+def test_growth_within_one_level_still_shows_the_scale():
+    """한 레벨 안에서만 올라도 세로축에 레벨이 하나는 나온다."""
+    vals = [285.40 + i * 0.01 for i in range(7)]
+    image = _open(render_progress_graph(_entries(손바=vals)))
+    axis = (0, 0, leaderboard_image._X1 * 2 - 10, image.height)
+    assert len(image.crop(axis).getcolors()) > 1
+
+
 def test_segments_split_at_gaps():
     a, b, c = (0, 0), (1, 1), (3, 3)
     assert leaderboard_image._segments([None, a, b, None, None, c]) == [[a, b], [c]]

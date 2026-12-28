@@ -15,6 +15,7 @@ from maple_mate.leaderboard.broadcast import (
     _footer_text,
 )
 from maple_mate.registration.realm import Realm
+from maple_mate.registration.service import Target
 
 # ── 푸터 라벨 ────────────────────────────────────────────────────────────────
 
@@ -344,7 +345,7 @@ async def test_payload_face_comes_from_live_basic_and_first_place_cheers(monkeyp
         return {"o1": (299, 50.0), "o2": (298, None)}  # o3 는 조회 실패
 
     async def no_history(sf, guild_id, labels, dates, *, realm=None):
-        return {"유저01": [(d, 299.0) for d in dates]}
+        return {"o1": [(d, 299.0) for d in dates]}
 
     async def character_basic(ocid):
         return {"character_image": f"https://img/{ocid}"}
@@ -366,6 +367,37 @@ async def test_payload_face_comes_from_live_basic_and_first_place_cheers(monkeyp
     assert second.percent is None
     assert len(second.points) == len(first.points)
     assert all(v is None for _, v in second.points)
+
+
+async def test_mixed_realm_graph_marks_challengers_and_keeps_same_names_apart(
+    monkeypatch,
+):
+    """`/내캐릭터 경험치`: 닉이 같아도 선이 섞이지 않고 챌린저스가 구분된다."""
+    captured = _period_patches(monkeypatch, n=2)
+
+    async def history(sf, guild_id, labels, dates, *, realm=None):
+        level = {"o1": 299.0, "o2": 210.0}
+        return {key: [(d, level[key]) for d in dates] for key in labels.values()}
+
+    monkeypatch.setattr(broadcast.service, "history_progress", history)
+    targets = [
+        Target(1, 1, "메이트", "o1", world="스카니아"),
+        Target(1, 2, "메이트", "o2", world="챌린저스3"),
+    ]
+    deps = SimpleNamespace(session_factory=object(), nexon=object())
+    for realm, marks in ((None, [False, True]), (Realm.CHALLENGERS, [False, False])):
+        await broadcast.build_targets_payload(
+            deps,
+            1,
+            targets,
+            labels={"o1": "메이트", "o2": "메이트"},
+            title="t",
+            min_ranked=1,
+            realm=realm,
+        )
+        entries = captured["entries"]
+        assert [e.points[0][1] for e in entries] == [299.0, 210.0]
+        assert [e.challengers for e in entries] == marks
 
 
 async def test_build_payload_falls_back_to_latest_snapshot_date(monkeypatch):

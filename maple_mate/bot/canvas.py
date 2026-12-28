@@ -43,6 +43,12 @@ def load_character(png: bytes | None) -> Image.Image | None:
     return image if image.getbbox() else None
 
 
+def foot_y(image: Image.Image, half: int) -> int:
+    """좌우 half 폭 안에서 캐릭터가 끝나는 y(원본 px). 그 폭이 비었으면 0."""
+    box = image.crop((_BODY_X - half, 0, _BODY_X + half, image.height)).getbbox()
+    return box[3] if box else 0
+
+
 class Canvas:
     def __init__(self, width: int, height: int, background: RGB = PANEL) -> None:
         self.image = Image.new("RGB", (width * SCALE, height * SCALE), background)
@@ -130,13 +136,12 @@ class Canvas:
     def face(self, image: Image.Image | None, x, y, size: int, *, radius=12) -> None:
         """얼굴만 둥근 칸에 담는다. (x, y) 는 왼쪽 위."""
         tile = Canvas(size, size, IMG_BG)
-        if image is None:
+        half = 16  # 얼굴 32×32 를 칸에 꽉 채운다
+        box = (_BODY_X - half, _FACE_Y - half, _BODY_X + half, _FACE_Y + half)
+        crop = image.crop(box) if image is not None else None
+        if crop is None or crop.getbbox() is None:
             tile._silhouette(size / 2, size * 1.35, size / 52)
         else:
-            half = 16  # 얼굴 32×32 를 칸에 꽉 채운다
-            crop = image.crop(
-                (_BODY_X - half, _FACE_Y - half, _BODY_X + half, _FACE_Y + half)
-            )
             tile._paste(crop, size / 2, size, size / (half * 2))
         mask = Image.new("L", tile.image.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle(

@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from maple_mate.bot import comparison
-from maple_mate.bot.canvas import ACCENT, SCALE, load_character
+from maple_mate.bot.canvas import ACCENT, SCALE, Canvas, foot_y, load_character
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.character import motion
 from maple_mate.character.commands import rank_emotions
@@ -121,6 +121,21 @@ def test_load_character_rejects_empty_and_broken():
     assert load_character(b"nope") is None
     assert load_character(empty.getvalue()) is None
     assert load_character(_frame()) is not None
+
+
+def test_ornament_outside_the_kept_width_does_not_lift_the_character():
+    low = Image.open(io.BytesIO(_frame()))
+    low.paste((0, 0, 0, 255), (20, 220, 40, 250))
+    assert foot_y(low, 48) == 200
+
+
+def test_face_off_center_becomes_silhouette():
+    shifted = Image.new("RGBA", (300, 300))
+    shifted.paste((*_RED, 255), (10, 140, 50, 200))
+    canvas, expected = Canvas(64, 64), Canvas(64, 64)
+    canvas.face(shifted, 0, 0, 64)
+    expected.face(None, 0, 0, 64)
+    assert canvas.image.tobytes() == expected.image.tobytes()
 
 
 async def test_walk_frames_is_all_or_nothing():

@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import discord
+import pytest
 from cryptography.fernet import Fernet
 
+from maple_mate.bot import command_links
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import commands as reg_commands
 from maple_mate.registration import prompt, service
@@ -259,20 +262,68 @@ async def test_confirm_text_keeps_the_picture(monkeypatch):
     assert edit["embed"] is None and "attachments" not in edit
 
 
-async def test_picture_reuses_looks_and_survives_nexon_failure(monkeypatch):
+def _count_images(monkeypatch, results: list[bytes | None]) -> list[str]:
+    """pose_image 를 바꿔 끼운다. results 를 차례로 돌려주고 요청 주소를 기록한다."""
+    asked: list[str] = []
+
+    async def fake(nexon, image_url, action, emotion):
+        asked.append(image_url)
+        return results[len(asked) - 1]
+
+    monkeypatch.setattr(reg_commands, "pose_image", fake)
+    return asked
+
+
+async def test_picture_is_fetched_once_but_failures_are_retried(monkeypatch):
     chars = [_info("o1", "본캐", 280, True), _info("o2", "부캐", 250)]
     view = _view(monkeypatch, chars)
-    await view.load_picture()
-    await view.load_picture()  # 화면이 열려 있는 동안 다시 받지 않는다
-    assert view._deps.nexon.basics == ["o1", "o2"]
+    asked = _count_images(monkeypatch, [b"PNG", None, b"PNG"])
+    await view.load_picture()  # o2 는 그림을 못 받음
+    await view.load_picture()  # o2 만 다시
+    await view.load_picture()  # 모두 있으니 안 받음
+    assert len(asked) == 3
+    assert view._deps.nexon.basics == ["o1", "o2", "o2"]
 
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NexonAPIError("X", "x", http_status=500, error_class=ErrorClass.TIMEOUT),
+        ValueError("JSON 이 아닌 점검 페이지"),
+        None,  # 응답이 오지 않음
+    ],
+)
+async def test_nexon_trouble_never_blocks_list_or_registration(monkeypatch, error):
     async def down(ocid):
-        raise NexonAPIError("X", "x", http_status=500, error_class=ErrorClass.TIMEOUT)
+        if error is None:
+            await asyncio.sleep(30)
+        raise error
 
-    view = _view(monkeypatch, chars)
+    monkeypatch.setattr(reg_commands, "_LOOK_TIMEOUT", 0.01)
+    view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
     view._deps.nexon.character_basic = down
-    await view.load_picture()
-    assert view.picture.startswith(b"\x89PNG")
+
+    interaction = _command_interaction()
+    await reg_commands.handle_character_list(view._deps, interaction)
+    [sent] = interaction.followup.sent
+    assert [f.filename for f in sent["files"]] == ["characters.png"]
+    assert sent["ephemeral"] is True and _labels(sent["view"])
+
+    async def register(**kwargs):
+        return service.CharacterRegisterResult(
+            ok=True, nickname="본캐", level=280, ocid="o1"
+        )
+
+    monkeypatch.setattr(reg_commands.service, "register_character", register)
+    interaction = _command_interaction()
+    await reg_commands.handle_character_register(view._deps, interaction, "본캐")
+    [sent] = interaction.followup.sent
+    assert sent["file"].filename == "registered.png" and sent["ephemeral"] is True
+
+
+async def test_command_links_work_in_message_text(monkeypatch):
+    monkeypatch.setitem(command_links._MENTIONS, "캐릭터등록", "</캐릭터등록:1>")
+    assert "</캐릭터등록:1>" in _view(monkeypatch, [])._screen(None)["content"]
 
 
 async def test_list_tiles_show_live_level_and_each_realm_representative(monkeypatch):
@@ -352,8 +403,6 @@ async def test_delete_all_reports_unsubscribe(monkeypatch):
 
 
 async def test_double_click_runs_action_once(monkeypatch):
-    import asyncio
-
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
     gate = asyncio.Event()
     calls: list = []
@@ -552,6 +601,7 @@ async def test_list_with_key_only_offers_key_delete(monkeypatch):
     )
     [sent] = interaction.followup.sent
     view = sent["view"]
+    assert "등록된 캐릭터가 없어요" in sent["content"] and sent["files"] == []
     assert sent["ephemeral"] is True and sent["wait"] is True
     assert _labels(view)[0] == ("🔄 계정 동기화", False)  # 키 있음 → 동기화 가능
     assert _labels(view)[3] == ("🔑 키 삭제", False)

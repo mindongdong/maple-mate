@@ -27,6 +27,7 @@ from ..bot.character_card import (
     render_character_list,
     render_registered,
 )
+from ..bot.command_links import link_commands
 from ..bot.embeds import defer, make_embed
 from ..bot.scope import MSG_UNAVAILABLE, resolve_scope
 from ..character.motion import pose_image
@@ -208,13 +209,17 @@ class _Look:
 
 
 async def _fetch_look(deps: Deps, ocid: str, pose: tuple[str, str]) -> _Look:
+    """어떤 실패든 빈 _Look — 그림 때문에 관리 버튼이나 등록 완료 응답이 막히면 안 된다."""
     try:
         async with asyncio.timeout(_LOOK_TIMEOUT):
             basic = await deps.nexon.character_basic(ocid)
+        image = await pose_image(deps.nexon, basic.get("character_image"), *pose)
     except (NexonAPIError, TimeoutError) as exc:
         log.debug("캐릭터 그림 생략 ocid=%s: %s", ocid, exc)
         return _Look()
-    image = await pose_image(deps.nexon, basic.get("character_image"), *pose)
+    except Exception:  # 점검 페이지처럼 JSON 이 아닌 응답 등
+        log.warning("캐릭터 그림 조회 실패 — 실루엣으로 진행", exc_info=True)
+        return _Look()
     return _Look(basic.get("character_level"), basic.get("world_name"), image)
 
 
@@ -226,21 +231,23 @@ async def render_list(
     """캐릭터 목록 그림. 캐릭터가 없으면 None.
 
     looks = 화면이 열려 있는 동안 쓰는 그림 보관함 — 없는 캐릭터만 새로 받아 채운다.
+    그림을 못 받은 캐릭터는 보관하지 않아 다음에 다시 받는다.
     """
     if not characters:
         return None
     new = [c.ocid for c in characters if c.ocid not in looks]
     fetched = await asyncio.gather(*(_fetch_look(deps, o, _STAND_POSE) for o in new))
-    looks.update(zip(new, fetched, strict=True))
+    shown = {**looks, **dict(zip(new, fetched, strict=True))}
+    looks.update((o, look) for o, look in shown.items() if look.image is not None)
 
     representatives = service.realm_representatives(characters)
     tiles = [
         CharacterTile(
             name=c.nickname,
-            level=looks[c.ocid].level or c.level,
+            level=shown[c.ocid].level or c.level,
             challengers=is_challengers(c.world),
             representative=c.ocid in representatives,
-            image=looks[c.ocid].image,
+            image=shown[c.ocid].image,
         )
         for c in characters
     ]
@@ -443,7 +450,8 @@ class CharacterManageView(_ManagedView):
     def _screen(self, note: str | None) -> dict:
         """그림은 첨부로 두고 안내·확인 문구만 글로 쓴다. 임베드는 비운다(동기화 실패 안내 제거)."""
         empty = None if self.characters else _NO_CHARACTERS
-        return {"content": "\n\n".join(filter(None, [note, empty])), "embed": None}
+        text = "\n\n".join(filter(None, [note, empty]))
+        return {"content": link_commands(text), "embed": None}
 
     def _files(self) -> dict:
         return {"attachments": self.files()}
@@ -800,7 +808,10 @@ class AccountSyncView(_ManagedView):
             await interaction.response.edit_message(view=None)
             return
         # 허브 복귀 — 먼저 응답(3초 기한)한 뒤 재조회해 같은 메시지를 새 허브로 교체(ADR-0023 결정 8)
-        await interaction.response.defer()
+        # 그림을 받는 동안 눌러도 반응 없는 버튼이 남지 않게 모두 비활성으로 바꾼다.
+        for item in self.children:
+            item.disabled = True  # type: ignore[attr-defined]
+        await interaction.response.edit_message(view=self)
         try:
             sf = self._deps.session_factory
             characters = await service.get_characters(sf, self._scope, self._user_id)

@@ -15,7 +15,7 @@ from datetime import date
 
 from PIL import Image, ImageDraw
 
-from .canvas import MUTED, SCALE, TEXT, Canvas, load_character
+from .canvas import CHALLENGERS, MUTED, SCALE, TEXT, Canvas, load_character
 
 # 라인 색 팔레트(순환) — 다크 배경 대비 좋은 톤. 10색 모두 고유라 상위 10개 라인은 색만으로 구별된다.
 _LINE_COLORS = (
@@ -39,6 +39,7 @@ _X1, _X2 = 80, 514  # 첫 날짜 · 오늘
 _ROW_X = 574  # 얼굴 왼쪽
 _ROW_H, _MIN_H = 53, 300
 _AXIS_H = 30  # 날짜 글씨 자리
+_TAG_W = 18  # "챌" 표시 자리
 _SMOOTH = 2  # 선만 더 크게 그려 줄인다(계단 방지)
 
 
@@ -51,6 +52,7 @@ class ExpEntry:
     percent: int | None
     points: Sequence[tuple[date, float | None]] = ()
     face: bytes | None = None  # 캐릭터 PNG(300×300)
+    challengers: bool = False  # 본서버와 섞어 볼 때 이름 옆에 "챌" 표시
 
 
 def _x_positions(dates: Sequence[date]) -> list[int]:
@@ -101,6 +103,8 @@ def render_progress_graph(entries: Sequence[ExpEntry]) -> bytes:
         # 데이터 실범위에 맞춘다(작은 레벨차도 보이게) — 전원 같은 값이면 1레벨 폭.
         pad = max((max(values) - min(values)) * 0.08, 0.1)
         low, high = min(values) - pad, max(values) + pad
+        if not _level_ticks(low, high):  # 한 레벨 안에서만 움직였으면 눈금이 없다
+            low = math.floor(low)
         xs = _x_positions(dates)
         span = xs[-1] or 1
 
@@ -126,6 +130,9 @@ def render_progress_graph(entries: Sequence[ExpEntry]) -> bytes:
         ]
         ends = [segments[-1][-1] if segments else None for segments in lines]
         _draw_lines(c, lines, ends, row_h)
+    else:
+        middle = (_X1 + _X2) / 2, _PAD + rows_h / 2
+        c.text(*middle, "아직 기록이 없어요", 18, MUTED, anchor="mm")
 
     for i, entry in enumerate(entries):
         color = _LINE_COLORS[i % len(_LINE_COLORS)]
@@ -133,8 +140,14 @@ def render_progress_graph(entries: Sequence[ExpEntry]) -> bytes:
         c.face(load_character(entry.face), _ROW_X, middle - size / 2, size)
         big = 18 if len(entries) > 5 else 20
         x = _ROW_X + size + 10
-        name = c.fit(entry.name, big, True, _W - x - 8)
-        c.text(x, middle - 1, name, big, color, bold=True, anchor="ls")
+        name_size, room = big, _W - x - 8
+        if entry.challengers:  # 표시 자리만큼 이름을 줄인다
+            name_size, room = 18, room - _TAG_W
+        name = c.fit(entry.name, name_size, True, room)
+        c.text(x, middle - 1, name, name_size, color, bold=True, anchor="ls")
+        if entry.challengers:
+            tag_x = x + c.width(name, name_size, True) + 4
+            c.text(tag_x, middle - 2, "챌", 14, CHALLENGERS, bold=True, anchor="ls")
         level = f"Lv.{entry.level} "
         c.text(x, middle + 4, level, big - 2, TEXT, anchor="la")
         if entry.percent is not None:

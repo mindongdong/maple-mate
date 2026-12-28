@@ -483,6 +483,7 @@ async def test_spec_handler_attaches_view_with_selected_targets(monkeypatch):
 
     async def fake_build(deps, targets, missing, *, notes=(), realm=None, guild=None):
         captured["targets"] = list(targets)
+        captured["guild"] = guild
         return ComparisonMessage(discord.Embed(title="스펙"))
 
     monkeypatch.setattr(comparison, "resolve_targets", fake_resolve)
@@ -497,6 +498,7 @@ async def test_spec_handler_attaches_view_with_selected_targets(monkeypatch):
     view = sent["view"]
     assert view.current == "spec"
     assert view._targets == captured["targets"] and len(view._targets) == 5
+    assert captured["guild"] is interaction.guild  # 이름 아래 서버 별명에 쓴다
     assert view._notes[0] == "등록자 7명 중 5명"  # 탭 전환에도 같은 안내 재사용
 
 

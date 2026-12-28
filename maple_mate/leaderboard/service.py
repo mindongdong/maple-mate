@@ -51,7 +51,7 @@ class LeaderRow:
 
     ocid 는 라이브 레벨 덮어쓰기(with_live_levels)의 매칭 키(캐릭터 차원, ADR-0018 —
     `/내캐릭터`는 한 유저의 캐릭터 N행이라 유저 키로는 구분 불가). nickname 은 표시 라벨
-    (서버=대표 닉, 내캐릭터=char_label). exp_rate 는 레벨 내 경험치 백분율(있을 때만
+    (캐릭터 닉). exp_rate 는 레벨 내 경험치 백분율(있을 때만
     'Lv.287 (45.2%)'). level·exp_rate 는 표시 시 character/basic 라이브 값으로 덮어써진다.
     """
 
@@ -310,7 +310,7 @@ async def snapshots_on(
 
 
 def _rank_key(level: int, exp_rate: float | None) -> tuple[int, float]:
-    """통일 순위 키 — (레벨, 레벨 내 exp%). 임베드 순위판·그래프가 **한 공식**을 공유한다.
+    """통일 순위 키 — (레벨, 레벨 내 exp%). 그래프의 선 높이와 얼굴 순서가 **한 공식**을 공유한다.
 
     레벨 1차, 같은 레벨이면 exp%(레벨 내 진행) 2차(exp_rate None 은 레벨 내 최하 -1.0). total_exp 는
     쓰지 않는다 — 그래프(progress=레벨+exp%/100)가 볼 수 없는 키라, 두 표시면을 한 공식으로 맞춘다.
@@ -327,9 +327,8 @@ def build_rows(
 ) -> tuple[list[LeaderRow], int]:
     """순수: 오늘 스냅샷을 (레벨, 레벨 내 exp%) 내림차순 정렬·순위 부여. (행, 미준비수) 반환.
 
-    labels = ocid → 표시 라벨(서버=대표 닉, 내캐릭터=char_label) — 매칭 키가 캐릭터(ocid)라
-    같은 유저의 캐릭터 N행이 공존한다(ADR-0018). 정렬 키 = `_rank_key`(레벨, exp%) — 임베드·그래프
-    통일 공식. 같은 (레벨, exp%)면 안정 정렬로 입력 순서를 유지한다. 미준비 제외 카운트 =
+    labels = ocid → 표시 라벨(캐릭터 닉) — 매칭 키가 캐릭터(ocid)라
+    같은 유저의 캐릭터 N행이 공존한다(ADR-0018). 정렬 키 = `_rank_key`(레벨, exp%). 같은 (레벨, exp%)면 안정 정렬로 입력 순서를 유지한다. 미준비 제외 카운트 =
     labels 중 today_snaps 에 없는 캐릭터 수.
     """
     ordered = sorted(

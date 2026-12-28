@@ -26,7 +26,7 @@ from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..notification import service as channel_service
 from ..notification.scheduler import _resolve_channel
-from ..registration.realm import CHALLENGERS_ENABLED, Realm, realm_title
+from ..registration.realm import CHALLENGERS_ENABLED, Realm, is_challengers, realm_title
 from ..registration.service import Target, get_all_character_targets, get_targets
 from . import service
 
@@ -168,20 +168,27 @@ async def build_targets_payload(
     )
 
     # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 얼굴 순위와 같은 '현재'.
+    # 표시 이름은 겹칠 수 있어 캐릭터(ocid)를 키로 쓴다.
+    keys = {row.ocid: row.ocid for row in top_rows}
     series = await service.history_progress(
-        deps.session_factory, guild_id, labels, dates, realm=realm
+        deps.session_factory, guild_id, keys, dates, realm=realm
     )
-    series = service.append_live_point(series, labels, live, today)
+    series = service.append_live_point(series, keys, live, today)
     faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
     blank = [(d, None) for d in [*dates, today]]
+    # 본서버와 챌린저스가 섞이는 화면(realm=None)에서만 챌린저스를 표시한다.
+    challengers = (
+        {t.ocid for t in targets if is_challengers(t.world)} if realm is None else set()
+    )
     # 순위순 — 1위가 팔레트 선두색. 기간 내내 exp% 가 없는 사람은 선 없이 얼굴·레벨만 나온다.
     entries = [
         leaderboard_image.ExpEntry(
             name=row.nickname,
             level=row.level,
             percent=None if row.exp_rate is None else min(round(row.exp_rate), 99),
-            points=series.get(row.nickname, blank),
+            points=series.get(row.ocid, blank),
             face=face,
+            challengers=row.ocid in challengers,
         )
         for row, face in zip(top_rows, faces, strict=True)
     ]

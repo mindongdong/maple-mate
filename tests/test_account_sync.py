@@ -429,7 +429,8 @@ async def test_leave_goes_back_or_closes(monkeypatch):
     click = _click()
     await view._leave(click)
     assert view.is_finished()
-    assert click.response.deferred and click.response.edits == []  # 먼저 응답 후 재조회
+    [first] = click.response.edits  # 먼저 전부 비활성으로 응답한 뒤 재조회
+    assert first["view"] is view and all(i.disabled for i in view.children)
     hub = click.original_edits[-1]["view"]
     assert isinstance(hub, reg_commands.CharacterManageView)
     assert hub.characters == registered and hub._last_interaction is click

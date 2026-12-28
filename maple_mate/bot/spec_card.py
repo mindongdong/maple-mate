@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from .canvas import ACCENT, DARK, LINE, MUTED, NAME, Canvas, load_character
+from .canvas import ACCENT, DARK, LINE, MUTED, NAME, Canvas, foot_y, load_character
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
 _W = 780
@@ -40,13 +40,14 @@ def _layout(count: int) -> tuple[int, int, int, float, int]:
 
 def render_spec_card(climbers: Sequence[Climber], *, frame_ms: int) -> bytes:
     """순위순 1~5명 → GIF 바이트. 그림이 하나도 없으면 실루엣만 있는 한 장짜리 GIF."""
+    half = _layout(len(climbers))[-1]
     figures = []  # 사람마다 (프레임들, 발 위치)
     for climber in climbers:
         images = [load_character(f) for f in climber.frames]
         if not images or any(image is None for image in images):
             figures.append(([], 0))
             continue
-        figures.append((images, max(image.getbbox()[3] for image in images)))
+        figures.append((images, max(foot_y(image, half) for image in images)))
 
     count = max((len(images) for images, _ in figures), default=0) or 1
     frames = [_draw(climbers, figures, i) for i in range(count)]

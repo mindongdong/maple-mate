@@ -134,16 +134,9 @@ export function AlertsDemo() {
 export function RegisterDemo() {
   return (
     <DiscordPanel>
-      <UserCmd cmd="/캐릭터등록 캐릭터명:메이트" />
+      <UserCmd cmd="/캐릭터등록 닉네임:바람궁수" />
       <BotReply>
-        <div className="mm-embed">
-          <div className="mm-embed-title">캐릭터 등록 완료</div>
-          <div className="mm-tut-embed-body">
-            <b>메이트</b> · Lv.274 · 나이트로드
-            <br />
-            이제 스펙·유니온·경험치 비교에서 바로 쓸 수 있어요.
-          </div>
-        </div>
+        <img src="/shots/registered.png" alt="등록 완료 — 방금 등록한 캐릭터" className="mm-embed-shot" />
         <EphemeralNote />
       </BotReply>
     </DiscordPanel>
