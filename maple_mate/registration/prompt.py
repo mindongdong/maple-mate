@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import discord
 
-from ..bot import cooldowns
+from ..bot import cooldowns, texts
 from ..bot.embeds import make_embed
 
 _NICKNAME_COMMAND = "`/캐릭터등록`"
@@ -60,7 +60,7 @@ class NicknameModal(discord.ui.Modal, title="캐릭터 등록"):
 class KeyModal(discord.ui.Modal, title="API 키 등록"):
     api_key: discord.ui.TextInput = discord.ui.TextInput(
         label="넥슨 개인 API 키",
-        placeholder="넥슨 Open API에서 발급한 키를 붙여 넣어 주세요",
+        placeholder=texts.KEY_PLACEHOLDER,
         min_length=1,
     )
 

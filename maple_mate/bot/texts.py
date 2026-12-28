@@ -1,0 +1,72 @@
+"""유저가 읽는 문장 (#123). 말투는 `DESIGN.md`, 기준 문구는 `PRODUCT.md` 와 ADR 을 따른다.
+
+`{other}` 같은 자리는 쓰는 곳에서 `.format` 으로 채운다. 이름은 `safe_name` 을 거쳐 넣고, 채운 글에
+`.format` 을 다시 부르지 않는다 — 이름에 `{` 가 있으면 깨진다.
+"""
+
+from __future__ import annotations
+
+# ── 여러 화면 ───────────────────────────────────────────────────────────────
+
+TRY_LATER = "잠시 뒤에 다시 눌러 주세요 ({left})"
+OLD_COMMAND = (
+    "없어졌거나 바뀐 명령이에요. 지금 쓸 수 있는 명령은 `/가이드`에서 볼 수 있어요"
+)
+
+# ── 키 등록 ─────────────────────────────────────────────────────────────────
+
+KEY_PLACEHOLDER = "넥슨 Open API에서 발급한 키를 붙여 넣어 주세요"
+
+# ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
+
+MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
+MISSING_NEW_CHARACTER = "{who}은 새 캐릭터라 아직 넥슨에 기록이 없어요"
+MISSING_NO_HISTORY = "{who}은 이 기간에 강화 기록이 없어요"
+MISSING_UNAVAILABLE = "{who} 기록은 지금 불러올 수 없어요"
+MISSING_REST = "외 {count}명은 지금 비교할 수 없어요"
+
+# ── 소식의 제목 ─────────────────────────────────────────────────────────────
+
+NEWS_OVERTAKE = "{actor} 님이 {others} 님의 경험치를 앞질렀어요"
+NEWS_RECLAIM = "{actor} 님이 {days} 만에 자리를 되찾았어요"
+NEWS_APPROACH = "{actor} 님이 {others} 님을 바짝 따라붙었어요"
+NEWS_WIDEN = "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요"
+NEWS_LEVEL_UP = "{actor} 님 {level} 달성!"
+NEWS_OVERNIGHT = "밤사이 소식 {count}건"
+NEWS_RECOVERED = "그동안의 소식 {count}건"
+NEWS_POSITION = "{name} 님은 지금 경험치 {place}위"
+
+# ── 소식의 본문. 응원은 종류마다 3가지를 돌려 쓴다. other = 뒤처지거나 쫓기는 사람 ──
+
+NEWS_OVERTAKE_CHEERS = (
+    "{other} 님, 다시 따라잡을 수 있어요!",
+    "{other} 님의 반격을 기다릴게요",
+    "{other} 님, 다음 사냥도 응원할게요",
+)
+NEWS_RECLAIM_CHEERS = (
+    "이 승부, 아직 끝나지 않았어요",
+    "{other} 님, 다시 한번 가 볼까요?",
+    "엎치락뒤치락, 다음은 누구 차례일까요?",
+)
+NEWS_APPROACH_CHEERS = (
+    "{other} 님, 여기까지 앞서 온 것도 멋져요",
+    "두 사람 모두 응원할게요!",
+    "끝까지 멋진 승부를 기대할게요",
+)
+NEWS_WIDEN_CHEERS = (
+    "{other} 님, 다음 사냥을 응원해요",
+    "{other} 님, 아직 늦지 않았어요",
+    "{other} 님, 천천히 따라가 봐요",
+)
+NEWS_FORECAST = "이 속도면 {days}쯤 뒤에 역전이에요"
+NEWS_LEVEL_UP_FIRST = "함께하는 친구 중 가장 먼저 도착했어요"
+NEWS_LEVEL_UP_PLACE = "함께하는 친구 중 {ordinal}예요"
+NEWS_LEVEL_UP_NEXT = "다음은 {name} 님, {gap} 남았어요"
+NEWS_LEVEL_UP_NEXT_SOON = "다음은 {name} 님, 곧 도착해요"
+NEWS_WEEKLY = "최근 7일 동안 {gains} 올랐어요"
+
+# ── 소식 카드의 한 줄 설명 ──────────────────────────────────────────────────
+
+NEWS_CAPTION_LED = "{days}일 만에 바뀐 순위"
+NEWS_CAPTION_PLACE = "이제 {place}위"
+NEWS_CAPTION_BEFORE = "전에는 {gap}"

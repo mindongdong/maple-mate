@@ -15,6 +15,7 @@ from datetime import datetime, time, timedelta
 
 import discord
 
+from ..bot import texts
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..notification.scheduler import _resolve_channel
@@ -82,7 +83,7 @@ async def _forecast(deps: Deps, event: Event, scene: Scene) -> str:
     days = days_until_overtake(event.gap, closing)
     if days is None or days > FORECAST_DAYS:
         return ""
-    return f"이 속도면 {day_word(days)}쯤 뒤에 역전이에요."
+    return texts.NEWS_FORECAST.format(days=day_word(days))
 
 
 async def _caption(deps: Deps, guild_id: int, event: Event, scene: Scene) -> str:
@@ -96,8 +97,9 @@ async def _caption(deps: Deps, guild_id: int, event: Event, scene: Scene) -> str
             scene.now.date(),
         )
         if led:
-            return f"{led}일 만에 바뀐 순위"
-    return f"이제 {ranking(scene.roster).index(event.actor) + 1}위"
+            return texts.NEWS_CAPTION_LED.format(days=led)
+    place = ranking(scene.roster).index(event.actor) + 1
+    return texts.NEWS_CAPTION_PLACE.format(place=place)
 
 
 @dataclass(frozen=True)

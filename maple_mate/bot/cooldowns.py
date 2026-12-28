@@ -17,7 +17,7 @@ from collections.abc import Callable, Hashable
 import discord
 from discord import app_commands
 
-from .embeds import make_embed
+from . import status, texts
 
 # 명령군별 간격(초): 1회 / N초 (그릴링 D3).
 HISTORY_PER = 30.0  # 이력류 /스타포스 /잠재 — cold 1건이 개인 키 수십~수백 콜
@@ -45,12 +45,9 @@ def settings_cooldown() -> Callable:
 
 
 def cooldown_embed(retry_after: float) -> discord.Embed:
-    """쿨다운 안내 임베드 — 남은 시간은 디스코드 상대 시각이라 화면에서 저절로 줄어든다(ADR-0026)."""
+    """쿨다운 안내(불러오는 중 화면) — 남은 시간은 디스코드 상대 시각이라 화면에서 저절로 줄어든다(ADR-0026)."""
     ready_at = math.ceil(time.time() + retry_after)
-    return make_embed(
-        "잠시만요 ⏳",
-        f"명령을 너무 자주 사용했어요.\n다시 사용 가능: <t:{ready_at}:R>",
-    )
+    return status.loading(texts.TRY_LATER.format(left=f"<t:{ready_at}:R>"))
 
 
 class ComponentCooldown:

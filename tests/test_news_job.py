@@ -247,7 +247,7 @@ async def test_forecast(store, built, monkeypatch):
     store.progress = {"o1": 287.91, "o2": 287.12}
     await _check()
     # (1.35 - 0.79) / 6.95일 = 0.081/일 → 9.8일 → 10일
-    assert built[0][1].forecast == "이 속도면 10일쯤 뒤에 역전이에요."
+    assert built[0][1].forecast == "이 속도면 10일쯤 뒤에 역전이에요"
     then.clear()
     store.entries["o2"] = _entry(287.0)
     store.pairs = {("o1", "o2"): PairState("o1", 1.7)}
