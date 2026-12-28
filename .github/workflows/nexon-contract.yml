@@ -1,0 +1,75 @@
+name: 넥슨 계약 테스트
+
+# pull_request 에서는 돌리지 않는다. 외부 PR 의 코드에 키가 닿지 않게 한다.
+# 일정과 손 실행은 이 파일이 main 에 있어야 된다. 그 전에는 푸시 때 돈다.
+on:
+  schedule:
+    - cron: "17 3 * * *"  # 매일 12:17 (한국 시간)
+  workflow_dispatch:
+  push:
+    branches: [renewal, "epic/*"]
+    paths:
+      - maple_mate/nexon/**
+      - scripts/contract_issue.py
+      - tests/nexon_contract.py
+      - tests/test_nexon_live.py
+      - .github/workflows/nexon-contract.yml
+
+permissions:
+  contents: read
+
+# 같은 키로 동시에 부르면 호출 한도에 걸린다
+concurrency:
+  group: nexon-contract
+  cancel-in-progress: false
+
+jobs:
+  # 키가 있는 잡. 이슈를 쓸 권한이 없다
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      result: ${{ steps.summary.outputs.result }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen
+      # 로그가 공개된다. 받은 값이 찍히지 않게 실패 내용은 끄고 아래 요약만 남긴다
+      - env:
+          NEXON_CONTRACT_KEY: ${{ secrets.NEXON_CONTRACT_KEY }}
+          CONTRACT_REPORT: ${{ runner.temp }}/contract.json
+        run: uv run pytest -m live tests/test_nexon_live.py -q --tb=no --show-capture=no --no-summary
+      - id: summary
+        if: always()
+        shell: bash  # 파이프 앞의 실패도 실패로 센다
+        env:
+          CONTRACT_REPORT: ${{ runner.temp }}/contract.json
+        run: |
+          if [ -f "$CONTRACT_REPORT" ]; then
+            echo "result=$(cat "$CONTRACT_REPORT")" >> "$GITHUB_OUTPUT"
+          fi
+          python3 scripts/contract_issue.py summary "$CONTRACT_REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # 이슈를 쓰는 잡. 키가 없다
+  report:
+    needs: check
+    if: "!cancelled() && github.ref == 'refs/heads/main'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.check.outputs.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/contract_issue.py sync

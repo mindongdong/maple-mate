@@ -57,6 +57,14 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 
 소유자가 준비하는 이슈: #101 (테스트 봇 토큰과 Railway 테스트 환경), #179 (유저 설치 DM 확인)
 
+## 넥슨 계약 테스트
+
+봇이 부르는 엔드포인트 전부를 실제로 불러 코드가 읽는 필드가 그대로인지 본다. 목록과 쓰는 곳은 [tests/nexon_contract.py](../tests/nexon_contract.py), 실행은 [nexon-contract.yml](../.github/workflows/nexon-contract.yml)에 있다.
+
+- 매일 12:17(한국 시간)과 손 실행은 워크플로가 main에 나간 뒤부터 된다. 그 전에는 에픽 브랜치에 관련 파일이 푸시될 때 돈다.
+- 키는 GitHub Actions의 비밀 값 `NEXON_CONTRACT_KEY`다. 소유자가 만든 개발 단계 키이고 운영 봇의 키가 아니다. 아직 등록하지 않았다. 없으면 실행이 실패한다.
+- main에서 깨지면 `넥슨 계약 테스트 실패` 이슈 하나를 열고 고쳐 쓰다가, 돌아오면 닫는다. 점검과 넥슨 오류는 이슈로 만들지 않는다.
+
 ## 에이전트 루프
 
 이슈의 `stage:` 라벨을 보고 `plan` → `design` → `dev` → `review` → 머지를 돌린다. 판단과 GitHub 쓰기는 [ops/agent_loop.py](../ops/agent_loop.py), 단계의 일은 [.claude/skills/](../.claude/skills/)의 `stage-*`가 한다. `blocked`를 붙이면 멈추고, 떼면 그 단계부터 이어진다.

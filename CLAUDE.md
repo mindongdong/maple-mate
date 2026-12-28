@@ -82,6 +82,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | --- | --- | --- |
 | 패키지 설치 | `uv sync --frozen` | |
 | 테스트 | `uv run pytest` | 넥슨을 실제로 부르는 `live` 테스트는 빠진다. 리눅스에는 `fonts-nanum` 글꼴이 필요하다 |
+| 계약 테스트 | `uv run pytest -m live tests/test_nexon_live.py` | 넥슨을 실제로 70번쯤 부른다. `NEXON_CONTRACT_KEY`(계약 테스트용 개발 단계 키)가 있을 때만 돈다. 워크플로는 `gh workflow run nexon-contract.yml --ref <브랜치>` |
 | 린트 | `uv run ruff check .`, `uv run ruff format --check .` | |
 | 마이그레이션 확인 | `uv run alembic upgrade head`, `uv run alembic check` | `DATABASE_URL`이 가리키는 DB에 적용된다. 로컬 DB는 `docker compose up -d db`(호스트 포트 5433) |
 | 카드 렌더 | `uv run python site/scripts/render_demo_shots.py` | `site/public/shots/`를 덮어쓴다. 렌더 코드를 바꾸지 않았다면 달라진 이미지는 되돌린다 |
@@ -144,7 +145,7 @@ PR마다 네 항목을 확인하고 결과를 이슈에 남긴다. 자세한 확
 
 장애 수정과 넥슨 업데이트 수정은 에픽을 기다리지 않는다.
 
-- main에서 딴 `hotfix/*` 브랜치로 만들고 CI, 계약 테스트, 테스트 봇 스모크를 통과해야 한다. 뒤의 둘은 아직 없다(#165, #101).
+- main에서 딴 `hotfix/*` 브랜치로 만들고 CI, 계약 테스트, 테스트 봇 스모크를 통과해야 한다. 테스트 봇 스모크는 아직 없다(#101).
 - 병합과 릴리즈는 위와 같고 버전은 끝자리만 올린다(1.0.0 → 1.0.1). 병합한 뒤 진행 중인 에픽 브랜치에 바로 합친다.
 - DB 마이그레이션, 키·암호화, 봇 권한 변경은 예외로 보내지 않는다.
 
