@@ -4,7 +4,7 @@ name: 넥슨 계약 테스트
 # 일정과 손 실행은 이 파일이 main 에 있어야 된다. 그 전에는 푸시 때 돈다.
 on:
   schedule:
-    - cron: "17 3 * * *"  # 매일 12:17 (한국 시간)
+    - cron: "17 5 * * *"  # 매일 14:17 (한국 시간)
   workflow_dispatch:
   push:
     branches: [renewal, "epic/*"]
