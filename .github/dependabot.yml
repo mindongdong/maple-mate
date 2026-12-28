@@ -1,0 +1,24 @@
+# 기본 브랜치(main)에서만 읽힌다. PR은 머지하지 않고 에픽 브랜치에서 같은 버전을 올린다 (CLAUDE.md)
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+    groups:
+      site:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

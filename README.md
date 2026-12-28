@@ -22,6 +22,6 @@ uv run ruff check . && uv run ruff format --check .   # 린트·포맷 (CI 와 �
 
 로컬 봇 실행은 `.env` 에 `DEV_GUILD_ID` 를 채우면 길드 커맨드가 즉시 동기화된다.
 
-CI는 `main`·`renewal`·`epic/*`로 가는 PR과 푸시에서 돈다. 브랜치 보호를 걸지 않으므로 `lint`·`test`·`migrations`가 모두 통과한 PR만 머지한다.
+CI는 `main`·`renewal`·`epic/*`로 가는 PR과 푸시에서 돈다. 브랜치 보호를 걸지 않으므로 `lint`·`test`·`migrations`·`secrets`가 모두 통과한 PR만 머지한다. 잠금 파일이 바뀌면 `deps`도 통과해야 한다.
 
 배포: main에 병합하면 Railway가 바로 운영에 배포한다.

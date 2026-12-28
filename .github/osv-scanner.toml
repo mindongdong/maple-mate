@@ -1,0 +1,46 @@
+# 고칠 수 없는 취약점의 예외. 아래 날짜가 지나면 다시 걸린다. 그때 새 버전을 확인한다.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-01-31
+reason = "pillow: 고친 버전이 없다. ImageMath를 쓰지 않는다"
+
+[[IgnoredVulns]]
+id = "GHSA-537c-gmf6-5ccf"
+effectiveUntil = 2027-01-31
+reason = "cryptography: 함께 든 OpenSSL. 맥 도커에서 죽어 47 미만에 묶었다(pyproject.toml). #162에서 확인하고 올린다"
+
+[[IgnoredVulns]]
+id = "GHSA-g6cj-pr64-35w5"
+effectiveUntil = 2027-01-31
+reason = "cryptography: PKCS7 복호화. 봇은 Fernet만 쓴다. #162에서 올린다"
+
+[[IgnoredVulns]]
+id = "GHSA-jwv3-5hgf-82ww"
+effectiveUntil = 2027-01-31
+reason = "cryptography: 인증서 경로 검증. 봇은 Fernet만 쓴다. #162에서 올린다"
+
+[[IgnoredVulns]]
+id = "GHSA-m2h6-j472-rp4c"
+effectiveUntil = 2027-01-31
+reason = "cryptography: 인증서 이름 검증. 봇은 Fernet만 쓴다. #162에서 올린다"
+
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+effectiveUntil = 2027-01-31
+reason = "zod: Nextra 4.6.1이 새 버전에서 깨져 묶었다(docs/website-deploy-runbook.md). 외부 입력을 받지 않는다"
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+effectiveUntil = 2027-01-31
+reason = "minimatch: Nextra의 ts-morph가 묶고 있다. 사이트를 빌드할 때 우리 문서만 읽는다"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-01-31
+reason = "minimatch: Nextra의 ts-morph가 묶고 있다. 사이트를 빌드할 때 우리 문서만 읽는다"
+
+[[IgnoredVulns]]
+id = "GHSA-238p-pmpm-9mq7"
+effectiveUntil = 2027-01-31
+reason = "katex: Nextra가 묶고 있다. 사이트에 수식과 외부 입력이 없다"
