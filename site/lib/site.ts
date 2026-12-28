@@ -5,10 +5,11 @@
 export const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? 'https://maple-mate.vercel.app'
 
-/** 봇 초대 링크(디스코드 OAuth). 클라이언트 ID 확정 후 env 로 주입. */
+/** 봇 초대 링크(디스코드 OAuth). 클라이언트 ID 확정 후 env 로 주입.
+ *  permissions 는 채널 보기·메시지 보내기·링크 첨부·파일 첨부 (docs/STATE.md). */
 export const INVITE_URL =
   process.env.NEXT_PUBLIC_INVITE_URL ??
-  'https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot%20applications.commands'
+  'https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot%20applications.commands&permissions=52224'
 
 export const GITHUB_URL = 'https://github.com/mindongdong/maple-mate'
 

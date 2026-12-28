@@ -18,6 +18,8 @@
 | DB 백업 | **백업 일정이 없다.** 백업은 1개뿐이고 2027-01-12에 만료된다 | #159 (2026-12-28 확인) |
 | Railway 접근 | 권한은 계정 단위이고 프로젝트 토큰은 쓸 수 없다. 커넥터로 상태, 배포 목록, 로그, 웹훅, 백업 일정을 다룰 수 있고 롤백 도구는 없다. 에이전트에게 여는 범위는 아직 정하지 않았다 | #136 (2026-12-28 확인) |
 | 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다 | [.env.example](../.env.example) |
+| 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸려면 소유자 승인이 필요하다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
+| 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
 | 사이트 | `site/` 폴더를 Vercel에 배포한다 | #134, [배포 런북](website-deploy-runbook.md) |
 
 ## 확인 필요
