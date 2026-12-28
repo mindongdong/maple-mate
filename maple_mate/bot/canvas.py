@@ -8,28 +8,84 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
-from .table_image import _load_fonts
+from .tokens import COLOR, PX, RGB
 
-RGB = tuple[int, int, int]
+# ── 토큰 (값은 site/app/tokens.css, 쓰는 곳은 DESIGN.md) ─────────────────────
+IMG_BG = COLOR["bg"]
+PANEL = COLOR["panel"]
+TILE = COLOR["tile"]  # 패널 안의 어두운 칸
+LINE = COLOR["line"]
+NAME = COLOR["name"]
+TEXT = COLOR["text"]
+MUTED = COLOR["muted"]
+DARK = COLOR["on-accent"]  # 밝은 바탕 위 글자
+ACCENT = COLOR["accent"]  # 강조할 한 사람 또는 한 격차
+NEUTRAL = COLOR["neutral"]  # 강조하지 않는 사람
+CHALLENGERS = COLOR["badge"]  # 챌린저스 표시
+BADGE_BG = COLOR["badge-bg"]
+_SILHOUETTE = COLOR["silhouette"]
 
-# ── 팔레트 (item_card·scheduler_card 와 같은 시각 언어) ──────────────────────
-IMG_BG = (30, 31, 34)
-PANEL = (43, 45, 49)
-TILE = (35, 36, 40)  # 패널 안의 어두운 칸
-NAME = (240, 242, 245)
-TEXT = (214, 217, 222)
-MUTED = (150, 154, 162)
-LINE = (66, 69, 76)
-DARK = (30, 31, 34)  # 밝은 바탕 위 글자
-ACCENT = (255, 156, 56)  # 1위·대표·경험치 오렌지
-CHALLENGERS = (250, 204, 21)  # 챌린저스 표시
-_SILHOUETTE = (74, 77, 85)
+SIZE_NOTE = PX["size-note"]
+SIZE_SMALL = PX["size-small"]
+SIZE_BODY = PX["size-body"]
+SIZE_TITLE = PX["size-title"]
+SIZE_NAME = PX["size-name"]
+SIZE_HERO = PX["size-hero"]
+WIDTH = PX["width"]
+
+# 잠재 등급 → 색
+GRADE_COLORS: dict[str, RGB] = {
+    "레전드리": COLOR["grade-legendary"],
+    "유니크": COLOR["grade-unique"],
+    "에픽": COLOR["grade-epic"],
+    "레어": COLOR["grade-rare"],
+}
+
+# (regular 경로, regular index, bold 경로, bold index) — macOS 는 reg/bold 가 같은 파일
+# (index 로 구분), Nanum 은 볼드가 별 파일이라 경로를 나눈다. 실패 시 다음 후보.
+# 나눔고딕을 먼저 찾는다 — 맥에도 깔려 있으면 운영과 같은 그림이 나온다.
+_FONT_CANDIDATES: tuple[tuple[str, int, str, int], ...] = (
+    ("/Library/Fonts/NanumGothic.ttf", 0, "/Library/Fonts/NanumGothicBold.ttf", 0),
+    # 리눅스(CI 러너·프로덕션 컨테이너): debian fonts-nanum 패키지 경로. 볼드는 별 파일이라
+    # NanumGothicBold 를 볼드 후보로 쓴다(같은 index 0 → 볼드가 노멀로 렌더되던 회귀 해소).
+    (
+        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+        0,
+        "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
+        0,
+    ),
+    (
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        0,
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        6,
+    ),
+    (
+        "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+        0,
+        "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+        0,
+    ),
+)
 
 SCALE = 2
 _BODY_X = 150  # 원본 300×300 에서 캐릭터 몸 중심
 _FACE_Y = 154  # 원본에서 얼굴 중심
+
+
+def _load_fonts(size: int) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
+    """(본문 Regular, 헤더/강조 Bold) 폰트. 후보를 순회하고 모두 실패하면 기본 폰트."""
+    for reg_path, reg_idx, bold_path, bold_idx in _FONT_CANDIDATES:
+        try:
+            regular = ImageFont.truetype(reg_path, size, index=reg_idx)
+            bold = ImageFont.truetype(bold_path, size, index=bold_idx)
+            return regular, bold
+        except OSError:
+            continue
+    fallback = ImageFont.load_default()
+    return fallback, fallback
 
 
 def load_character(png: bytes | None) -> Image.Image | None:
@@ -87,7 +143,7 @@ class Canvas:
 
     def printable(self, text: str) -> str:
         """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다."""
-        font = self.font(27, True)
+        font = self.font(SIZE_NAME, True)
         missing = bytes(font.getmask("\U0010ffff"))
         kept = (c for c in text if c == " " or bytes(font.getmask(c)) != missing)
         return " ".join("".join(kept).split())
@@ -102,7 +158,7 @@ class Canvas:
 
     def pill(self, cx, y, text, size, fg, bg) -> None:
         half = self.width(text, size, True) / 2 + 12
-        height = size + 16
+        height = size + PX["space-2"] * 2
         self.box(cx - half, y, cx + half, y + height, height / 2, bg)
         self.text(cx, y + height / 2, text, size, fg, bold=True, anchor="mm")
 
@@ -133,7 +189,9 @@ class Canvas:
         body = body.crop((0, max(box[1], foot - height), body.width, foot))
         self._paste(body, cx, base_y, zoom)
 
-    def face(self, image: Image.Image | None, x, y, size: int, *, radius=12) -> None:
+    def face(
+        self, image: Image.Image | None, x, y, size: int, *, radius=PX["radius-md"]
+    ) -> None:
         """얼굴만 둥근 칸에 담는다. (x, y) 는 왼쪽 위."""
         tile = Canvas(size, size, IMG_BG)
         half = 16  # 얼굴 32×32 를 칸에 꽉 채운다

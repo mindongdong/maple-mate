@@ -15,9 +15,10 @@ from datetime import date, datetime, timedelta, timezone
 import discord
 
 from .command_links import link_commands
+from .tokens import COLOR
 
 KST = timezone(timedelta(hours=9))
-BRAND_COLOR = discord.Color.from_rgb(255, 140, 0)  # 메이플 오렌지
+BRAND_COLOR = discord.Color.from_rgb(*COLOR["accent"])
 
 # 넥슨 이용약관 제6조④: 결과데이터 출처 표시 의무. 데이터 임베드 푸터에만 덧붙인다
 # (운영요약·에러·검증·등록결과 등 넥슨 결과데이터가 아닌 임베드에는 적용하지 않음).

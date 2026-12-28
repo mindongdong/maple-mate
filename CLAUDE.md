@@ -72,7 +72,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 기준 문서
 
-- 서비스·기획 방향은 [PRODUCT.md](PRODUCT.md), 기술 결정은 [docs/adr/](docs/adr/), 용어는 [CONTEXT.md](CONTEXT.md)를 따른다.
+- 서비스·기획 방향은 [PRODUCT.md](PRODUCT.md), 화면의 색·크기·부품·말투는 [DESIGN.md](DESIGN.md), 기술 결정은 [docs/adr/](docs/adr/), 용어는 [CONTEXT.md](CONTEXT.md)를 따른다.
 - 이슈와 `PRODUCT.md`가 다르면 `PRODUCT.md`가 맞다.
 - `PRODUCT.md`에 답이 없는 방향은 추측하지 않는다. 이슈에 질문을 댓글로 남기고 `blocked` 라벨을 붙인다. 소유자가 자리에 없을 때는 위 지침의 "ask"도 이 방법으로 한다.
 
