@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from sqlalchemy import func, select
 
 from ..bot import emojis
 from ..bot.dm import send_dm
@@ -457,38 +458,56 @@ async def run_notice_job(bot: discord.Client, deps: Deps) -> None:
     )
 
 
+async def _run_once(
+    job_id: str,
+    job: Callable[[discord.Client, Deps], Awaitable[None]],
+    bot: discord.Client,
+    deps: Deps,
+) -> None:
+    """DB 잠금을 잡은 봇만 잡을 실행한다 — 배포로 봇 두 개가 함께 떠 있으면 같은 알림이 두 번 나간다.
+
+    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다.
+    """
+    lock = func.pg_try_advisory_xact_lock(func.hashtext(f"job:{job_id}"))
+    async with deps.session_factory() as session:
+        if not await session.scalar(select(lock)):
+            log.info("잡 스킵: 다른 봇이 실행 중 (%s)", job_id)
+            return
+        await job(bot, deps)
+
+
 def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     """KST 스케줄러 생성 + 썬데이·공지 잡 등록 후 시작."""
     scheduler = AsyncIOScheduler(timezone=KST_ZONE)
     scheduler.add_job(
-        run_sunday_job,
+        _run_once,
         trigger=CronTrigger(
             day_of_week=SUNDAY_DOW,
             hour=SUNDAY_HOUR,
             minute=SUNDAY_MINUTE,
             timezone=KST_ZONE,
         ),
-        args=[bot, deps],
+        args=["sunday", run_sunday_job, bot, deps],
         id="sunday",
         name="썬데이 알림",
         misfire_grace_time=MISFIRE_GRACE_SAME_DAY,
         coalesce=True,
     )
     scheduler.add_job(
-        run_notice_job,
+        _run_once,
         trigger=CronTrigger(minute=NOTICE_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["notice", run_notice_job, bot, deps],
         id="notice",
         name="공지 알림",
         coalesce=True,
         max_instances=1,  # 마커 read-modify-write 가 비트랜잭션이라 중복 실행 시 중복 발송 위험 → 명시.
     )
     scheduler.add_job(
-        run_ops_summary_job,
+        _run_once,
         trigger=CronTrigger(
             hour=OPS_SUMMARY_HOUR, minute=OPS_SUMMARY_MINUTE, timezone=KST_ZONE
         ),
-        args=[bot, deps],
+        args=["ops_summary", run_ops_summary_job, bot, deps],
         id="ops_summary",
         name="운영 요약",
         coalesce=True,
@@ -498,9 +517,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..leaderboard.broadcast import run_exp_snapshot_job
 
     scheduler.add_job(
-        run_exp_snapshot_job,
+        _run_once,
         trigger=CronTrigger(hour=EXP_HOUR, minute=EXP_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["exp_snapshot", run_exp_snapshot_job, bot, deps],
         id="exp_snapshot",
         name="경험치 기록",
         misfire_grace_time=EXP_MISFIRE_GRACE_SAME_DAY,
@@ -512,9 +531,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..scheduler.broadcast import run_scheduler_reminder_job
 
     scheduler.add_job(
-        run_scheduler_reminder_job,
+        _run_once,
         trigger=CronTrigger(minute=SCHEDULER_REMINDER_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["scheduler_reminder", run_scheduler_reminder_job, bot, deps],
         id="scheduler_reminder",
         name="스케줄러 알리미",
         coalesce=True,
@@ -523,9 +542,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..news.broadcast import run_news_job  # 순환 import 회피
 
     scheduler.add_job(
-        run_news_job,
+        _run_once,
         trigger=CronTrigger(hour=NEWS_HOUR, minute=NEWS_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["news", run_news_job, bot, deps],
         id="news",
         name="서버 소식",
         misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다
