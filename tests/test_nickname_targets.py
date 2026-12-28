@@ -114,6 +114,21 @@ async def test_resolve_guest_target_not_found():
     assert outcome.target.nickname == "없는닉"
 
 
+@pytest.mark.parametrize("length", [13, 6000])
+async def test_resolve_guest_target_too_long_is_not_looked_up(length):
+    nexon = _Nexon()
+    factory, added = _factory()
+    outcomes = [
+        await service.resolve_guest_target(nexon, factory, 1, "가" * length)
+        for _ in range(comparison.MAX_SPECIFIED_TARGETS)
+    ]
+    assert nexon.calls == [] and added == []
+    assert {o.error for o in outcomes} == {GUEST_NOT_FOUND}
+    embed = comparison.all_failed_embed("스펙", outcomes)
+    assert embed.description.count("가" * 12 + "…** — ") == len(outcomes)
+    assert "가" * 13 not in embed.description
+
+
 async def test_resolve_guest_target_api_error_logs_and_retry_message():
     factory, added = _factory()
     outcome = await service.resolve_guest_target(
