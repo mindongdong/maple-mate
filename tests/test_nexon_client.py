@@ -203,6 +203,7 @@ async def test_fetch_image_uses_its_own_connection():
 
     async with _client(handler) as client:
         await client.fetch_image("https://open.api.nexon.com/static/icon")
+    assert client._client.is_closed and client._image_client.is_closed
 
 
 @pytest.mark.parametrize("cache", [True, False])

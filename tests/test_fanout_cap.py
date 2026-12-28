@@ -339,5 +339,19 @@ async def test_union_unspecified_under_cap_notes_all(monkeypatch):
     assert "랜덤" not in sent["embed"].footer.text
 
 
+async def test_single_union_title_escapes_the_name(monkeypatch):
+    target = Target(guild_id=1, discord_user_id=1, nickname="**<@1>**", ocid="o1")
+    _patch_union(monkeypatch, [target])
+
+    deps = SimpleNamespace(session_factory=object(), nexon=object())
+    interaction = _interaction(user_id=1)
+    await union_commands.handle_union(deps, interaction, [])
+
+    [sent] = interaction.followup.sent
+    [field] = sent["embed"].fields
+    assert field.name == r"\*\*\<@1>\*\*"
+    assert field.value.startswith("<@1>\n")  # 주인 태그는 그대로 눌린다
+
+
 if __name__ == "__main__":  # pragma: no cover
     pytest.main([__file__, "-q"])
