@@ -6,6 +6,7 @@ import ast
 import hashlib
 import io
 import sys
+from itertools import combinations
 from pathlib import Path
 
 import discord
@@ -16,7 +17,7 @@ from maple_mate.bot import canvas, tokens
 from scripts import card_gallery
 from scripts.card_gallery import BASELINES, SAMPLES, compare, sheet, snapshot
 
-from .card_helpers import OLD_CARDS, texts
+from .card_helpers import OLD_CARDS, text_boxes, texts
 
 # 맥은 글꼴 파일이 다를 수 있어 견주지 않는다. CI 와 클라우드 세션은 항상 본다.
 linux_only = pytest.mark.skipif(
@@ -26,15 +27,15 @@ linux_only = pytest.mark.skipif(
 
 @pytest.fixture(scope="module", params=SAMPLES)
 def drawn(request):
-    """(이름, 결과, 그린 글). 예시마다 한 번만 그려 아래 테스트가 함께 쓴다."""
+    """(이름, 결과, 그린 글, 글의 네모). 예시마다 한 번만 그려 아래 테스트가 함께 쓴다."""
     with pytest.MonkeyPatch.context() as patch:
-        written = texts(patch)
+        written, boxes = texts(patch), text_boxes(patch)
         sample = SAMPLES[request.param]()
-    return request.param, sample, written
+    return request.param, sample, written, boxes
 
 
 def test_sample_fits_the_budget(drawn):
-    _, sample, _ = drawn
+    _, sample, *_ = drawn
     if isinstance(sample, discord.Embed):
         assert len(sample.description.split("\n")) <= 2
         return
@@ -44,16 +45,27 @@ def test_sample_fits_the_budget(drawn):
 
 
 def test_text_uses_only_token_sizes_and_colors(drawn):
-    _, sample, written = drawn
+    _, sample, written, _ = drawn
     assert bool(written) is isinstance(sample, bytes)
     sizes = {v for k, v in tokens.PX.items() if k.startswith("size-")}
     assert {size for *_, size, _ in written} <= sizes
     assert {color for *_, color in written} <= set(tokens.COLOR.values())
 
 
+def test_text_stays_inside_and_apart(drawn):
+    """기준 이미지를 새로 만들어도 넘치거나 겹친 글은 들어오지 못한다."""
+    *_, boxes = drawn
+    seen = {(value, box): size for value, box, size in boxes if value}  # 프레임은 한 번
+    for (value, (x1, y1, x2, y2)), (width, height) in seen.items():
+        assert 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height, value
+    for (one, a), (other, b) in combinations(seen, 2):
+        apart = a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+        assert apart, f"{one}와 {other}가 겹친다"
+
+
 @linux_only
 def test_sample_matches_the_baseline(drawn):
-    name, sample, _ = drawn
+    name, sample, *_ = drawn
     baseline = BASELINES / f"{name}.png"
     assert baseline.exists(), f"{name}: 기준 이미지가 없다. {card_gallery.UPDATE}"
     with Image.open(baseline) as before:

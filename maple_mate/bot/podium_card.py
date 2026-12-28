@@ -135,11 +135,11 @@ def _draw(
         rank_color = ACCENT if stand.accent else MUTED
         c.text(center, floor + 13, rank, SIZE_NOTE, rank_color, bold=True)
         room = column + gap - 4
-        name = c.fit(c.printable(stand.name), SIZE_BODY, True, room)
+        name = c.fit(stand.name, SIZE_BODY, True, room)
         c.text(center, floor + 35, name, SIZE_BODY, NAME, bold=True)
         me = " (나)" if stand.mine else ""
         room -= int(c.width(me, SIZE_NOTE, False))
-        owner = c.fit(c.printable(stand.owner), SIZE_NOTE, False, room)
+        owner = c.fit(stand.owner, SIZE_NOTE, False, room)
         c.text(center, floor + 62, (owner + me).strip(), SIZE_NOTE, MUTED)
     c.box(34, floor, WIDTH - 34, floor + 3, 1, LINE)
 

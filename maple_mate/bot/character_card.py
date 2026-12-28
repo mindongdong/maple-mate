@@ -93,6 +93,7 @@ def render_registered(
     c = Canvas(_W, 320)
     c.character(load_character(image), 150, 290, zoom=3.5, half=36, height=78)
     c.text(290, 104, "등록 완료!", SIZE_BODY, ACCENT, bold=True, anchor="la")
+    name = c.fit(name, SIZE_HERO, True, _W - 290 - _PAD)
     c.text(290, 134, name, SIZE_HERO, NAME, bold=True, anchor="la")
     detail = " · ".join(filter(None, [_level(level), world]))
     c.text(290, 182, detail, SIZE_BODY, MUTED, anchor="la")

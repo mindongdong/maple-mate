@@ -63,3 +63,11 @@ def test_text_colors_stay_readable(monkeypatch):
     render_race_card(RaceCard(_runners(2), [Gap("0.5레벨 차")]))
     colors = {value: fill for value, *_, fill in drawn}
     assert colors["친구"] == NAME and colors["Lv.288"] in (TEXT, DARK)
+
+
+def test_invisible_owner_falls_back_to_the_character(monkeypatch):
+    drawn = texts(monkeypatch)
+    runners = _runners(2)
+    runners[0] = Runner("\u3164\u3164", "Lv.287", 287, PICTURE, alt_name="단풍이")
+    render_race_card(RaceCard(runners, [Gap("동률")]))
+    assert "단풍이" in {value for value, *_ in drawn}

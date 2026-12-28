@@ -132,12 +132,11 @@ def _characters(count: int) -> bytes:
     return render_character_list(tiles, 10)
 
 
-def _hardest_podium() -> bytes:
+def _hardest_podium(*ranks: int, cells=()) -> bytes:
     stands = [
         Stand(LONG, LONG * 2, BIG, 1, rank, tied=True, accent=rank == 1, mine=True)
-        for rank in (2, 1, 3)
+        for rank in ranks
     ]
-    cells = [RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)]
     return _podium(*stands, cells=cells, badge=f"{CHALLENGERS} · {STALE}")
 
 
@@ -148,6 +147,16 @@ def _hardest_level() -> bytes:
     return render_race_card(
         RaceCard(runners, gaps, "지난 7일 동안 0.4레벨 올랐어요", badge)
     )
+
+
+def _hardest_news() -> bytes:
+    runners = [Runner(LONG, "Lv.299 (99%) · 19위", 299 + i / 3, None) for i in range(2)]
+    gaps = [Gap("100.5레벨 차", True)]
+    return render_race_card(RaceCard(runners, gaps, "전에는 100.5레벨 차", CHALLENGERS))
+
+
+def _hardest_characters() -> bytes:
+    return render_character_list([CharacterTile(LONG, 300, True, True)] * 10, 10)
 
 
 def _hardest_page() -> bytes:
@@ -166,6 +175,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "한 명, 긴 이름과 그림 없음": lambda: _solo(LONG, BIG, None, badge=CHALLENGERS),
     "두 명": lambda: _podium(_stand(2, mine=True), _stand(1)),
     "두 명, 1위 없음": lambda: _podium(_stand(7, top=6), _stand(6, top=6, mine=True)),
+    "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1),
     "두 명, 레벨": lambda: _level(2, 1, me=2, badge=STALE),
     "시상대, 내가 2위": lambda: _podium(_stand(2, mine=True), _stand(1), _stand(3)),
     "시상대, 내가 6위": lambda: _podium(
@@ -190,7 +200,14 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _stand(3, tied=True),
         cells=[_cell(4, value="3억 2400만", rank=3, tied=True, mine=True), _cell(5)],
     ),
-    "시상대, 긴 이름과 그림 없음": _hardest_podium,
+    "시상대, 긴 이름과 그림 없음": lambda: _hardest_podium(
+        2,
+        1,
+        3,
+        cells=[
+            RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)
+        ],
+    ),
     "레벨, 1위 있음": lambda: _level(
         3, 2, 1, me=2, caption="지난 7일 동안 0.4레벨 올랐어요"
     ),
@@ -206,9 +223,14 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "전체 순위, 긴 이름과 그림 없음": _hardest_page,
     "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
     "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
+    "소식, 긴 이름과 그림 없음": _hardest_news,
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),
+    "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,
     "등록 완료": lambda: render_registered("단풍이", 285, "스카니아", _picture("mage")),
+    "등록 완료, 긴 이름과 그림 없음": lambda: render_registered(
+        LONG, 300, "챌린저스4", None
+    ),
     "빈 상태": lambda: status.empty("API 키를 한 번 등록하면 바로 비교할 수 있어요"),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
     "오류": lambda: status.error("지금은 넥슨 점검 중이라 새로 불러올 수 없어요"),
