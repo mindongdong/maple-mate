@@ -273,7 +273,7 @@ def select_unspecified(
     *,
     cap: int = comparison.MAX_UNSPECIFIED_TARGETS,
 ) -> tuple[list[reg.Target], list[str]]:
-    """무인자 대상 선정 + 푸터 안내 줄(팬아웃 안내 → 본인 미포함) — 3종 명령·`다시 뽑기` 공유."""
+    """무인자 대상 선정 + 푸터 안내 줄(팬아웃 안내 → 본인 미포함) — 3종 명령·`재실행` 공유."""
     targets, total, self_included = comparison.select_with_self(
         targets, self_id, cap=cap
     )
@@ -662,6 +662,7 @@ async def send_with_tabs(
 ) -> None:
     """비교 결과를 탭 전환 View 와 함께 발송(실행자만 조작) — 3종 핸들러 공유."""
     resolve, reroll = make_retargeters(deps, interaction, current, realm)
+    registrants, _ = await resolve([], [])
     guild = interaction.guild
     view = ComparisonTabsView(
         author_id=interaction.user.id,
@@ -674,6 +675,7 @@ async def send_with_tabs(
         builders=make_tab_builders(deps, interaction.user.id, realm),
         resolve=resolve,
         reroll=reroll,
+        can_reroll=len(registrants) > SPEC_UNSPECIFIED_CAP,
         # 서버를 나간 등록자는 유저 선택 메뉴 기본값에 넣지 않는다(멤버 캐시 = members 인텐트).
         is_member=lambda uid: guild is not None and guild.get_member(uid) is not None,
     )
