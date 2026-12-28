@@ -7,6 +7,9 @@ spike/
 # OMC 작업 상태 (일회용)
 .omc/
 
+# 에이전트 루프의 단계 결과 (일회용)
+.loop/
+
 # Python
 .venv/
 __pycache__/
