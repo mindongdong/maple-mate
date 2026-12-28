@@ -1,6 +1,6 @@
 """notification ORM — 채널 알림 토글 + 공지/썬데이 발송 상태 + 개인 DM 구독 (design §5③④, ADR-0017).
 
-- ChannelSettings: 채널별 공지/썬데이/경험치 알림 on/off (알림은 채널 단위, design §2).
+- ChannelSettings: 채널별 공지/썬데이/경험치/서버 소식 알림 on/off (알림은 채널 단위, design §2).
 - NoticeState: 카테고리별 마지막 발송 식별자 + 썬데이 마지막 발송 주차(키-값).
 - NotificationSubscription: 경험치·공지·썬데이의 **개인 DM 구독**(행 존재=구독, 시각 없음, ADR-0017).
 """
@@ -30,6 +30,15 @@ class ChannelSettings(Base):
     exp_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # 서버 소식(ADR-0031). private=참여자만 보는 비공개 스레드로 발송.
+    news_alert: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    news_private: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    news_board_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    news_thread_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class NoticeState(Base):

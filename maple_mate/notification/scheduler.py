@@ -59,6 +59,9 @@ EMBEDS_PER_MESSAGE = 10
 # 스케줄러 알리미: 매시 정각(분=0) 디스패치. 그 시(hour) per-user 구독을 조회해 DM(ADR-0012 결정 4).
 SCHEDULER_REMINDER_MINUTE = 0
 
+# 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
+NEWS_HOUR, NEWS_MINUTE = "0,8-23", "*/15"
+
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
     """이벤트 → 임베드(클릭 제목 + 기간 + 작은 썸네일 + 상세 배너 큰 이미지). 순수 — 단위테스트 대상(Q6).
@@ -517,6 +520,18 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
+    if deps.config.news_enabled:  # 서비스 단계 앱 키 전제(ADR-0031)
+        from ..news.broadcast import run_news_job
+
+        scheduler.add_job(
+            run_news_job,
+            trigger=CronTrigger(hour=NEWS_HOUR, minute=NEWS_MINUTE, timezone=KST_ZONE),
+            args=[bot, deps],
+            id="news",
+            name="서버 소식",
+            coalesce=True,
+            max_instances=1,
+        )
     scheduler.start()
     log.info(
         "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
