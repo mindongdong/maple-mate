@@ -1,0 +1,17 @@
+# 비밀 스캔 규칙. gitleaks 기본 규칙에 우리가 쓰는 키 모양을 더한다.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "nexon-api-key"
+description = "넥슨 Open API 키"
+regex = '''\b((?:live|test)_[0-9a-f]{64,})\b'''
+keywords = ["live_", "test_"]
+
+# 32바이트의 URL-safe base64. 앞뒤를 봐서 패키지 해시(sha512-…==)는 거른다
+[[rules]]
+id = "fernet-key"
+description = "Fernet 키 (FERNET_MASTER_KEY)"
+regex = '''(?:^|[^A-Za-z0-9_/+-])([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]=)(?:[^=]|$)'''
+entropy = 4

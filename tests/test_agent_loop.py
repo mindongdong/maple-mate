@@ -267,7 +267,7 @@ def test_failures_count_trusted_markers_since_last_unblock():
 
 
 def runs(**conclusions) -> list[dict]:
-    jobs = {"lint": "success", "test": "success", "migrations": "success"}
+    jobs = dict.fromkeys(("lint", "test", "migrations", "secrets"), "success")
     return [
         {
             "name": name,
@@ -290,6 +290,8 @@ def runs(**conclusions) -> list[dict]:
         (runs(test="failure"), "failure"),
         (runs(test="skipped"), "failure"),
         (runs(test="cancelled", lint=None), "failure"),
+        (runs(secrets="failure"), "failure"),
+        (runs(secrets="absent"), "pending"),
         (runs(Vercel="failure"), "success"),
         ([r | {"app": {"slug": "other"}} for r in runs()], "pending"),
         (runs() + runs(test="failure"), "failure"),
@@ -363,6 +365,15 @@ def test_goes_back_to_dev_when_ci_sha_or_conflict_is_wrong():
     assert verdict(pull(mergeable=None)) == "reject"
 
 
+def test_dependency_scan_is_required_only_when_a_lock_file_changes():
+    assert verdict(checks=runs(deps="failure")) == "merge"
+    for name in ("uv.lock", "site/package-lock.json"):
+        files = [{"filename": name, "patch": "+1"}]
+        assert verdict(files=files, checks=runs()) == "reject"
+        assert verdict(files=files, checks=runs(deps="failure")) == "reject"
+        assert verdict(files=files, checks=runs(deps="success")) == "merge"
+
+
 def test_waits_for_the_owner():
     assert verdict(approval=APPROVE) == "approval"
     assert verdict(needs="키 저장 방식이 바뀐다") == "approval"
@@ -395,6 +406,11 @@ def test_waits_for_the_owner():
             "filename": "maple_mate/panel/commands.py",
             "patch": "-    @app_commands.default_permissions(manage_guild=True)",
         },
+        {
+            "filename": "maple_mate/panel/commands.py",
+            "patch": "-    default_permissions=discord.Permissions(manage_guild=True),",
+        },
+        {"filename": "maple_mate/a.py", "patch": "+    permissions=8"},
     ],
 )
 def test_sensitive_files_need_the_owner(file):
@@ -408,8 +424,14 @@ def test_ordinary_files_do_not_need_the_owner():
         {"filename": "docs/a.png"},
         {"filename": "maple_mate/laps.py", "patch": " KeyCipher\n+laps/ops = 1"},
         {"filename": "tests/test_a.py", "patch": "+KeyCipher(key)"},
+        # 명령을 쓸 수 있는 사람을 새로 좁히는 것은 봇 권한이 아니다 (#129)
+        {
+            "filename": "maple_mate/sunday/commands.py",
+            "patch": "+    @app_commands.default_permissions(manage_guild=True)\n"
+            "+    default_permissions=discord.Permissions(manage_guild=True),",
+        },
     ]
-    assert verdict(pull(changed_files=5), files) == "merge"
+    assert verdict(pull(changed_files=6), files) == "merge"
 
 
 @pytest.mark.parametrize("name", [".loop/result.json", ".LOOP/result.json", ".loop"])
@@ -690,6 +712,14 @@ def test_dev_stays_in_dev_when_ci_does_not_pass(finish, setup):
     finish(github, "dev", PASS["dev"])
     assert github.labels() == {"stage:dev"}
     assert "loop:fail" in github.comments[1][-1]["body"]
+
+
+def test_dev_waits_for_the_dependency_scan_of_a_lock_file(finish):
+    github = FakeGitHub(issue(1, "stage:dev"), pr=pull())
+    github.files = [{"filename": "uv.lock", "patch": "+1"}]
+    github.runs = runs(deps="failure")
+    finish(github, "dev", PASS["dev"])
+    assert github.labels() == {"stage:dev"}
 
 
 def test_second_failure_blocks_and_keeps_the_stage(finish):

@@ -1,0 +1,90 @@
+"""CI의 보안 검사 — 읽기 전용 토큰, 고정된 액션과 컨테이너, 비밀 스캔 규칙, 취약점 예외."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import tomllib
+from datetime import date
+from pathlib import Path
+
+import pytest
+import yaml
+from cryptography.fernet import Fernet
+
+GITHUB = Path(__file__).resolve().parents[1] / ".github"
+TEXT = (GITHUB / "workflows" / "ci.yml").read_text(encoding="utf-8")
+CI = yaml.safe_load(TEXT)
+
+
+def test_ci_token_is_read_only():
+    assert CI["permissions"] == {"contents": "read"}
+    assert not any("permissions" in job for job in CI["jobs"].values())
+    checkouts = [
+        step["with"]["persist-credentials"]
+        for job in CI["jobs"].values()
+        for step in job["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert checkouts == [False] * len(CI["jobs"])
+
+
+def test_actions_and_scanners_are_pinned():
+    uses = re.findall(r"uses: (.*)", TEXT)
+    assert uses
+    for line in uses:
+        assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}  # v\d+\.\d+\.\d+", line), line
+    images = re.findall(r"ghcr\.io/\S+", TEXT)
+    assert len(images) == 2
+    for image in images:
+        assert re.search(r":v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$", image), image
+
+
+def test_secrets_run_on_every_event_and_deps_only_on_pull_requests():
+    assert "if" not in CI["jobs"]["secrets"]
+    assert CI["jobs"]["secrets"]["steps"][0]["with"]["fetch-depth"] == 0
+    assert CI["jobs"]["deps"]["if"] == "github.event_name == 'pull_request'"
+
+
+def secret_rules() -> dict[str, str]:
+    config = tomllib.loads((GITHUB / "gitleaks.toml").read_text(encoding="utf-8"))
+    assert config["extend"]["useDefault"] is True
+    return {rule["id"]: rule["regex"] for rule in config["rules"]}
+
+
+@pytest.mark.parametrize(
+    ("rule", "secret"),
+    [
+        ("nexon-api-key", f"live_{secrets.token_hex(48)}"),
+        ("nexon-api-key", f"test_{secrets.token_hex(48)}"),
+        ("fernet-key", Fernet.generate_key().decode()),
+    ],
+    ids=["live", "test", "fernet"],
+)
+@pytest.mark.parametrize("line", ["KEY={}", 'key = "{}"', "{}"])
+def test_secret_rules_catch_our_keys(rule, secret, line):
+    found = re.search(secret_rules()[rule], line.format(secret))
+    assert found and found[1] == secret
+
+
+@pytest.mark.parametrize("lock", ["uv.lock", "site/package-lock.json"])
+def test_secret_rules_ignore_package_hashes(lock):
+    text = (GITHUB.parent / lock).read_text(encoding="utf-8")
+    for rule in secret_rules().values():
+        assert not re.search(rule, text)
+
+
+def test_vulnerability_exceptions_have_a_reason_and_an_end():
+    config = tomllib.loads((GITHUB / "osv-scanner.toml").read_text(encoding="utf-8"))
+    assert set(config) == {"IgnoredVulns"}  # 패키지를 통째로 빼지 않는다
+    for item in config["IgnoredVulns"]:
+        assert set(item) == {"id", "effectiveUntil", "reason"}
+        assert item["reason"].strip()
+        assert isinstance(item["effectiveUntil"], date)
+
+
+def test_dependabot_covers_every_lock_file():
+    config = yaml.safe_load((GITHUB / "dependabot.yml").read_text(encoding="utf-8"))
+    covered = {(u["package-ecosystem"], u["directory"]) for u in config["updates"]}
+    assert covered == {("uv", "/"), ("npm", "/site"), ("github-actions", "/")}
+    assert all(u["schedule"]["interval"] == "weekly" for u in config["updates"])

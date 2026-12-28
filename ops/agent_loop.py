@@ -26,7 +26,8 @@ from typing import NamedTuple
 REPO = "mindongdong/maple-mate"
 TRUSTED = {"mindongdong"}  # 소유자. 에이전트도 이 계정으로 쓴다
 STAGES = ("plan", "design", "dev", "review")
-JOBS = ("lint", "test", "migrations")
+JOBS = ("lint", "test", "migrations", "secrets")
+LOCKS = {"uv.lock", "site/package-lock.json"}  # 바뀌면 deps도 필수다
 SECURITY = ("권한", "비밀", "입력", "엔드포인트")
 MAX_FAILURES = 2
 MAX_ERRORS = 3  # 같은 결과를 옮기다 난 예외
@@ -296,10 +297,16 @@ def failures(comments: list[dict], events: list[dict]) -> int:
 # ── 머지 조건 ──
 
 
-def ci_state(check_runs: list[dict]) -> str:
-    """success | failure | pending. 세 잡이 모두 있고 모두 성공해야 success."""
+def required_jobs(files: list[dict]) -> tuple[str, ...]:
+    """머지에 필요한 CI 작업. 새로 공개된 취약점이 상관없는 PR을 막지 않게 한다."""
+    changed = {file["filename"] for file in files}
+    return (*JOBS, "deps") if changed & LOCKS else JOBS
+
+
+def ci_state(check_runs: list[dict], jobs: tuple[str, ...] = JOBS) -> str:
+    """success | failure | pending. 작업이 모두 있고 모두 성공해야 success."""
     pending = False
-    for job in JOBS:
+    for job in jobs:
         found = [
             run
             for run in check_runs
@@ -327,8 +334,10 @@ def foreign_reason(number: int, base: str, pr: dict) -> str | None:
 
 CODE = re.compile(r"^(?!tests/|docs/).*(\.(py|tsx?|ya?ml|toml|example)|Dockerfile)$")
 SENSITIVE = re.compile(
-    r"^[+-].*(intents|permissions=|default_permissions"
-    r"|KeyCipher|FERNET|ENCRYPTION|crypt\w*\(|account_key\()",
+    # default_permissions는 명령을 쓸 수 있는 사람을 좁힌다. 지우거나 바꿀 때만 본다
+    r"^[+-].*(intents|(?<!default_)permissions="
+    r"|KeyCipher|FERNET|ENCRYPTION|crypt\w*\(|account_key\()"
+    r"|^-.*default_permissions",
     re.M | re.I,
 )
 
@@ -376,8 +385,9 @@ def merge_verdict(
         return "reject", "검토한 커밋이 PR의 마지막 커밋이 아니다"
     if any(is_loop_file(f["filename"]) and f.get("status") != "removed" for f in files):
         return "reject", "`.loop/`가 커밋돼 있다"
-    if ci_state(check_runs) != "success":
-        return "reject", f"CI의 {', '.join(JOBS)}가 모두 성공하지 않았다"
+    jobs = required_jobs(files)
+    if ci_state(check_runs, jobs) != "success":
+        return "reject", f"CI의 {', '.join(jobs)}가 모두 성공하지 않았다"
     if pr["mergeable"] is not True:
         return "reject", f"{task.base}와 충돌하는지 확인되지 않았거나 충돌한다"
     if task.approval != "auto":
@@ -504,12 +514,13 @@ def check_runs_of(sha: str) -> list[dict]:
 
 
 def wait_ci(number: int, sha: str) -> str | None:
-    """세 잡이 끝날 때까지 기다린다. 통과하지 못하면 이유를 돌려준다."""
+    """필요한 작업이 끝날 때까지 기다린다. 통과하지 못하면 이유를 돌려준다."""
+    jobs = required_jobs(gh(f"pulls/{number}/files?per_page=100"))
     for _ in range(CI_CHECKS):
         pr = gh(f"pulls/{number}")
         if pr["head"]["sha"] == sha and pr["mergeable"] is False:
             return f"{pr['base']['ref']}와 충돌한다"
-        state = ci_state(check_runs_of(sha))
+        state = ci_state(check_runs_of(sha), jobs)
         if state == "failure":
             return f"#{number}의 CI가 실패했다"
         if state == "success" and pr["head"]["sha"] == sha and pr["mergeable"]:
