@@ -552,6 +552,8 @@ async def test_spec_guest_single_detail_has_no_mention(monkeypatch):
     async def fake_mixed(
         sf, nexon, guild_id, members, nicknames, realm=None, *, command=None
     ):
+        if not nicknames:  # 재실행 버튼 노출용 등록자 수 조회
+            return [], []
         assert nicknames == ["외부닉"]
         return [_guest("외부닉", "ox")], []
 
