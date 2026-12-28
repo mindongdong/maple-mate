@@ -43,7 +43,7 @@ flowchart LR
 | `user_profile` | `discord_user_id` | `api_key_encrypted`, `key_registered_at`, `key_invalid_at`, `key_merge_notice`, `representative_ocid` |
 | `user_character` | `discord_user_id, ocid` | `maple_nickname`, `level`, `world`, `pinned`, `excluded` |
 | `user_notification` | `discord_user_id, kind` | `kind`는 `notice`, `sunday` |
-| `user_scheduler_subscription` | `discord_user_id` | `hour`, `excluded_categories` |
+| `user_scheduler_subscription` | `discord_user_id` | `hour`, `excluded_categories`, 켜짐 여부([ADR-0036](0036-dm-personal-scheduler.md): 알림을 꺼도 시각과 묶음을 남긴다) |
 | `user_exp_snapshot` | `discord_user_id, ocid, snapshot_date` | 지금의 `exp_snapshot`에서 `guild_id`만 뺀다 |
 | `news_member`(기존) | `guild_id, discord_user_id` | `enhance_news`, `destroy_news`를 더한다 |
 | `guild_welcome` | `guild_id, discord_user_id` | `welcomed_at` |
