@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from maple_mate.news.rules import (
     Entry,
@@ -11,7 +11,9 @@ from maple_mate.news.rules import (
     days_until_overtake,
     detect,
     level_place,
+    news_day,
 )
+from maple_mate.nexon.client import KST
 
 DAY = date(2027, 1, 8)
 
@@ -35,6 +37,15 @@ def kinds(events):
 
 
 AB = ("a", "b")
+
+
+def test_a_news_day_changes_at_eight():
+    def day(*args):
+        return news_day(datetime(*args, tzinfo=KST))
+
+    assert day(2027, 1, 8, 0, 45) == day(2027, 1, 8, 7, 59) == date(2027, 1, 7)
+    assert day(2027, 1, 8, 8, 0) == day(2027, 1, 8, 23, 59) == date(2027, 1, 8)
+    assert day(2027, 1, 1, 0, 45) == date(2026, 12, 31)
 
 
 def test_first_check_only_seeds_state():

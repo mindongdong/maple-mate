@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
 import discord
@@ -11,9 +11,10 @@ import pytest
 
 from maple_mate.news import broadcast, commands, service
 from maple_mate.news.messages import Message
-from maple_mate.news.rules import Entry, PairState
+from maple_mate.news.rules import DAY_START_HOUR, Entry, PairState
 from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
+from maple_mate.notification import scheduler
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
@@ -82,6 +83,8 @@ class _Store:
         async def prune(sf, guild_id, realm, ocids):
             keep = set(ocids)
             self.pruned.append((realm, sorted(keep)))
+            # 다른 realm 의 기억은 건드리지 않는다.
+            keep |= {f"o{uid}" for uid, r in self.realms.items() if r is not realm}
             self.entries = {o: v for o, v in self.entries.items() if o in keep}
             self.pairs = {k: v for k, v in self.pairs.items() if set(k) <= keep}
 
@@ -137,12 +140,13 @@ def store(monkeypatch) -> _Store:
 
 @pytest.fixture
 def built(monkeypatch) -> list:
-    """build_message 를 기록용으로 대체 — (이벤트, 장면, 밤사이?)."""
+    """build_message 를 기록용으로 대체 — (이벤트, 장면, 밤사이?, 장애 뒤?)."""
     recorded: list = []
 
-    async def build_message(nexon, events, scene, *, overnight):
-        recorded.append((events, scene, overnight))
-        return Message(discord.Embed(title="t"))
+    async def build_message(nexon, events, scene, *, overnight, recovered):
+        recorded.append((events, scene, overnight, recovered))
+        name = f"{scene.realm.name}.png"
+        return Message(discord.Embed(title=scene.realm.value), ((name, b"x"),))
 
     monkeypatch.setattr(broadcast, "build_message", build_message)
     return recorded
@@ -152,7 +156,10 @@ DEPS = SimpleNamespace(session_factory=object(), nexon=object())
 
 
 async def _check(guild=None, realm=Realm.MAIN, now=NOW):
-    return await broadcast.check_guild(DEPS, guild or _guild(), realm, now, {})
+    fetched = await broadcast.fetch_realm(DEPS, guild or _guild(), realm, {})
+    if fetched is None:
+        return None
+    return await broadcast.check_realm(DEPS, 9, fetched, now, recovered=False)
 
 
 # ── 확인 ────────────────────────────────────────────────────────────────────
@@ -164,7 +171,7 @@ async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     assert set(store.entries) == {"o1", "o2"}
     store.progress["o2"] = 288.34
     assert await _check() is not None
-    events, scene, overnight = built[0]
+    events, scene, overnight, _ = built[0]
     assert [e.actor for e in events] == ["o2"]
     assert scene.caption == "67일 만에 바뀐 순위"
     assert scene.names == {"o1": "동민", "o2": "수찬"}
@@ -275,6 +282,19 @@ async def test_an_older_level_from_nexon_is_not_news_twice(store, built):
 # ── 잡 ──────────────────────────────────────────────────────────────────────
 
 
+def _both_realms(store) -> None:
+    """본서버(1·2)와 챌린저스(3·4)에 두 명씩. 앞선 사람은 1과 3이다."""
+    store.members, store.keys = [1, 2, 3, 4], {1, 2, 3, 4}
+    store.realms = {
+        1: Realm.MAIN,
+        2: Realm.MAIN,
+        3: Realm.CHALLENGERS,
+        4: Realm.CHALLENGERS,
+    }
+    store.progress = {"o1": 288.3, "o2": 288.2, "o3": 281.3, "o4": 281.2}
+    store.entries = {o: _entry(p) for o, p in store.progress.items()}
+
+
 class _Dest:
     def __init__(self, id=100, fail=None):
         self.id, self.fail, self.sent = id, fail, []
@@ -283,6 +303,23 @@ class _Dest:
         if self.fail:
             raise self.fail
         self.sent.append(kwargs)
+
+
+async def test_news_rests_from_one_to_eight():
+    started = scheduler.start_scheduler(object(), object())
+    try:
+        trigger = started.get_job("news").trigger
+        midnight = datetime(2027, 1, 8, tzinfo=scheduler.KST_ZONE)
+        runs, at = [], midnight
+        while (at := trigger.get_next_fire_time(None, at)) < midnight + timedelta(1):
+            runs.append(at.time())
+            at += timedelta(seconds=1)
+    finally:
+        scheduler.shutdown(started)
+    assert len(runs) == 68
+    assert not [t for t in runs if time(1) <= t < time(DAY_START_HOUR)]
+    # 쉬고 난 첫 확인이 하루의 시작과 같아야 밤사이 소식이 새 하루로 센다.
+    assert min(t for t in runs if t >= time(1)) == time(DAY_START_HOUR) == time(8)
 
 
 async def test_job_without_channels_calls_nothing(store):
@@ -308,22 +345,91 @@ async def test_job_skips_guild_until_members_are_loaded(store):
 async def test_job_sends_and_one_failure_does_not_stop_others(
     store, monkeypatch, error
 ):
-    async def check_guild(deps, guild, realm, now, cache):
-        if realm is Realm.MAIN:
+    async def check_realm(deps, guild_id, fetched, now, *, recovered):
+        if fetched.realm is Realm.MAIN:
             return Message(discord.Embed(title="본"))
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(broadcast, "check_guild", check_guild)
+    monkeypatch.setattr(broadcast, "check_realm", check_realm)
+    _both_realms(store)
     bad, good = _Dest(100, fail=error), _Dest(200)
     store.channels = [(9, 100), (9, 200)]
     bot = SimpleNamespace(
         get_guild=lambda gid: _guild(), get_channel={100: bad, 200: good}.get
     )
     await broadcast.run_news_job(bot, DEPS)
-    assert [m["embed"].title for m in good.sent] == ["본"]
+    assert [[e.title for e in m["embeds"]] for m in good.sent] == [["본"]]
     ids = [b.custom_id for b in good.sent[0]["view"].children]
     assert ids == ["mm:news:board"]
     assert good.sent[0]["allowed_mentions"].users is False
+
+
+async def _run_job(store, guild=None):
+    """잡을 한 번 돌려 채널에 온 메시지를 돌려준다."""
+    dest = _Dest()
+    store.channels = [(9, 100)]
+    guild = guild or _guild(NAMES | {4: "민지"})
+    bot = SimpleNamespace(get_guild=lambda gid: guild, get_channel=lambda cid: dest)
+    await broadcast.run_news_job(bot, DEPS)
+    return dest.sent
+
+
+async def test_news_of_both_realms_is_one_message(store, built):
+    _both_realms(store)
+    store.progress |= {"o2": 288.4, "o4": 281.4}
+    [sent] = await _run_job(store)
+    assert [e.title for e in sent["embeds"]] == ["본서버", "챌린저스"]
+    assert [f.filename for f in sent["files"]] == ["MAIN.png", "CHALLENGERS.png"]
+
+
+async def test_news_after_an_outage_is_one_message(store, built):
+    _both_realms(store)
+    before = dict(store.entries)
+    store.progress = {}
+    for _ in range(2):
+        assert await _run_job(store) == []
+    assert store.entries == before
+    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3, "o4": 281.4}
+    [sent] = await _run_job(store)
+    assert len(sent["embeds"]) == 2 and [b[3] for b in built] == [True, True]
+    # 다음 소식부터는 다시 보통 소식이다.
+    store.pairs = {}
+    store.progress["o1"] = 288.5
+    assert len(await _run_job(store)) == 1
+    assert built[-1][3] is False
+
+
+async def test_partial_recovery_waits_for_the_rest_only_once(store, built):
+    _both_realms(store)
+    before = dict(store.entries)
+    store.progress = {}
+    await _run_job(store)
+    store.progress = {"o1": 288.3, "o2": 288.4}  # 챌린저스는 아직이다
+    assert await _run_job(store) == []
+    assert store.entries == before  # 저장하면 두 메시지로 나뉜다
+    store.progress |= {"o3": 281.3, "o4": 281.4}
+    [sent] = await _run_job(store)
+    assert len(sent["embeds"]) == 2
+
+
+async def test_partial_recovery_does_not_wait_forever(store, built):
+    _both_realms(store)
+    store.progress = {}
+    await _run_job(store)
+    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
+    assert await _run_job(store) == []
+    store.progress = {}  # 다시 끊겨도 기다리는 것은 장애마다 한 번이다
+    assert await _run_job(store) == []
+    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
+    [sent] = await _run_job(store)
+    assert [e.title for e in sent["embeds"]] == ["본서버"]
+
+
+async def test_one_failed_friend_does_not_delay_the_news(store, built):
+    _both_realms(store)
+    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
+    assert len(await _run_job(store)) == 1
+    assert built[0][3] is False
 
 
 @pytest.mark.parametrize(
@@ -429,7 +535,8 @@ def _interaction(
 
 
 @pytest.fixture(autouse=True)
-def fresh_cooldowns():
+def fresh_memory():
+    broadcast._outages.clear()
     commands._POSITION_COOLDOWN._buckets.clear()
     commands._SETTING_COOLDOWN._buckets.clear()
 
