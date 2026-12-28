@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
+from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler
 
 
@@ -22,6 +25,12 @@ def _deps(acquired: bool, events: list):
             events.append((str(compiled), list(compiled.params.values())))
             return acquired
 
+        async def execute(self, stmt):
+            events.append(stmt.compile(dialect=postgresql.dialect()).params)
+
+        async def commit(self):
+            events.append("commit")
+
     return SimpleNamespace(session_factory=_Session)
 
 
@@ -30,12 +39,29 @@ async def test_job_runs_only_while_holding_its_lock(acquired):
     events: list = []
 
     async def job(bot, deps):
-        events.append("job")
+        events.append(datetime.now(KST))
 
     await scheduler._run_once("news", job, object(), _deps(acquired, events))
     sql, params = events.pop(0)
     assert "pg_try_advisory_xact_lock(hashtext(" in sql and params == ["job:news"]
-    assert events == (["job", "unlock"] if acquired else ["unlock"])
+    if not acquired:
+        assert events == ["unlock"]
+        return
+    # 끝난 뒤, 잠금을 놓기 전에 시작한 시각을 적는다 (#154).
+    ran_at, saved, *rest = events
+    assert saved["category"] == "job:news" and saved["updated_at"] <= ran_at
+    assert rest == ["commit", "unlock"]
+
+
+async def test_failed_job_does_not_update_its_last_run():
+    events: list = []
+
+    async def job(bot, deps):
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        await scheduler._run_once("news", job, object(), _deps(True, events))
+    assert events[1:] == ["unlock"]
 
 
 async def test_every_job_is_locked_by_its_own_id():

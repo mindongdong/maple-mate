@@ -16,7 +16,9 @@ def test_public_routes_are_health_and_operator_only():
 
 
 def test_api_schema_is_not_served():
-    client = TestClient(create_app(SimpleNamespace()))
-    assert client.get("/health").status_code == 200
+    app = create_app(SimpleNamespace(nexon=SimpleNamespace(app_key_result=None)))
+    app.state.bot = SimpleNamespace(discord_state=lambda: "starting", scheduler=None)
+    client = TestClient(app)
+    assert client.get("/health").status_code == 503  # 경로는 열려 있고 아직 준비 전
     for path in ("/openapi.json", "/docs", "/redoc"):
         assert client.get(path).status_code == 404

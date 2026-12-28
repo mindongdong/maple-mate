@@ -36,6 +36,26 @@ SPEC_SNAPSHOT_WINDOW = 60
 SPEC_CACHE_MAX = 100
 
 
+# 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
+# 답한 오류는 ok, 그 밖은 unavailable.
+_MAINTENANCE_CODES = {"OPENAPI00010", "OPENAPI00011"}
+_APP_KEY_STATES = {
+    ErrorClass.AUTH_INVALID: "rejected",
+    ErrorClass.RATE_LIMIT: "limited",
+    ErrorClass.DATA_NOT_READY: "ok",
+    ErrorClass.INVALID_PARAM: "ok",
+    ErrorClass.INVALID_ID: "ok",
+}
+
+
+def _app_key_state(exc: Exception) -> str:
+    if not isinstance(exc, NexonAPIError):  # 200인데 JSON이 아님
+        return "unavailable"
+    if exc.code in _MAINTENANCE_CODES:
+        return "maintenance"
+    return _APP_KEY_STATES.get(exc.error_class, "unavailable")
+
+
 class _ThrottleBucket:
     """키 1개의 스로틀 상태. lock 으로 같은 키 호출만 직렬화한다(타 키 비차단)."""
 
@@ -92,6 +112,8 @@ class NexonClient:
         self._image_cache: dict[
             str, bytes
         ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 영구 캐시)
+        # 앱 키로 한 마지막 호출의 (상태, 시각). 아직 부른 적이 없으면 None.
+        self.app_key_result: tuple[str, datetime] | None = None
         # 최신 스펙 단기 캐시(D5): ocid 또는 길드 키 → (첫 조회 시각 monotonic, path → 응답).
         self._spec_cache: dict[str, tuple[float, dict[str, dict]]] = {}
 
@@ -123,6 +145,19 @@ class NexonClient:
         self, path: str, *, api_key: str | None = None, **params: object
     ) -> dict:
         """GET 호출. 스로틀 + 재시도. 비정상 응답은 NexonAPIError 로 raise."""
+        try:
+            data = await self._send(path, api_key, params)
+        except Exception as exc:
+            if api_key is None:
+                self.app_key_result = (_app_key_state(exc), datetime.now(KST))
+            raise
+        if api_key is None:
+            self.app_key_result = ("ok", datetime.now(KST))
+        return data
+
+    async def _send(
+        self, path: str, api_key: str | None, params: dict[str, object]
+    ) -> dict:
         query = {k: v for k, v in params.items() if v is not None}
         headers = {"x-nxopen-api-key": api_key} if api_key else None
         attempt = 0

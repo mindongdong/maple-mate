@@ -17,6 +17,8 @@ import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..bot import emojis
 from ..bot.dm import send_dm
@@ -29,6 +31,7 @@ from ..leaderboard import service as leaderboard_service
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from . import notice_service, service
+from .models import NoticeState
 from .notice_service import NoticeItem
 from .service import SundayEvent
 
@@ -62,6 +65,11 @@ SCHEDULER_REMINDER_MINUTE = 0
 
 # 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
 NEWS_HOUR, NEWS_MINUTE = "0,8-23", "*/15"
+
+# 잡의 마지막 실행 시각은 notice_state 에 `job:<id>` 행의 updated_at 으로 둔다(#154).
+JOB_KEY = "job:"
+# 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
+JOB_LATE_AFTER = timedelta(hours=1)
 
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
@@ -466,14 +474,64 @@ async def _run_once(
 ) -> None:
     """DB 잠금을 잡은 봇만 잡을 실행한다 — 배포로 봇 두 개가 함께 떠 있으면 같은 알림이 두 번 나간다.
 
-    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다.
+    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다. 예외 없이 끝난 잡만
+    시작한 시각을 남긴다.
     """
-    lock = func.pg_try_advisory_xact_lock(func.hashtext(f"job:{job_id}"))
+    lock = func.pg_try_advisory_xact_lock(func.hashtext(JOB_KEY + job_id))
     async with deps.session_factory() as session:
         if not await session.scalar(select(lock)):
             log.info("잡 스킵: 다른 봇이 실행 중 (%s)", job_id)
             return
+        started = datetime.now(KST)
         await job(bot, deps)
+        await session.execute(
+            pg_insert(NoticeState)
+            .values(category=JOB_KEY + job_id, updated_at=started)
+            .on_conflict_do_update(
+                index_elements=["category"], set_={"updated_at": started}
+            )
+        )
+        await session.commit()
+
+
+async def last_runs(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> dict[str, datetime]:
+    """잡 id → 마지막으로 예외 없이 끝난 실행의 시작 시각."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(NoticeState.category, NoticeState.updated_at).where(
+                NoticeState.category.startswith(JOB_KEY)
+            )
+        )
+        return {category.removeprefix(JOB_KEY): at for category, at in rows}
+
+
+def job_states(
+    scheduler: AsyncIOScheduler,
+    runs: dict[str, datetime] | None,
+    since: datetime,
+    now: datetime,
+) -> dict[str, dict[str, str | None]]:
+    """`/health`용 잡별 상태. since 는 봇이 뜬 시각으로, 기록이 없는 잡은 이때부터 늦음을 센다.
+
+    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown.
+    """
+    states: dict[str, dict[str, str | None]] = {}
+    for job in scheduler.get_jobs():
+        last = (runs or {}).get(job.id)
+        due = job.trigger.get_next_fire_time(last or since, now)
+        if runs is None:
+            state = "unknown"
+        elif now > due + JOB_LATE_AFTER:
+            state = "late"
+        else:
+            state = "ok" if last else "waiting"
+        states[job.id] = {
+            "state": state,
+            "last_run": last and last.astimezone(KST).isoformat(timespec="seconds"),
+        }
+    return states
 
 
 def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
