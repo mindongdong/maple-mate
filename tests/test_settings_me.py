@@ -88,6 +88,8 @@ class Mine:
             (notification, "unsubscribe_dm"),
             (scheduler, "turn_on"),
             (scheduler, "clear_subscription"),
+            (scheduler, "set_hour"),
+            (scheduler, "set_excluded"),
             (news, "set_history_news"),
             (news, "leave"),
         ):
@@ -445,15 +447,105 @@ async def test_my_characters_open_in_a_new_private_message(
 
 async def test_alerts_show_what_is_on(mine):
     clicked = await press(mine, me.ALERT_ID)
-    assert clicked.text == "DM으로 받을 알림\n누르면 켜지고 꺼져요"
+    assert clicked.text == (
+        "DM으로 받을 알림\n누르면 켜지고 꺼져요\n\n"
+        "**스케줄러 시각**　21:00\n"
+        "**스케줄러에 보여 줄 내용**　일일, 주간, 보스, 길드\n"
+        "고른 내용은 알림과 스케줄러 화면에 함께 적용돼요. 하나는 남겨야 해요"
+    )
     assert clicked.buttons == {
         "스케줄러 켜짐": "mm:me:alert:sch:off",
         "썬데이 켜짐": "mm:me:alert:sunday:off",
         "공지 꺼짐": "mm:me:alert:notice:on",
+        "DM에서 스케줄러 열기": "mm:sch:open",
         "뒤로": me.HOME_ID,
     }
     green, grey = discord.ButtonStyle.success, discord.ButtonStyle.secondary
-    assert [b.style for b in clicked.items] == [green, green, grey, grey]
+    styles = [b.style for b in clicked.items if hasattr(b, "label")]
+    assert styles == [green, green, grey, grey, grey]
+    assert [(i.row, i.type.name) for i in clicked.items[3:]] == [
+        (1, "select"),
+        (2, "select"),
+        (3, "button"),
+        (3, "button"),
+    ]
+
+
+def _menu(clicked: Press, custom_id: str) -> tuple[discord.ui.Select, list[str]]:
+    """메뉴와 지금 골라져 있는 값들."""
+    [menu] = [i for i in clicked.items if i.custom_id == custom_id]
+    return menu, [o.value for o in menu.options if o.default]
+
+
+async def test_the_hour_and_what_to_show_are_menus(mine):
+    hidden = frozenset({"길드", "주간"})
+    mine.scheduler = scheduler.Subscription(ME, 8, hidden, enabled=False)
+    clicked = await press(mine, me.ALERT_ID)
+    assert "**스케줄러 시각**　08:00\n" in clicked.text
+    assert "**스케줄러에 보여 줄 내용**　일일, 보스\n" in clicked.text
+
+    hours, picked = _menu(clicked, me.HOUR_ID)
+    assert (hours.placeholder, picked) == ("스케줄러 시각", ["8"])
+    assert [o.label for o in hours.options] == [f"{h:02}:00" for h in range(24)]
+    assert (hours.min_values, hours.max_values) == (1, 1)
+
+    shown, picked = _menu(clicked, me.BUCKET_ID)
+    assert (shown.placeholder, picked) == (
+        "스케줄러에 보여 줄 내용",
+        ["daily", "boss"],
+    )
+    assert [o.label for o in shown.options] == ["일일", "주간", "보스", "길드"]
+    assert (shown.min_values, shown.max_values) == (1, 4)
+
+
+async def test_before_the_first_alert_it_is_nine_and_everything(mine):
+    mine.scheduler = None
+    clicked = await press(mine, me.ALERT_ID)
+    assert _menu(clicked, me.HOUR_ID)[1] == ["21"]
+    assert len(_menu(clicked, me.BUCKET_ID)[1]) == 4
+
+
+@pytest.mark.parametrize("state", [KeyInfo(KeyState.READY), NO_KEY, DEAD_KEY])
+async def test_picking_changes_only_that(mine, state):
+    """알림을 켜고 끄지 않는다. 키가 없어도 저장해 둔다."""
+    mine.key = state
+    for hour in ("0", "23"):
+        clicked = await press(mine, me.HOUR_ID, hour)
+        assert clicked.text.startswith("DM으로 받을 알림")
+    await press(mine, me.BUCKET_ID, "daily", "boss")
+    await press(mine, me.BUCKET_ID, "guild", "boss", "weekly", "daily")
+    assert mine.calls == [
+        ("set_hour", 0),
+        ("set_hour", 23),
+        ("set_excluded", frozenset({"주간", "길드"})),
+        ("set_excluded", frozenset()),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("custom_id", "values"),
+    [
+        (me.HOUR_ID, ()),
+        (me.HOUR_ID, ("24",)),
+        (me.HOUR_ID, ("-1",)),
+        (me.HOUR_ID, ("08",)),
+        (me.HOUR_ID, ("아홉",)),
+        (me.HOUR_ID, ("8", "9")),
+        (me.BUCKET_ID, ()),
+        (me.BUCKET_ID, ("quest",)),
+        (me.BUCKET_ID, ("daily", "quest")),
+        (me.BUCKET_ID, ("daily", "weekly", "boss", "guild", "daily")),
+    ],
+)
+async def test_a_wrong_pick_changes_nothing(mine, custom_id, values):
+    clicked = await press(mine, custom_id, *values)
+    assert mine.calls == [] and clicked.text.startswith("DM으로 받을 알림")
+
+
+async def test_homework_is_not_said_in_the_alerts(mine):
+    clicked = await press(mine, me.ALERT_ID)
+    said = [clicked.text, *(str(i.to_component_dict()) for i in clicked.items)]
+    assert not any("숙제" in text for text in said)
 
 
 @pytest.mark.parametrize(

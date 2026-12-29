@@ -188,7 +188,7 @@ class MapleMateBot(discord.Client):
         # /비틱은 효용 낮아 봇에서 숨김(ADR-0017 작업지시서 #1). bitik/ 코드·테스트는 보존 —
         # 부활 시 setup_bitik import + 호출 두 줄만 되돌리면 됨.
         setup_leaderboard(self)  # /경험치
-        setup_scheduler(self)  # /스케줄러 (봇 DM) · /스케줄러알림 (per-user DM 구독)
+        setup_scheduler(self)  # /스케줄러 (봇 DM)
         setup_notification(self)  # /썬데이
         setup_news(self)  # /소식알림 · /소식설정
         setup_guide(self)  # /가이드 (봇 기능 안내 · /핑 흡수)

@@ -163,6 +163,7 @@ flowchart LR
   | `mm:me:char:rep`, `mm:me:char:show` | 대표 캐릭터, 보여 줄 캐릭터 메뉴. 값은 `ocid`이고 대표는 `auto`도 있다 |
   | `mm:me:char:level`, `mm:me:char:power` | 내 캐릭터끼리의 레벨, 전투력 |
   | `mm:me:alert:<종류>:<on\|off>` | DM 알림. 종류는 `sch`, `sunday`, `notice`. 누르면 적힌 값이 된다 |
+  | `mm:me:alert:hour`, `mm:me:alert:show` | 스케줄러 시각, 스케줄러에 보여 줄 내용 메뉴. 값은 `0`~`23` 하나와 `daily`, `weekly`, `boss`, `guild` 중 1개 이상 |
   | `mm:me:join:<enhance\|destroy>:<on\|off>`, `mm:me:join:leave` | 강화 소식과 파괴 소식, 참여 취소 |
   | `mm:me:key:delete`, `mm:me:key:delete:yes` | 삭제 확인, 삭제 |
   | `mm:server:home` | 서버 설정 |

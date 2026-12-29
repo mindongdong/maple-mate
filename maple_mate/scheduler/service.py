@@ -355,6 +355,37 @@ async def turn_on(
     )
 
 
+async def _keep(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int, **values
+) -> None:
+    """준 열만 바꾼다. 행이 없으면 꺼진 채로 만든다 — 고르기만 해서는 알림이 켜지지 않는다."""
+    new = {"hour": DEFAULT_HOUR, "enabled": False, **values}
+    async with session_factory() as session:
+        await session.execute(
+            pg_insert(UserSchedulerSubscription)
+            .values(discord_user_id=discord_user_id, **new)
+            .on_conflict_do_update(index_elements=["discord_user_id"], set_=values)
+        )
+        await session.commit()
+
+
+async def set_hour(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int, hour: int
+) -> None:
+    """알림 시각만 바꾼다."""
+    await _keep(session_factory, discord_user_id, hour=hour)
+
+
+async def set_excluded(
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    excluded: frozenset[str],
+) -> None:
+    """숨길 묶음만 바꾼다. 알림과 화면에 함께 적용된다(ADR-0036 결정 10)."""
+    csv = category_filter.to_csv(excluded)
+    await _keep(session_factory, discord_user_id, excluded_categories=csv)
+
+
 async def clear_subscription(
     session_factory: async_sessionmaker[AsyncSession], *, discord_user_id: int
 ) -> bool:

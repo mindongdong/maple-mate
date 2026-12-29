@@ -10,6 +10,7 @@ import pytest
 
 from maple_mate.registration import commands as registration
 from maple_mate.registration.key_state import KeyInfo, KeyState, key_info
+from maple_mate.scheduler import service as scheduler
 from maple_mate.settings import me, server
 
 from .helpers import bot, fetch, insert
@@ -255,6 +256,67 @@ def test_alerts_are_mine_and_keep_the_hour(user_db):
         "길드",
         True,
     )
+
+
+_SCHEDULER = (
+    "SELECT hour, excluded_categories, enabled FROM user_scheduler_subscription"
+    " WHERE discord_user_id = "
+)
+
+
+def picked(items) -> tuple[list[str], list[str]]:
+    """알림 칸의 두 메뉴에 골라져 있는 값."""
+    menus = [item for item in items if hasattr(item, "options")]
+    hour, shown = ([o.value for o in menu.options if o.default] for menu in menus)
+    return hour, shown
+
+
+def test_the_hour_and_what_to_show_are_one_per_user(user_db):
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
+        row = {"discord_user_id": user, "hour": 21, "enabled": True}
+        insert(user_db, "user_scheduler_subscription", [row])
+    press(user_db, "mm:me:alert:hour", "19")
+    press(user_db, "mm:me:alert:show", "daily", "weekly", "boss")
+    assert fetch(user_db, f"{_SCHEDULER}{ME}") == [(19, "길드", True)]
+    assert fetch(user_db, f"{_SCHEDULER}{FRIEND}") == [(21, None, True)]
+    _, items = press(user_db, "mm:me:alert", guild=OTHER_GUILD)
+    assert picked(items) == (["19"], ["daily", "weekly", "boss"])
+
+    # 화면(`get_subscription`)과 알림(`subscriptions_at_hour`)이 같은 값을 읽는다
+    saved = bot(user_db, lambda sf: scheduler.get_subscription(sf, ME))
+    assert bot(user_db, lambda sf: scheduler.subscriptions_at_hour(sf, 19)) == [saved]
+    assert saved.excluded == {"길드"}
+
+    press(user_db, "mm:me:alert:show", "daily", "weekly", "boss", "guild")
+    assert fetch(user_db, f"{_SCHEDULER}{ME}") == [(19, None, True)]
+
+
+def test_turning_it_off_keeps_the_hour_and_what_to_show(user_db):
+    add_profile(user_db, ME)
+    press(user_db, "mm:me:alert:sch:on")
+    press(user_db, "mm:me:alert:hour", "19")
+    press(user_db, "mm:me:alert:show", "boss")
+    _, items = press(user_db, "mm:me:alert:sch:off")
+    assert picked(items) == (["19"], ["boss"])
+    press(user_db, "mm:me:alert:hour", "7")  # 꺼진 채로 바꿔도 켜지지 않는다
+    assert fetch(user_db, f"{_SCHEDULER}{ME}") == [(7, "일일,주간,길드", False)]
+    press(user_db, "mm:me:alert:sch:on")
+    assert fetch(user_db, f"{_SCHEDULER}{ME}") == [(7, "일일,주간,길드", True)]
+
+
+@pytest.mark.parametrize(
+    ("custom_id", "value", "row"),
+    [("show", "boss", (21, "일일,주간,길드", False)), ("hour", "7", (7, None, False))],
+)
+def test_picking_before_the_first_alert_does_not_turn_it_on(
+    user_db, custom_id, value, row
+):
+    add_profile(user_db, ME)
+    press(user_db, f"mm:me:alert:{custom_id}", value)
+    assert fetch(user_db, f"{_SCHEDULER}{ME}") == [row]
+    due = bot(user_db, lambda sf: scheduler.subscriptions_at_hour(sf, row[0]))
+    assert due == []
 
 
 def test_enhancement_news_is_set_per_server(user_db):
