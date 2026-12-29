@@ -6,6 +6,9 @@ dispatch 의 `database/core.py` 격. 모든 도메인 모델은 여기 `Base` �
 
 from __future__ import annotations
 
+import asyncio
+
+import asyncpg
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -33,10 +36,30 @@ def normalize_db_url(url: str) -> str:
     return url
 
 
+# 연결 하나, SQL 하나를 기다리는 시간(초). 없으면 DB 가 답 없이 멈췄을 때 명령과 잡이 끝나지 않고,
+# DB 가 다른 곳에서 다시 떠도 옛 연결을 놓지 못한다(#164).
+DB_WAIT = 10.0
+
+
+class _Connection(asyncpg.Connection):
+    """asyncpg 는 닫기 전에 취소한 SQL 의 답을 끝없이 기다린다. 그것까지 timeout 안에 끝낸다."""
+
+    async def close(self, *, timeout: float | None = None) -> None:
+        async with asyncio.timeout(timeout):
+            await super().close(timeout=timeout)
+
+
 def make_engine(database_url: str) -> AsyncEngine:
     """DATABASE_URL 로 async 엔진 생성(스킴은 asyncpg 로 정규화). SQL 오류 문구에 값을 남기지 않는다."""
     return create_async_engine(
-        normalize_db_url(database_url), pool_pre_ping=True, hide_parameters=True
+        normalize_db_url(database_url),
+        pool_pre_ping=True,
+        hide_parameters=True,
+        connect_args={
+            "timeout": DB_WAIT,
+            "command_timeout": DB_WAIT,
+            "connection_class": _Connection,
+        },
     )
 
 
