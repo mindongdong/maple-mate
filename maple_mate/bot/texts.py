@@ -177,7 +177,6 @@ NEWS_OVERTAKE = "{actor} 님이 {others} 님의 경험치를 앞질렀어요"
 NEWS_RECLAIM = "{actor} 님이 {days} 만에 자리를 되찾았어요"
 NEWS_APPROACH = "{actor} 님이 {others} 님을 바짝 따라붙었어요"
 NEWS_WIDEN = "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요"
-NEWS_LEVEL_UP = "{actor} 님 {level} 달성!"
 NEWS_OVERNIGHT = "밤사이 소식 {count}건"
 NEWS_RECOVERED = "그동안의 소식 {count}건"
 NEWS_POSITION = "{name} 님은 지금 경험치 {place}위"
@@ -205,10 +204,6 @@ NEWS_WIDEN_CHEERS = (
     "{other} 님, 천천히 따라가 봐요",
 )
 NEWS_FORECAST = "이 속도면 {days}쯤 뒤에 역전이에요"
-NEWS_LEVEL_UP_FIRST = "함께하는 친구 중 가장 먼저 도착했어요"
-NEWS_LEVEL_UP_PLACE = "함께하는 친구 중 {ordinal}예요"
-NEWS_LEVEL_UP_NEXT = "다음은 {name} 님, {gap} 남았어요"
-NEWS_LEVEL_UP_NEXT_SOON = "다음은 {name} 님, 곧 도착해요"
 NEWS_WEEKLY = "최근 7일 동안 {gains} 올랐어요"
 
 # ── 소식 카드의 한 줄 설명 ──────────────────────────────────────────────────
@@ -216,3 +211,25 @@ NEWS_WEEKLY = "최근 7일 동안 {gains} 올랐어요"
 NEWS_CAPTION_LED = "{days}일 만에 바뀐 순위"
 NEWS_CAPTION_PLACE = "이제 {place}위"
 NEWS_CAPTION_BEFORE = "전에는 {gap}"
+
+# ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
+
+DAILY_TITLE = "오늘의 소식"
+DAILY_ONE = "{name} 님 {feat} 달성!"
+DAILY_ONE_MANY = "{name} 님이 새 기록을 {count}개나 세웠어요"
+DAILY_MANY = "친구 {count}명이 새 기록을 세웠어요"
+DAILY_PLACES = (
+    "함께하는 친구 중 가장 먼저 도착했어요",
+    "함께하는 친구 중 두 번째예요",
+    "함께하는 친구 중 세 번째예요",
+)
+DAILY_ONE_MORE = "{name} 님도 해냈어요"
+DAILY_MORE = "{name} 님 외 {count}명도 해냈어요"
+DAILY_CHEERS = (
+    "함께 축하해 주세요!",
+    "다음 기록도 응원할게요",
+    "오늘도 멋진 하루였어요",
+)
+# 카드를 못 그렸을 때의 한 줄
+DAILY_LINE = "{name} 님 {feats}"
+DAILY_REST = "외 {count}명"

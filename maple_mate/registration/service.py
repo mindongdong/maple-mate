@@ -25,7 +25,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..error_log import service as error_log
 from ..history.models import HistoryCache
 from ..leaderboard.models import UserExpSnapshot
-from ..news.models import GuildWelcome, NewsMember, NewsPairState, NewsState
+from ..news.models import (
+    GuildWelcome,
+    NewsBest,
+    NewsMember,
+    NewsPairState,
+    NewsPending,
+    NewsState,
+)
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
 from ..notification.models import UserNotification
@@ -473,7 +480,7 @@ async def delete_user(
 ) -> bool:
     """키 삭제 — 이 유저의 모든 것을 한 트랜잭션에서 지운다(ADR-0035 결정 5). 키가 있었으면 True.
 
-    유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
+    유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
     다시 등록하면 새 유저다.
     """
     mine = UserCharacter.discord_user_id == discord_user_id
@@ -496,6 +503,8 @@ async def delete_user(
                 NewsPairState.ocid_a.in_(ocids) | NewsPairState.ocid_b.in_(ocids),
             )
         )
+        for table in (NewsBest, NewsPending):
+            await session.execute(delete(table).where(table.ocid.in_(ocids)))
         for table in (
             NewsMember,
             GuildWelcome,

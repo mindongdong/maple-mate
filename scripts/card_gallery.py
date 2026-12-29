@@ -37,6 +37,7 @@ from maple_mate.bot.character_card import (
     render_character_list,
     render_registered,
 )
+from maple_mate.bot.daily_card import MAX_STARS, Star, render_daily
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
@@ -125,6 +126,35 @@ def _news(behind: int, ahead: int, gap: str, caption: str, badge=None) -> bytes:
         dot = place == ahead
         runners.append(Runner(name, detail, value, _picture(look), accent_dot=dot))
     return render_race_card(RaceCard(runners, [Gap(gap, True)], caption, badge))
+
+
+def _stars(*feats: str) -> list[Star]:
+    """일일 소식의 주인공. feats 는 한 사람이 한 일을 ` · ` 로 이은 것이다."""
+    people = zip(_FRIENDS, feats, strict=False)
+    return [
+        Star(owner or name, done.split(" · "), _picture(look))
+        for (name, owner, *_, look, _), done in people
+    ]
+
+
+_THREE_FEATS = "Lv.280 · 전투력 5억 · 유니온 9,000"
+_DAILY = (
+    "Lv.288",
+    "Lv.286 · 전투력 5억",
+    _THREE_FEATS,
+    "Lv.270",
+    "Lv.260 · 유니온 8,000",
+    "전투력 3억",
+    "유니온 10,000",
+    "유니온 9,000",
+    "유니온 8,000",
+    "유니온 8,000",
+)
+
+
+def _hardest_daily(count: int) -> bytes:
+    feats = ("Lv.300", "전투력 10억", "유니온 12,000")
+    return render_daily([Star(LONG * 3, feats, None)] * count, badge=CHALLENGERS)
 
 
 def _characters(count: int) -> bytes:
@@ -383,6 +413,16 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
     "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
     "소식, 긴 이름과 그림 없음": _hardest_news,
+    "일일 소식, 한 명": lambda: render_daily(_stars("Lv.288")),
+    "일일 소식, 한 명이 여러 건": lambda: render_daily(_stars(_THREE_FEATS)),
+    "일일 소식, 두 명": lambda: render_daily(
+        _stars("Lv.281", "Lv.280"), badge=CHALLENGERS
+    ),
+    "일일 소식, 세 명": lambda: render_daily(_stars(*_DAILY[:3])),
+    "일일 소식, 10명": lambda: render_daily(_stars(*_DAILY)),
+    "일일 소식, 한 명 긴 이름과 그림 없음": lambda: _hardest_daily(1),
+    "일일 소식, 세 명 긴 이름과 그림 없음": lambda: _hardest_daily(3),
+    "일일 소식, 10명 긴 이름과 그림 없음": lambda: _hardest_daily(MAX_STARS),
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),
     "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,
