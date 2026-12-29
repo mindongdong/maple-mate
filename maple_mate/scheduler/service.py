@@ -11,19 +11,21 @@ import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..bot import texts
 from ..history.service import get_my_history_target
+from ..notification.models import NoticeState
 from ..registration.key_state import KeyState, key_state
 from ..registration.models import UserProfile
 from ..registration.service import get_characters
 from . import category_filter
 from .category_filter import BUCKET_BOSS, BUCKET_DAILY, BUCKET_GUILD, BUCKET_WEEKLY
-from .models import UserSchedulerSubscription
+from .models import ALERTED_KEY, UserSchedulerSubscription
 
 log = logging.getLogger(__name__)
 
@@ -51,9 +53,6 @@ CYCLE_DAILY = "bossDaily"
 CYCLE_MONTHLY = "bossMonthly"
 _KNOWN_CYCLES = frozenset({CYCLE_WEEKLY, CYCLE_DAILY, CYCLE_MONTHLY})
 
-# 주간 보스 처치 한도 — 실 API 는 12 를 반환하나 (0,0) 캐릭 관측 → 0/이상값이면 12 폴백.
-WEEKLY_BOSS_LIMIT_FALLBACK = 12
-
 # 보스 난이도 영문 enum → 한글(라이브: easy/normal/hard/chaos; extreme 대비).
 _DIFFICULTY_KO = {
     "easy": "이지",
@@ -67,11 +66,6 @@ _DIFFICULTY_KO = {
 def difficulty_ko(difficulty: str) -> str:
     """보스 난이도 영문 → 한글(미상은 원문 유지). 순수."""
     return _DIFFICULTY_KO.get(difficulty.lower(), difficulty)
-
-
-def weekly_boss_limit(value: int) -> int:
-    """주간 보스 처치 한도 — API값 우선, 0/이상값이면 12 폴백(ADR-0013). 순수."""
-    return value if value > 0 else WEEKLY_BOSS_LIMIT_FALLBACK
 
 
 @dataclass(frozen=True)
@@ -108,11 +102,6 @@ class ContentItem:
         if self.category == CAT_COUNT:
             return self.now_count >= self.max_count
         return self.now_count > 0
-
-    @property
-    def in_progress(self) -> bool:
-        """게이지로 개별 표시할 부분 진행 — 회수형(max>1)의 0<now<max 만(퀘/길드/이진 제외)."""
-        return self.category == CAT_COUNT and 0 < self.now_count < self.max_count
 
 
 @dataclass(frozen=True)
@@ -220,7 +209,7 @@ def parse_homework(data: dict) -> Homework:
 # ── 표시 이름 정규화 (순수 — 렌더러가 픽셀 폭 말줄임 전 프리픽스 제거) ─────────
 #
 # 콘텐츠명 앞 `[..]` 구조 프리픽스(`[일일 퀘스트]`·`[길드]`)를 떼어 표시명만 남긴다. 실제 말줄임·
-# 정렬·todo-first 는 표현 매체(scheduler_card PNG 렌더러)가 담당한다(ADR-0013 매체 전환).
+# 정렬·todo-first 는 표현 매체(카드 렌더러)가 담당한다(ADR-0013 매체 전환).
 
 _PREFIX_RE = re.compile(r"^\s*\[[^\]]*\]\s*")  # 선두 `[..]` 한 그룹
 
@@ -233,11 +222,6 @@ def strip_prefix(name: str) -> str:
 # ── 카테고리 버킷·집계(순수) ─────────────────────────────────────────────────
 
 
-def by_category(items: Sequence[ContentItem], category: str) -> list[ContentItem]:
-    """그 카테고리의 등록 항목(qs0 기타 제외). 순수."""
-    return [c for c in items if c.category == category and not c.excluded]
-
-
 def bosses_by_cycle(bosses: Sequence[BossItem], cycle: str) -> list[BossItem]:
     """그 cycle 보스. 순수."""
     return [b for b in bosses if b.cycle == cycle]
@@ -246,17 +230,6 @@ def bosses_by_cycle(bosses: Sequence[BossItem], cycle: str) -> list[BossItem]:
 def bosses_other_cycle(bosses: Sequence[BossItem]) -> list[BossItem]:
     """알려진 3 cycle(일/주/월) 밖의 보스(폴백 필드용). 순수."""
     return [b for b in bosses if b.cycle not in _KNOWN_CYCLES]
-
-
-def field_counts(items: Sequence[ContentItem]) -> tuple[int, int]:
-    """(완료 수, 집계 수) — 카테고리 필드 헤더용(qs0 제외). 순수."""
-    active = [c for c in items if not c.excluded]
-    return sum(1 for c in active if c.done), len(active)
-
-
-def boss_counts(items: Sequence[BossItem]) -> tuple[int, int]:
-    """(처치 수, 전체 수). 순수."""
-    return sum(1 for b in items if b.done), len(items)
 
 
 # ── 카테고리 필터 재집계(순수, ADR-0014) ──────────────────────────────────────
@@ -281,11 +254,6 @@ def visible_remaining(hw: Homework, excluded: frozenset[str]) -> tuple[int, int]
     """보이는 묶음만 (완료, 집계대상 총) 재집계 — 화면과 헤드라인이 일치한다(ADR-0014 결정 3). 순수."""
     items = [item for kept in by_bucket(hw, excluded).values() for item in kept]
     return sum(1 for item in items if item.done), len(items)
-
-
-def is_empty_filtered(hw: Homework, excluded: frozenset[str]) -> bool:
-    """보이는 묶음에 표시할 항목이 없으면 True — is_empty 의 필터 버전(ADR-0014 결정 5). 순수."""
-    return not any(by_bucket(hw, excluded).values())
 
 
 # ── 홈의 줄(순수, ADR-0036 결정 4) ───────────────────────────────────────────
@@ -407,19 +375,61 @@ async def clear_subscription(
 async def subscriptions_at_hour(
     session_factory: async_sessionmaker[AsyncSession], hour: int
 ) -> list[Subscription]:
-    """그 시각(hour)에 켜져 있는 구독 전체(cron 디스패치 조회). 유저별 1행. 키가 무효인 동안은 쉰다."""
-    resting = select(UserProfile.discord_user_id).where(
-        UserProfile.key_invalid_at.is_not(None)
+    """그 시각(hour)에 받을 구독 전체(cron 디스패치 조회). 유저별 1행. 키가 없거나 무효인 동안은 쉰다.
+
+    오늘 이미 보낸 사람은 뺀다 — 화면을 받느라 넥슨을 다시 부르지 않는다. 지난 날의 표시는 먼저 지워 둔다.
+    """
+    ready = select(UserProfile.discord_user_id).where(
+        UserProfile.api_key_encrypted.is_not(None),
+        UserProfile.key_invalid_at.is_(None),
     )
+    user_id = UserSchedulerSubscription.discord_user_id
+    alerted = exists().where(NoticeState.category == func.concat(ALERTED_KEY, user_id))
     async with session_factory() as session:
         rows = await session.execute(
             select(UserSchedulerSubscription).where(
                 UserSchedulerSubscription.hour == hour,
                 UserSchedulerSubscription.enabled.is_(True),
-                UserSchedulerSubscription.discord_user_id.not_in(resting),
+                user_id.in_(ready),
+                ~alerted,
             )
         )
         return [_to_subscription(row) for row in rows.scalars()]
+
+
+async def forget_alerted(
+    session_factory: async_sessionmaker[AsyncSession], now: datetime
+) -> None:
+    """오늘(KST) 보낸 것이 아닌 표시를 지운다."""
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    async with session_factory() as session:
+        await session.execute(
+            delete(NoticeState).where(
+                NoticeState.category.startswith(ALERTED_KEY),
+                NoticeState.updated_at < today,
+            )
+        )
+        await session.commit()
+
+
+async def mark_alerted(
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    now: datetime,
+) -> bool:
+    """오늘 알림을 보낸다고 적는다. 이미 적혀 있거나, 그 사이 알림을 껐거나 키를 지웠으면 False."""
+    async with session_factory() as session:
+        saved = await session.get(UserSchedulerSubscription, discord_user_id)
+        if saved is None or not saved.enabled:
+            return False
+        marked = await session.scalar(
+            pg_insert(NoticeState)
+            .values(category=f"{ALERTED_KEY}{discord_user_id}", updated_at=now)
+            .on_conflict_do_nothing()
+            .returning(NoticeState.category)
+        )
+        await session.commit()
+    return marked is not None
 
 
 # ── 본인 키 + 등록 캐릭터 전체 해석 (DB, bitik _self_target 패턴) ──────────────

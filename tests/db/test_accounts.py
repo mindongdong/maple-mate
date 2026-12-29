@@ -646,6 +646,8 @@ def test_dm_alerts_are_one_per_user(user_db):
 
 
 def test_turning_the_scheduler_alert_off_keeps_its_settings(user_db):
+    add_profile(user_db, ME)
+
     async def work(sf):
         await scheduler.set_subscription(
             sf, discord_user_id=ME, hour=8, excluded=frozenset({"보스"})

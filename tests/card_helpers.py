@@ -15,7 +15,6 @@ OLD_CARDS = {
     "bitik_card.py",
     "item_card.py",
     "leaderboard_image.py",
-    "scheduler_card.py",
     "spec_card.py",
     "table_image.py",
 }

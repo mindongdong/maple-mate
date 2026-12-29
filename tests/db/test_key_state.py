@@ -17,7 +17,7 @@ from maple_mate.registration import key_state, service
 from maple_mate.registration.auto_sync import run_account_sync_job
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.participants import participant_ids
-from maple_mate.scheduler import broadcast, fetch
+from maple_mate.scheduler import fetch
 from maple_mate.scheduler import service as scheduler
 from tests.test_key_notice import Bot, Click
 
@@ -222,8 +222,7 @@ def test_a_dead_key_is_out_and_never_used(world):
         listed, _ = await service.fetch_account_characters(
             nexon=deps.nexon, cipher=CIPHER, session_factory=sf, discord_user_id=ME
         )
-        homeworks, error = await broadcast.build_homeworks(deps, ME)
-        assert (listed, homeworks) == (None, []) and "더는 동작하지" in error
+        assert listed is None
         assert (await fetch.load(deps, ME)).characters == ()
 
     world.run(use)

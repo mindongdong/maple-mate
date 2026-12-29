@@ -25,18 +25,13 @@ from maple_mate.scheduler.service import (
     BossItem,
     ContentItem,
     Homework,
-    boss_counts,
     bosses_by_cycle,
     bosses_other_cycle,
-    by_category,
     difficulty_ko,
-    field_counts,
     home_rows,
-    is_empty_filtered,
     parse_homework,
     strip_prefix,
     visible_remaining,
-    weekly_boss_limit,
 )
 
 _NONE: frozenset[str] = frozenset()
@@ -232,13 +227,6 @@ def test_excluded_qs0_only():
     assert ContentItem("[길드] 수로", 0, 0).excluded is False  # 길드는 제외 아님
 
 
-def test_in_progress_only_count_category():
-    assert ContentItem("a", 2, 14).in_progress is True  # 회수 부분진행
-    assert ContentItem("a", 14, 14).in_progress is False  # 완료
-    assert ContentItem("a", 0, 14).in_progress is False  # 미시작
-    assert ContentItem("에픽 : x", 5, 0).in_progress is False  # 이진은 게이지 없음
-
-
 def test_remaining_total_counts_guild_but_not_qs0():
     done, total = parse_homework(_sample()).remaining_total
     # 집계: daily 몬파(F)·소멸(F)·리멘(T) + weekly 에르다(F)·에픽(T) = 5(완2) ; 보스 3(완1)
@@ -256,12 +244,6 @@ def test_difficulty_ko():
     assert difficulty_ko("미상") == "미상"  # 미지정은 원문 유지
 
 
-def test_weekly_boss_limit_fallback():
-    assert weekly_boss_limit(12) == 12
-    assert weekly_boss_limit(0) == 12  # (0,0) 캐릭 → 12 폴백
-    assert weekly_boss_limit(-1) == 12
-
-
 def test_strip_prefix_removes_leading_bracket():
     assert strip_prefix("[일일 퀘스트] 소멸의 여로") == "소멸의 여로"
     assert strip_prefix("[길드] 지하 수로") == "지하 수로"
@@ -269,17 +251,6 @@ def test_strip_prefix_removes_leading_bracket():
 
 
 # ── 버킷·집계 ────────────────────────────────────────────────────────────────
-
-
-def test_by_category_excludes_qs0_and_splits():
-    hw = parse_homework(_sample())
-    quests = by_category(hw.daily, CAT_QUEST)
-    assert all("탈라하트" not in c.name for c in quests)  # qs0 제외
-    assert {c.name.split("] ")[-1] for c in quests} == {"소멸의 여로 조사", "리멘 조사"}
-    assert [c.name for c in by_category(hw.daily, CAT_COUNT)] == ["몬스터파크"]
-    assert [c.name for c in by_category(hw.weekly, CAT_GUILD)] == ["[길드] 지하 수로"]
-    binaries = [c.name for c in by_category(hw.weekly, CAT_BINARY)]
-    assert binaries == ["에르다 스펙트럼", "에픽 던전 : 하이마운틴"]  # 에픽던전 포함
 
 
 def test_bosses_by_cycle():
@@ -293,20 +264,6 @@ def test_bosses_by_cycle():
 def test_bosses_other_cycle_fallback():
     bosses = [BossItem("정체불명", "hard", False, "bossWeird")]
     assert bosses_other_cycle(bosses) == bosses
-
-
-def test_field_counts_excludes_qs0():
-    items = [
-        ContentItem("a", 0, 1, type="quest", quest_state="2"),  # 완료
-        ContentItem("b", 0, 1, type="quest", quest_state="1"),  # 미완료
-        ContentItem("c", 0, 0, type="quest", quest_state="0"),  # 제외
-    ]
-    assert field_counts(items) == (1, 2)
-
-
-def test_boss_counts():
-    items = [BossItem("a", "hard", True), BossItem("b", "hard", False)]
-    assert boss_counts(items) == (1, 2)
 
 
 # ── 카테고리 필터 재집계(ADR-0014) ───────────────────────────────────────────
@@ -345,38 +302,6 @@ def test_visible_remaining_excludes_guild():
     # 주간 목록에 있어도 길드 묶음이다. 주간을 꺼도 남고 길드를 끄면 빠진다.
     hw = parse_homework(_sample())
     assert visible_remaining(hw, frozenset({BUCKET_GUILD})) == (3, 8)
-
-
-def test_is_empty_filtered_false_when_visible_items():
-    assert is_empty_filtered(parse_homework(_sample()), frozenset()) is False
-
-
-def test_is_empty_filtered_true_when_all_buckets_excluded():
-    hw = parse_homework(_sample())
-    assert (
-        is_empty_filtered(
-            hw, frozenset({BUCKET_DAILY, BUCKET_WEEKLY, BUCKET_BOSS, BUCKET_GUILD})
-        )
-        is True
-    )
-
-
-def test_is_empty_filtered_boss_only_character_excluding_boss():
-    hw = Homework(
-        "보스만", "스카니아", 285, [], [], [BossItem("스우", "hard", False)], 0, 0
-    )
-    assert is_empty_filtered(hw, frozenset()) is False
-    assert (
-        is_empty_filtered(hw, frozenset({BUCKET_BOSS})) is True
-    )  # 보스 끄면 빈 캐릭터
-
-
-def test_is_empty_filtered_guild_only_character_excluding_guild():
-    hw = Homework(
-        "길드만", "스카니아", 285, [ContentItem("[길드] 지하 수로", 0, 0)], [], [], 0, 0
-    )
-    assert is_empty_filtered(hw, frozenset()) is False
-    assert is_empty_filtered(hw, frozenset({BUCKET_GUILD})) is True
 
 
 # ── 홈의 줄 (#181) ───────────────────────────────────────────────────────────

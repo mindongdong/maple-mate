@@ -229,7 +229,7 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "다른 부위 고르기"
 COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
 
-# ── 스케줄러 (#180, #181, #182) ─────────────────────────────────────────────
+# ── 스케줄러 (#180, #181, #182, #183) ───────────────────────────────────────────
 
 SCHEDULER_OPEN = "스케줄러 열기"
 SCHEDULER_OPEN_IN_DM = "DM에서 스케줄러 열기"
@@ -242,6 +242,8 @@ SCHEDULER_COMPLETED = "완료 {count}개"
 SCHEDULER_HIDDEN = "{buckets} 숨김"
 SCHEDULER_ALERT_OFF = "알림이 꺼져 있어요"
 SCHEDULER_TURN_ON_ALERT = "알림 켜기"
+SCHEDULER_ALERT_LEFT = "오늘 스케줄러가 {count}개 남았어요"
+SCHEDULER_ALERT_DONE = "오늘 스케줄러를 다 끝냈어요"
 SCHEDULER_PICK = "캐릭터 골라서 자세히 보기"
 SCHEDULER_ALL = "전체 보기"
 SCHEDULER_DAILY = "일일"
