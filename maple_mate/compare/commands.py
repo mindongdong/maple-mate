@@ -26,10 +26,10 @@ async def _compare(ctx: Context, values: list[str]) -> Screen | None:
     if spot is None:
         return None
     key, world = spot
-    field = FIELDS[key] if FIELDS[key].READY else FIELDS["power"]
-    ctx = replace(
-        ctx, field=field.KEY, world=world if ctx.people.get(world) else ctx.world
-    )
+    ctx = replace(ctx, world=world if ctx.people.get(world) else ctx.world)
+    ready = FIELDS[key].READY and not solo.alone(ctx)
+    field = FIELDS[key] if ready else FIELDS["power"]
+    ctx = replace(ctx, field=field.KEY)
     screen = await field.build(ctx)
     return replace(screen, buttons=respond.buttons(ctx, screen))
 
