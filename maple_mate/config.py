@@ -29,6 +29,8 @@ _NEXON_THROTTLE_KEY = "NEXON_THROTTLE"
 DEFAULT_NEXON_THROTTLE = 0.25
 # `/비교` 의 값 미리 받기. 하루 1,000회인 개발 단계 앱 키에서는 0 으로 끈다(#142).
 _COMPARE_WARM_KEY = "COMPARE_WARM"
+# `/ops/switches` 만 여는 토큰 (#158). 없으면 운영자 토큰만 받는다.
+_SWITCH_TOKEN_KEY = "SWITCH_TOKEN"
 # 문의 (#161). 셋이 모두 있어야 켜진다.
 _CS_KEYS = _CS_TOKEN_KEY, _CS_REPO_KEY, _CS_CHANNEL_KEY = (
     "CS_GITHUB_TOKEN",
@@ -75,6 +77,7 @@ class Config:
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
     cs: Cs | None = None  # 없으면 문의를 받지 않는다
+    switch_token: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -138,6 +141,11 @@ class Config:
             else:
                 cs = Cs(token, repo, int(channel))
 
+        # 스위치 토큰은 GitHub에도 둔다. 같은 값이면 운영자 토큰을 거기 둔 것이 된다.
+        switch_token = (env.get(_SWITCH_TOKEN_KEY) or "").strip() or None
+        if switch_token and switch_token == strs.get("OPERATOR_TOKEN"):
+            invalid.append(_SWITCH_TOKEN_KEY)
+
         if missing or invalid:
             raise ConfigError(missing, invalid)
 
@@ -152,6 +160,7 @@ class Config:
             nexon_throttle=nexon_throttle,
             compare_warm=warm == "1",
             cs=cs,
+            switch_token=switch_token,
         )
 
 

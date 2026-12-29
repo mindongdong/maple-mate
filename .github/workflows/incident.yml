@@ -1,0 +1,60 @@
+name: Incident
+
+# 봇이 15분 넘게 나쁘면 `봇 장애` 이슈 하나를 열고 고친다 (#158). 저장소 변수 OPS_INCIDENT가 on일 때만 쓴다.
+# 끈 채로 손으로 실행하면 상태를 보기만 하고 이슈는 쓰지 않는다
+on:
+  schedule:
+    - cron: "6-59/15 * * * *"  # 정각은 GitHub이 밀려 늦어진다
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 겹쳐 돌면 이슈가 둘 생긴다
+concurrency:
+  group: incident
+  cancel-in-progress: false
+
+jobs:
+  # 주소가 있는 잡. 이슈를 쓸 권한이 없다
+  check:
+    if: github.repository == 'mindongdong/maple-mate' && (vars.OPS_INCIDENT == 'on' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      signals: ${{ steps.check.outputs.signals }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - id: check
+        run: python3 -m ops.incident check
+        env:
+          OPS_HEALTH_URL: ${{ secrets.OPS_HEALTH_URL }}
+
+  # 하는 일이 없다. 소유자가 자동 병합을 켰는지 총괄 세션이 이 잡이 돌았는지로 안다 (ops/agent_loop.py)
+  hotfix-merge:
+    if: vars.OPS_INCIDENT == 'on' && vars.OPS_HOTFIX_MERGE == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "긴급 수정의 자동 병합이 켜져 있다"
+
+  # 이슈를 쓰는 잡. 비밀이 없다. 정상이어도 돌아온 것을 적어야 해서 돈다
+  report:
+    needs: check
+    if: vars.OPS_INCIDENT == 'on' && needs.check.outputs.signals
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 -m ops.incident report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNALS: ${{ needs.check.outputs.signals }}

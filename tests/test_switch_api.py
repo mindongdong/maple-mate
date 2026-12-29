@@ -15,6 +15,7 @@ from maple_mate.nexon.client import KST
 from maple_mate.security import auth
 
 TOKEN = "operator-token"
+SWITCH = "switch-only-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 PATH = "/ops/switches"
 
@@ -36,7 +37,13 @@ def changes(monkeypatch):
 
 @pytest.fixture
 def client():
-    config = SimpleNamespace(operator_token=TOKEN, admin_channel_id=1)
+    return client_with(None)
+
+
+def client_with(switch_token: str | None) -> TestClient:
+    config = SimpleNamespace(
+        operator_token=TOKEN, switch_token=switch_token, admin_channel_id=1
+    )
     return TestClient(
         create_app(SimpleNamespace(config=config, session_factory=None, nexon=None))
     )
@@ -119,3 +126,40 @@ def test_wrong_body_changes_nothing(client, changes, body):
 def test_long_body_is_not_read(client, changes):
     got = client.post(PATH, content=b" " * 1025, headers=AUTH)
     assert got.status_code == 413 and changes == []
+
+
+# ── 스위치 전용 토큰 (#158) ──
+
+
+def test_switch_token_only_opens_switches(changes):
+    client, headers = client_with(SWITCH), {"Authorization": f"Bearer {SWITCH}"}
+    body = {"feature": "news", "on": False}
+    assert client.post(PATH, json=body, headers=headers).status_code == 200
+    assert client.get(PATH, headers=headers).json()["news"]["on"] is False
+    assert client.get(PATH, headers=AUTH).status_code == 200  # 운영자 토큰도 된다
+    assert client.post("/sunday/broadcast", json={}, headers=headers).status_code == 401
+    assert client.get("/usage", headers=headers).status_code == 401
+
+
+def test_switch_token_is_nothing_when_it_is_not_set(client, changes):
+    for given in (SWITCH, "None", ""):
+        headers = {"Authorization": f"Bearer {given}"}
+        assert client.get(PATH, headers=headers).status_code == 401
+
+
+def test_both_tokens_are_always_compared_and_share_the_lock(changes, monkeypatch):
+    compared = []
+
+    def spy(a, b):
+        compared.append(b)
+        return secrets.compare_digest(a, b)
+
+    monkeypatch.setattr(auth, "secrets", SimpleNamespace(compare_digest=spy))
+    client = client_with(SWITCH)
+    client.get(PATH, headers=AUTH)
+    assert compared == [TOKEN.encode(), SWITCH.encode()]
+    for _ in range(auth.MAX_FAILURES):
+        client.get(PATH, headers={"Authorization": "Bearer x"})
+    headers = {"Authorization": f"Bearer {SWITCH}"}
+    assert client.get(PATH, headers=headers).status_code == 429
+    assert client.get("/usage", headers=AUTH).status_code == 429

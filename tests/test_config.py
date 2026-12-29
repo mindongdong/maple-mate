@@ -177,3 +177,22 @@ def test_wrong_inquiry_values_are_named(name, value):
     with pytest.raises(ConfigError) as exc:
         Config.from_env({**_VALID, **_CS, name: value})
     assert exc.value.invalid == [name]
+
+
+def test_switch_token_is_optional_and_hidden():
+    assert Config.from_env(_VALID).switch_token is None
+    assert Config.from_env({**_VALID, "SWITCH_TOKEN": " "}).switch_token is None
+    cfg = Config.from_env({**_VALID, "SWITCH_TOKEN": "fake-switch-token\n"})
+    assert cfg.switch_token == "fake-switch-token"
+    assert "fake-switch-token" not in repr(cfg)
+
+
+def test_switch_token_must_differ_from_the_operator_token():
+    """같으면 GitHub에 둔 토큰으로 운영자 경로가 모두 열린다."""
+    same = f" {_VALID['OPERATOR_TOKEN']}\n"
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, "SWITCH_TOKEN": same})
+    assert exc.value.invalid == ["SWITCH_TOKEN"]
+    with pytest.raises(ConfigError) as exc:  # 둘 다 비면 빠진 것만 말한다
+        Config.from_env({**_VALID, "OPERATOR_TOKEN": ""})
+    assert (exc.value.missing, exc.value.invalid) == (["OPERATOR_TOKEN"], [])
