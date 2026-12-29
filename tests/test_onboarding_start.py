@@ -1,0 +1,432 @@
+"""시작하기 (#106) — 키 등록, 캐릭터 가져오기, 참여 동의. 디스코드·넥슨·DB 는 가짜다.
+
+DB 까지 이은 흐름은 `tests/db/test_onboarding.py` 가 본다.
+"""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import discord
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from maple_mate.bot import texts
+from maple_mate.bot.core import MapleMateBot
+from maple_mate.database.core import make_engine, make_session_factory
+from maple_mate.nexon.client import NexonClient
+from maple_mate.onboarding import start
+from maple_mate.registration import service
+from maple_mate.registration.auto_sync import pick_characters
+from maple_mate.registration.realm import Realm
+from maple_mate.registration.service import CharacterInfo, KeyRegisterResult
+from maple_mate.security.crypto import KeyCipher
+
+from .compare_helpers import GUILD_ID, Click, custom_ids, files, labels
+
+KEY = "live_fake0key0for0tests"
+ME = 9
+
+
+class Start(Click):
+    """시작하기를 누른 가짜 Interaction. 첫 답을 두 번 하면 디스코드처럼 거절한다."""
+
+    def __init__(self, server, user_id=ME, custom_id=None, *, ephemeral=True, **kwargs):
+        super().__init__(server, user_id, custom_id, ephemeral=ephemeral, **kwargs)
+        self.modals: list = []
+        self.response = SimpleNamespace(
+            is_done=lambda: bool(self.log or self.modals),
+            send_message=self._first("send"),
+            edit_message=self._first("change"),
+            send_modal=self._modal,
+        )
+
+    def _first(self, name):
+        record = self._record(name)
+
+        async def call(**kwargs):
+            assert not self.log and not self.modals, "첫 답은 한 번뿐이다"
+            await record(**kwargs)
+
+        return call
+
+    async def _modal(self, modal):
+        assert not self.log and not self.modals
+        self.modals.append(modal)
+
+
+class Account:
+    """누른 사람의 넥슨 계정과 저장된 것."""
+
+    def __init__(self, server, monkeypatch) -> None:
+        self.server = server
+        self.characters = [
+            {
+                "ocid": f"a{i}",
+                "character_name": f"내캐릭{i:02}",
+                "world_name": "스카니아",
+                "character_level": 200 + i,
+            }
+            for i in range(12)
+        ]
+        self.saved: list[CharacterInfo] = []
+        self.verified = 0
+        self.key_answer: tuple[int, str] | None = None  # 키 검증의 (HTTP, 오류 코드)
+        self.list_fails = False
+        self.joined: list[tuple[int, int]] = []
+
+        async def answer(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path.endswith("/history/starforce"):
+                self.verified += 1
+                if self.key_answer:
+                    status, code = self.key_answer
+                    error = {"name": code, "message": f"bad key {KEY}"}
+                    return httpx.Response(status, json={"error": error})
+                return httpx.Response(200, json={})
+            return await server.nexon._answer(request)
+
+        self.client = NexonClient(
+            "app_key",
+            throttle=0,
+            personal_throttle=0,
+            retry_wait=0,
+            transport=httpx.MockTransport(answer),
+        )
+        server.deps.nexon = self.client
+        server.deps.cipher = KeyCipher(Fernet.generate_key())
+
+        async def register_key(*, nexon, cipher, session_factory, **kwargs):
+            _, error = await service.verify_and_encrypt_key(
+                nexon, cipher, kwargs["api_key"]
+            )
+            if error is None:
+                server.has_key.add(kwargs["discord_user_id"])
+            return KeyRegisterResult(ok=error is None, error=error)
+
+        async def sync_characters(*, discord_user_id, **kwargs):
+            if self.list_fails:
+                return False
+            account = service.to_account_characters(self.characters)
+            self.saved = [
+                CharacterInfo(c.ocid, c.nickname, c.level, i == 0, c.world)
+                for i, c in enumerate(pick_characters(account, set()))
+            ]
+            return True
+
+        async def get_characters(session_factory, user_id):
+            return self.saved
+
+        async def join(session_factory, guild_id, user_id):
+            self.joined.append((guild_id, user_id))
+            server.join(user_id, 90_000_000)
+
+        monkeypatch.setattr(service, "register_key", register_key)
+        monkeypatch.setattr(service, "get_characters", get_characters)
+        monkeypatch.setattr(start, "sync_characters", sync_characters)
+        monkeypatch.setattr(start, "join", join)
+
+
+@pytest.fixture
+async def account(server, monkeypatch):
+    start._SUBMIT_COOLDOWN._buckets.clear()
+    start._OPEN_COOLDOWN._buckets.clear()
+    account = Account(server, monkeypatch)
+    yield account
+    await account.client.aclose()
+
+
+async def _press(server, custom_id, **kwargs) -> Start:
+    click = Start(server, custom_id=custom_id, **kwargs)
+    await start.handle_component(click)
+    return click
+
+
+async def _submit(server, key=KEY, **kwargs) -> Start:
+    modal = start.KeyModal(timeout=1)
+    modal.api_key.component._value = key
+    click = Start(server, custom_id="random0modal0id", **kwargs)
+    await modal.on_submit(click)
+    return click
+
+
+def _text(message: dict) -> str:
+    embed = message["embed"]
+    return "\n".join(filter(None, [embed.title, embed.description]))
+
+
+# ── 한 흐름 ─────────────────────────────────────────────────────────────────
+
+
+async def test_key_to_consent_to_comparison_in_one_message(server, account):
+    server.fill(2)
+    guide = await _press(server, start.OPEN_ID)
+    assert guide.steps == ["change"]
+    assert labels(guide.result) == ["API 키 입력", "키 발급하러 가기"]
+
+    asked = await _press(server, start.KEY_ID)
+    assert asked.log == [] and isinstance(asked.modals[0], start.KeyModal)
+
+    submitted = await _submit(server)
+    assert submitted.steps == ["change", "edit"]
+    first = submitted.log[0][1]
+    assert texts.START_LOADING in _text(first) and first["view"] is None
+    assert [c.nickname for c in account.saved] == [
+        f"내캐릭{i:02}" for i in range(11, 1, -1)
+    ]
+    consent = submitted.result
+    assert [f.filename for f in files(consent)] == ["characters.png"]
+    assert custom_ids(consent) == {"참여하기": start.JOIN_ID, "나중에": start.LATER_ID}
+    assert account.joined == []
+
+    joined = await _press(server, start.JOIN_ID)
+    assert account.joined == [(GUILD_ID, ME)]
+    assert joined.steps == ["change", "edit"]
+    assert [f.filename for f in files(joined.result)][0].startswith("compare.")
+    assert custom_ids(joined.result)["전투력"] == "mm:compare:power:main"
+
+
+async def test_consent_says_that_enhancement_results_are_posted(server, account):
+    server.has_key.add(ME)
+    text = _text((await _press(server, start.OPEN_ID)).result)
+    assert "강화 성공과 파괴도 올라가" in text and "내 설정에서 끌 수 있어요" in text
+
+
+async def test_the_guide_has_every_step_to_get_a_key(server, account):
+    guide = (await _press(server, start.OPEN_ID)).result
+    text = _text(guide)
+    assert all(f"\n{n}. " in text for n in (1, 2, 3, 4))
+    [link] = [b for b in guide["view"].children if b.url]
+    assert link.url == "https://openapi.nexon.com"
+
+
+async def test_later_keeps_me_out(server, account):
+    server.has_key.add(ME)
+    later = await _press(server, start.LATER_ID)
+    assert account.joined == []
+    assert custom_ids(later.result) == {"참여하기": start.OPEN_ID}
+    assert files(later.result) == [] and later.result["attachments"] == []
+
+
+async def test_a_user_with_a_key_only_consents_in_a_new_server(server, account):
+    server.has_key.add(ME)
+    opened = await _press(server, start.OPEN_ID)
+    assert opened.modals == [] and account.verified == 0
+    assert start.JOIN_ID in custom_ids(opened.result).values()
+
+
+async def test_a_participant_goes_straight_to_the_comparison(server, account):
+    server.fill(3)
+    server.join(ME, 90_000_000)
+    opened = await _press(server, start.OPEN_ID)
+    assert opened.steps[0] == "change" and opened.steps[-1] == "edit"
+    assert custom_ids(opened.result)["전투력"] == "mm:compare:power:main"
+    # 키를 바꾼 참여자도 같다.
+    submitted = await _submit(server)
+    assert custom_ids(submitted.result)["전투력"] == "mm:compare:power:main"
+
+
+# ── 어디에 답하나 ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("step", ["open", "join", "later"])
+@pytest.mark.parametrize("has_key", [True, False])
+async def test_a_public_message_is_never_changed(server, account, step, has_key):
+    if has_key:
+        server.has_key.add(ME)
+    click = await _press(server, f"mm:start:{step}", ephemeral=False)
+    assert click.steps[0] == "send" and click.log[0][1]["ephemeral"] is True
+    assert set(click.steps[1:]) <= {"edit"}  # 방금 보낸 본인만 보는 메시지
+
+
+async def test_old_messages_in_the_flow_lose_their_picture(server, account):
+    """그림이 붙은 동의 화면에서 넘어가면 그림도 지운다."""
+    server.has_key.add(ME)
+    for custom_id in (start.LATER_ID, start.JOIN_ID):
+        click = await _press(server, custom_id)
+        assert click.log[0][1]["attachments"] == []
+
+
+async def test_the_dialog_opens_before_any_lookup(server, account):
+    click = Start(server, custom_id=start.KEY_ID)
+    click.client = SimpleNamespace(deps=None)  # DB·넥슨을 쓰면 실패한다
+    await start.handle_component(click)
+    [modal] = click.modals
+    assert modal.timeout is not None
+    [label] = modal.to_dict()["components"]
+    assert label["description"] == texts.START_KEY_SAFE
+    assert len(label["description"]) <= 100  # 디스코드 상한
+
+
+# ── 누가, 어디서 ────────────────────────────────────────────────────────────
+
+
+async def test_nothing_happens_outside_a_server_with_the_bot(server, account):
+    server.has_key.add(ME)
+    for custom_id in (start.OPEN_ID, start.JOIN_ID):
+        dm = Start(server, custom_id=custom_id)
+        dm.guild = dm.guild_id = None
+        await start.handle_component(dm)
+        uninvited = Start(server, custom_id=custom_id)
+        uninvited.is_user_integration = lambda: True
+        uninvited.is_guild_integration = lambda: False
+        await start.handle_component(uninvited)
+        assert dm.log == uninvited.log == []
+    assert account.joined == []
+
+
+async def test_joining_needs_a_key(server, account):
+    click = await _press(server, start.JOIN_ID)
+    assert account.joined == [] and "API 키 입력" in labels(click.result)
+
+
+async def test_only_known_steps_are_handled(server, account):
+    for custom_id in ("mm:start:", "mm:start:join:5", "mm:compare:power:main", ""):
+        click = await _press(server, custom_id)
+        assert click.log == [] and click.modals == []
+
+
+async def test_the_bot_routes_start_buttons(server, account):
+    bot = MapleMateBot(deps=server.deps, dev_guild_id=None)
+    click = Start(server, custom_id=start.OPEN_ID)
+    await bot.on_interaction(click)
+    assert click.steps == ["change"]
+
+
+def test_start_button_for_other_screens():
+    button = start.start_button()
+    assert (button.label, button.custom_id) == ("시작하기", "mm:start:open")
+    assert button.style is discord.ButtonStyle.primary
+    assert start.start_button("참여하기").label == "참여하기"
+
+
+# ── 실패 ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("key", "answer", "text", "button"),
+    [
+        (KEY, (400, "OPENAPI00005"), texts.START_KEY_REJECTED, start.KEY_ID),
+        (f"{KEY} x", None, texts.START_KEY_REJECTED, start.KEY_ID),
+        (KEY, (500, "OPENAPI00001"), texts.BROKEN, start.OPEN_ID),
+    ],
+)
+async def test_a_key_that_was_not_saved(
+    server, account, caplog, key, answer, text, button
+):
+    caplog.set_level(logging.DEBUG)
+    account.key_answer = answer
+    click = await _submit(server, key)
+    assert _text(click.result) == text
+    assert list(custom_ids(click.result).values()) == [button]
+    assert ME not in server.has_key and account.saved == []
+    assert KEY not in caplog.text and KEY not in str(click.result["embed"].to_dict())
+
+
+async def test_the_key_stays_out_of_logs_and_answers(server, account, caplog):
+    caplog.set_level(logging.DEBUG)
+    click = await _submit(server)
+    shown = "".join(str(m["embed"].to_dict()) for _, m in click.log)
+    assert KEY not in shown and KEY not in caplog.text
+
+
+async def test_a_database_error_ends_with_a_retry(server, account, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.undo()  # 진짜 register_key 가 닿지 않는 DB 를 부른다
+    engine = make_engine("postgresql://u:fake0db0password@127.0.0.1:1/db")
+    server.deps.session_factory = make_session_factory(engine)
+    submitted = await _submit(server)
+    opened = await _press(server, start.OPEN_ID)  # 첫 답 전에 난 오류도 같다
+    for click in (submitted, opened):
+        assert _text(click.result) == texts.BROKEN
+        assert custom_ids(click.result) == {"다시 시도": start.OPEN_ID}
+    assert submitted.steps == ["change", "edit"] and opened.steps == ["change"]
+    for secret in (KEY, "fake0db0password"):
+        assert secret not in caplog.text
+
+
+async def test_a_message_i_closed_is_not_an_error(server, account):
+    server.has_key.add(ME)
+    click = Start(server, custom_id=start.OPEN_ID)
+
+    async def gone(**kwargs):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="x"), "x")
+
+    click.edit_original_response = gone
+    await start.handle_component(click)
+    assert click.steps == ["change"]
+
+
+async def test_without_the_character_list_the_key_still_counts(server, account):
+    account.list_fails = True
+    consent = (await _submit(server)).result
+    assert start.JOIN_ID in custom_ids(consent).values() and files(consent) == []
+    account.list_fails = False
+    again = await _press(server, start.OPEN_ID)  # 다시 열면 한 번 더 가져온다
+    assert len(account.saved) == 10 and len(files(again.result)) == 1
+
+
+async def test_saved_characters_are_not_fetched_again(server, account):
+    await _submit(server)
+    saved, account.list_fails = account.saved, True
+    await _press(server, start.OPEN_ID)
+    assert account.saved is saved
+
+
+async def test_repeated_presses_wait(server, account):
+    await _submit(server)
+    submitted = await _submit(server, at=2)
+    assert "잠시 뒤에 다시 눌러 주세요" in _text(submitted.result)
+    assert custom_ids(submitted.result) == {"다시 시도": start.KEY_ID}
+    assert account.verified == 1
+    await _press(server, start.OPEN_ID, at=2)
+    opened = await _press(server, start.OPEN_ID, at=4)
+    assert opened.steps == ["change"]
+    assert custom_ids(opened.result) == {"다시 시도": start.OPEN_ID}
+    assert (await _press(server, start.OPEN_ID, at=20)).steps == ["change", "edit"]
+
+
+async def test_a_comparison_that_fails_after_joining_can_be_retried(server, account):
+    server.has_key.add(ME)
+    server.nexon.fail[f"o{ME}"] = "OPENAPI00001"
+    joined = await _press(server, start.JOIN_ID)
+    assert account.joined and custom_ids(joined.result) == {"다시 시도": start.JOIN_ID}
+    # 입력창 제출에서 이어졌으면 누른 버튼이 없다. 비교의 첫 화면을 다시 연다.
+    submitted = await _submit(server)
+    assert custom_ids(submitted.result) == {"다시 시도": "mm:compare:power:-"}
+
+
+# ── 비교에서 오는 길 ────────────────────────────────────────────────────────
+
+
+async def test_comparison_notices_lead_here(server, account):
+    from maple_mate.compare import commands as compare
+
+    server.fill(2)
+    server.has_key.add(50)
+    for user_id, label in ((99, "시작하기"), (50, "참여하기")):
+        click = Click(server, user_id)
+        await compare.handle_compare(server.deps, click)
+        assert custom_ids(click.result) == {label: start.OPEN_ID}
+
+
+async def test_no_character_notice_fetches_again(server, account):
+    from maple_mate.compare import commands as compare
+
+    server.has_key.add(ME)
+    await start.join(None, GUILD_ID, ME)
+    server.targets[Realm.MAIN].clear()
+
+    async def standing(*_):
+        return compare.gate.people.Standing.READY
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(compare.gate.people, "standing", standing)
+        click = Click(server, ME)
+        await compare.handle_compare(server.deps, click)
+        assert _text(click.result) == texts.COMPARE_NO_CHARACTER
+        assert custom_ids(click.result) == {"다시 시도": start.OPEN_ID}
+        await _press(server, start.OPEN_ID)
+    assert len(account.saved) == 10
