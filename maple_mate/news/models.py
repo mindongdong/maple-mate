@@ -1,4 +1,4 @@
-"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식 (ADR-0031·0035)."""
+"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식, 강화 소식 (ADR-0031·0035)."""
 
 from __future__ import annotations
 
@@ -119,3 +119,15 @@ class NewsCardDay(Base):
     realm: Mapped[str] = mapped_column(String(16), primary_key=True)
     day: Mapped[date] = mapped_column(Date, nullable=False)  # `rules.news_day`
     cards: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class NewsEnhanceMark(Base):
+    """강화 이력을 어디까지 봤는지(#125). 행이 없으면 첫 확인이라 알리지 않는다. 서버와 상관없다."""
+
+    __tablename__ = "news_enhance_mark"
+
+    discord_user_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `enhance.SOURCES`
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

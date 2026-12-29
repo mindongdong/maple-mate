@@ -128,6 +128,12 @@ class _Store:
             self.channels, self.stopped = [], False
             return was_on
 
+        async def enhance_switches(sf, guild_id):
+            return {}  # 강화 소식은 `test_news_enhance_job.py` 가 본다
+
+        async def prune_marks(sf, starforce, potential):
+            pass
+
         async def boards(sf):
             return list(self.boards)
 
@@ -374,7 +380,7 @@ async def test_job_skips_guild_until_members_are_loaded(store):
 async def test_job_sends_and_one_failure_does_not_stop_others(
     store, monkeypatch, error
 ):
-    async def check_realm(deps, guild_id, plan, check, *, recovered):
+    async def check_realm(deps, guild_id, plan, check, **kwargs):
         if plan.realm is Realm.MAIN:
             return Message(discord.Embed(title="본"))
         raise RuntimeError("boom")

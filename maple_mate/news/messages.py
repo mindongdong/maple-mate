@@ -17,15 +17,25 @@ import discord
 
 from ..bot import texts
 from ..bot.canvas import load_character
-from ..bot.daily_card import MAX_STARS, Star, render_daily
+from ..bot.daily_card import (
+    MAX_STARS,
+    EnhanceStar,
+    Star,
+    render_daily,
+    render_enhance,
+)
 from ..bot.embeds import BRAND_COLOR, append_source, format_footer
 from ..bot.names import safe_name
 from ..bot.news_card import Gap, RaceCard, Runner, render_race_card
+from ..bot.tokens import COLOR
 from ..character.motion import pose_image
 from ..character.service import format_eok
+from ..compare.ids import compare_id
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
+from . import enhance
 from .daily import Feat
+from .enhance import FeatKind
 from .rules import Entry, Event, Kind, ranking
 from .service import Current
 
@@ -63,6 +73,28 @@ _CHEERS = {
     Kind.APPROACH: texts.NEWS_APPROACH_CHEERS,
     Kind.WIDEN: texts.NEWS_WIDEN_CHEERS,
 }
+# 강화 소식의 말과 카드 (#125)
+_ENHANCE_TITLES = {
+    FeatKind.STAR: texts.NEWS_STAR,
+    FeatKind.LEGEND: texts.NEWS_LEGEND,
+    FeatKind.DESTROY: texts.NEWS_DESTROY,
+}
+_ENHANCE_CHEERS = {
+    FeatKind.STAR: texts.NEWS_STAR_CHEERS,
+    FeatKind.LEGEND: texts.NEWS_LEGEND_CHEERS,
+    FeatKind.DESTROY: texts.NEWS_DESTROY_CHEERS,
+}
+_ENHANCE_LABELS = {
+    FeatKind.STAR: texts.NEWS_STAR_LABEL,
+    FeatKind.LEGEND: texts.NEWS_LEGEND_LABEL,
+    FeatKind.DESTROY: texts.NEWS_DESTROY_LABEL,
+}
+_ENHANCE_CARDS = {
+    FeatKind.STAR: (texts.NEWS_STAR_CARD, COLOR["starforce"]),
+    FeatKind.LEGEND: (texts.NEWS_LEGEND_CARD, COLOR["potential"]),
+    FeatKind.DESTROY: (texts.NEWS_DESTROY_CARD, COLOR["destroy"]),
+}
+_ENHANCE_HAPPY, _ENHANCE_SAD = ("A10", "E22"), ("A33", "E23")
 _DAY_WORDS = {
     1: "하루",
     2: "이틀",
@@ -85,6 +117,7 @@ class Message:
 
     embed: discord.Embed
     files: tuple[tuple[str, bytes], ...] = ()
+    compare: str | None = None  # `비교하기` 가 여는 화면의 custom_id
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]
@@ -102,6 +135,40 @@ class Scene:
     # 맨 앞 소식에만 쓰는 덧붙임. 자료가 없으면 비운다.
     caption: str = ""  # 카드 막대 아래 한 줄("67일 만에 바뀐 1위")
     forecast: str = ""  # 추격 본문 앞 한 문장("이 속도면 …"). 마침표는 이을 때 찍는다
+
+
+@dataclass(frozen=True)
+class Enhanced:
+    """한 서버에 올릴 강화 소식 하나."""
+
+    name: str  # 서버 별명
+    character: str  # 강화한 캐릭터
+    ocid: str
+    realm: Realm
+    feat: enhance.Feat
+    image_url: str | None = None  # 카드에 설 때만 채운다
+
+    @property
+    def tail(self) -> str:
+        if self.feat.kind is not FeatKind.LEGEND:
+            return ""
+        return texts.NEWS_ADDITIONAL if self.feat.additional else texts.NEWS_POTENTIAL
+
+    @property
+    def item(self) -> str:
+        return safe_name(self.feat.item) + self.tail
+
+    @property
+    def title(self) -> str:
+        """아이템은 아래 줄에 둔다 — 이름에 조사가 붙지 않고, 휴대폰에서 제목이 한 줄이다."""
+        title = _ENHANCE_TITLES[self.feat.kind]
+        return title.format(name=safe_name(self.name), star=self.feat.star)
+
+    @property
+    def line(self) -> str:
+        label = _ENHANCE_LABELS[self.feat.kind].format(star=self.feat.star)
+        line = texts.NEWS_ENHANCE_LINE.format(name=safe_name(self.name), item=self.item)
+        return f"**{label}** {line}"
 
 
 def day_word(days: int) -> str:
@@ -215,6 +282,21 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
     )
 
 
+async def _enhance_card(nexon: NexonClient, top: Enhanced) -> bytes | None:
+    first, color = _ENHANCE_CARDS[top.feat.kind]
+    pose = _ENHANCE_SAD if top.feat.kind is FeatKind.DESTROY else _ENHANCE_HAPPY
+    star = EnhanceStar(
+        name=top.name,
+        character=top.character,
+        first=first.format(star=top.feat.star),
+        color=color,
+        item=top.feat.item,
+        tail=top.tail,
+        image=await pose_image(nexon, top.image_url, *pose),
+    )
+    return await _render(render_enhance, star, badge=_badge(top.realm))
+
+
 def _file_name(realm: Realm) -> str:
     """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
     return f"news-{realm.name.lower()}.png"
@@ -231,7 +313,7 @@ def _embed(title: str, description: str, realm: Realm, now: datetime) -> discord
 
 async def build_message(
     nexon: NexonClient,
-    events: Sequence[Event],
+    events: Sequence[Event | Enhanced],
     scene: Scene,
     *,
     overnight: bool,
@@ -241,7 +323,9 @@ async def build_message(
     escaped = {o: safe_name(n) for o, n in scene.names.items()}
     top = events[0]
 
-    def line(event: Event) -> str:
+    def line(event: Event | Enhanced) -> str:
+        if isinstance(event, Enhanced):
+            return event.line
         return f"**{_LABELS[event.kind]}** {headline(event, escaped)}"
 
     shown = events[:MAX_EVENTS]
@@ -250,24 +334,33 @@ async def build_message(
         title = text.format(count=len(events))
         lines = [line(e) for e in shown]
     else:
-        title = headline(top, escaped)
-        lines = [_body(top, scene)]
+        if isinstance(top, Enhanced):
+            title = top.title
+            lines = [top.item, random.choice(_ENHANCE_CHEERS[top.feat.kind])]
+        else:
+            title = headline(top, escaped)
+            lines = [_body(top, scene)]
         if len(shown) > 1:
             lines += ["", *(line(e) for e in shown[1:])]
     if len(events) > MAX_EVENTS:
         lines.append(f"외 {len(events) - MAX_EVENTS}건")
 
-    card = await _event_card(nexon, top, scene)
-    if card is None:  # 그림 없이도 두 사람의 수치는 보여 준다
-        pair = (top.actor, top.others[0])
-        lines.insert(
-            1, " · ".join(f"{escaped[o]} {level_label(scene.roster[o])}" for o in pair)
-        )
-        return Message(_embed(title, "\n".join(lines), scene.realm, scene.now))
+    if isinstance(top, Enhanced):
+        card = await _enhance_card(nexon, top)
+        compare = compare_id("luck", None)
+    else:
+        card = await _event_card(nexon, top, scene)
+        compare = compare_id("level", scene.realm)
+        if card is None:  # 그림 없이도 두 사람의 수치는 보여 준다
+            pair = (top.actor, top.others[0])
+            numbers = (f"{escaped[o]} {level_label(scene.roster[o])}" for o in pair)
+            lines.insert(1, " · ".join(numbers))
     embed = _embed(title, "\n".join(lines), scene.realm, scene.now)
+    if card is None:
+        return Message(embed, compare=compare)
     name = _file_name(scene.realm)
     embed.set_image(url=f"attachment://{name}")
-    return Message(embed, ((name, card),))
+    return Message(embed, ((name, card),), compare)
 
 
 def around(roster: Mapping[str, Entry], me: str) -> list[str]:
@@ -407,8 +500,9 @@ async def build_daily(
         lines.insert(1, " · ".join(top.labels))
 
     embed = _embed(texts.DAILY_TITLE, "\n".join(lines), realm, now)
+    compare = compare_id("level", realm)
     if card is None:
-        return Message(embed)
+        return Message(embed, compare=compare)
     file = _file_name(realm)
     embed.set_image(url=f"attachment://{file}")
-    return Message(embed, ((file, card),))
+    return Message(embed, ((file, card),), compare)

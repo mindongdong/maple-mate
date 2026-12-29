@@ -38,7 +38,13 @@ from maple_mate.bot.character_card import (
     render_character_list,
     render_registered,
 )
-from maple_mate.bot.daily_card import MAX_STARS, Star, render_daily
+from maple_mate.bot.daily_card import (
+    MAX_STARS,
+    EnhanceStar,
+    Star,
+    render_daily,
+    render_enhance,
+)
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
@@ -47,6 +53,7 @@ from maple_mate.bot.scheduler_detail_card import Section, render_scheduler_detai
 from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.status import Missing, missing_lines
+from maple_mate.bot.tokens import COLOR
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare.fields import luck
 from maple_mate.scheduler.category_filter import ALL_BUCKETS
@@ -160,6 +167,38 @@ _DAILY = (
 def _hardest_daily(count: int) -> bytes:
     feats = ("Lv.300", "전투력 10억", "유니온 12,000")
     return render_daily([Star(LONG * 3, feats, None)] * count, badge=CHALLENGERS)
+
+
+def _enhance(kind: str, place: int, item: str, badge=None, **kwargs) -> bytes:
+    """강화 소식. kind 는 색 토큰 이름이고 place 는 `_FRIENDS` 의 순서다."""
+    character, name, *_, look, _ = _FRIENDS[place - 1]
+    first = {
+        "starforce": texts.NEWS_STAR_CARD.format(star=22),
+        "potential": texts.NEWS_LEGEND_CARD,
+        "destroy": texts.NEWS_DESTROY_CARD.format(star=21),
+    }[kind]
+    tail = texts.NEWS_POTENTIAL if kind == "potential" else ""
+    given = {
+        "name": name,
+        "character": character,
+        "tail": tail,
+        "image": _picture(look),
+    } | kwargs
+    star = EnhanceStar(first=first, color=COLOR[kind], item=item, **given)
+    return render_enhance(star, badge=badge)
+
+
+def _hardest_enhance() -> bytes:
+    return _enhance(
+        "potential",
+        1,
+        "이름이 아주아주 길어서 카드의 한 줄에는 다 들어가지 않는 장비",
+        CHALLENGERS,
+        name=LONG * 3,
+        character=LONG,
+        tail=texts.NEWS_ADDITIONAL,
+        image=None,
+    )
 
 
 def _characters(count: int) -> bytes:
@@ -496,6 +535,16 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "일일 소식, 한 명 긴 이름과 그림 없음": lambda: _hardest_daily(1),
     "일일 소식, 세 명 긴 이름과 그림 없음": lambda: _hardest_daily(3),
     "일일 소식, 10명 긴 이름과 그림 없음": lambda: _hardest_daily(MAX_STARS),
+    "강화 소식, 성공": lambda: _enhance("starforce", 6, "앱솔랩스 케이프"),
+    "강화 소식, 레전드리": lambda: _enhance("potential", 2, "아케인셰이드 완드"),
+    "강화 소식, 파괴": lambda: _enhance("destroy", 4, "파프니르 해머"),
+    "강화 소식, 챌린저스": lambda: _enhance(
+        "starforce", 5, "앱솔랩스 슈즈", CHALLENGERS
+    ),
+    "강화 소식, 별명과 캐릭터가 같을 때": lambda: _enhance(
+        "starforce", 6, "앱솔랩스 케이프", name="단풍이"
+    ),
+    "강화 소식, 긴 이름과 그림 없음": _hardest_enhance,
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),
     "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,

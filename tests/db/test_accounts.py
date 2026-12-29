@@ -48,6 +48,7 @@ USER_TABLES = (
     "user_scheduler_subscription",
     "user_exp_snapshot",
     "news_member",
+    "news_enhance_mark",
     "guild_welcome",
 )
 
@@ -281,6 +282,8 @@ def seed_everything(url: str, user: int) -> None:
     insert(url, "user_exp_snapshot", [snapshot])
     join(url, (GUILD, user), (OTHER_GUILD, user))
     insert(url, "guild_welcome", [{"guild_id": GUILD, "discord_user_id": user}])
+    mark = {"discord_user_id": user, "kind": "starforce", "seen_at": T0}
+    insert(url, "news_enhance_mark", [mark])
     place = {"guild_id": GUILD, "discord_user_id": user}
     add_legacy_keys(url, (GUILD, user, f"key-{user}"), (0, user, f"old-{user}"))
     insert(url, "character", [{**place, "ocid": f"a{user}", "maple_nickname": "닉"}])

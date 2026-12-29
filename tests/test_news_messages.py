@@ -11,9 +11,11 @@ from PIL import Image
 
 from maple_mate.bot.canvas import Canvas
 from maple_mate.character.motion import pose_url
-from maple_mate.news import messages
+from maple_mate.news import enhance, messages
 from maple_mate.news.daily import Feat
+from maple_mate.news.enhance import FeatKind
 from maple_mate.news.messages import (
+    Enhanced,
     Person,
     Scene,
     around,
@@ -421,3 +423,116 @@ async def test_daily_card_failure_falls_back_to_text(monkeypatch):
 
 def test_three_daily_cheers_take_turns():
     assert len(set(messages.texts.DAILY_CHEERS)) == 3
+
+
+# ── 강화 소식 (#125) ────────────────────────────────────────────────────────
+
+CAPE, WAND = "앱솔랩스 케이프", "아케인셰이드 완드"
+
+
+def _enhanced(kind=FeatKind.STAR, item=CAPE, name="민지", **feat) -> Enhanced:
+    made = enhance.Feat(kind, "단풍이", item, NOW, **({"star": 22} | feat))
+    return Enhanced(name, "단풍이", "x", Realm.MAIN, made, "https://img/x?wmotion=W01")
+
+
+LEGEND = _enhanced(FeatKind.LEGEND, WAND, "하늘", star=0)
+DESTROYED = _enhanced(FeatKind.DESTROY, "파프니르 해머", "도윤", star=21)
+
+
+def _quiet(realm=Realm.MAIN) -> Scene:
+    """순위를 비교하지 않는 회차."""
+    return Scene(realm, {}, {}, {}, NOW)
+
+
+async def _enhance(*news, nexon=None, overnight=False):
+    return await build_message(
+        nexon or _Nexon(), list(news), _quiet(), overnight=overnight
+    )
+
+
+@pytest.mark.parametrize(
+    ("news", "title", "body", "pose"),
+    [
+        (
+            _enhanced(),
+            "민지 님이 22성에 성공했어요",
+            "앱솔랩스 케이프\n별이 하나 더 반짝여요. 축하해요!",
+            "action=A10&emotion=E22",
+        ),
+        (
+            LEGEND,
+            "하늘 님이 레전드리를 띄웠어요",
+            "아케인셰이드 완드\u00a0·\u00a0잠재\n초록빛이 반짝반짝해요. 축하해요!",
+            "action=A10&emotion=E22",
+        ),
+        (
+            DESTROYED,
+            "도윤 님의 21성이 파괴됐어요",
+            "파프니르 해머\n아이템이 별을 보러 먼저 떠났어요. 다음에는 꼭 붙을 거예요!",
+            "action=A33&emotion=E23",
+        ),
+    ],
+)
+async def test_enhance_title_item_and_cheer(news, title, body, pose):
+    nexon = _Nexon()
+    message = await _enhance(news, nexon=nexon)
+    assert (message.embed.title, message.embed.description) == (title, body)
+    assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
+    assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 472)
+    assert message.compare == "mm:compare:luck:-"
+    [url] = nexon.urls
+    assert pose in url
+
+
+def test_three_cheers_take_turns_for_each_enhance_kind():
+    assert messages._ENHANCE_CHEERS.keys() == set(FeatKind)
+    assert all(len(set(c)) == 3 for c in messages._ENHANCE_CHEERS.values())
+
+
+async def test_other_enhance_news_are_lines():
+    extra = _enhanced(FeatKind.LEGEND, "몽환의 벨트", "지우", star=0, additional=True)
+    message = await _enhance(_enhanced(), extra, DESTROYED)
+    assert message.embed.description.split("\n")[2:] == [
+        "",
+        "**레전드리** 지우 님 몽환의 벨트\u00a0·\u00a0에디셔널",
+        "**21성 파괴** 도윤 님 파프니르 해머",
+    ]
+    message = await _enhance(_enhanced(), extra, overnight=True)
+    assert message.embed.title == "밤사이 소식 2건"
+    assert message.embed.description.startswith("**22성 성공** 민지 님 앱솔랩스 케이프")
+
+
+async def test_enhance_and_race_share_a_message():
+    message = await build_message(
+        _Nexon(), [_enhanced(), WIDEN], _scene(), overnight=False
+    )
+    assert message.embed.title == "민지 님이 22성에 성공했어요"
+    assert message.embed.description.endswith(
+        "\n\n**벌리기** 진혁 님이 동민 님과 경험치 차이를 벌렸어요"
+    )
+    message = await build_message(
+        _Nexon(), [OVERTAKE, DESTROYED], _scene(), overnight=False
+    )
+    assert message.compare == "mm:compare:level:main"
+    assert message.embed.description.endswith("**21성 파괴** 도윤 님 파프니르 해머")
+
+
+async def test_enhance_without_a_picture_is_still_a_card():
+    message = await _enhance(_enhanced(), nexon=_Nexon(fail=True))
+    assert len(message.files) == 1
+
+
+async def test_enhance_card_failure_loses_no_words(monkeypatch):
+    monkeypatch.setattr(messages, "render_enhance", _broken)
+    message = await _enhance(_enhanced())
+    assert message.files == () and message.embed.image.url is None
+    assert message.embed.description.startswith("앱솔랩스 케이프\n")
+    assert message.compare == "mm:compare:luck:-"
+
+
+async def test_enhance_names_cannot_inject_markdown():
+    news = _enhanced(item="[링크](https://x)", name="**굵게** @everyone")
+    message = await _enhance(news, news)
+    for text in (message.embed.title, message.embed.description):
+        assert "@everyone" not in text
+        assert "\\*\\*굵게" in text

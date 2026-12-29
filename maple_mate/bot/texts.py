@@ -340,3 +340,38 @@ DAILY_CHEERS = (
 # 카드를 못 그렸을 때의 한 줄
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
+
+# ── 강화 소식 (#125). item = "앱솔랩스 케이프", "아케인셰이드 완드 · 잠재" ─────
+
+NEWS_STAR = "{name} 님이 {star}성에 성공했어요"
+NEWS_LEGEND = "{name} 님이 레전드리를 띄웠어요"
+NEWS_DESTROY = "{name} 님의 {star}성이 파괴됐어요"
+NEWS_STAR_CHEERS = (
+    "별이 하나 더 반짝여요. 축하해요!",
+    "오늘은 별이 편을 들어 줬어요",
+    "숨 참고 지켜본 보람이 있어요",
+)
+NEWS_LEGEND_CHEERS = (
+    "초록빛이 반짝반짝해요. 축하해요!",
+    "오늘 운은 여기에 다 모였나 봐요",
+    "기다리던 순간이 왔어요. 축하해요!",
+)
+# 농담은 아이템과 별에게만 하고 응원으로 끝낸다
+NEWS_DESTROY_CHEERS = (
+    "아이템이 별을 보러 먼저 떠났어요. 다음에는 꼭 붙을 거예요!",
+    "메이트도 눈을 질끈 감았어요. 다음 도전을 응원할게요",
+    "오늘은 별이 조금 무거웠나 봐요. 다음 별은 가벼울 거예요",
+)
+# 카드의 첫 줄
+NEWS_STAR_CARD = "★ {star}성 성공!"
+NEWS_LEGEND_CARD = "레전드리!"
+NEWS_DESTROY_CARD = "{star}성에서 파괴"
+# 여러 건일 때의 한 줄. 앞이 굵은 이름, 뒤가 내용
+NEWS_STAR_LABEL = "{star}성 성공"
+NEWS_LEGEND_LABEL = "레전드리"
+NEWS_DESTROY_LABEL = "{star}성 파괴"
+NEWS_ENHANCE_LINE = "{name} 님 {item}"
+# 줄바꿈 없는 빈칸. 휴대폰에서 `· 잠재` 만 다음 줄로 떨어지지 않는다
+NEWS_POTENTIAL = "\u00a0·\u00a0잠재"
+NEWS_ADDITIONAL = "\u00a0·\u00a0에디셔널"
+NEWS_COMPARE = "비교하기"
