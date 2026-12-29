@@ -115,12 +115,20 @@ class MapleMateBot(discord.Client):
             from ..news.commands import handle_component as handle_news
             from ..onboarding.start import handle_component as handle_start
             from ..panel.commands import handle_component as handle_panel
+            from ..settings.server import handle_component as handle_server
 
             await register_prompt.handle_component(interaction)
             await handle_panel(interaction)
             await handle_news(interaction)
             await handle_compare(interaction)
             await handle_start(interaction)
+            await handle_server(interaction)
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        """서버에 초대됐다. 켜질 때 이미 있던 서버나 장애에서 돌아온 서버에는 오지 않는다."""
+        from ..onboarding.welcome import post
+
+        await post(self.deps, guild)
 
     async def close(self) -> None:
         if self.scheduler is not None:

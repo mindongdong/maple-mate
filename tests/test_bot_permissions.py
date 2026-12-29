@@ -10,6 +10,7 @@ import pytest
 
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.news.commands import _SEND_PERMISSIONS
+from maple_mate.settings.server import SEND_PERMISSIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,3 +28,4 @@ def test_invite_link_asks_only_for_the_permissions_we_check(path):
     assert value, link
     checked = dict.fromkeys(["send_messages", *_SEND_PERMISSIONS], True)
     assert discord.Permissions(int(value[1])) == discord.Permissions(**checked)
+    assert set(SEND_PERMISSIONS) == set(checked)

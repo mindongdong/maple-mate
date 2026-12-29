@@ -47,6 +47,26 @@ START_JOIN = "참여하기"
 START_LATER = "나중에"
 START_LATER_NOTICE = "키와 캐릭터는 저장했어요. 참여는 언제든 할 수 있어요"
 
+# ── 환영 메시지 (#110) ──────────────────────────────────────────────────────
+
+WELCOME_TITLE = "안녕하세요, 메이트예요"
+WELCOME = "친구들의 메이플 소식을 챙겨 드릴게요. 궁금할 때는 `/비교`로 불러 주세요"
+WELCOME_NEWS_CHANNEL = "지금은 {channel}에 소식을 올리고 있어요"
+WELCOME_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
+WELCOME_SCHEDULER = "DM에서 스케줄러 열기"
+WELCOME_GUIDE = "사용법"
+
+# ── 서버 설정 (#110) ────────────────────────────────────────────────────────
+
+SERVER_NEWS_PICK = "소식을 올릴 채널 고르기"
+SERVER_NEWS_SAVED = "이제 {channel}에 소식을 올려요"
+SERVER_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 사람만 바꿀 수 있어요"
+SERVER_WRONG_CHANNEL = "이 채널에는 소식을 올릴 수 없어요. 글 채널을 골라 주세요"
+SERVER_NEED_PERMISSIONS = (
+    "{channel}에서 메이트에게 권한이 더 필요해요: {missing}\n"
+    "권한을 추가한 뒤 다시 골라 주세요"
+)
+
 # ── 참여하지 않은 서버. `/키등록` 이 있으면 키 등록 버튼이 붙는다 ────────────
 
 NOT_JOINED = (
