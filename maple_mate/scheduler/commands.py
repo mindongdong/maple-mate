@@ -2,7 +2,8 @@
 
 - `/스케줄러`: 봇 DM 에서만 보인다. 화면은 `home.py` 가 만들고 일반 메시지로 보낸다.
 - `mm:sch:open[:<칸>]`: 새 메시지로 홈이나 설정을 연다. 서버에서 누르면 그 사람의 DM 으로 보낸다.
-- `mm:sch:home`·`refresh`·`char`·`alert`: 봇 DM 에서 누른 메시지를 바꾼다. 간격은 `refresh` 에만 있다.
+- `mm:sch:home`·`refresh`·`char`·`alert`: 봇 DM 에서 누른 메시지를 바꾼다. 간격은 새로고침(`refresh`,
+  `char:<ocid>`)에만 있고 함께 센다.
 - `/스케줄러알림 켜기 [시각] [카테고리]` / `끄기`: per-user DM 구독 토글(결정 2·4).
   켜기는 키·캐릭터 없으면 구독 거부(fail fast, 결정 7a). 발송은 매시 정각 cron(broadcast).
   realm 모드 인자 없음 — 한 구독이 등록 캐릭터 전부(본+챌)를 받는다(ADR-0017).
@@ -22,7 +23,7 @@ from ..bot.embeds import make_embed
 from ..bot.scope import GUILD_INSTALLS, OPEN_CONTEXTS
 from ..dependencies import Deps
 from ..registration.prompt import with_register_prompt
-from . import home, service
+from . import detail, home, service
 from .category_filter import (
     CATEGORY_ON_OFF,
     is_all_excluded,
@@ -101,15 +102,16 @@ async def _change(interaction: discord.Interaction, draw: Draw) -> None:
     await _fill(interaction, draw, HOME_ID)
 
 
-async def _handle_refresh(interaction: discord.Interaction) -> None:
+async def _handle_refresh(
+    interaction: discord.Interaction, custom_id: str, draw: Draw
+) -> None:
     """넥슨에서 다시 받는다. 너무 자주 누르면 본인에게만 알리고 화면은 그대로 둔다."""
     retry_after = _REFRESH_COOLDOWN.retry_after(interaction)
     if retry_after is not None:
-        wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(REFRESH_ID)])
+        wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(custom_id)])
         await interaction.response.send_message(**wait.send(), ephemeral=True)
         return
-    me = interaction.user.id
-    await _change(interaction, lambda deps: home.home(deps, me, fresh=True))
+    await _change(interaction, draw)
 
 
 async def _temporary_settings(deps: Deps) -> Screen:
@@ -164,10 +166,19 @@ async def handle_component(interaction: discord.Interaction) -> None:
     elif custom_id == HOME_ID:
         await _change(interaction, lambda deps: home.home(deps, me))
     elif custom_id == REFRESH_ID:
-        await _handle_refresh(interaction)
+        await _handle_refresh(
+            interaction, custom_id, lambda deps: home.home(deps, me, fresh=True)
+        )
     elif custom_id == CHARACTER_ID:
         [ocid] = data["values"]
-        await _change(interaction, lambda deps: home.character(deps, me, ocid))
+        await _change(interaction, lambda deps: detail.detail(deps, me, ocid))
+    elif custom_id.startswith(f"{CHARACTER_ID}:"):
+        ocid = custom_id.removeprefix(f"{CHARACTER_ID}:")
+        await _handle_refresh(
+            interaction,
+            custom_id,
+            lambda deps: detail.detail(deps, me, ocid, fresh=True),
+        )
     elif custom_id == ALERT_ID:
         await _change(interaction, lambda deps: home.turn_on_alert(deps, me))
     elif custom_id.startswith(SETTINGS_PREFIX) and not interaction.response.is_done():

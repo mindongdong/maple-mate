@@ -1,4 +1,4 @@
-"""스케줄러 화면 (ADR-0036). 키가 없는 사람의 화면은 #185, 설정은 #184 가 채운다."""
+"""스케줄러 화면 (ADR-0036). 캐릭터 상세는 `detail.py`, 키가 없는 사람의 화면은 #185, 설정은 #184 가 채운다."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ import discord
 
 from ..bot import status, texts
 from ..bot.embeds import append_source, format_footer, make_embed
-from ..bot.scheduler_card import render_scheduler_card
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
@@ -83,36 +82,18 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
     if not rows:
         return Screen(status.empty(texts.SCHEDULER_EMPTY), [refresh, to_settings])
 
-    emotions = {row.ocid: _LEFT_FACE if row.count else _DONE_FACE for row in rows}
+    emotions = {row.ocid: emotion(row) for row in rows}
     faces = await fetch.faces(deps, got, emotions)
     picture = await asyncio.to_thread(render_scheduler_home, rows, faces, got.at.date())
     notes, items = [], []
     if any(row.count for row in rows):
-        items.append(_menu(rows))
+        items.append(menu(rows))
     if saved is None or not saved.enabled:
         notes.append(texts.SCHEDULER_ALERT_OFF)
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
-    if hidden := [bucket for bucket in ALL_BUCKETS if bucket in excluded]:
-        notes.append(texts.SCHEDULER_HIDDEN.format(buckets="·".join(hidden)))
-    embed = _notice(" · ".join(notes), got.at)
+    notes.append(hidden(excluded))
+    embed = notice(" · ".join(filter(None, notes)), got.at)
     return Screen(embed, [*items, refresh, to_settings], picture)
-
-
-async def character(deps: Deps, user_id: int, ocid: str) -> Screen:
-    """고른 캐릭터. 내 것이 아니거나 보여 줄 수 없으면 홈. #182 가 새 카드로 바꾼다."""
-    if not await has_personal_key(deps.session_factory, user_id):
-        return start()
-    got = await fetch.load(deps, user_id)
-    picked = next((c for c in got.characters if c.ocid == ocid), None)
-    if picked is None:
-        return await home(deps, user_id)
-    saved = await service.get_subscription(deps.session_factory, user_id)
-    excluded = saved.excluded if saved else frozenset()
-    picture = await asyncio.to_thread(
-        render_scheduler_card, picked.homework, got.at, excluded
-    )
-    back = button(texts.SCHEDULER_ALL, HOME_ID)
-    return Screen(_notice("", got.at), [back], picture)
 
 
 async def turn_on_alert(deps: Deps, user_id: int) -> Screen:
@@ -121,11 +102,28 @@ async def turn_on_alert(deps: Deps, user_id: int) -> Screen:
     return await home(deps, user_id)
 
 
-def _menu(rows: Sequence[HomeRow]) -> discord.ui.Select:
-    """캐릭터 고르기. 메뉴는 마크다운을 풀지 않아 이름을 그대로 넣는다(`bot/names.py`)."""
+def emotion(row: HomeRow) -> str:
+    return _LEFT_FACE if row.count else _DONE_FACE
+
+
+def hidden(excluded: frozenset[str]) -> str:
+    """끈 묶음을 알리는 글. 없으면 빈 글."""
+    if not excluded:
+        return ""
+    kept = "·".join(bucket for bucket in ALL_BUCKETS if bucket in excluded)
+    return texts.SCHEDULER_HIDDEN.format(buckets=kept)
+
+
+def menu(rows: Sequence[HomeRow], *, picked: str | None = None) -> discord.ui.Select:
+    """캐릭터 고르기. picked = 지금 보고 있는 캐릭터의 ocid.
+
+    메뉴는 마크다운을 풀지 않아 이름을 그대로 넣는다(`bot/names.py`).
+    """
     options = [
         discord.SelectOption(
-            label=f"{row.name} · {left_text(row.count)}", value=row.ocid
+            label=f"{row.name} · {left_text(row.count)}",
+            value=row.ocid,
+            default=row.ocid == picked,
         )
         for row in rows
     ]
@@ -134,7 +132,7 @@ def _menu(rows: Sequence[HomeRow]) -> discord.ui.Select:
     )
 
 
-def _notice(text: str, at: datetime) -> discord.Embed:
+def notice(text: str, at: datetime) -> discord.Embed:
     """카드 밑의 안내와 기준 시각."""
     embed = status.notice(text)
     embed.set_footer(text=append_source(format_footer(at, datetime.now(KST))))
