@@ -21,6 +21,8 @@ tokens=$base/tokens
 label=com.maple-mate.agent-loop
 plist=/Library/LaunchDaemons/$label.plist
 failed=0
+used_root=
+screen=
 
 stop() {
   echo "멈춤: $*" >&2
@@ -29,7 +31,26 @@ stop() {
 
 root() { # 관리자 권한으로 하는 일은 모두 여기를 지난다
   echo "관리자 권한: sudo $*"
+  used_root=1
   /usr/bin/sudo "$@"
+}
+
+leave() { # 끝나거나 끊길 때. 화면을 되돌리고, 다음 명령이 암호 없이 sudo를 쓰지 못하게 한다
+  show_typing
+  if [ -n "$used_root" ]; then
+    /usr/bin/sudo -k || true
+  fi
+}
+
+hide_typing() { # read -s는 줄과 줄 사이에 잠깐 보인다
+  [ -t 0 ] || return 0
+  screen=$(/bin/stty -g)
+  /bin/stty -echo
+}
+
+show_typing() {
+  [ -z "$screen" ] || /bin/stty "$screen" || true
+  screen=
 }
 
 power_is() { [ "$(/usr/bin/pmset -g | awk -v name="$1" '$1 == name { print $2 }')" = "$2" ]; }
@@ -52,7 +73,7 @@ ask_token() { # 이름, 안내, 앞부분
   [ -z "${!1:-}" ] || return 0
   echo "${2}을 붙여 넣고 Enter를 두 번 누른다. 화면에는 보이지 않는다."
   printf '두 줄로 나온 토큰은 그대로 붙인다. 한 줄로 이어 준다: '
-  while read -rs line || [ -n "$line" ]; do # 빈 줄까지 읽는다
+  while read -r line || [ -n "$line" ]; do # 빈 줄까지 읽는다
     line=${line%$'\r'}
     [ -n "$line" ] || break
     value=$value$line
@@ -70,8 +91,10 @@ save_tokens() {
   [ ! -f "$tokens" ] || chmod 600 "$tokens"
   load_tokens
   if ! have_tokens; then
+    hide_typing
     ask_token GH_TOKEN "GitHub의 세분화된 토큰" github_pat_
     ask_token CLAUDE_CODE_OAUTH_TOKEN "claude setup-token이 준 토큰" sk-ant-
+    show_typing
     (
       umask 077
       printf 'GH_TOKEN=%s\nCLAUDE_CODE_OAUTH_TOKEN=%s\n' \
@@ -100,7 +123,7 @@ unload() {
   root /bin/launchctl bootout "system/$label"
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do # bootout은 끝나기 전에 돌아온다
     loaded || return 0
-    sleep 2
+    /bin/sleep 2
   done
   stop "루프가 30초 안에 멈추지 않았다. 잠시 뒤 다시 실행한다"
 }
@@ -127,7 +150,7 @@ install_loop() {
     unload
     daemon >"$filled"
     root /usr/bin/install -o root -g wheel -m 644 "$filled" "$plist"
-    rm -f "$filled"
+    /bin/rm -f "$filled"
     if ! placed; then # 암호를 기다리는 사이 바뀌었다. 두면 다음 시동에 돈다
       root /bin/rm -f "$plist"
       stop "launchd 설정이 놓는 사이에 바뀌었다. 지웠다"
@@ -161,7 +184,7 @@ item() { # 이름, 안 됐을 때 할 일, 확인할 명령
 
 new_claude() {
   claude --version | awk -F'[. ]' '
-    { ok = $1 > 2 || ($1 == 2 && ($2 > 1 || ($2 == 1 && $3 >= 301))) }
+    { ok = $1 > 2 || ($1 == 2 && ($2 > 1 || ($2 == 1 && $3 >= 354))) }
     END { exit !ok }'
 }
 
@@ -196,7 +219,7 @@ check_loop() {
   item "정전 뒤 자동 시작" "$install" power_is autorestart 1
   item "잠자기 해제" "$install" power_is sleep 0
   item "launchd 등록" "$install" registered
-  item "claude 버전 2.1.301 이상" "claude update" new_claude
+  item "claude 버전 2.1.354 이상" "claude update" new_claude
   item "토큰 두 개, 권한 600" "$install" tokens_ready
   item "클론에 .env 없음" "${repo}/.env를 지운다" no_env
   item "커밋 이름과 메일" "git config --global로 user.name과 user.email을 정한다" commit_name
@@ -226,6 +249,7 @@ main() { # 루프가 이 파일을 바꿔도 끝까지 읽은 내용으로 돈�
   [ "$(uname)" = Darwin ] || stop "맥에서만 쓴다"
   [ "$(/usr/bin/id -u)" != 0 ] || stop "sudo 없이 실행한다. 필요한 때만 암호를 묻는다"
   [ "$repo" -ef "$HOME/maple-mate-agent/repo" ] || stop "전용 클론(~/maple-mate-agent/repo)에서만 쓴다"
+  trap leave EXIT
   "$1_loop"
 }
 

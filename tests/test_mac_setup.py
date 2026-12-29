@@ -7,10 +7,16 @@ git만 진짜다.
 
 from __future__ import annotations
 
+import fcntl
+import os
 import plistlib
+import pty
 import re
+import select
 import shutil
+import signal
 import subprocess
+import termios
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +36,7 @@ SYSTEM = {
     "install": "/usr/bin/install",
     "launchctl": "/bin/launchctl",
     "rm": "/bin/rm",
+    "sleep": "/bin/sleep",
     "id": "/usr/bin/id",
 }
 
@@ -50,12 +57,14 @@ FAKES = {
           shift
           while [ $# -gt 0 ]; do echo "$2" >$S/$1; shift 2; done
         fi""",
-    "sudo": 'AS_ROOT=1 "$@"',
+    "sudo": '[ "$1" = -k ] || AS_ROOT=1 "$@"',
     "install": """
         [ "$AS_ROOT $1 $2 $3 $4 $5 $6" = "1 -o root -g wheel -m 644" ] || exit 78
         [ ! -e $S/swap ] || echo "바꿔치기" >"$7"
         cp "$7" "$8" """,
-    "rm": '[ "$AS_ROOT" = 1 ] && /bin/rm "$@"',
+    "rm": """
+        case "$*" in *LaunchDaemons*) [ "$AS_ROOT" = 1 ] || exit 77 ;; esac
+        /bin/rm "$@" """,
     # bootout은 끝나기를 기다리지 않는다. 그사이의 bootstrap은 실패한다
     "launchctl": """
         case $1 in
@@ -119,7 +128,7 @@ def mac(monkeypatch, tmp_path):
         path.write_text(f"#!/bin/bash\nS={state}\n{log}\n{body}\n")
         path.chmod(0o755)
     first = {"uname": "Darwin", "uid": 501, "sleep": 1, "autorestart": 0}
-    first |= {"filevault": "Off", "login": "mindongdong", "version": "2.1.301 (x)"}
+    first |= {"filevault": "Off", "login": "mindongdong", "version": "2.1.354 (x)"}
     for name, value in first.items():
         (state / name).write_text(f"{value}\n")
 
@@ -169,10 +178,14 @@ def install(mac):
     return mac.run("mac.sh", "install", typed=TYPED)
 
 
-def root_calls(mac) -> list[str]:
+def sudo_calls(mac) -> list[str]:
     if not mac.calls.exists():
         return []
     return [c for c in mac.calls.read_text().splitlines() if c.startswith("sudo ")]
+
+
+def root_calls(mac) -> list[str]:
+    return [call for call in sudo_calls(mac) if call != "sudo -k"]
 
 
 def mode(path: Path) -> int:
@@ -238,10 +251,71 @@ def test_root_commands_are_written_with_their_macos_paths():
     code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
     commands = [c for line in code for c in re.findall(r"(?<!-o )\broot (\S+)", line)]
     assert len(commands) == 6 and set(commands) <= set(SYSTEM.values())
+    assert not [line for line in code if re.match(r" *(rm|sleep) ", line)]
     sudos = [line.strip() for line in code if re.search(r"sudo( |$)", line)]
     assert [line for line in sudos if "echo" not in line and "stop" not in line] == [
-        '/usr/bin/sudo "$@"'
+        '/usr/bin/sudo "$@"',
+        "/usr/bin/sudo -k || true",
     ]
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_the_root_password_is_forgotten_at_the_end(mac, swap):
+    """끝난 뒤 같은 터미널의 다른 명령이 암호 없이 sudo를 쓰지 못하게 한다. 멈출 때도 같다."""
+    if swap:
+        (mac.state / "swap").touch()
+    assert (install(mac).code != 0) is swap
+    assert sudo_calls(mac)[-1] == "sudo -k"
+    if not swap:
+        mac.calls.write_text("")
+        mac.run("mac.sh", "install")  # 관리자 권한을 쓰지 않았으면 부르지 않는다
+        assert sudo_calls(mac) == []
+
+
+@pytest.mark.parametrize("end", ["done", "wrong", "ctrl-c", "hang-up"])
+def test_the_screen_never_shows_a_token(mac, end):
+    """진짜 터미널처럼 붙여 넣는다. 끝나거나 끊겨도 화면은 되돌아온다."""
+    main, side = pty.openpty()
+    path = mac.repo / "ops" / "mac.sh"
+    env = {"HOME": str(mac.home), "PATH": "/usr/bin:/bin"}
+    process = subprocess.Popen(
+        ["/bin/bash", str(path), "install"],
+        stdin=side,
+        stdout=side,
+        stderr=side,
+        env=env,
+        preexec_fn=lambda: (os.setsid(), fcntl.ioctl(0, termios.TIOCSCTTY, 0)),
+    )
+    seen = ""
+
+    def until(text: str) -> None:
+        nonlocal seen
+        while text not in seen:
+            assert select.select([main], [], [], 20)[0], seen
+            seen += os.read(main, 4096).decode("utf-8", "replace")
+
+    def shown() -> bool:
+        return bool(termios.tcgetattr(side)[3] & termios.ECHO)
+
+    assert shown()
+    until("이어 준다: ")
+    assert not shown()
+    typed = {"done": TYPED, "wrong": f"ghp_AAA\n\n{CLAUDE}\n\n"}
+    os.write(main, typed.get(end, GH).encode())  # 두 토큰을 한꺼번에 붙인다
+    if end == "ctrl-c":
+        os.write(main, b"\x03")
+    if end == "hang-up":
+        process.send_signal(signal.SIGHUP)
+    if end == "done":
+        until("이어서 확인한다")
+    code = process.wait(20)
+    while select.select([main], [], [], 0.2)[0]:
+        seen += os.read(main, 4096).decode("utf-8", "replace")
+    assert (code == 0) is (end == "done"), seen
+    assert shown() and "AAA" not in seen and "BBB" not in seen
+    assert mac.tokens.exists() is (end == "done")
+    os.close(main)
+    os.close(side)
 
 
 def test_install_does_not_start_a_daemon_that_was_swapped(mac):
@@ -362,7 +436,7 @@ def test_check_passes_after_install(mac):
     [
         ("정전", "autorestart=0"),
         ("잠자기", "sleep=1"),
-        ("claude 버전", "version=2.1.300 (x)"),
+        ("claude 버전", "version=2.1.353 (x)"),
         ("claude 버전", "version=1.9.999 (x)"),
         ("claude 버전", "version="),
         ("GitHub 로그인", "login=stranger"),
@@ -402,7 +476,7 @@ def test_check_finds_each_problem(mac, name, broken):
     assert len(lines) == (2 if broken == "one" else 1), done.text
 
 
-@pytest.mark.parametrize("version", ["2.1.301", "2.1.1000", "2.2.0", "3.0.0"])
+@pytest.mark.parametrize("version", ["2.1.354", "2.1.1000", "2.2.0", "3.0.0"])
 def test_check_accepts_newer_claude(mac, version):
     install(mac)
     (mac.state / "version").write_text(f"{version} (Claude Code)\n")
