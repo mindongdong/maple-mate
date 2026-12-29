@@ -38,12 +38,12 @@ from ..history.service import (
     DEFAULT_PRESET,
     HistoryTarget,
     fetch_starforce_records,
-    get_history_targets,
+    get_my_history_target,
     resolve_period,
 )
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from ..registration.realm import CHALLENGERS_NO_TARGET, Realm, realm_title
-from ..registration.service import classify_target_error, get_targets
+from ..registration.service import classify_target_error, get_my_target
 from .service import (
     ExcludedItems,
     PotentialBitik,
@@ -163,7 +163,6 @@ def find_icon_url(data: dict, item_name: str) -> str | None:
 
 async def _self_target(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     user_id: int,
     realm: Realm = Realm.MAIN,
 ) -> tuple[HistoryTarget | None, str | None, str | None]:
@@ -174,10 +173,9 @@ async def _self_target(
     캐릭터(최초 등록, realm 무관)이고, 대표ocid·target.nickname(닉 필터)은 그 realm 대표라 둘이
     다를 수 있다. 이력 캐시 이름표는 ocid 가 아니라 개인 키 계정 식별자다(ADR-0024).
     """
-    targets = await get_history_targets(session_factory, guild_id, [user_id])
-    if not targets:
-        return None, None, "이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요."
-    target = targets[0]
+    target = await get_my_history_target(session_factory, user_id)
+    if target is None:
+        return None, None, "등록된 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
     if target.api_key_encrypted is None:
         return (
             None,
@@ -185,15 +183,14 @@ async def _self_target(
             "개인 키 미등록이라 이력을 볼 수 없어요. `/키등록`으로 키를 추가해 주세요.",
         )
     # realm 대표 해석 — 챌린저스 모드는 챌린저스 대표, 본서버 모드는 본서버 대표(챌린저스 배제).
-    spec_targets = await get_targets(session_factory, guild_id, [user_id], realm)
-    if not spec_targets:
+    rep = await get_my_target(session_factory, user_id, realm)
+    if rep is None:
         msg = (
             CHALLENGERS_NO_TARGET
             if realm is Realm.CHALLENGERS
             else "등록된 본서버 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
         )
         return None, None, msg
-    rep = spec_targets[0]
     # 닉 필터·라벨은 realm 대표 닉으로, 앵커 ocid 는 그대로 둔다(캐시 이름표와 무관, ADR-0024).
     target = replace(target, nickname=rep.nickname)
     return target, rep.ocid, None
@@ -333,7 +330,7 @@ async def _resolve_common(
         return None
 
     target, rep_ocid, error = await _self_target(
-        deps.session_factory, interaction.guild_id, interaction.user.id, realm
+        deps.session_factory, interaction.user.id, realm
     )
     if target is None:
         await interaction.followup.send(embed=make_embed(title, error), ephemeral=True)

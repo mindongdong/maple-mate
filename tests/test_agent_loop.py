@@ -1026,7 +1026,8 @@ def test_tick_runs_one_stage_in_a_new_session(tick, monkeypatch):
     (session,) = tick(github, PASS["plan"])
     assert session["args"][:3] == ["claude", "-p", "/stage-plan 1"]
     assert "--strict-mcp-config" in session["args"]
-    assert {"Bash(git push:*)", "Bash(railway:*)"} < set(session["args"])
+    banned = {"Bash(git push:*)", "Bash(railway:*)", "mcp__*"}
+    assert banned < set(session["args"])
     assert "secret" not in session["env"].values() and "PATH" in session["env"]
     assert github.labels(1) == {"stage:dev"}
     assert github.labels(2) == {"stage:plan"}

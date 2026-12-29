@@ -1,6 +1,6 @@
 # ADR-0023 — `/캐릭터목록` 관리 허브: 캐릭터 삭제 · 대표 자동 복귀 · 개인 키 삭제
 
-- **상태:** 채택 (Accepted)
+- **상태:** 채택 (Accepted) — 결정 5(키 삭제의 범위)와 캐릭터 삭제의 저장 방식은 [ADR-0035](0035-user-level-account-model.md)가 **대체**
 - **일자:** 2026-10-14
 - **관련 문서:** [character-manage-hub-work-order.md](../character-manage-hub-work-order.md), [ADR-0006](0006-multi-character-data-model.md)(멀티 캐릭터·대표), [ADR-0001](0001-nexon-personal-key-model.md)(개인 키), [ADR-0012](0012-scheduler-reminder-per-user-dm.md)(스케줄러 구독), [ADR-0019](0019-user-install-dm-workspace.md)(DM 스코프), [registration/commands.py](../../maple_mate/registration/commands.py)·[registration/service.py](../../maple_mate/registration/service.py)
 

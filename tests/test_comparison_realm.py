@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from maple_mate.bot import comparison
+from maple_mate.bot import comparison, texts
 from maple_mate.registration.realm import CHALLENGERS_NO_TARGET, Realm
 from maple_mate.registration.service import Target
 
@@ -35,9 +35,7 @@ async def test_resolve_targets_passes_main_realm_and_message(monkeypatch):
     assert [t.discord_user_id for t in targets] == [10]
     assert len(missing) == 1
     assert missing[0].target.discord_user_id == 20
-    assert (
-        missing[0].error == "이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요."
-    )
+    assert missing[0].error == texts.NOT_JOINED
 
 
 async def test_resolve_targets_default_realm_is_none_for_union(monkeypatch):

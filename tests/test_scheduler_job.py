@@ -27,16 +27,16 @@ def _deps(**over):
 
 
 async def test_build_homeworks_returns_error_when_resolve_fails(monkeypatch):
-    async def resolve(sf, g, u):
+    async def resolve(sf, u):
         return None, [], "개인 키 미등록"
 
     monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
-    hws, error = await broadcast.build_homeworks(_deps(), 1, 10)
+    hws, error = await broadcast.build_homeworks(_deps(), 10)
     assert hws == [] and error == "개인 키 미등록"
 
 
 async def test_build_homeworks_fetches_each_character(monkeypatch):
-    async def resolve(sf, g, u):
+    async def resolve(sf, u):
         return "enc", [("ocid1", "캐릭A"), ("ocid2", "캐릭B")], None
 
     async def scheduler_character_state(api_key, ocid, date_iso=None):
@@ -48,13 +48,13 @@ async def test_build_homeworks_fetches_each_character(monkeypatch):
         cipher=SimpleNamespace(decrypt=lambda enc: "decrypted"),
     )
     monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
-    hws, error = await broadcast.build_homeworks(deps, 1, 10)
+    hws, error = await broadcast.build_homeworks(deps, 10)
     assert error is None
     assert [hw.character_name for hw in hws] == ["캐릭A", "캐릭B"]  # 캐릭터 전부
 
 
 async def test_build_homeworks_skips_4xx_character(monkeypatch):
-    async def resolve(sf, g, u):
+    async def resolve(sf, u):
         return "enc", [("bad", "저활동"), ("ok", "정상")], None
 
     async def scheduler_character_state(api_key, ocid, date_iso=None):
@@ -72,7 +72,7 @@ async def test_build_homeworks_skips_4xx_character(monkeypatch):
         cipher=SimpleNamespace(decrypt=lambda enc: "k"),
     )
     monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
-    hws, error = await broadcast.build_homeworks(deps, 1, 10)
+    hws, error = await broadcast.build_homeworks(deps, 10)
     assert error is None  # 캐릭터별 4xx 는 raise/error 아님(조용히 스킵)
     assert [hw.character_name for hw in hws] == ["정상"]  # bad 캐릭터만 빠짐
 
@@ -87,7 +87,7 @@ async def test_job_skips_when_no_subscriptions(monkeypatch):
         calls.append("subs")
         return []
 
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         calls.append("build")
         return [], None
 
@@ -104,13 +104,13 @@ async def _card_payload(hw, now, excluded):
 
 
 async def test_job_dms_each_character(monkeypatch):
-    subs = [Subscription(1, 10, 21)]
+    subs = [Subscription(10, 21)]
     dmed: list[int] = []
 
     async def subscriptions_at_hour(sf, hour):
         return subs
 
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [SimpleNamespace(is_empty=False) for _ in range(3)], None  # 캐릭터 3개
 
     async def send_dm(bot, user_id, content, file):
@@ -131,13 +131,13 @@ async def test_job_dms_each_character(monkeypatch):
 
 
 async def test_job_skips_empty_characters(monkeypatch):
-    subs = [Subscription(1, 10, 21)]
+    subs = [Subscription(10, 21)]
     sent: list = []
 
     async def subscriptions_at_hour(sf, hour):
         return subs
 
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [
             SimpleNamespace(is_empty=False),
             SimpleNamespace(is_empty=True),  # 빈 캐릭터 → 스킵
@@ -162,13 +162,13 @@ async def test_job_skips_empty_characters(monkeypatch):
 
 
 async def test_job_continues_when_dm_blocked(monkeypatch):
-    subs = [Subscription(1, 10, 21), Subscription(1, 11, 21)]
+    subs = [Subscription(10, 21), Subscription(11, 21)]
     attempted: list[int] = []
 
     async def subscriptions_at_hour(sf, hour):
         return subs
 
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [SimpleNamespace(is_empty=False)], None
 
     async def send_dm(bot, user_id, content, file):

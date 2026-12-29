@@ -87,15 +87,8 @@ def _homework(name: str = "내캐릭", empty: bool = False) -> Homework:
 # ── /스케줄러 온디맨드 분기 ──────────────────────────────────────────────────
 
 
-async def test_scheduler_guild_only(monkeypatch):
-    interaction = _interaction(guild_id=None)
-    await commands.handle_scheduler(_deps(), interaction)
-    [sent] = interaction.followup.sent
-    assert "서버" in sent["embed"].description
-
-
 async def test_scheduler_shows_error_when_build_fails(monkeypatch):
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [], "개인 키 미등록이라 스케줄러를 볼 수 없어요."
 
     monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
@@ -107,7 +100,7 @@ async def test_scheduler_shows_error_when_build_fails(monkeypatch):
 
 
 async def test_scheduler_empty_homework_message(monkeypatch):
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [_homework(empty=True)], None  # 전 캐릭터 빈 숙제
 
     monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
@@ -118,7 +111,7 @@ async def test_scheduler_empty_homework_message(monkeypatch):
 
 
 async def test_scheduler_renders_one_message_per_character(monkeypatch):
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [_homework(name="캐릭A"), _homework(name="캐릭B")], None
 
     monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
@@ -133,7 +126,7 @@ async def test_scheduler_renders_one_message_per_character(monkeypatch):
 
 
 async def test_scheduler_skips_empty_characters_renders_rest(monkeypatch):
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [_homework(name="캐릭A"), _homework(name="빈캐릭", empty=True)], None
 
     monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
@@ -149,7 +142,7 @@ async def test_scheduler_skips_empty_characters_renders_rest(monkeypatch):
 async def test_reminder_on_rejects_without_key_or_character(monkeypatch):
     set_calls: list = []
 
-    async def resolve_self_characters(sf, g, u):
+    async def resolve_self_characters(sf, u):
         return None, [], "개인 키 미등록이라 알림을 켤 수 없어요."
 
     async def set_subscription(sf, **kwargs):
@@ -169,10 +162,10 @@ async def test_reminder_on_rejects_without_key_or_character(monkeypatch):
 async def test_reminder_on_stores_hour(monkeypatch):
     set_calls: list = []
 
-    async def resolve_self_characters(sf, g, u):
+    async def resolve_self_characters(sf, u):
         return "enc", [("ocid1", "캐릭A")], None
 
-    async def get_subscription(sf, g, u):
+    async def get_subscription(sf, u):
         return None  # 신규 구독 → baseline 빈 제외
 
     async def set_subscription(sf, **kwargs):
@@ -186,6 +179,7 @@ async def test_reminder_on_stores_hour(monkeypatch):
     interaction = _interaction()
     await commands.handle_reminder_on(_deps(), interaction, 9)
     [kwargs] = set_calls
+    assert kwargs["discord_user_id"] == 10  # 서버와 상관없이 유저에 하나
     assert kwargs["hour"] == 9
     assert kwargs["excluded"] == frozenset()  # 카테고리 미지정 → 전부 표시
     [sent] = interaction.response.sent
@@ -195,7 +189,7 @@ async def test_reminder_on_stores_hour(monkeypatch):
 async def test_reminder_on_rejects_invalid_hour(monkeypatch):
     set_calls: list = []
 
-    async def resolve_self_characters(sf, g, u):  # 도달하면 안 됨
+    async def resolve_self_characters(sf, u):  # 도달하면 안 됨
         set_calls.append("resolve")
         return "enc", [("ocid1", "캐릭A")], None
 
@@ -242,7 +236,7 @@ async def test_reminder_off_when_not_subscribed(monkeypatch):
 
 
 async def test_scheduler_excludes_bucket_renders_card(monkeypatch):
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         return [_homework(name="캐릭A")], None  # daily 무릉도장 + boss 검은마법사
 
     monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
@@ -257,7 +251,7 @@ async def test_scheduler_excludes_bucket_renders_card(monkeypatch):
 async def test_scheduler_all_off_guard_before_build(monkeypatch):
     calls: list[str] = []
 
-    async def build_homeworks(deps, g, u):
+    async def build_homeworks(deps, u):
         calls.append("build")
         return [_homework()], None
 
@@ -273,11 +267,11 @@ async def test_scheduler_all_off_guard_before_build(monkeypatch):
 async def test_reminder_on_merges_with_stored_excluded(monkeypatch):
     set_calls: list = []
 
-    async def resolve_self_characters(sf, g, u):
+    async def resolve_self_characters(sf, u):
         return "enc", [("ocid1", "캐릭A")], None
 
-    async def get_subscription(sf, g, u):
-        return Subscription(1, 10, 21, frozenset({BUCKET_GUILD}))
+    async def get_subscription(sf, u):
+        return Subscription(10, 21, frozenset({BUCKET_GUILD}))
 
     async def set_subscription(sf, **kwargs):
         set_calls.append(kwargs)
@@ -299,12 +293,12 @@ async def test_reminder_on_merges_with_stored_excluded(monkeypatch):
 async def test_reminder_on_rejects_merged_all_off(monkeypatch):
     set_calls: list = []
 
-    async def resolve_self_characters(sf, g, u):
+    async def resolve_self_characters(sf, u):
         return "enc", [("ocid1", "캐릭A")], None
 
-    async def get_subscription(sf, g, u):
+    async def get_subscription(sf, u):
         return Subscription(
-            1, 10, 21, frozenset({BUCKET_DAILY, BUCKET_WEEKLY, BUCKET_BOSS})
+            10, 21, frozenset({BUCKET_DAILY, BUCKET_WEEKLY, BUCKET_BOSS})
         )
 
     async def set_subscription(sf, **kwargs):

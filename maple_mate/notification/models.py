@@ -2,7 +2,8 @@
 
 - ChannelSettings: 채널별 공지/썬데이/서버 소식 알림 on/off (알림은 채널 단위, design §2).
 - NoticeState: 카테고리별 마지막 발송 식별자 + 썬데이 마지막 발송 주차(키-값).
-- NotificationSubscription: 공지·썬데이의 **개인 DM 구독**(행 존재=구독, 시각 없음, ADR-0017).
+- UserNotification: 공지·썬데이의 **개인 DM 구독**(행 존재=구독, 시각 없음, ADR-0017·0035).
+- NotificationSubscription: 서버별이던 옛 구독. 보관만 한다.
 """
 
 from __future__ import annotations
@@ -58,7 +59,17 @@ class NoticeState(Base):
     )
 
 
+class UserNotification(Base):
+    __tablename__ = "user_notification"
+
+    # 행 존재 = 구독. kind 는 service 의 KIND_* 상수("notice", "sunday")다.
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+
+
 class NotificationSubscription(Base):
+    """서버별 구독. 보관용이다 — 봇은 `registration/legacy.py`에서만 다룬다."""
+
     __tablename__ = "notification_subscription"
 
     # PK = (guild_id, discord_user_id, kind). 행 존재 = 구독(별도 on/off 컬럼 없음, ADR-0017 결정 5).

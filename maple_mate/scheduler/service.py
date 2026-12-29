@@ -1,8 +1,8 @@
 """스케줄러 알리미 비즈니스 로직 (전달-무관: 순수 + DB). discord/넥슨 타입 비의존.
 
 - 순수: `parse_homework`(응답 → DTO, registration_flag 필터)·카테고리 파생·집계·필터.
-- DB: 구독 토글/조회(scheduler_subscription)·`resolve_self_characters`(키 + 등록 캐릭터 전부).
-DB 함수는 pg_insert/delete 통합 영역이라 단위테스트에서 제외한다(작업지시서 #5, 기존 방침).
+- DB: 구독 토글/조회(user_scheduler_subscription)·`resolve_self_characters`(키 + 등록 캐릭터 전부).
+DB 함수는 pg_insert/update 통합 영역이라 단위테스트에서 제외한다(작업지시서 #5, 기존 방침).
 """
 
 from __future__ import annotations
@@ -12,16 +12,15 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.sql import func
 
-from ..history.service import get_history_targets
+from ..history.service import get_my_history_target
 from ..registration.service import get_characters
 from . import category_filter
 from .category_filter import BUCKET_BOSS, BUCKET_DAILY, BUCKET_GUILD, BUCKET_WEEKLY
-from .models import SchedulerSubscription
+from .models import UserSchedulerSubscription
 
 log = logging.getLogger(__name__)
 
@@ -313,84 +312,66 @@ def is_empty_filtered(hw: Homework, excluded: frozenset[str]) -> bool:
 
 @dataclass(frozen=True)
 class Subscription:
-    """구독 1건(전달/잡 공유). excluded 는 숨김 묶음 집합(ADR-0014). realm 제거(ADR-0017)."""
+    """구독 1건(전달/잡 공유). 유저에 하나다. excluded 는 숨김 묶음 집합(ADR-0014)."""
 
-    guild_id: int
     discord_user_id: int
     hour: int
     excluded: frozenset[str] = frozenset()
+    enabled: bool = True
 
 
-async def get_subscription(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
-) -> Subscription | None:
-    """(guild, user) 구독 1건 — 켜기 병합의 베이스 읽기(없으면 None=빈 제외집합)."""
-    async with session_factory() as session:
-        row = (
-            await session.execute(
-                select(SchedulerSubscription).where(
-                    SchedulerSubscription.guild_id == guild_id,
-                    SchedulerSubscription.discord_user_id == discord_user_id,
-                )
-            )
-        ).scalar_one_or_none()
-    if row is None:
-        return None
+def _to_subscription(row: UserSchedulerSubscription) -> Subscription:
     return Subscription(
-        guild_id=row.guild_id,
         discord_user_id=row.discord_user_id,
         hour=row.hour,
         excluded=category_filter.from_csv(row.excluded_categories),
+        enabled=row.enabled,
     )
+
+
+async def get_subscription(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> Subscription | None:
+    """저장된 알림 설정. 꺼져 있어도 시각과 묶음이 남아 있다. 켠 적이 없으면 None."""
+    async with session_factory() as session:
+        row = await session.get(UserSchedulerSubscription, discord_user_id)
+    return _to_subscription(row) if row is not None else None
 
 
 async def set_subscription(
     session_factory: async_sessionmaker[AsyncSession],
     *,
-    guild_id: int,
     discord_user_id: int,
     hour: int,
     excluded: frozenset[str] = frozenset(),
 ) -> None:
-    """구독 켜기 upsert — (guild, user) 에 hour·제외집합 저장(재호출 = 갱신)."""
-    excluded_csv = category_filter.to_csv(excluded)
+    """알림 켜기 upsert — 시각·제외집합 저장(재호출 = 갱신)."""
+    values = {
+        "hour": hour,
+        "excluded_categories": category_filter.to_csv(excluded),
+        "enabled": True,
+    }
     async with session_factory() as session:
-        stmt = (
-            pg_insert(SchedulerSubscription)
-            .values(
-                guild_id=guild_id,
-                discord_user_id=discord_user_id,
-                hour=hour,
-                excluded_categories=excluded_csv,
-            )
-            .on_conflict_do_update(
-                index_elements=["guild_id", "discord_user_id"],
-                set_={
-                    "hour": hour,
-                    "excluded_categories": excluded_csv,
-                    "updated_at": func.now(),
-                },
-            )
+        await session.execute(
+            pg_insert(UserSchedulerSubscription)
+            .values(discord_user_id=discord_user_id, **values)
+            .on_conflict_do_update(index_elements=["discord_user_id"], set_=values)
         )
-        await session.execute(stmt)
         await session.commit()
 
 
 async def clear_subscription(
-    session_factory: async_sessionmaker[AsyncSession],
-    *,
-    guild_id: int,
-    discord_user_id: int,
+    session_factory: async_sessionmaker[AsyncSession], *, discord_user_id: int
 ) -> bool:
-    """구독 끄기 delete. 실제로 지운 행이 있으면 True(없던 구독 끄기는 False → 안내 분기)."""
+    """알림 끄기 — 시각과 묶음은 남긴다. 켜져 있었으면 True(아니면 False → 안내 분기)."""
     async with session_factory() as session:
         result = await session.execute(
-            delete(SchedulerSubscription).where(
-                SchedulerSubscription.guild_id == guild_id,
-                SchedulerSubscription.discord_user_id == discord_user_id,
+            update(UserSchedulerSubscription)
+            .where(
+                UserSchedulerSubscription.discord_user_id == discord_user_id,
+                UserSchedulerSubscription.enabled.is_(True),
             )
+            .values(enabled=False)
         )
         await session.commit()
     return (result.rowcount or 0) > 0
@@ -399,53 +380,37 @@ async def clear_subscription(
 async def subscriptions_at_hour(
     session_factory: async_sessionmaker[AsyncSession], hour: int
 ) -> list[Subscription]:
-    """그 시각(hour) 구독 전체(cron 디스패치 조회). (guild, user)별 1행."""
+    """그 시각(hour)에 켜져 있는 구독 전체(cron 디스패치 조회). 유저별 1행."""
     async with session_factory() as session:
-        rows = (
-            await session.execute(
-                select(SchedulerSubscription).where(SchedulerSubscription.hour == hour)
+        rows = await session.execute(
+            select(UserSchedulerSubscription).where(
+                UserSchedulerSubscription.hour == hour,
+                UserSchedulerSubscription.enabled.is_(True),
             )
-        ).scalars()
-        subs = [
-            Subscription(
-                guild_id=r.guild_id,
-                discord_user_id=r.discord_user_id,
-                hour=r.hour,
-                excluded=category_filter.from_csv(r.excluded_categories),
-            )
-            for r in rows
-        ]
-    return subs
+        )
+        return [_to_subscription(row) for row in rows.scalars()]
 
 
 # ── 본인 키 + 등록 캐릭터 전체 해석 (DB, bitik _self_target 패턴) ──────────────
 
 
 async def resolve_self_characters(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> tuple[str | None, list[tuple[str, str]], str | None]:
     """(개인 키 암호문, [(ocid, 닉네임) … 등록 캐릭터 전부], 에러 메시지).
 
     성공이면 에러 None, 실패면 앞 둘이 None/빈 리스트. 개인 키는 계정 단위, 캐릭터는 등록한
-    전부(본+챌, realm 무관 — ADR-0017, 레벨 내림차순). 가드 순서: 미등록 → 키 미등록 →
-    캐릭터 0개(fail fast 구독 가드·온디맨드 공통, 결정 7).
+    전부(본+챌, realm 무관 — ADR-0017, 레벨 내림차순). 가드 순서: 캐릭터 0개 → 키 미등록
+    (fail fast 구독 가드·온디맨드 공통, 결정 7).
     """
-    history_targets = await get_history_targets(
-        session_factory, guild_id, [discord_user_id]
-    )
-    if not history_targets:
-        return None, [], "이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요."
-    key_encrypted = history_targets[0].api_key_encrypted
-    if key_encrypted is None:
+    target = await get_my_history_target(session_factory, discord_user_id)
+    if target is None:
+        return None, [], "등록된 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
+    if target.api_key_encrypted is None:
         return (
             None,
             [],
             "개인 키 미등록이라 스케줄러를 볼 수 없어요. `/키등록`으로 키를 추가해 주세요.",
         )
-    characters = await get_characters(session_factory, guild_id, discord_user_id)
-    if not characters:
-        return None, [], "등록된 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
-    chars = [(c.ocid, c.nickname) for c in characters]
-    return key_encrypted, chars, None
+    characters = await get_characters(session_factory, discord_user_id)
+    return target.api_key_encrypted, [(c.ocid, c.nickname) for c in characters], None

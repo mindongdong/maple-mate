@@ -160,7 +160,7 @@ def _char(ocid, nickname, level, world=None):
 
 
 def test_my_character_targets_empty_when_no_characters():
-    assert service._my_character_targets([], 1, 10) == []
+    assert service._my_character_targets([], 10) == []
 
 
 def test_my_character_targets_sorted_by_level_then_nickname():
@@ -170,14 +170,14 @@ def test_my_character_targets_sorted_by_level_then_nickname():
         _char("o3", "가나다", 250),  # 동률 → 닉 오름차순
         _char("o4", "레벨미상", None),  # NULL 레벨은 맨 뒤
     ]
-    targets = service._my_character_targets(chars, 1, 10)
+    targets = service._my_character_targets(chars, 10)
     assert [t.ocid for t in targets] == ["o2", "o3", "o1", "o4"]
 
 
 def test_my_character_targets_preserves_ocid_order_and_dedupes():
     chars = [_char("o1", "일", 200), _char("o2", "이", 280), _char("o3", "삼", 250)]
     targets = service._my_character_targets(
-        chars, 1, 10, ocids=["o3", "o1", "o3", "남의ocid"]
+        chars, 10, ocids=["o3", "o1", "o3", "남의ocid"]
     )
     # 입력 순서 보존 + 중복 제거 + 본인 것 아닌 ocid 무시(레벨 정렬 아님).
     assert [t.ocid for t in targets] == ["o3", "o1"]
@@ -189,10 +189,10 @@ def test_my_character_targets_mixes_realms_and_keeps_fields():
         _char("o1", "본캐", 287, "스카니아"),
         _char("o2", "챌캐", 260, "챌린저스3"),
     ]
-    targets = service._my_character_targets(chars, 7, 42)
+    targets = service._my_character_targets(chars, 42)
     assert [t.ocid for t in targets] == ["o1", "o2"]
     top = targets[0]
-    assert (top.guild_id, top.discord_user_id) == (7, 42)
+    assert top.discord_user_id == 42
     assert top.nickname == "본캐" and top.world == "스카니아"
     assert targets[1].world == "챌린저스3"
 
@@ -213,18 +213,18 @@ def _guild_char(uid, ocid, nickname, level, world=None, guild_id=1):
     )
 
 
-def test_guild_character_targets_empty():
-    assert service._guild_character_targets([]) == []
+def test_all_character_targets_empty():
+    assert service._all_character_targets([]) == []
 
 
-def test_guild_character_targets_returns_every_character_per_user():
+def test_all_character_targets_returns_every_character_per_user():
     # 유저당 대표 1명(get_targets)이 아니라 등록 캐릭터 전부 — 캐릭터당 Target 1개.
     chars = [
         _guild_char(20, "oB1", "친구본캐", 260),
         _guild_char(10, "oA2", "부캐", 250),
         _guild_char(10, "oA1", "본캐", 287),
     ]
-    targets = service._guild_character_targets(chars)
+    targets = service._all_character_targets(chars)
     # 정렬 = (유저, ocid) 오름차순 — 수집(넥슨 콜) 순서 결정성.
     assert [(t.discord_user_id, t.ocid) for t in targets] == [
         (10, "oA1"),
@@ -234,15 +234,15 @@ def test_guild_character_targets_returns_every_character_per_user():
     assert targets[0].nickname == "본캐" and targets[0].world is None
 
 
-def test_guild_character_targets_realm_filter():
+def test_all_character_targets_realm_filter():
     chars = [
         _guild_char(10, "oM", "본캐", 287, "스카니아"),
         _guild_char(10, "oC", "챌캐", 260, "챌린저스3"),
         _guild_char(20, "oL", "레거시", 200, None),  # NULL world = 본서버
     ]
-    main = service._guild_character_targets(chars, Realm.MAIN)
-    chal = service._guild_character_targets(chars, Realm.CHALLENGERS)
+    main = service._all_character_targets(chars, Realm.MAIN)
+    chal = service._all_character_targets(chars, Realm.CHALLENGERS)
     assert [t.ocid for t in main] == ["oM", "oL"]
     assert [t.ocid for t in chal] == ["oC"]
-    none = service._guild_character_targets(chars, None)  # 미지정 = 전 캐릭터
+    none = service._all_character_targets(chars, None)  # 미지정 = 전 캐릭터
     assert [t.ocid for t in none] == ["oC", "oM", "oL"]  # (유저, ocid) 정렬

@@ -30,7 +30,6 @@ from ..bot.character_card import (
 from ..bot.command_links import link_commands
 from ..bot.embeds import defer, make_embed
 from ..bot.names import safe_name
-from ..bot.scope import MSG_UNAVAILABLE, resolve_scope
 from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.errors import NexonAPIError
@@ -77,17 +76,9 @@ async def handle_character_register(
     deps: Deps, interaction: discord.Interaction, nickname: str
 ) -> None:
     await defer(interaction, ephemeral=True)
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.followup.send(
-            embed=make_embed("캐릭터 등록 실패", MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
-
     result = await service.register_character(
         nexon=deps.nexon,
         session_factory=deps.session_factory,
-        guild_id=scope,
         discord_user_id=interaction.user.id,
         nickname=nickname.strip(),
     )
@@ -97,9 +88,7 @@ async def handle_character_register(
         )
         return
 
-    has_key = await service.has_personal_key(
-        deps.session_factory, scope, interaction.user.id
-    )
+    has_key = await service.has_personal_key(deps.session_factory, interaction.user.id)
     look = await _fetch_look(deps, result.ocid, _JOY_POSE)
     png = await asyncio.to_thread(
         render_registered, result.nickname, result.level, look.world, look.image
@@ -116,18 +105,10 @@ async def handle_key_register(
     deps: Deps, interaction: discord.Interaction, api_key: str
 ) -> None:
     await defer(interaction, ephemeral=True)
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.followup.send(
-            embed=make_embed("키 등록 실패", MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
-
     result = await service.register_key(
         nexon=deps.nexon,
         cipher=deps.cipher,
         session_factory=deps.session_factory,
-        guild_id=scope,
         discord_user_id=interaction.user.id,
         api_key=api_key.strip(),
     )
@@ -141,7 +122,6 @@ async def handle_key_register(
     # 키 등록 직후 계정 동기화 화면을 바로 띄운다(ADR-0025) — 조회 실패해도 키 등록은 성공으로 유지.
     embed, view = await build_account_sync(
         deps,
-        scope,
         interaction.user.id,
         header=(
             "🔑 개인 API 키를 등록했어요. 스타포스·잠재 등 **이력류**(계정 전체)를 "
@@ -160,15 +140,8 @@ async def handle_set_representative(
     deps: Deps, interaction: discord.Interaction, ocid: str
 ) -> None:
     await defer(interaction, ephemeral=True)
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.followup.send(
-            embed=make_embed("대표 지정 실패", MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
-
     nickname = await service.set_representative(
-        deps.session_factory, scope, interaction.user.id, ocid
+        deps.session_factory, interaction.user.id, ocid
     )
     if nickname is None:
         await interaction.followup.send(
@@ -265,6 +238,8 @@ async def render_list(
 # 확인 단계를 한 번 더 거친다. 상태(mode)마다 컴포넌트를 다시 그려 같은 메시지를 교체한다.
 
 _MANAGE_TIMEOUT = 300.0
+# 디스코드 선택 메뉴의 항목 상한. 여러 서버의 등록을 합친 유저는 캐릭터가 더 많을 수 있다
+_SELECT_LIMIT = 25
 _AUTO_REP = "__auto__"  # 대표 변경 Select 의 '자동(최고 레벨)' 값 — ocid 와 충돌 불가
 
 
@@ -274,10 +249,9 @@ class _ManagedView(discord.ui.View):
     하위 클래스가 `_embed(note)`(또는 `_screen`)·`_reload()`·`_render_home()` 를 구현한다.
     """
 
-    def __init__(self, deps: Deps, *, scope: int, user_id: int) -> None:
+    def __init__(self, deps: Deps, *, user_id: int) -> None:
         super().__init__(timeout=_MANAGE_TIMEOUT)
         self._deps = deps
-        self._scope = scope
         self._user_id = user_id
         self.busy = False  # DB 작업 진행 중(연타·중복 실행 방지)
         self._pending: list[str] = []  # 확인 대기 ocid
@@ -394,12 +368,11 @@ class CharacterManageView(_ManagedView):
         self,
         deps: Deps,
         *,
-        scope: int,
         user_id: int,
         characters: list[service.CharacterInfo],
         has_key: bool,
     ) -> None:
-        super().__init__(deps, scope=scope, user_id=user_id)
+        super().__init__(deps, user_id=user_id)
         self.characters = characters
         self.has_key = has_key
         self.looks: dict[str, _Look] = {}
@@ -426,11 +399,12 @@ class CharacterManageView(_ManagedView):
 
     def _render_delete_select(self) -> None:
         self.clear_items()
+        options = [_character_option(c) for c in self.characters[:_SELECT_LIMIT]]
         self._select(
             self._picked_delete,
             placeholder="삭제할 캐릭터 선택 (여러 개 가능)",
-            options=[_character_option(c) for c in self.characters],
-            max_values=len(self.characters),
+            options=options,
+            max_values=len(options),
         )
         self._button("취소", discord.ButtonStyle.secondary, self._cancel)
 
@@ -443,7 +417,7 @@ class CharacterManageView(_ManagedView):
                 discord.SelectOption(
                     label="자동 (등록 캐릭터 중 최고 레벨)", value=_AUTO_REP
                 ),
-                *(_character_option(c) for c in self.characters),
+                *(_character_option(c) for c in self.characters[: _SELECT_LIMIT - 1]),
             ],
         )
         self._button("취소", discord.ButtonStyle.secondary, self._cancel)
@@ -464,8 +438,8 @@ class CharacterManageView(_ManagedView):
 
     async def _reload(self) -> None:
         sf = self._deps.session_factory
-        self.characters = await service.get_characters(sf, self._scope, self._user_id)
-        self.has_key = await service.has_personal_key(sf, self._scope, self._user_id)
+        self.characters = await service.get_characters(sf, self._user_id)
+        self.has_key = await service.has_personal_key(sf, self._user_id)
         await self.load_picture()
 
     # ── 콜백 ───────────────────────────────────────────────────────────────
@@ -478,9 +452,7 @@ class CharacterManageView(_ManagedView):
         self.busy = True
         try:
             await interaction.response.defer()
-            embed, view = await build_account_sync(
-                self._deps, self._scope, self._user_id, back=True
-            )
+            embed, view = await build_account_sync(self._deps, self._user_id, back=True)
             if view is None:  # 조회 실패 — 허브 유지 + 사유 안내
                 self._last_interaction = interaction
                 await interaction.edit_original_response(embed=embed, view=self)
@@ -515,8 +487,8 @@ class CharacterManageView(_ManagedView):
         )
 
         async def action() -> str:
-            removed, unsubscribed = await service.delete_characters(
-                self._deps.session_factory, self._scope, self._user_id, pending
+            removed, unsubscribed = await service.exclude_characters(
+                self._deps.session_factory, self._user_id, pending
             )
             if not removed:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
@@ -539,11 +511,9 @@ class CharacterManageView(_ManagedView):
         async def action() -> str:
             sf = self._deps.session_factory
             if value == _AUTO_REP:
-                await service.reset_representative(sf, self._scope, self._user_id)
+                await service.reset_representative(sf, self._user_id)
                 return "👑 대표를 자동(최고 레벨)으로 되돌렸어요."
-            nickname = await service.set_representative(
-                sf, self._scope, self._user_id, value
-            )
+            nickname = await service.set_representative(sf, self._user_id, value)
             if nickname is None:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
             return f"👑 대표를 **{safe_name(nickname)}** 으로 지정했어요."
@@ -554,27 +524,18 @@ class CharacterManageView(_ManagedView):
         self._render_confirm("키 삭제", self._confirm_key)
         await self._show(
             interaction,
-            "⚠️ 개인 키를 삭제할까요? 저장된 스타포스·잠재 조회 기록도 함께 지워지고, "
-            "스타포스·잠재·스케줄러 조회가 막히며 **스케줄러알림 구독도 해제**돼요. "
-            "등록 캐릭터는 그대로 남아요.",
+            "⚠️ 개인 키를 삭제할까요? **캐릭터, 조회 기록, 알림 설정, 모든 서버의 참여**가 "
+            "함께 지워져요. 다시 쓰려면 키부터 새로 등록해요.",
         )
 
     async def _confirm_key(self, interaction: discord.Interaction) -> None:
         async def action() -> str:
-            had_key, unsubscribed = await service.remove_personal_key(
-                self._deps.session_factory,
-                self._deps.cipher,
-                self._scope,
-                self._user_id,
+            had_key = await service.delete_user(
+                self._deps.session_factory, self._deps.cipher, self._user_id
             )
-            note = (
-                "🔑 개인 키와 이 계정의 스타포스·잠재 조회 기록을 삭제했어요."
-                if had_key
-                else "이미 키가 없어요."
-            )
-            if unsubscribed:
-                note += " 스케줄러알림 구독도 해제했어요."
-            return note
+            if not had_key:
+                return "이미 키가 없어요."
+            return "🔑 개인 키와 저장된 캐릭터·기록·알림·참여를 모두 삭제했어요."
 
         await self._act(interaction, action)
 
@@ -592,7 +553,6 @@ class AccountSyncView(_ManagedView):
         self,
         deps: Deps,
         *,
-        scope: int,
         user_id: int,
         account: list[service.AccountCharacter],
         registered: list[service.CharacterInfo],
@@ -600,7 +560,7 @@ class AccountSyncView(_ManagedView):
         back: bool = False,
         header: str | None = None,
     ) -> None:
-        super().__init__(deps, scope=scope, user_id=user_id)
+        super().__init__(deps, user_id=user_id)
         self.account = account
         self.registered = registered
         self.updated = updated  # 열 때 자동 갱신한 등록 캐릭터 수
@@ -688,11 +648,12 @@ class AccountSyncView(_ManagedView):
 
     def _render_cleanup(self) -> None:
         self.clear_items()
+        options = [_character_option(c) for c in self.plan.missing[:_SELECT_LIMIT]]
         self._select(
             self._picked_cleanup,
             placeholder="정리(삭제)할 캐릭터 선택 (여러 개 가능)",
-            options=[_character_option(c) for c in self.plan.missing],
-            max_values=len(self.plan.missing),
+            options=options,
+            max_values=len(options),
         )
         self._button("취소", discord.ButtonStyle.secondary, self._cancel)
 
@@ -727,7 +688,7 @@ class AccountSyncView(_ManagedView):
 
     async def _reload(self) -> None:
         self.registered = await service.get_characters(
-            self._deps.session_factory, self._scope, self._user_id
+            self._deps.session_factory, self._user_id
         )
         self._recompute()
 
@@ -761,7 +722,7 @@ class AccountSyncView(_ManagedView):
 
         async def action() -> str:
             added, skipped = await service.import_characters(
-                self._deps.session_factory, self._scope, self._user_id, picks
+                self._deps.session_factory, self._user_id, picks
             )
             if not added:
                 return "가져온 캐릭터가 없어요(이미 등록됐거나 자리가 없어요)."
@@ -788,8 +749,8 @@ class AccountSyncView(_ManagedView):
         pending, self._pending = self._pending, []
 
         async def action() -> str:
-            removed, unsubscribed = await service.delete_characters(
-                self._deps.session_factory, self._scope, self._user_id, pending
+            removed, unsubscribed = await service.exclude_characters(
+                self._deps.session_factory, self._user_id, pending
             )
             if not removed:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
@@ -815,11 +776,10 @@ class AccountSyncView(_ManagedView):
         await interaction.response.edit_message(view=self)
         try:
             sf = self._deps.session_factory
-            characters = await service.get_characters(sf, self._scope, self._user_id)
-            has_key = await service.has_personal_key(sf, self._scope, self._user_id)
+            characters = await service.get_characters(sf, self._user_id)
+            has_key = await service.has_personal_key(sf, self._user_id)
             hub = CharacterManageView(
                 self._deps,
-                scope=self._scope,
                 user_id=self._user_id,
                 characters=characters,
                 has_key=has_key,
@@ -844,7 +804,6 @@ class AccountSyncView(_ManagedView):
 
 async def build_account_sync(
     deps: Deps,
-    scope: int,
     user_id: int,
     *,
     back: bool = False,
@@ -859,24 +818,18 @@ async def build_account_sync(
             nexon=deps.nexon,
             cipher=deps.cipher,
             session_factory=deps.session_factory,
-            guild_id=scope,
             discord_user_id=user_id,
         )
         if account is not None:
-            registered = await service.get_characters(
-                deps.session_factory, scope, user_id
-            )
+            registered = await service.get_characters(deps.session_factory, user_id)
             plan = service.plan_sync(registered, account)
             if plan.updates:
                 await service.apply_account_updates(
-                    deps.session_factory, scope, user_id, plan.updates
+                    deps.session_factory, user_id, plan.updates
                 )
-                registered = await service.get_characters(
-                    deps.session_factory, scope, user_id
-                )
+                registered = await service.get_characters(deps.session_factory, user_id)
             view = AccountSyncView(
                 deps,
-                scope=scope,
                 user_id=user_id,
                 account=account,
                 registered=registered,
@@ -910,19 +863,8 @@ def _character_option(c: service.CharacterInfo) -> discord.SelectOption:
 
 async def handle_character_list(deps: Deps, interaction: discord.Interaction) -> None:
     await defer(interaction, ephemeral=True)
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.followup.send(
-            embed=make_embed("캐릭터 목록", MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
-
-    characters = await service.get_characters(
-        deps.session_factory, scope, interaction.user.id
-    )
-    has_key = await service.has_personal_key(
-        deps.session_factory, scope, interaction.user.id
-    )
+    characters = await service.get_characters(deps.session_factory, interaction.user.id)
+    has_key = await service.has_personal_key(deps.session_factory, interaction.user.id)
     if not characters and not has_key:  # 관리할 것이 없음 — 기존 안내 그대로
         await interaction.followup.send(
             embed=make_embed("캐릭터 목록", _NO_CHARACTERS),
@@ -933,7 +875,6 @@ async def handle_character_list(deps: Deps, interaction: discord.Interaction) ->
 
     view = CharacterManageView(
         deps,
-        scope=scope,
         user_id=interaction.user.id,
         characters=characters,
         has_key=has_key,
@@ -954,7 +895,7 @@ def setup(bot: discord.Client) -> None:
 
     @bot.tree.command(  # type: ignore[attr-defined]
         name="캐릭터등록",
-        description="메이플 캐릭터를 이 서버에 등록합니다 (유저당 여러 개 가능).",
+        description="메이플 캐릭터를 등록합니다 (유저당 여러 개 가능).",
     )
     @app_commands.allowed_installs(guilds=True, users=True)
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=False)
@@ -994,11 +935,8 @@ def setup(bot: discord.Client) -> None:
     async def _representative_autocomplete(
         interaction: discord.Interaction, current: str
     ) -> list[app_commands.Choice[str]]:
-        scope = resolve_scope(interaction)
-        if scope is None:
-            return []
         characters = await service.get_characters(
-            deps.session_factory, scope, interaction.user.id
+            deps.session_factory, interaction.user.id
         )
         return character_choices(characters, current)
 

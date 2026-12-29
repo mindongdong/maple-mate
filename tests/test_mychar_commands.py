@@ -120,9 +120,14 @@ class _Followup:
         self.sent.append(kwargs)
 
 
-def _interaction(guild_id: int | None = 1, user_id: int = 10) -> SimpleNamespace:
+def _interaction(
+    guild_id: int | None = 1, user_id: int = 10, *, bot_in_guild: bool = True
+) -> SimpleNamespace:
+    """유저 설치로 부른 상황. bot_in_guild=False 는 봇이 없는 서버다."""
     return SimpleNamespace(
         guild_id=guild_id,
+        is_user_integration=lambda: True,
+        is_guild_integration=lambda: guild_id is not None and bot_in_guild,
         user=SimpleNamespace(id=user_id),
         response=_Response(),
         followup=_Followup(),
@@ -136,7 +141,7 @@ def _deps() -> SimpleNamespace:
 def _patch_targets(monkeypatch, targets: list[Target]) -> dict:
     captured: dict = {}
 
-    async def fake(session_factory, guild_id, discord_user_id, ocids=None):
+    async def fake(session_factory, discord_user_id, ocids=None):
         captured["ocids"] = ocids
         if ocids is None:
             return list(targets)
@@ -197,8 +202,9 @@ def _patch_spec_build(monkeypatch) -> dict:
 # ── /내캐릭터 스펙 분기 ──────────────────────────────────────────────────────
 
 
-async def test_dm_rejected_ephemeral_before_defer(monkeypatch):
-    interaction = _interaction(guild_id=None)
+async def test_uninvited_guild_rejected_ephemeral_before_defer():
+    """답이 채널에 공개되므로 봇이 없는 서버에서는 거부한다(ADR-0019 결정 4)."""
+    interaction = _interaction(bot_in_guild=False)
     await handle_my_spec(_deps(), interaction, [])
     [sent] = interaction.response.sent
     assert sent["ephemeral"] is True
@@ -221,7 +227,7 @@ async def test_spec_unspecified_compares_all_characters(monkeypatch):
     _patch_targets(monkeypatch, targets)
     fetch = _patch_spec_fetch(monkeypatch)
     build = _patch_spec_build(monkeypatch)
-    interaction = _interaction()
+    interaction = _interaction(guild_id=None)  # 봇 DM 도 같은 데이터다
 
     await handle_my_spec(_deps(), interaction, [])
 
@@ -336,8 +342,7 @@ def _payload_stub():
 def _patch_exp_backfill(monkeypatch) -> dict:
     captured: dict = {}
 
-    async def fake(deps, guild_id, targets, days=8):
-        captured["guild_id"] = guild_id
+    async def fake(deps, targets, days=8):
         captured["targets"] = targets
         return None
 
@@ -350,7 +355,6 @@ def _patch_exp_payload(monkeypatch, payload) -> dict:
 
     async def fake(
         deps,
-        guild_id,
         targets,
         *,
         labels,
@@ -372,8 +376,8 @@ def _patch_exp_payload(monkeypatch, payload) -> dict:
     return captured
 
 
-async def test_exp_dm_rejected_ephemeral_before_defer():
-    interaction = _interaction(guild_id=None)
+async def test_exp_uninvited_guild_rejected_ephemeral_before_defer():
+    interaction = _interaction(bot_in_guild=False)
     await handle_my_exp(_deps(), interaction)
     [sent] = interaction.response.sent
     assert sent["ephemeral"] is True

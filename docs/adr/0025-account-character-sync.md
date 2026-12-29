@@ -1,6 +1,6 @@
 # ADR-0025 — 키 기반 계정 동기화 (`character/list`)
 
-- **상태:** 채택 (Accepted) — 결정 4·6은 [ADR-0035](0035-user-level-account-model.md)가 **대체**(구현 전까지 이 동작 유지)
+- **상태:** 채택 (Accepted) — 결정 4·6은 [ADR-0035](0035-user-level-account-model.md)가 **대체**(#108에서 구현하기 전까지 이 동작 유지)
 - **일자:** 2026-10-16
 - **관련 문서:** [account-character-import-work-order.md](../account-character-import-work-order.md)(최종 설계·G0 결과 §7), [ADR-0023](0023-character-management-hub.md)(관리 허브), [ADR-0024](0024-history-cache-account-key.md)(이력 캐시 계정 식별자), [ADR-0006](0006-multi-character-data-model.md)(멀티 캐릭터·상한 10), [ADR-0009](0009-challengers-realm-model.md)(챌린저스 realm)
 
