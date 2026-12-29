@@ -511,6 +511,151 @@ EDGE_WEAPON = [
 ]
 
 
+# ── 자세히 ───────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Detail:
+    """장비 하나의 옵션. 줄은 짧게 옮긴 넥슨의 옵션이고, 추옵과 작은 (이름, 재료) 다."""
+
+    potential: tuple[str, ...] = ()
+    additional: tuple[str, ...] = ()
+    flame: tuple[str, str] = ("", "")
+    scroll: tuple[str, str] = ("", "")
+
+
+DETAILS = {
+    "제네시스 투핸드소드": Detail(
+        ("보공 40%", "공격력 12%", "공격력 9%"), ("공격력 12%", "공격력 9%", "보공 18%"),
+        ("1추", "공 182 · 보공 14% · 데미지 6% · 올스탯 6%"), ("9작", "모두 주흔 15%")),
+    "아케인셰이드 스태프": Detail(
+        ("보공 30%", "마력 9%", "마력 6%"), ("마력 6%", "마력 3%", "최대 MP 5%"),
+        ("2추", "마 167 · 보공 6% · 데미지 4%"), ("9작", "모두 주흔 30%")),
+    "에테르넬 나이트헬름": Detail(
+        ("쿨감 2초", "STR 12%", "쿨감 2초"), ("STR 7%", "공격력 12", "DEX 5%"),
+        ("164급", "STR 84 · 올스탯 6% · 공 5"), ("12작", "공 72 · STR 32")),
+    "아케인셰이드 나이트햇": Detail(
+        ("최대 HP 12%", "최대 HP 9%", "방어력 9%"), ("공격력 12", "DEX 5%", "최대 MP 5%"),
+        ("HP 4,200", "공 7"), ("12작", "모두 주흔 15%")),
+    "아케인셰이드 시프햇": Detail(
+        ("올스탯 6%", "STR 9%", "LUK 9%"), ("공격력 10", "INT 4%", "최대 HP 3%"),
+        ("제논 307급", "DEX 77 · STR 30 · LUK 30 · 올스탯 7% · 공 5"), ("9/12작", "모두 주흔 30%")),
+    "하이네스 던위치햇": Detail(
+        ("INT 9%", "INT 6%", "최대 MP 6%"), ("마력 6", "DEX 2%", "이동속도 4"),
+        ("92급", "INT 32 · 올스탯 4% · 마 5"), ("12작", "모두 주흔 30%")),
+    "실버블라썸 링": Detail(scroll=("3작", "모두 주흔 30%")),
+    "마이스터링": Detail(
+        ("DEX 9%", "올스탯 6%", "피격 시 5% 확률로 2초간 무적"), ("9레벨당 DEX 1", "공격력 10", "DEX 4%"),
+        scroll=("2작", "모두 주흔 30%")),
+}
+D_TOP, D_ROW = 56, 208
+D_NAME_X, D_NAME_W = 32, 200
+D_POT, D_ADD, D_W = 248, 510, 238
+D_STEP = 30
+
+
+def two_lines(c: Canvas, name: str, limit: int) -> list[str]:
+    """아이템의 전체 이름을 두 줄까지. 넘치면 둘째 줄 끝에 말줄임표."""
+    words, first = c.printable(name).split(), ""
+    while words and c.width(f"{first} {words[0]}".strip(), SIZE_TITLE, False) <= limit:
+        first = f"{first} {words.pop(0)}".strip()
+    if not first:
+        return [c.fit(name, SIZE_TITLE, False, limit)]
+    return [first, c.fit(" ".join(words), SIZE_TITLE, False, limit)] if words else [first]
+
+
+def detail_line(c: Canvas, x, y, label, head, rest, right) -> None:
+    c.text(x, y, label, SIZE_BODY, MUTED, anchor="lm")
+    x += 48
+    c.text(x, y, head, SIZE_TITLE, NAME, bold=True, anchor="lm")
+    x += c.width(head, SIZE_TITLE, True) + 12
+    size = SIZE_TITLE if c.width(rest, SIZE_TITLE, False) <= right - x else SIZE_BODY
+    if c.width(rest, size, False) > right - x:
+        rest = rest.replace("올스탯", "올").replace(" · ", " ")
+    c.text(x, y, c.fit(rest, size, False, right - x), size, TEXT, anchor="lm")
+
+
+def options(c: Canvas, x, y, grade, lines, width) -> None:
+    if grade is None:
+        c.text(x, y, "없음", SIZE_TITLE, MUTED, anchor="lm")
+        return
+    c.text(x, y, grade, SIZE_TITLE, GRADE_COLORS[grade], bold=True, anchor="lm")
+    for i, line in enumerate(lines, 1):
+        c.text(x, y + D_STEP * i, c.fit(line, SIZE_TITLE, False, width), SIZE_TITLE, TEXT, anchor="lm")
+
+
+def render_detail(slot: str, people: list[Person]) -> Canvas:
+    """사람마다 한 칸. 왼쪽에 누구의 무엇인지, 오른쪽에 잠재 세 줄, 에디셔널 세 줄, 추옵, 작."""
+    c = Canvas(WIDTH, D_TOP + len(people) * (D_ROW + S2) - S2 + S3)
+    c.text(S4, D_TOP / 2, slot, SIZE_NAME, NAME, bold=True, anchor="lm")
+    if any(p.item and not p.item.level for p in people):
+        c.text(D_POT, D_TOP / 2, "잠재", SIZE_TITLE, MUTED, anchor="lm")
+        c.text(D_ADD, D_TOP / 2, "에디셔널", SIZE_TITLE, MUTED, anchor="lm")
+    for i, p in enumerate(people):
+        y, right = D_TOP + i * (D_ROW + S2), WIDTH - S3 - S2
+        c.box(S3, y, WIDTH - S3, y + D_ROW, PX["radius-md"], IMG_BG)
+        put_name(c, p, D_NAME_X, y + 28, D_NAME_W)
+        if p.item is None:
+            c.text(D_POT, y + D_ROW / 2, "끼지 않았어요", SIZE_TITLE, MUTED, anchor="lm")
+            continue
+        it, more = p.item, DETAILS.get(p.item.name, Detail())
+        put_icon(c, it, D_NAME_X, y + 54, 72)
+        if it.star:
+            c.text(D_NAME_X + 86, y + 90, f"{it.star}성", SIZE_NAME, NAME, bold=True, anchor="lm")
+        for n, line in enumerate(two_lines(c, it.name, D_NAME_W)):
+            c.text(D_NAME_X, y + 150 + n * 30, line, SIZE_TITLE, MUTED, anchor="lm")
+        if it.level:
+            c.text(D_POT, y + D_ROW / 2, f"특수 반지 {it.level}레벨", SIZE_HERO, NAME, bold=True, anchor="lm")
+            continue
+        options(c, D_POT, y + 26, it.potential, more.potential, D_W)
+        options(c, D_ADD, y + 26, it.additional, more.additional, D_W)
+        c.box(D_POT, y + 134, right, y + 135, 0, LINE)
+        rows = [(name, *line) for name, line in (("추옵", more.flame), ("작", more.scroll)) if line[0]]
+        for n, row in enumerate(rows):
+            detail_line(c, D_POT, y + 156 + n * 30, *row, right)
+    return c
+
+
+def render_detail_beside(slot: str, people: list[Person]) -> Canvas:
+    """견준 배치: 두 사람을 왼쪽과 오른쪽에."""
+    w, h = (WIDTH - S3 * 2 - S2) / 2, 500
+    c = Canvas(WIDTH, D_TOP + h + S3)
+    c.text(S4, D_TOP / 2, slot, SIZE_NAME, NAME, bold=True, anchor="lm")
+    for i, p in enumerate(people):
+        x, y, it, more = S3 + i * (w + S2), D_TOP, p.item, DETAILS[p.item.name]
+        c.box(x, y, x + w, y + h, PX["radius-md"], IMG_BG)
+        put_icon(c, it, x + 14, y + 14, 72)
+        put_name(c, p, x + 98, y + 34, w - 180)
+        c.text(x + w - 14, y + 34, f"{it.star}성", SIZE_TITLE, NAME, bold=True, anchor="rm")
+        c.text(x + 98, y + 68, c.fit(it.name, SIZE_TITLE, False, w - 112), SIZE_TITLE, MUTED, anchor="lm")
+        for n, (label, grade, lines) in enumerate((("잠재", it.potential, more.potential), ("에디셔널", it.additional, more.additional))):
+            top = y + 118 + n * 134
+            c.text(x + w - 14, top, label, SIZE_BODY, MUTED, anchor="rm")
+            options(c, x + 14, top, grade, lines, w - 28)
+        for n, (head, rest) in enumerate((more.flame, more.scroll)):
+            c.text(x + 14, y + 390 + n * 60, head, SIZE_TITLE, NAME, bold=True, anchor="lm")
+            c.text(x + 14, y + 418 + n * 60, c.fit(rest, SIZE_BODY, False, w - 28), SIZE_BODY, TEXT, anchor="lm")
+    return c
+
+
+def detail_alternatives() -> Image.Image:
+    """휴대폰은 폭 340, PC 는 550×350 안에 들어가게 줄인 크기."""
+    cards = (
+        ("둘씩 위아래 (고름)", render_detail("모자", [HAT[0], HAT[3]]).image),
+        ("둘씩 나란히", render_detail_beside("모자", [HAT[0], HAT[3]]).image),
+        ("네 명 한 장", render_detail("모자", HAT).image),
+    )
+    c = Canvas(24 * 4 + 550 * 3, 930, CHAT)
+    for i, (title, card) in enumerate(cards):
+        x = 24 + i * 574
+        c.text(x, 16, title, 22, WHITE, bold=True, anchor="la")
+        c.text(x, 50, "PC", 16, MUTED, anchor="la")
+        base.paste(c, card, x, 76, min(550, 350 * card.width / card.height))
+        c.text(x, 448, "휴대폰 폭 340", 16, MUTED, anchor="la")
+        base.paste(c, card, x, 474, 340)
+    return c.image
+
+
 # ── 자랑 카드 ────────────────────────────────────────────────────────────────
 
 BRAG_X, BRAG_H = 290, 276
@@ -592,23 +737,13 @@ def phone_compare() -> Canvas:
     return phone(lambda c, y: compare_message(c, y, render_rows("무기", WEAPON), "무기"))
 
 
-MENU = (
-    ("무기", "22성 · 22성 · 21성 · 17성"),
-    ("보조무기", "레전드리 · 레전드리 · 유니크 · 에픽"),
-    ("엠블렘", "레전드리 · 레전드리 · 유니크 · 에픽"),
-    ("모자", "22성 · 21성 · 17성 · 18성"),
-    ("상의", "22성 · 21성 · 21성 · 17성"),
-    ("하의", "22성 · 21성 · 19성 · 17성"),
-    ("신발", "22성 · 22성 · 17성 · 12성"),
-    ("장갑", "22성 · 21성 · 21성 · 17성"),
-    ("망토", "22성 · 21성 · 17성 · 17성"),
-)
+MENU = ("무기", "보조무기", "엠블렘", "모자", "상의", "하의", "신발", "장갑", "망토", "어깨장식", "얼굴장식", "눈장식")
 
 
 def phone_menu() -> Canvas:
     """디스코드 휴대폰 앱처럼 메뉴가 아래에서 올라온다."""
     c = phone_compare()
-    w, h, row = PHONE, 860, 62
+    w, h, row = PHONE, 860, 48
     screen = Canvas(w, h, CHAT)
     screen.image.paste(c.image, (0, 0))
     screen.image = Image.blend(screen.image, Image.new("RGB", screen.image.size, (0, 0, 0)), 0.55)
@@ -619,41 +754,14 @@ def phone_menu() -> Canvas:
     screen.text(w / 2, top + 36, "부위 고르기", 16, WHITE, bold=True, anchor="mm")
     y = top + 60
     screen.box(14, y, w - 14, h + 20, 12, EMBED)
-    for i, (slot, note) in enumerate(MENU):
-        screen.text(30, y + 21, slot, 16, WHITE, bold=True, anchor="lm")
-        screen.text(30, y + 43, note, 14, MUTED, anchor="lm")
+    for i, slot in enumerate(MENU):
+        screen.text(30, y + row / 2, slot, 16, WHITE, bold=True, anchor="lm")
         cx, cy = w - 40, y + row / 2
         screen.dot(cx, cy, 10, BLURPLE if i == 0 else MUTED)
         screen.dot(cx, cy, 4 if i == 0 else 8, WHITE if i == 0 else EMBED)
         screen.box(30, y + row - 1, w - 30, y + row, 0, LINE)
         y += row
     return screen
-
-
-DETAIL = (
-    (
-        ("추옵", "164급 = STR 84 + 올스탯 6%(60) + 공 5(20)"),
-        ("작", "12작 · 1작당 공 6, STR 2.7"),
-        ("잠재", "레전드리 · 쿨감 2초 · STR 12% · 쿨감 2초"),
-        ("에디", "레전드리 · STR 7% · 공 +12 · 그 밖에 1줄")),
-    (
-        ("추옵", "HP +4,200 · 공 +7"),
-        ("작", "12작 모두 주흔 15%"),
-        ("잠재", "레전드리 · HP 12% · HP 9% · 그 밖에 1줄"),
-        ("에디", "유니크 · 공 +12 · 그 밖에 2줄")),
-    (
-        ("추옵", "제논 307급 = DEX 77 + STR 30 + LUK 30 + 올스탯 7%(140) + 공 5(30)\n다른 직업 눈금으로 154급"),
-        ("작", "9/12작 · 9번 모두 주흔 30%"),
-        ("잠재", "유니크 · 올스탯 6% · STR 9% · LUK 9%"),
-        ("에디", "에픽 · 공 +10 · 그 밖에 2줄")),
-    (
-        ("추옵", "92급 = INT 32 + 올스탯 4%(40) + 마 5(20)"),
-        ("작", "12작 모두 주흔 30%"),
-        ("잠재", "유니크 · INT 9% · INT 6% · 그 밖에 1줄"),
-        ("에디", "레어 · 마 +6 · 그 밖에 2줄")),
-)
-# 그 부위에 나오는 말만 푼다. 무기는 `보뎀 = 보스 데미지 + 데미지` 가 들어간다
-WORDS = "급 = 주스탯 + 올스탯% × 10 + 공·마 × 4 · 1작 = 주문서 한 번"
 
 
 def app_head(c: Canvas, y, name="메이트") -> float:
@@ -665,38 +773,13 @@ def app_head(c: Canvas, y, name="메이트") -> float:
     return y + 42
 
 
-def flow(c: Canvas, x, y, text, size, color, right, left, step) -> float:
-    """낱말마다 줄을 바꿔 쓴다. 디스코드처럼 둘째 줄은 왼쪽 끝에서 시작한다."""
-    for word in text.replace("\n", " \n").split(" "):
-        broken, word = word.startswith("\n"), word.strip("\n")
-        wide = c.width(word, size, False)
-        if broken or x + wide > right:
-            x, y = left, y + step
-        c.text(x, y, word, size, color, anchor="la")
-        x += wide + c.width(" ", size, False)
-    return y + step
-
-
 def phone_detail() -> Canvas:
-    """누른 사람에게만 보이는 글. 이름표만 굵게, 나머지는 디스코드 글자."""
+    """`자세히` 를 누른 민지에게만 보이는 그림. 친구 하나와 나."""
 
     def paint(c, y):
-        left, right = 68, PHONE - 14
-        y = app_head(c, y)
-        c.text(left, y, "모자 자세히", 18, WHITE, bold=True, anchor="la")
-        y += 34
-        for p, lines in zip(HAT, DETAIL, strict=True):
-            c.text(left, y, p.name, 16, WHITE, bold=True, anchor="la")
-            c.text(left + c.width(p.name, 16, True) + 7, y + 3, f"{p.character} · {p.item.name}", 13, MUTED, anchor="la")
-            y += 24
-            for label, text in lines:
-                c.text(left, y, label, 15, WHITE, bold=True, anchor="la")
-                y = flow(c, left + c.width(label, 15, True) + 7, y, text, 15, TEXT, right, left, 21)
-            y += 13
-        for text in (WORDS, FOOTER):
-            y = flow(c, left, y, text, 13, MUTED, right, left, 19)
-        y = base.button_rows(c, [["*내 모자 자랑하기"]], left, y + 8, right - left)
-        c.text(left, y + 2, "나만 볼 수 있어요 · 메시지 닫기", 13, MUTED, anchor="la")
+        buttons = ["이전 친구", "다음 친구", "*내 모자 자랑하기"]
+        y = compare_message(c, y, render_detail("모자", [HAT[0], HAT[3]]), None, buttons)
+        c.text(68, y + 2, "나만 볼 수 있어요 · 메시지 닫기", 13, MUTED, anchor="la")
         return y + 20
 
     return phone(paint)
@@ -715,6 +798,34 @@ def phone_news() -> Canvas:
         return put(c, news.message(PHONE, embeds, ["*내 것과 비교", "비교하기", "내 설정"]), 0, y)
 
     return phone(paint)
+
+
+class Rolled(news.Feat):
+    """몇 번 만에 띄웠는지 아는 레전드리."""
+
+    @property
+    def first(self) -> str:
+        return "43번 만에 레전드리!"
+
+
+def phone_legend() -> Canvas:
+    feat = Rolled("legend", HANEUL.name, HANEUL.character, HANEUL.look, "아케인셰이드 완드")
+    embeds = [(feat.title, f"{feat.item}{feat.tail}\n유니크에서 43번 만에 올렸어요", news.card(feat))]
+
+    def paint(c, y):
+        return put(c, news.message(PHONE, embeds, ["*내 것과 비교", "비교하기", "내 설정"]), 0, y)
+
+    return phone(paint)
+
+
+def luck(tierups: int) -> Image.Image:
+    """강화 운 시상대. tierups = 0 이면 별명만 남는다."""
+    mock = module("luck_mock", "docs/mockups/luck/draw.py")
+    return mock.podium(
+        mock.stand("돌의정령", 2, 21),
+        mock.stand("주황버섯", 1, 8, 2 * tierups),
+        mock.stand("단풍이", 3, 91, tierups, me=True),
+    )
 
 
 def phone_mine() -> Canvas:
@@ -871,10 +982,17 @@ SHOTS = {
     "ring-4": lambda: with_note(render_rows("반지1", RING), NO_JOB, FOOTER),
     "edge": lambda: stack(render_rows("모자", EDGE_HAT), render_rows("무기", EDGE_WEAPON, badge="챌린저스")),
     "brag": lambda: stack(render_brag(WEAPON[0]), render_brag(HAT[1])),
+    "detail-2": lambda: render_detail("모자", [HAT[0], HAT[3]]),
+    "detail-weapon": lambda: render_detail("무기", [WEAPON[0], WEAPON[3]]),
+    "detail-edge": lambda: stack(render_detail("모자", [HAT[2], HAT[1]]), render_detail("반지1", [RING[0], RING[2]]), render_detail("반지2", [RING[3], RING[1]])),
+    "detail-alternatives": detail_alternatives,
     "phone-compare": lambda: full(phone_compare()),
     "phone-menu": lambda: full(phone_menu()),
     "phone-detail": lambda: full(phone_detail()),
     "phone-news": lambda: full(phone_news()),
+    "phone-legend": lambda: full(phone_legend()),
+    "luck-now": lambda: luck(1),
+    "luck-after": lambda: luck(0),
     "phone-mine": lambda: full(phone_mine()),
     "phone-brag": lambda: full(phone_brag()),
 }
