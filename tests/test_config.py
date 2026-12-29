@@ -145,3 +145,35 @@ async def test_build_deps_injects_nexon_throttle():
     finally:
         await deps.nexon.aclose()
         await engine.dispose()
+
+
+# ── 문의 (#161) ──
+
+_CS = {
+    "CS_GITHUB_TOKEN": "fake-cs-token",
+    "CS_REPO": "someone/private-cs",
+    "CS_CHANNEL_ID": "789",
+}
+
+
+def test_inquiries_need_all_three_values():
+    assert Config.from_env(_VALID).cs is None
+    for name in _CS:
+        assert Config.from_env({**_VALID, **_CS, name: " "}).cs is None
+    cfg = Config.from_env({**_VALID, **_CS})
+    assert (cfg.cs.repo, cfg.cs.channel_id) == ("someone/private-cs", 789)
+    assert cfg.cs.token == "fake-cs-token" and "fake-cs-token" not in repr(cfg)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CS_REPO", "https://github.com/someone/private-cs"),
+        ("CS_REPO", "private-cs"),
+        ("CS_CHANNEL_ID", "문의"),
+    ],
+)
+def test_wrong_inquiry_values_are_named(name, value):
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, **_CS, name: value})
+    assert exc.value.invalid == [name]

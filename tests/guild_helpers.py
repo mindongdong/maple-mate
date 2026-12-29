@@ -72,6 +72,8 @@ class Bot(MapleMateBot):
 
 
 def make_bot(session_factory, bot_id: int = BOT) -> Bot:
-    bot = Bot(deps=SimpleNamespace(session_factory=session_factory), dev_guild_id=None)
+    config = SimpleNamespace(cs=None)
+    deps = SimpleNamespace(session_factory=session_factory, config=config)
+    bot = Bot(deps=deps, dev_guild_id=None)
     bot._connection.user = SimpleNamespace(id=bot_id)
     return bot

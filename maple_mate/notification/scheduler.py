@@ -75,6 +75,9 @@ EMBEDS_PER_MESSAGE = 10
 # 스케줄러 알리미: 매시 정각(분=0) 디스패치. 그 시(hour) per-user 구독을 조회해 DM(ADR-0012 결정 4).
 SCHEDULER_REMINDER_MINUTE = 0
 
+# 문의의 답(#161): 분류가 끝난 문의가 있는지 10분마다 본다.
+CS_ANSWERS_EVERY = timedelta(minutes=10)
+
 # 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
 NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
 
@@ -676,6 +679,19 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         id="compare_warm",
         name="비교 미리 받기",
         next_run_time=datetime.now(KST) + warm.FIRST,
+        coalesce=True,
+        max_instances=1,
+    )
+    from ..cs.answers import run_answers_job
+
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(CS_ANSWERS_EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["cs_answers", run_answers_job, bot, deps],
+        id="cs_answers",
+        name="문의의 답",
         coalesce=True,
         max_instances=1,
     )

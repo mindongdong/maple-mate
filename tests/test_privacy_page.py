@@ -61,6 +61,8 @@ ME, SERVER = "store-me", "store-server"
 _IDS = {"guild_id", "discord_user_id"}
 _ALERT, _SERVER = "알림 설정", "서버와 채널 설정"
 _RIVALS = "소식의 직전 비교 값"
+# DB 가 아니라 비공개 저장소에 둔다 (#161)
+_INQUIRY = "문의 글과 보낸 사람의 디스코드 유저 ID"
 
 TABLES = {
     "user_profile": Stored(
@@ -164,7 +166,10 @@ def test_everything_we_store_is_on_the_page():
 def test_the_page_tells_nothing_we_do_not_store():
     for anchor in (ME, SERVER):
         told = {row for t in TABLES.values() if t.anchor == anchor for row in t.rows}
-        assert {*_rows(anchor)} - {"데이터"} == told
+        assert {*_rows(anchor)} - {"데이터", _INQUIRY} == told
+    for anchor in (ME, "period"):
+        assert _INQUIRY in _rows(anchor)
+    assert "GitHub" in _section("inquiry") and "[문의](#inquiry)" in _section("out")
 
 
 def test_a_table_or_a_column_the_page_misses_is_caught():
@@ -275,7 +280,7 @@ def test_deleting_the_key_takes_everything_of_mine():
     mine = {name for name, stored in TABLES.items() if stored.anchor == ME}
     # 유저 ID 가 열에 없어 따로 지우는 둘과, 남는다고 적은 오류 기록
     assert mine - owned == {"history_cache", "news_best", "error_log"}
-    assert "오류 기록을 뺀 내 것" in _rows("delete")["모두 지우기"]
+    assert "오류 기록과 문의를 뺀 내 것" in _rows("delete")["모두 지우기"]
 
 
 def test_buttons_on_the_page_are_real():
@@ -321,7 +326,7 @@ def test_the_site_has_no_cookies_or_analytics():
 def test_blanks_for_the_owner_do_not_show():
     """소유자가 정할 것(연락처, Railway 의 지역과 로그 보관 기간, 만 14세 미만)은 정해질 때까지 쓰지 않는다.
 
-    Nextra 는 `{/* */}` 주석까지 페이지 소스에 넣으므로 메모도 두지 않는다. 연락처가 정해지면 `문의` 를 뺀다.
+    Nextra 는 `{/* */}` 주석까지 페이지 소스에 넣으므로 메모도 두지 않는다.
     """
-    for word in ("소유자", "채울", "TODO", "미정", "문의", "{/*", "<!--"):
+    for word in ("소유자", "채울", "TODO", "미정", "{/*", "<!--"):
         assert word not in _PAGE, word
