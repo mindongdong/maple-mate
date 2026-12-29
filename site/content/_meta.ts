@@ -6,5 +6,5 @@ export default {
   index: { display: 'hidden', theme: { ...plain, toc: false } },
   'getting-started': { title: '시작하기', type: 'page' },
   commands: { title: '명령과 버튼', type: 'page' },
-  privacy: { title: '개인정보·보안', type: 'page' },
+  privacy: { title: '개인정보 처리방침', type: 'page' },
 }
