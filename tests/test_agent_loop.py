@@ -368,13 +368,21 @@ def test_goes_back_to_dev_when_ci_sha_or_conflict_is_wrong():
     assert verdict(pull(mergeable=None)) == "reject"
 
 
+def test_every_file_the_owner_must_see_exists():
+    """이름이 바뀌면 관문이 조용히 열린다."""
+    names = {
+        path.name for path in (*loop.ROOT.iterdir(), *(loop.ROOT / "site").iterdir())
+    }
+    assert loop.OWNER_FILES <= names
+
+
 def test_dependency_scan_is_required_only_when_a_lock_file_changes():
     assert verdict(checks=runs(deps="failure")) == "merge"
     for name in ("uv.lock", "site/package-lock.json"):
         files = [{"filename": name, "patch": "+1"}]
         assert verdict(files=files, checks=runs()) == "reject"
         assert verdict(files=files, checks=runs(deps="failure")) == "reject"
-        assert verdict(files=files, checks=runs(deps="success")) == "merge"
+        assert verdict(files=files, checks=runs(deps="success")) == "approval"
         files = [{"filename": "a.txt", "previous_filename": name, "patch": ""}]
         assert verdict(files=files, checks=runs()) == "reject"
 
@@ -424,6 +432,18 @@ def test_waits_for_the_owner():
         {"filename": "maple_mate/a.py", "patch": "+    default_permissions=None,"},
         {"filename": ".gitleaksignore", "patch": "+1"},
         {"filename": "docs/.gitattributes", "patch": "+1"},
+        {"filename": "CLAUDE.md", "patch": "-1"},
+        {"filename": "site/claude.md", "patch": "+1"},
+        {"filename": "Dockerfile", "patch": "+1"},
+        {"filename": "railway.json", "patch": "+1"},
+        {"filename": "railway.toml", "patch": "+1"},
+        {"filename": "CLAUDE.local.md", "patch": "+1"},
+        {"filename": "render.yaml", "patch": "+1"},
+        {"filename": "pyproject.toml", "patch": "+1"},
+        {"filename": "site/package.json", "patch": "+1"},
+        {"filename": ".dockerignore", "patch": "-1"},
+        {"filename": "site/.gitignore", "patch": "-1"},
+        {"filename": "docs/old.md", "previous_filename": "CLAUDE.md", "patch": ""},
     ],
 )
 def test_sensitive_files_need_the_owner(file):
@@ -445,6 +465,8 @@ def test_ordinary_files_do_not_need_the_owner():
         {"filename": "docs/a.png"},
         {"filename": "maple_mate/laps.py", "patch": " KeyCipher\n+laps/ops = 1"},
         {"filename": "tests/test_a.py", "patch": "+KeyCipher(key)"},
+        {"filename": "docs/about-CLAUDE.md", "patch": "+1"},
+        {"filename": "site/data/package.json.ts", "patch": "+1"},
         # 명령을 쓸 수 있는 사람을 새로 좁히는 것은 봇 권한이 아니다 (#129)
         {
             "filename": "maple_mate/sunday/commands.py",
@@ -452,7 +474,7 @@ def test_ordinary_files_do_not_need_the_owner():
             "+    default_permissions=discord.Permissions(manage_guild=True),",
         },
     ]
-    assert verdict(pull(changed_files=6), files) == "merge"
+    assert verdict(pull(changed_files=8), files) == "merge"
 
 
 @pytest.mark.parametrize("name", [".loop/result.json", ".LOOP/result.json", ".loop"])
