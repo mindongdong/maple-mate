@@ -169,7 +169,6 @@ async def _fetch(session, nexon):
         nexon=nexon,
         cipher=_CIPHER,
         session_factory=lambda: session,
-        guild_id=1,
         discord_user_id=10,
     )
 
@@ -198,7 +197,7 @@ async def test_fetch_account_characters_paths():
 
 
 def _char_row(ocid):
-    return SimpleNamespace(ocid=ocid, guild_id=1, discord_user_id=10)
+    return SimpleNamespace(ocid=ocid, discord_user_id=10)
 
 
 async def test_import_rechecks_cap_and_skips_existing():
@@ -210,7 +209,7 @@ async def test_import_rechecks_cap_and_skips_existing():
         _acc("n2", "새2", 260),
         _acc("n3", "새3", 250),
     ]
-    added, skipped = await service.import_characters(lambda: session, 1, 10, picks)
+    added, skipped = await service.import_characters(lambda: session, 10, picks)
     assert added == ["새1", "새2"] and skipped == 1  # 남은 2자리만, 기등록은 제외
     insert_chars = session.statements[-1]
     values = insert_chars.compile().params
@@ -221,26 +220,22 @@ async def test_import_rechecks_cap_and_skips_existing():
 async def test_import_with_no_room_writes_nothing():
     session = _Session(chars=[_char_row(f"e{i}") for i in range(10)])
     assert await service.import_characters(
-        lambda: session, 1, 10, [_acc("n1", "새", 1)]
+        lambda: session, 10, [_acc("n1", "새", 1)]
     ) == ([], 1)
     assert len(session.statements) == 1 and not session.committed
 
 
 async def test_apply_account_updates_issues_scoped_updates():
     session = _Session()
-    await service.apply_account_updates(
-        lambda: session, 1, 10, [_acc("o1", "새닉", 281)]
-    )
+    await service.apply_account_updates(lambda: session, 10, [_acc("o1", "새닉", 281)])
     [stmt] = session.statements
     params = stmt.compile().params
     assert (
         stmt.is_update and params["maple_nickname"] == "새닉" and params["level"] == 281
     )
-    assert params["guild_id_1"] == 1 and params["discord_user_id_1"] == 10
+    assert params["discord_user_id_1"] == 10
     assert params["ocid_1"] == "o1"
-    await service.apply_account_updates(
-        lambda: _Session(), 1, 10, []
-    )  # 빈 목록은 no-op
+    await service.apply_account_updates(lambda: _Session(), 10, [])  # 빈 목록은 no-op
 
 
 # ── 동기화 View ──────────────────────────────────────────────────────────────
@@ -279,10 +274,10 @@ class _BasicNexon:
 
 
 def _sync_view(monkeypatch, *, account, registered, back=False, reload_to=None):
-    async def fake_get_characters(sf, scope, uid):
+    async def fake_get_characters(sf, uid):
         return reload_to if reload_to is not None else registered
 
-    async def fake_has_key(sf, scope, uid):
+    async def fake_has_key(sf, uid):
         return True
 
     monkeypatch.setattr(reg_commands.service, "get_characters", fake_get_characters)
@@ -292,7 +287,6 @@ def _sync_view(monkeypatch, *, account, registered, back=False, reload_to=None):
     )
     return reg_commands.AccountSyncView(
         deps,
-        scope=1,
         user_id=10,
         account=account,
         registered=registered,
@@ -360,7 +354,7 @@ async def test_room_caps_selection(monkeypatch):
 async def test_import_calls_service_and_refreshes(monkeypatch):
     calls: list = []
 
-    async def fake_import(sf, scope, uid, picks):
+    async def fake_import(sf, uid, picks):
         calls.append([p.ocid for p in picks])
         return [p.nickname for p in picks], 0
 
@@ -400,11 +394,11 @@ async def test_reload_trims_picks_to_remaining_room(monkeypatch):
 async def test_cleanup_flow_deletes_selected_missing(monkeypatch):
     calls: list = []
 
-    async def fake_delete(sf, scope, uid, ocids):
+    async def fake_exclude(sf, uid, ocids):
         calls.append(list(ocids))
         return ["남의캐"], False
 
-    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    monkeypatch.setattr(reg_commands.service, "exclude_characters", fake_exclude)
     view = _sync_view(
         monkeypatch,
         account=[_acc("o1", "본캐", 280)],
@@ -425,10 +419,10 @@ async def test_cleanup_flow_deletes_selected_missing(monkeypatch):
 async def test_names_in_messages_are_escaped(monkeypatch):
     rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
 
-    async def fake_delete(sf, scope, uid, ocids):
+    async def fake_exclude(sf, uid, ocids):
         return [rough], False
 
-    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    monkeypatch.setattr(reg_commands.service, "exclude_characters", fake_exclude)
     view = _sync_view(
         monkeypatch,
         account=[_acc("o1", rough, 280)],
@@ -463,7 +457,7 @@ async def test_leave_goes_back_or_closes(monkeypatch):
     assert click.original_edits[-1]["embed"] is None
     assert len(click.original_edits[-1]["attachments"]) == 1
 
-    async def boom(sf, scope, uid):
+    async def boom(sf, uid):
         raise RuntimeError("db down")
 
     failing = _sync_view(monkeypatch, account=_TWELVE, registered=[], back=True)
@@ -499,7 +493,7 @@ async def test_build_failure_returns_embed_without_view(monkeypatch):
 
     monkeypatch.setattr(reg_commands.service, "fetch_account_characters", fail)
     deps = SimpleNamespace(session_factory=object(), nexon=object(), cipher=object())
-    embed, view = await reg_commands.build_account_sync(deps, 1, 10, header="머리말")
+    embed, view = await reg_commands.build_account_sync(deps, 10, header="머리말")
     assert view is None
     assert embed.description.startswith("머리말") and "무효" in embed.description
 
@@ -508,13 +502,13 @@ async def test_build_turns_exceptions_into_failure_embed(monkeypatch):
     async def ok(**kwargs):
         return [_acc("o1", "본캐", 280)], None
 
-    async def boom(sf, scope, uid):
+    async def boom(sf, uid):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(reg_commands.service, "fetch_account_characters", ok)
     monkeypatch.setattr(reg_commands.service, "get_characters", boom)
     deps = SimpleNamespace(session_factory=object(), nexon=object(), cipher=object())
-    embed, view = await reg_commands.build_account_sync(deps, 1, 10, header="머리말")
+    embed, view = await reg_commands.build_account_sync(deps, 10, header="머리말")
     assert view is None
     assert embed.description.startswith("머리말")
     assert "불러오지 못했어요" in embed.description
@@ -528,10 +522,10 @@ async def test_build_applies_updates_then_builds_view(monkeypatch):
 
     state = {"registered": [_info("o1", "옛닉", 280)]}
 
-    async def get_characters(sf, scope, uid):
+    async def get_characters(sf, uid):
         return state["registered"]
 
-    async def apply(sf, scope, uid, updates):
+    async def apply(sf, uid, updates):
         applied.append([u.ocid for u in updates])
         state["registered"] = [_info("o1", "새닉", 281)]
 
@@ -539,7 +533,7 @@ async def test_build_applies_updates_then_builds_view(monkeypatch):
     monkeypatch.setattr(reg_commands.service, "get_characters", get_characters)
     monkeypatch.setattr(reg_commands.service, "apply_account_updates", apply)
     deps = SimpleNamespace(session_factory=object(), nexon=object(), cipher=object())
-    embed, view = await reg_commands.build_account_sync(deps, 1, 10)
+    embed, view = await reg_commands.build_account_sync(deps, 10)
     assert applied == [["o1"]] and view.updated == 1
     assert [c.ocid for c in view.plan.candidates] == ["o2"]
     assert "닉·레벨 갱신 1개" in embed.description
@@ -547,10 +541,10 @@ async def test_build_applies_updates_then_builds_view(monkeypatch):
 
 
 async def test_hub_sync_button_swaps_view_or_keeps_hub(monkeypatch):
-    async def get_characters(sf, scope, uid):
+    async def get_characters(sf, uid):
         return [_info("o1", "본캐", 280, rep=True)]
 
-    async def has_key(sf, scope, uid):
+    async def has_key(sf, uid):
         return True
 
     monkeypatch.setattr(reg_commands.service, "get_characters", get_characters)
@@ -558,9 +552,8 @@ async def test_hub_sync_button_swaps_view_or_keeps_hub(monkeypatch):
     deps = SimpleNamespace(session_factory=object(), nexon=object(), cipher=object())
     hub = reg_commands.CharacterManageView(
         deps,
-        scope=1,
         user_id=10,
-        characters=await get_characters(0, 0, 0),
+        characters=await get_characters(0, 0),
         has_key=True,
     )
     sentinel_view = SimpleNamespace(_last_interaction=None)
@@ -580,9 +573,8 @@ async def test_hub_sync_button_swaps_view_or_keeps_hub(monkeypatch):
 
     hub2 = reg_commands.CharacterManageView(
         deps,
-        scope=1,
         user_id=10,
-        characters=await get_characters(0, 0, 0),
+        characters=await get_characters(0, 0),
         has_key=True,
     )
 
@@ -624,7 +616,7 @@ async def test_key_register_opens_sync_or_falls_back(monkeypatch):
 
     view = SimpleNamespace(message=None)
 
-    async def build_ok(d, scope, uid, **kwargs):
+    async def build_ok(d, uid, **kwargs):
         assert "키를 등록했어요" in kwargs["header"]
         assert "불러왔어요" not in kwargs["header"]  # 조회 실패 화면에도 붙는 머리말
         return discord.Embed(title="동기화"), view
@@ -640,7 +632,7 @@ async def test_key_register_opens_sync_or_falls_back(monkeypatch):
     [sent] = interaction.followup.sent
     assert sent["view"] is view and sent["ephemeral"] and view.message.id == 1
 
-    async def build_fail(d, scope, uid, **kwargs):
+    async def build_fail(d, uid, **kwargs):
         return discord.Embed(title="실패"), None
 
     monkeypatch.setattr(reg_commands, "build_account_sync", build_fail)

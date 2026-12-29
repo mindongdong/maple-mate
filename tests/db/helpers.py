@@ -6,13 +6,14 @@ import asyncio
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from maple_mate.database.core import make_engine
+from maple_mate.database.core import make_engine, make_session_factory
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,6 +29,21 @@ def on_db[T](url: str, work: Callable[[sa.Connection], T], **options: Any) -> T:
                 result = await conn.run_sync(work)
                 await conn.commit()
                 return result
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(go())
+
+
+def bot[T](
+    url: str, work: Callable[[async_sessionmaker[AsyncSession]], Awaitable[T]]
+) -> T:
+    """봇의 비동기 함수를 봇과 같은 세션 공장으로 실행한다."""
+
+    async def go() -> T:
+        engine = make_engine(url)
+        try:
+            return await work(make_session_factory(engine))
         finally:
             await engine.dispose()
 
