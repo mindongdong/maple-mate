@@ -163,16 +163,16 @@ def test_all_excluded_still_renders():
 def test_summary_line_shows_name_remaining_and_progress():
     line = card_summary_line(_homework(), frozenset())
     assert line.startswith("내캐릭")
-    # 콘텐츠 5(완2) + 보스 3(완1) = 8, 완료 3 → 남은 5
-    assert "남은 숙제 5개" in line
-    assert "3/8 완료" in line  # 집계: 콘텐츠 5 + 보스 3 = 8(길드 제외)
+    # 콘텐츠 5(완2) + 보스 3(완1) + 길드 1 = 9, 완료 3 → 남은 6
+    assert "남은 숙제 6개" in line
+    assert "3/9 완료" in line
 
 
 def test_summary_line_recounts_when_excluded():
     """excluded 묶음은 헤드라인 집계에서 빠진다(visible_remaining 재사용)."""
     line = card_summary_line(_homework(), frozenset({BUCKET_BOSS}))
-    # 보스 3(완1) 빠짐 → 콘텐츠 5(완2), 남은 3
-    assert "남은 숙제 3개" in line
+    # 보스 3(완1) 빠짐 → 콘텐츠 5(완2) + 길드 1, 남은 4
+    assert "남은 숙제 4개" in line
 
 
 def test_summary_line_all_done():
@@ -188,15 +188,13 @@ def test_summary_line_all_done():
     assert "남은 숙제 0개" in line or "완료" in line
 
 
-def test_summary_line_guild_only_no_aggregate():
-    """집계 대상이 0(길드만)이면 캐릭터명만이라도 안전하게 나온다."""
+def test_summary_line_counts_guild():
     hw = _homework(
         daily=[ContentItem("[길드] 지하 수로", 0, 0)],
         weekly=[],
         boss=[],
     )
-    line = card_summary_line(hw, frozenset())
-    assert line.startswith("내캐릭")
+    assert "남은 숙제 1개" in card_summary_line(hw, frozenset())
 
 
 # ── 긴 카드(52행+) 클리핑 회귀 ───────────────────────────────────────────────
