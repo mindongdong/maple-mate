@@ -2,7 +2,6 @@
 
 키·캐릭터·대표는 유저에 하나다(ADR-0035). 서버에서든 DM 에서든 같은 데이터를 보고, 서버에는 참여 동의만 남는다.
 
-- register_character: 닉 → ocid 검증 → 레벨 스냅샷 → 상한 검사 → user_character upsert(+부모 자동 생성).
 - register_key: 개인 키 검증/암호화 → user_profile upsert(키만). delete_user: 그 유저의 모든 것을 지운다.
 - 대표 해석(pick_representative): 지정 우선 → 레벨 최고(타이브레이크 created_at·ocid) → 없으면 None.
 - 본인 것은 유저 id 로, 서버의 비교 대상(get_targets 등)은 참여자(`participants`)만 고른다.
@@ -20,7 +19,6 @@ from typing import Any, Protocol
 
 from sqlalchemy import (
     ARRAY,
-    ColumnElement,
     Select,
     Text,
     cast,
@@ -34,6 +32,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ..bot import texts
 from ..error_log import service as error_log
 from ..history.models import HistoryCache
 from ..leaderboard.models import UserExpSnapshot
@@ -61,32 +60,18 @@ log = logging.getLogger(__name__)
 
 # 유저당 캐릭터 등록 상한(그릴링 9). 환경 무관 고정 규칙이라 모듈 상수로 둔다.
 MAX_CHARACTERS_PER_USER = 10
-# 메이플 닉네임 최대 글자 수(영문 12자, 한글 6자). 넘으면 없는 닉네임이라 넥슨에 묻지 않는다.
-MAX_NICKNAME_LENGTH = 12
 # 키로 받는 모양 — 공백 없는 영문·숫자·기호 200자까지. 아니면 넥슨에 보내지 않는다.
 _KEY_SHAPE = re.compile(r"[!-~]{1,200}")
-# 넥슨이 받지 않는 키의 안내. 시작하기는 이 값으로 다른 오류와 가른다.
-KEY_REJECTED = "API 키가 무효입니다. 키만 다시 확인해서 `/키등록`으로 등록해 주세요."
-_KEY_DEAD = "API 키가 무효예요. `/키등록`으로 다시 등록해 주세요."
+# 넥슨이 받지 않는 키(`KeyRegisterResult.error`). 시작하기는 이 값으로 다른 오류와 가른다.
+KEY_REJECTED = texts.START_KEY_REJECTED
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
-class CharacterRegisterResult:
-    """`/캐릭터등록` 결과. ok=False 면 error(사용자 메시지)만 의미 있음."""
-
-    ok: bool
-    nickname: str | None = None
-    level: int | None = None
-    ocid: str | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True)
 class KeyRegisterResult:
-    """`/키등록` 결과. ok=False 면 error 만 의미 있음."""
+    """키 등록 결과. ok=False 면 error 만 의미 있음."""
 
     ok: bool
     error: str | None = None
@@ -94,7 +79,7 @@ class KeyRegisterResult:
 
 @dataclass(frozen=True)
 class CharacterInfo:
-    """캐릭터 1개 표시용 스냅샷(/캐릭터목록·/대표지정 자동완성)."""
+    """캐릭터 1개 표시용 스냅샷."""
 
     ocid: str
     nickname: str
@@ -109,22 +94,6 @@ class CharacterInfo:
 # ── ocid / 키 검증 (재사용) ──────────────────────────────────────────────────
 
 
-async def resolve_ocid(
-    nexon: NexonClient, nickname: str
-) -> tuple[str | None, str | None]:
-    """닉 → ocid. 성공 시 (ocid, None), 실패 시 (None, 사용자메시지)."""
-    if not 1 <= len(nickname) <= MAX_NICKNAME_LENGTH:
-        return None, GUEST_NOT_FOUND
-    try:
-        ocid = await nexon.get_ocid(nickname)
-        return ocid, None
-    except NexonAPIError as exc:
-        if exc.error_class in (ErrorClass.INVALID_PARAM, ErrorClass.INVALID_ID):
-            return None, GUEST_NOT_FOUND
-        log.warning("ocid 조회 실패: %s", exc)
-        return None, "넥슨 API 오류로 등록하지 못했어요. 잠시 후 다시 시도해 주세요."
-
-
 async def verify_and_encrypt_key(
     nexon: NexonClient, cipher: KeyCipher, api_key: str
 ) -> tuple[str | None, str | None]:
@@ -136,87 +105,14 @@ async def verify_and_encrypt_key(
         log.warning("키 검증 중 API 오류: %s", exc)
         return (
             None,
-            "키 검증 중 넥슨 API 오류가 발생했어요. 잠시 후 다시 시도해 주세요.",
+            texts.START_KEY_UNCHECKED,
         )
     if not valid:
         return None, KEY_REJECTED
     return cipher.encrypt(api_key), None
 
 
-async def _fetch_level_and_world(
-    nexon: NexonClient, ocid: str
-) -> tuple[int | None, str | None]:
-    """등록 시 레벨·월드 스냅샷(best-effort, 한 콜). 실패·파싱오류는 (None, None)(등록은 진행).
-
-    world_name 은 realm 신호(ADR-0009) — `챌린저스N` 이면 챌린저스 캐릭터로 자동 판별된다.
-    """
-    try:
-        basic = await nexon.character_basic(ocid)
-    except NexonAPIError as exc:
-        log.debug("레벨/월드 스냅샷 실패(무시) ocid=%s: %s", ocid, exc)
-        return None, None
-    world = basic.get("world_name")
-    raw = basic.get("character_level")
-    if raw is None:
-        return None, world
-    try:
-        return int(raw), world
-    except (TypeError, ValueError):
-        return None, world
-
-
 # ── 등록 (캐릭터 / 키) ────────────────────────────────────────────────────────
-
-
-async def register_character(
-    *,
-    nexon: NexonClient,
-    session_factory: async_sessionmaker[AsyncSession],
-    discord_user_id: int,
-    nickname: str,
-) -> CharacterRegisterResult:
-    """캐릭터 등록. ocid 검증 → 레벨 스냅샷 → 상한 검사 → user_character upsert + 부모 자동 생성.
-
-    같은 ocid 재등록은 닉/레벨 갱신(upsert)이라 상한에 안 걸린다. 새 ocid 가 상한(10) 초과면 거부.
-    뺀 캐릭터를 다시 등록하면 돌아온다.
-    """
-    ocid, err = await resolve_ocid(nexon, nickname)
-    if ocid is None:
-        return CharacterRegisterResult(ok=False, error=err)
-    level, world = await _fetch_level_and_world(nexon, ocid)
-
-    async with session_factory() as session:
-        existing = {
-            c.ocid for c in await _load_user_characters(session, discord_user_id)
-        }
-        is_new = ocid not in existing
-        if is_new and len(existing) >= MAX_CHARACTERS_PER_USER:
-            return CharacterRegisterResult(
-                ok=False,
-                error=(
-                    f"캐릭터는 최대 {MAX_CHARACTERS_PER_USER}개까지 등록할 수 있어요."
-                    " 같은 캐릭터를 다시 등록하면 닉/레벨만 갱신돼요."
-                ),
-            )
-
-        await _ensure_profile(session, discord_user_id)
-        # 캐릭터 upsert — 같은 ocid 면 닉/레벨 갱신.
-        values = {
-            "maple_nickname": nickname,
-            "level": level,
-            "world": world,  # 재등록 시 realm 신호 lazy 갱신(레거시 NULL 백필)
-            "excluded": False,
-        }
-        await session.execute(
-            pg_insert(UserCharacter)
-            .values(discord_user_id=discord_user_id, ocid=ocid, **values)
-            .on_conflict_do_update(
-                index_elements=["discord_user_id", "ocid"], set_=values
-            )
-        )
-        await session.commit()
-
-    return CharacterRegisterResult(ok=True, nickname=nickname, level=level, ocid=ocid)
 
 
 async def _ensure_profile(session: AsyncSession, discord_user_id: int) -> None:
@@ -611,16 +507,14 @@ async def delete_user(
     return had_key
 
 
-# ── 키 기반 계정 동기화 (ADR-0025) ─────────────────────────────────────────────
+# ── 계정 캐릭터 목록 (ADR-0025) ────────────────────────────────────────────────
 #
-# 넥슨 `character/list`(개인 키, 1콜)로 계정 캐릭터를 받아 등록 캐릭터와 ocid 로 대조한다:
-#   등록됨+계정에 있음 → 닉·레벨·월드 자동 갱신 / 계정에만 있음 → 가져오기 후보 /
-#   등록됨+계정에 없음 → 정리 제안(자동 삭제 안 함 — 다른 계정·닉 직접 등록 캐릭터일 수 있음).
+# 넥슨 `character/list`(개인 키, 1콜). 저장된 캐릭터와 맞추는 일은 `auto_sync` 가 한다.
 
 
 @dataclass(frozen=True)
 class AccountCharacter:
-    """계정 캐릭터 1개(`character/list` 항목). 가져오기·갱신에 추가 넥슨 호출이 필요 없다."""
+    """계정 캐릭터 1개(`character/list` 항목)."""
 
     ocid: str
     nickname: str
@@ -635,15 +529,6 @@ class AccountCharacter:
             level=level if self.level is None else self.level,
             world=self.world or world,
         )
-
-
-@dataclass(frozen=True)
-class SyncPlan:
-    """계정 대조 결과. candidates 는 레벨 내림차순(기등록 제외)."""
-
-    updates: list[AccountCharacter]  # 등록됨 + 계정에 있음 + 닉/레벨/월드가 바뀜
-    candidates: list[AccountCharacter]  # 계정에만 있음 — 가져오기 후보
-    missing: list[CharacterInfo]  # 등록됨 + 계정에 없음 — 정리 제안
 
 
 def _text(value: Any) -> str | None:
@@ -680,31 +565,6 @@ def to_account_characters(raw: Sequence[Any]) -> list[AccountCharacter] | None:
     return list(out.values())
 
 
-def plan_sync(
-    registered: Sequence[CharacterInfo], account: Sequence[AccountCharacter]
-) -> SyncPlan:
-    """등록 캐릭터 ↔ 계정 캐릭터 ocid 대조(순수함수 — 단위테스트 대상)."""
-    by_ocid = {c.ocid: c for c in account}
-    registered_ocids = {c.ocid for c in registered}
-    updates = []
-    for r in registered:
-        a = by_ocid.get(r.ocid)
-        if a is None:
-            continue
-        a = a.filled(level=r.level, world=r.world)
-        if (a.nickname, a.level, a.world) != (r.nickname, r.level, r.world):
-            updates.append(a)
-    candidates = sorted(
-        (a for a in account if a.ocid not in registered_ocids),
-        key=lambda a: (-(a.level or 0), a.nickname),
-    )
-    missing = [r for r in registered if r.ocid not in by_ocid]
-    return SyncPlan(updates=updates, candidates=candidates, missing=missing)
-
-
-_LIST_FAILED = "넥슨 API 오류로 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
-
-
 async def fetch_account_characters(
     *,
     nexon: NexonClient,
@@ -716,92 +576,26 @@ async def fetch_account_characters(
     async with session_factory() as session:
         profile = await session.get(UserProfile, discord_user_id)
     if profile is None or profile.api_key_encrypted is None:
-        return None, "개인 키가 없어요. `/키등록`으로 먼저 등록해 주세요."
+        return None, texts.ME_CHARACTER_NO_KEY
     if profile.key_invalid_at is not None:
-        return None, _KEY_DEAD
+        return None, texts.KEY_DEAD
     try:
         api_key = cipher.decrypt(profile.api_key_encrypted)
     except InvalidToken:
-        return None, "저장된 키를 읽지 못했어요. `/키등록`으로 다시 등록해 주세요."
+        return None, texts.KEY_DEAD
     try:
         async with watch(session_factory, discord_user_id, profile.api_key_encrypted):
             raw = await nexon.character_list(api_key)
     except NexonAPIError as exc:
         if exc.error_class is ErrorClass.AUTH_INVALID:
-            return None, _KEY_DEAD
+            return None, texts.KEY_DEAD
         log.warning("계정 캐릭터 조회 실패: %s", exc)
-        return None, _LIST_FAILED
+        return None, texts.COMPARE_UNAVAILABLE
     account = to_account_characters(raw)
     if account is None:
         log.warning("계정 캐릭터 목록이 깨져서 왔다")
-        return None, _LIST_FAILED
+        return None, texts.COMPARE_UNAVAILABLE
     return account, None
-
-
-async def apply_account_updates(
-    session_factory: async_sessionmaker[AsyncSession],
-    discord_user_id: int,
-    updates: Sequence[AccountCharacter],
-) -> None:
-    """등록 캐릭터의 닉·레벨·월드를 계정 목록 값으로 갱신(목록 레벨은 실시간 — G0 ③)."""
-    if not updates:
-        return
-    async with session_factory() as session:
-        for a in updates:
-            await session.execute(
-                update(UserCharacter)
-                .where(
-                    UserCharacter.discord_user_id == discord_user_id,
-                    UserCharacter.ocid == a.ocid,
-                )
-                .values(maple_nickname=a.nickname, level=a.level, world=a.world)
-            )
-        await session.commit()
-
-
-async def import_characters(
-    session_factory: async_sessionmaker[AsyncSession],
-    discord_user_id: int,
-    picks: Sequence[AccountCharacter],
-) -> tuple[list[str], int]:
-    """고른 계정 캐릭터 일괄 등록(넥슨 호출 0). (등록한 닉 목록, 자리가 없어 못 넣은 수).
-
-    상한(10)은 커밋 직전에 다시 센다 — 메뉴를 띄운 사이 다른 경로로 등록돼 자리가 줄었으면 앞에서부터
-    남은 자리만큼만 넣는다. 이미 있는 ocid 는 건너뛰고(중복 클릭·동시 등록), 뺀 캐릭터는 되돌린다.
-    """
-    async with session_factory() as session:
-        existing = {
-            c.ocid for c in await _load_user_characters(session, discord_user_id)
-        }
-        fresh = [p for p in picks if p.ocid not in existing]
-        room = max(MAX_CHARACTERS_PER_USER - len(existing), 0)
-        chosen, skipped = fresh[:room], len(fresh[room:])
-        if chosen:
-            await _ensure_profile(session, discord_user_id)
-            stmt = pg_insert(UserCharacter).values(
-                [
-                    {
-                        "discord_user_id": discord_user_id,
-                        "ocid": p.ocid,
-                        "maple_nickname": p.nickname,
-                        "level": p.level,
-                        "world": p.world,
-                        "excluded": False,
-                    }
-                    for p in chosen
-                ]
-            )
-            await session.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=["discord_user_id", "ocid"],
-                    set_={
-                        name: stmt.excluded[name]
-                        for name in ("maple_nickname", "level", "world", "excluded")
-                    },
-                )
-            )
-            await session.commit()
-    return [p.nickname for p in chosen], skipped
 
 
 async def has_personal_key(
@@ -819,7 +613,7 @@ async def has_personal_key(
 
 # ── 비교 대상(target) 해석 + ocid lazy 갱신 + 부분 성공 수집 (handoff §2·§4) ──
 #
-# 스펙류 비교 명령(/유니온·/스펙·/아이템)이 공유하는 머신. user_profile 이 대표 포인터를
+# 비교, 소식, 내 캐릭터 화면이 함께 쓴다. user_profile 이 대표 포인터를
 # 소유하므로 여기 둔다. 유저별 대표 1명을 Target(닉·ocid)으로 산출한다.
 
 
@@ -969,7 +763,7 @@ async def get_my_character_targets(
     discord_user_id: int,
     ocids: Sequence[str] | None = None,
 ) -> list[Target]:
-    """솔로 비교(`/내캐릭터`) 대상 해석 — 이 유저의 등록 캐릭터를 캐릭터당 Target 1개로.
+    """내 캐릭터끼리의 비교 대상 해석 — 이 유저의 등록 캐릭터를 캐릭터당 Target 1개로.
 
     realm 필터 없음(본인 캐릭끼리라 공정성 전제가 없음 — ADR-0018 결정 7, 챌린저스 혼합).
     기존 Target 을 그대로 재사용하므로 비교 렌더 경로가 무수정으로 받는다.
@@ -979,203 +773,34 @@ async def get_my_character_targets(
     return _my_character_targets(chars, discord_user_id, ocids)
 
 
-def _all_character_targets(
-    characters: Sequence[UserCharacter],
-    realm: Realm | None = None,
-    *,
-    guild_id: int | None = None,
-) -> list[Target]:
+def _all_character_targets(characters: Sequence[UserCharacter]) -> list[Target]:
     """캐릭터 목록 → 캐릭터당 Target 1개(순수함수 — 단위테스트 대상).
 
-    realm 지정 시 그 realm 캐릭터만. 정렬 = (유저, ocid) 오름차순 — 수집(넥슨 콜) 순서 결정성.
+    정렬 = (유저, ocid) 오름차순 — 수집(넥슨 콜) 순서 결정성.
     """
-    pool = [c for c in characters if realm is None or in_realm(c.world, realm)]
     return [
         Target(
-            guild_id=guild_id,
+            guild_id=None,
             discord_user_id=c.discord_user_id,
             nickname=c.maple_nickname,
             ocid=c.ocid,
             world=c.world,
         )
-        for c in sorted(pool, key=lambda c: (c.discord_user_id, c.ocid))
+        for c in sorted(characters, key=lambda c: (c.discord_user_id, c.ocid))
     ]
 
 
 async def get_all_character_targets(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int | None = None,
-    realm: Realm | None = None,
 ) -> list[Target]:
     """경험치 **수집** 대상 해석 — 저장된 캐릭터 전부(뺀 것 제외), 캐릭터당 Target 1개(ADR-0018 결정 5).
 
-    guild_id 없음 = 모든 유저(매일 10시 잡 — 여러 서버에 있어도 유저당 한 번), 있음 = 그 서버의
-    참여자만(`/경험치` 온디맨드). 표시 경로(서버 리더보드)는 `get_targets`(유저별 대표 1명)다.
-    realm 지정 시 그 realm 캐릭터만.
+    매일 10시 잡이 쓴다. 여러 서버에 있어도 유저당 한 번이다.
     """
     stmt = select(UserCharacter).where(UserCharacter.excluded.is_(False))
-    if guild_id is not None:
-        stmt = stmt.where(UserCharacter.discord_user_id.in_(participants(guild_id)))
     async with session_factory() as session:
         chars = (await session.execute(stmt)).scalars().all()
-    return _all_character_targets(chars, realm, guild_id=guild_id)
-
-
-# ── 닉네임 직접 지정 (ADR-0021) ───────────────────────────────────────────────
-#
-# 비교 명령의 `닉네임` 파라미터. 이 서버 참여자의 캐릭터와 일치하면 그 캐릭터(소유자 태그·비대표 지정),
-# 아니면 `/id` 로 해석한 **게스트 대상**(미등록 캐릭터, 비저장, discord_user_id=0).
-
-GUEST_USER_ID = 0  # 게스트 대상 표식 — 디스코드 스노우플레이크에 0 없음
-
-
-def is_guest(target: Target) -> bool:
-    """미등록 캐릭터를 닉네임으로 지정한 게스트 대상인가(ADR-0021)."""
-    return target.discord_user_id == GUEST_USER_ID
-
-
-def _match_nicknames(
-    characters: Sequence[UserCharacter], nicknames: Sequence[str], guild_id: int
-) -> dict[str, Target]:
-    """등록 캐릭터 중 닉 일치(대소문자 무시) → {소문자 닉: Target}(순수함수 — 단위테스트 대상).
-
-    같은 닉이 여럿이면(서버 내 닉 중복 허용) (유저, ocid) 오름차순 첫 행. 대표 여부·realm 무관 —
-    닉 지정은 명시적 의도라 그 캐릭터를 그대로 쓴다.
-    """
-    wanted = {n.lower() for n in nicknames}
-    matched: dict[str, Target] = {}
-    for c in sorted(characters, key=lambda c: (c.discord_user_id, c.ocid)):
-        key = c.maple_nickname.lower()
-        if key in wanted and key not in matched:
-            matched[key] = Target(
-                guild_id=guild_id,
-                discord_user_id=c.discord_user_id,
-                nickname=c.maple_nickname,
-                ocid=c.ocid,
-                world=c.world,
-                level=c.level,
-            )
-    return matched
-
-
-def _shown_in(guild_id: int) -> ColumnElement[bool]:
-    """이 서버에서 보여 줄 캐릭터인지 — 참여자의 것이고 본인이 빼지 않았다."""
-    return UserCharacter.discord_user_id.in_(
-        participants(guild_id)
-    ) & UserCharacter.excluded.is_(False)
-
-
-async def find_guild_characters_by_nicknames(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    nicknames: Sequence[str],
-) -> dict[str, Target]:
-    """이 서버 참여자의 캐릭터 중 닉 일치분 → {소문자 닉: Target}. 넥슨 호출 없음."""
-    if not nicknames:
-        return {}
-    lowered = [n.lower() for n in nicknames]
-    async with session_factory() as session:
-        chars = (
-            (
-                await session.execute(
-                    select(UserCharacter).where(
-                        _shown_in(guild_id),
-                        func.lower(UserCharacter.maple_nickname).in_(lowered),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-    return _match_nicknames(chars, nicknames, guild_id)
-
-
-async def search_guild_nicknames(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    needle: str,
-    *,
-    limit: int = 25,
-) -> list[str]:
-    """이 서버 참여자의 캐릭터 닉네임 부분일치(대소문자 무시) — 닉네임 자동완성용(ADR-0027).
-
-    레벨 높은 순, 상한 25(디스코드 자동완성 상한). 넥슨 호출 없음.
-    """
-    stmt = select(UserCharacter.maple_nickname).where(_shown_in(guild_id))
-    if needle:
-        stmt = stmt.where(
-            func.lower(UserCharacter.maple_nickname).contains(
-                needle.lower(), autoescape=True
-            )
-        )
-    stmt = stmt.order_by(
-        UserCharacter.level.desc().nulls_last(), UserCharacter.maple_nickname
-    ).limit(limit)
-    async with session_factory() as session:
-        return list((await session.execute(stmt)).scalars().all())
-
-
-GUEST_NOT_FOUND = "캐릭터를 찾을 수 없어요. 닉네임을 확인해 주세요."
-
-
-async def resolve_guest_target(
-    nexon: NexonClient,
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    nickname: str,
-    *,
-    command: str | None = None,
-) -> TargetOutcome:
-    """미등록 닉 → 게스트 Target(`/id` 1콜). 실패면 부분성공 행(ocid 빈 Target + error).
-
-    가용성 오류(장애·타임아웃·rate limit 등)는 `_fetch_one` 과 같은 기준으로 error_log 에 적재한다
-    (운영 요약 집계 — 게스트라 discord_user_id 없음).
-    """
-    if len(nickname) > MAX_NICKNAME_LENGTH:
-        return TargetOutcome(
-            target=Target(
-                guild_id=guild_id,
-                discord_user_id=GUEST_USER_ID,
-                nickname=nickname[:MAX_NICKNAME_LENGTH] + "…",
-                ocid="",
-            ),
-            error=GUEST_NOT_FOUND,
-        )
-    try:
-        ocid = await nexon.get_ocid(nickname)
-    except NexonAPIError as exc:
-        log_type = to_error_log_type(exc.error_class)
-        if log_type is not None:
-            await error_log.record(
-                session_factory,
-                error_type=log_type,
-                command=command,
-                guild_id=guild_id,
-                discord_user_id=None,
-                detail=f"{exc.code}: {exc.message}"[:500],
-            )
-        error = (
-            GUEST_NOT_FOUND
-            if exc.error_class in _STALE_OCID
-            else classify_target_error(exc)
-        )
-        return TargetOutcome(
-            target=Target(
-                guild_id=guild_id,
-                discord_user_id=GUEST_USER_ID,
-                nickname=nickname,
-                ocid="",
-            ),
-            error=error,
-        )
-    return TargetOutcome(
-        target=Target(
-            guild_id=guild_id,
-            discord_user_id=GUEST_USER_ID,
-            nickname=nickname,
-            ocid=ocid,
-        )
-    )
+    return _all_character_targets(chars)
 
 
 async def refresh_ocid(
@@ -1230,15 +855,11 @@ _STALE_OCID = (ErrorClass.INVALID_PARAM, ErrorClass.INVALID_ID)
 
 def classify_target_error(exc: NexonAPIError) -> str:
     """넥슨 에러 → 대상별 사용자 메시지(부분 성공 행). 순수함수 — 단위테스트 대상."""
-    cls = exc.error_class
-    if cls is ErrorClass.DATA_NOT_READY:
-        return "아직 데이터가 준비되지 않았어요(전일 미생성)."
-    if cls is ErrorClass.AUTH_INVALID:
-        return "조회 권한 오류가 발생했어요."
-    if cls in (ErrorClass.RATE_LIMIT, ErrorClass.TIMEOUT, ErrorClass.NEXON_API):
-        return "넥슨 API 오류로 조회하지 못했어요. 잠시 후 다시 시도해 주세요."
-    # INVALID_PARAM/INVALID_ID(스테일 ocid 복구 실패 포함)·UNKNOWN
-    return "조회에 실패했어요. 닉네임/등록 상태를 확인해 주세요."
+    if exc.error_class is ErrorClass.DATA_NOT_READY:
+        return texts.ME_NOT_UPDATED
+    if exc.error_class in _STALE_OCID:  # 닉 재조회로도 못 찾았다
+        return texts.ME_NOT_FOUND
+    return texts.COMPARE_UNAVAILABLE
 
 
 async def _fetch_one(
@@ -1256,9 +877,6 @@ async def _fetch_one(
             data = await fetch(ocid)
             return TargetOutcome(target=target, data=data)
         except NexonAPIError as exc:
-            # 0) 게스트(미등록 닉 지정)는 방금 /id 로 받은 ocid — 재조회·DB 갱신 대상이 아님
-            if exc.error_class in _STALE_OCID and is_guest(target):
-                return TargetOutcome(target=target, error=GUEST_NOT_FOUND)
             # 1) 스테일 ocid(없는 닉/잘못된 ocid=OPENAPI00004) → 닉 재조회 1회
             if exc.error_class in _STALE_OCID and not refreshed:
                 refreshed = True
@@ -1266,10 +884,7 @@ async def _fetch_one(
                 if new_ocid is not None:
                     ocid = new_ocid
                     continue
-                return TargetOutcome(
-                    target=target,
-                    error="닉 변경 가능성이 있어요. `/캐릭터등록`으로 닉네임을 갱신해 주세요.",
-                )
+                return TargetOutcome(target=target, error=texts.ME_NOT_FOUND)
             # 2) 하드 실패 → (적재 대상이면) error_log + 사용자 메시지
             log_type = to_error_log_type(exc.error_class)
             if log_type is not None:
@@ -1278,9 +893,7 @@ async def _fetch_one(
                     error_type=log_type,
                     command=command,
                     guild_id=target.guild_id,
-                    discord_user_id=None
-                    if is_guest(target)
-                    else target.discord_user_id,
+                    discord_user_id=target.discord_user_id,
                     target_ocid=ocid,
                     detail=f"{exc.code}: {exc.message}"[:500],
                 )

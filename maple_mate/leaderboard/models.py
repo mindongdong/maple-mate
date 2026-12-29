@@ -1,7 +1,7 @@
 """leaderboard ORM — 캐릭터별·일자별 경험치 진행도 스냅샷 (작업지시서 빌드 단위 #1·#3).
 
 스냅샷 키 = (discord_user_id, ocid, snapshot_date) — 캐릭터(ocid) 차원 포함
-(`/내캐릭터 경험치`, ADR-0018). 서버와 무관하게 유저에 하나다(ADR-0035). 값 = character/basic(date) 의 그날 마감 (레벨, 레벨 내 exp%) 단일
+(`내 캐릭터 레벨`, ADR-0018). 서버와 무관하게 유저에 하나다(ADR-0035). 값 = character/basic(date) 의 그날 마감 (레벨, 레벨 내 exp%) 단일
 소스(ADR-0020 — 종전 ranking/overall 의 total_exp·world_rank 는 표시 폐기와 함께 제거).
 """
 

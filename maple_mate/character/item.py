@@ -1,4 +1,4 @@
-"""`/아이템` 장비 파싱 (전달-무관). item-equipment 응답에서 선택 슬롯 1개를 뽑아 수치 나열.
+"""장비 파싱 (전달-무관). item-equipment 응답에서 선택 슬롯 1개를 뽑아 수치 나열.
 
 **우열 판정 안 함**(design §3.2) — 표시만. 스타포스는 정적 부위표로 보정(0성 vs 불가),
 잠재/에디셔널 잠재는 grade==null 이면 숨김(불가/미설정 동적 판정). 순수 파싱은 단위테스트 대상.
@@ -6,10 +6,8 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
-from ..nexon.client import NexonClient
 from . import equipment_slots
 
 
@@ -32,14 +30,6 @@ class ItemSlotView:
     upgrade_stats: (
         str | None
     )  # 주문서 작으로 오른 스탯 요약(item_etc_option, 없으면 None)
-
-
-@dataclass(frozen=True)
-class ItemResult:
-    found: bool  # 해당 슬롯에 장비 착용 여부
-    slot: str
-    item: ItemSlotView | None
-    date: str | None
 
 
 def _to_int(value: object) -> int:
@@ -98,43 +88,6 @@ def summarize_upgrade_stats(option: dict | None) -> str | None:
         if _to_int(option.get(key)) != 0
     ]
     return ", ".join(parts) or None
-
-
-# 옵션 문자열에서 부호 있는 수치 추출: "스킬 재사용 대기시간 -2초" → (이름, -2, "초").
-_OPT_VALUE_RE = re.compile(r"^(.+?)\s*:?\s*([+-]\d+)\s*(.*)$")
-
-
-def combine_options(options: tuple[str, ...]) -> tuple[str, ...]:
-    """같은 옵션(이름+단위)을 합산 표기 (순수함수, 첫 등장 순서 보존).
-
-    '스킬 재사용 대기시간 -2초' + '-1초' → '스킬 재사용 대기시간 -3초',
-    '공격력 +11' + '공격력 +10' → '공격력 +21'. 부호 수치를 못 찾으면 원문 유지.
-    """
-    order: list[tuple[str, object]] = []
-    sums: dict[tuple[str, object], int] = {}
-    passthrough: dict[tuple[str, object], str] = {}
-    for idx, opt in enumerate(options):
-        match = _OPT_VALUE_RE.match(opt)
-        if match is None:
-            key = ("\x00raw", idx)  # 파싱 불가 → 원문 그대로(인덱스 키로 중복도 보존)
-            order.append(key)
-            passthrough[key] = opt
-            continue
-        name = match.group(1).strip().rstrip(":").strip()
-        unit = match.group(3).strip()
-        key = (name, unit)
-        if key not in sums:
-            order.append(key)
-            sums[key] = 0
-        sums[key] += int(match.group(2))
-    result: list[str] = []
-    for key in order:
-        if key in passthrough:
-            result.append(passthrough[key])
-        else:
-            name, unit = key
-            result.append(f"{name} {sums[key]:+d}{unit}")
-    return tuple(result)
 
 
 def summarize_upgrade(raw: dict) -> str | None:
@@ -197,14 +150,4 @@ def parse_item(raw: dict, slot: str) -> ItemSlotView:
         add_option=summarize_add_option(raw.get("item_add_option")),
         upgrade=summarize_upgrade(raw),
         upgrade_stats=summarize_upgrade_stats(raw.get("item_etc_option")),
-    )
-
-
-async def fetch_item(nexon: NexonClient, ocid: str, slot: str) -> ItemResult:
-    """item-equipment 조회 후 선택 슬롯 1개 파싱 (date 무지정). 미착용도 정상 결과."""
-    data = await nexon.character_item_equipment(ocid)
-    raw = find_slot_item(data, slot)
-    item = parse_item(raw, slot) if raw is not None else None
-    return ItemResult(
-        found=raw is not None, slot=slot, item=item, date=data.get("date")
     )

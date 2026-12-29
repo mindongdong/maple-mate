@@ -478,25 +478,10 @@ async def test_stalled_material_falls_back_within_time_limit(monkeypatch):
 # ── 표시·운영 기록 ───────────────────────────────────────────────────────────
 
 
-def _info(best: BestPower | None, power: str = "200000000") -> SimpleNamespace:
-    return SimpleNamespace(combat_power=power, best_power=best)
-
-
-def test_render_power_shows_basis_and_current_setting():
-    text = char_commands._render_power(_info(BestPower(600000000, estimated=True)))
-    assert text == "전투력 **6억**\n최고 프리셋 기준(계산값) · 현재 세팅 2억"
-    same = char_commands._render_power(_info(BestPower(200000000, estimated=True)))
-    assert same.endswith("최고 프리셋 기준(계산값)")
-    weekly = char_commands._render_power(_info(BestPower(300000000, estimated=False)))
-    assert "최근 7일 최고값" in weekly
-
-
 async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
-    info = service.SpecInfo(
-        280, "히어로", "스카니아", "1", None, (), None, (), (), (), (), None
-    )
+    info = PowerInfo(date=None, image_url=None)
 
-    async def fake_spec(nexon, ocid):
+    async def fake_info(nexon, ocid):
         return info
 
     async def fake_best(nexon, ocid, today, *, cache=None):
@@ -509,7 +494,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     async def fake_record(session_factory, **fields):
         recorded.append(fields)
 
-    monkeypatch.setattr(service, "fetch_power_info", fake_spec)
+    monkeypatch.setattr(service, "fetch_power_info", fake_info)
     monkeypatch.setattr(service, "fetch_best_power", fake_best)
     monkeypatch.setattr(char_commands.error_log, "record", fake_record)
     targets = [
@@ -519,7 +504,9 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     deps = SimpleNamespace(
         nexon=object(), session_factory=object(), combat_power_cache={}
     )
-    outcomes = await char_commands.fetch_spec_outcomes(deps, targets, detail=False)
+    outcomes = await char_commands.fetch_spec_outcomes(
+        deps, targets, command="내 캐릭터 전투력"
+    )
     assert [o.data.best_power.value for o in outcomes] == [5, 5]
     [row] = recorded
     assert (row["error_type"], row["target_ocid"]) == ("power_estimate", "bad")
@@ -571,7 +558,7 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
 async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
     monkeypatch,
 ):
-    """`/캐릭터목록`이 받아 둔 옛 basic 과 새 재료를 섞지 않는다(ADR-0032).
+    """캐릭터 목록이 받아 둔 옛 basic 과 새 재료를 섞지 않는다(ADR-0032).
 
     섞이면 새 묶음에 basic 이 빠져, 다음 조회가 재료 전부를 다시 부른다.
     """

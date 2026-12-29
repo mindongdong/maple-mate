@@ -11,7 +11,6 @@ import pytest
 
 from maple_mate.history.expected_cost import (
     ClimbItem,
-    actual_meso,
     actual_paid_meso,
     expected_meso,
     meso_luck_percentile,
@@ -69,12 +68,6 @@ def test_expected_meso_interval_uses_absorbing_start() -> None:
     # 구간 시작이 0 이 아니어도 흡수 비용으로 계산된다(파괴는 12로 되돌림).
     v = expected_meso(200, 15, 18)
     assert v > 0
-
-
-def test_actual_meso_sums_per_attempt_cost() -> None:
-    # cost(200,0)+cost(200,1) = 223_200 + 445_400.
-    assert actual_meso(200, [0, 1]) == 223_200 + 445_400
-    assert actual_meso(200, []) == 0
 
 
 def test_net_meso_rounds_difference() -> None:
@@ -198,6 +191,6 @@ def test_actual_paid_meso_applies_discount_per_attempt() -> None:
     # 실지불 = 시도별 실제 할인 플래그. 할인 시도는 0.7배, 정가 시도는 그대로.
     cost_11, cost_12 = 20_891_500, 38_048_200  # cost(200,11)·cost(200,12)
     full = actual_paid_meso(200, [(11, False), (12, False)])
-    assert full == float(actual_meso(200, [11, 12]))
+    assert full == float(cost_11 + cost_12)
     half_disc = actual_paid_meso(200, [(11, True), (12, False)])
     assert half_disc == pytest.approx(cost_11 * 0.7 + cost_12)

@@ -32,8 +32,8 @@ maple_mate/
 
   registration/      # ★ 도메인 (Phase 1, full slice)
     models.py        #   ORM (Base 상속)
-    service.py       #   전달-무관 로직 (resolve_ocid·verify_and_encrypt_key·upsert·register)
-    commands.py      #   /등록 Discord 어댑터 (service 호출)
+    service.py       #   전달-무관 로직 (키 등록·캐릭터·대상 해석)
+    commands.py      #   캐릭터 목록 그림
   history/           # 이력류 (Phase 3) — 현재 models.py + cache.py(TTL 순수함수)
   notification/      # 공지/썬데이 (Phase 4) — 현재 models.py
   error_log/         # 운영 관측 (Phase 5) — 현재 models.py
@@ -50,8 +50,8 @@ maple_mate/
 - **새 도메인 추가:** `maple_mate/<domain>/` 폴더 생성 → `models.py`(있으면) → `service.py`(로직) →
   필요한 전달 어댑터. ORM이 새로 생기면 `alembic/env.py`에 `import maple_mate.<domain>.models` 한 줄 추가 후
   `uv run alembic revision --autogenerate -m "..."`.
-- **새 슬래시 명령:** 도메인의 `commands.py`에 `setup(bot)`에서 `@bot.tree.command` 추가 →
-  `bot/core.py._register_commands`에서 그 `setup` 호출. 로직은 반드시 `service.py`에.
+- **새 화면:** 명령을 더하지 않고 고정 custom_id 버튼으로 잇는다(ADR-0034). 도메인의 `handle_component`를
+  `bot/core.py`의 `on_interaction`에서 부른다. 로직은 반드시 `service.py`에.
 - **새 HTTP 엔드포인트:** 도메인의 `views.py`에 `APIRouter` 정의 →
   `api/core.py`의 `api_router.include_router(...)`로 등록. (예: Phase 4 수동 썬데이 `POST`)
 - **공유 로직:** discord/http 양쪽이 쓰면 `service.py`에 두고 두 어댑터가 호출.

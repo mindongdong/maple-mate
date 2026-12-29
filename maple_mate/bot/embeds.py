@@ -2,7 +2,6 @@
 
 - 임베드 통일(`make_embed`)
 - 데이터 기준 시점 푸터(`format_footer`) — 지난날짜=YYYY-MM-DD 기준 / 오늘(KST)=HH:MM 기준
-- 버튼 페이지네이션(`EmbedPaginator`)
 - defer 헬퍼(`defer`)
 
 `format_footer` 는 순수함수라 단위테스트 대상. 나머지는 discord.py 래핑.
@@ -69,60 +68,3 @@ async def defer(interaction: discord.Interaction, *, ephemeral: bool = False) ->
     """지연 응답(design §7: 비교 명령 defer 의무). 이미 응답했으면 무시."""
     if not interaction.response.is_done():
         await interaction.response.defer(ephemeral=ephemeral, thinking=True)
-
-
-class EmbedPaginator(discord.ui.View):
-    """버튼 페이지네이션 (design §7: 초과 인원 버튼 페이지네이션).
-
-    여러 임베드를 이전/다음 버튼으로 넘긴다. author_id 지정 시 작성자만 조작 가능.
-    """
-
-    def __init__(
-        self,
-        pages: list[discord.Embed],
-        *,
-        author_id: int | None = None,
-        timeout: float = 180.0,
-    ):
-        super().__init__(timeout=timeout)
-        if not pages:
-            raise ValueError("pages 가 비어 있습니다")
-        self._pages = pages
-        self._index = 0
-        self._author_id = author_id
-        self._sync_buttons()
-
-    @property
-    def current(self) -> discord.Embed:
-        return self._pages[self._index]
-
-    def _sync_buttons(self) -> None:
-        single = len(self._pages) <= 1
-        self.prev_button.disabled = single or self._index == 0
-        self.next_button.disabled = single or self._index == len(self._pages) - 1
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if self._author_id is not None and interaction.user.id != self._author_id:
-            await interaction.response.send_message(
-                "본인만 조작할 수 있어요.", ephemeral=True
-            )
-            return False
-        return True
-
-    async def _show(self, interaction: discord.Interaction) -> None:
-        self._sync_buttons()
-        await interaction.response.edit_message(embed=self.current, view=self)
-
-    @discord.ui.button(label="이전", style=discord.ButtonStyle.secondary)
-    async def prev_button(
-        self, interaction: discord.Interaction, _button: discord.ui.Button
-    ) -> None:
-        self._index = max(0, self._index - 1)
-        await self._show(interaction)
-
-    @discord.ui.button(label="다음", style=discord.ButtonStyle.secondary)
-    async def next_button(
-        self, interaction: discord.Interaction, _button: discord.ui.Button
-    ) -> None:
-        self._index = min(len(self._pages) - 1, self._index + 1)
-        await self._show(interaction)

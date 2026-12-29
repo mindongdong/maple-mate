@@ -12,7 +12,6 @@ import pytest
 
 from maple_mate.bot import podium_card
 from maple_mate.compare.fields import power
-from maple_mate.news import commands as news_commands
 from maple_mate.news import service
 from maple_mate.onboarding import start
 from maple_mate.registration.realm import Realm
@@ -228,20 +227,6 @@ async def test_someone_who_was_here_before_is_quiet(server, news):
     news.welcomed.add((GUILD_ID, ME))  # 이관 때 넣은 기록
     await news.join()
     assert news.sent == []
-
-
-async def test_leaving_is_quiet(server, news, monkeypatch):
-    server.fill(2)
-
-    async def nothing(*args, **kwargs):
-        return None
-
-    monkeypatch.setattr(service, "leave", nothing)
-    monkeypatch.setattr(news_commands, "_show_change", nothing)
-    click = Start(server, 1, news_commands.LEAVE_ID)
-    click.client.get_channel = news.get_channel
-    await news_commands.handle_leave(server.deps, click)
-    assert news.sent == [] and news.welcomed == set()
 
 
 # ── 실패해도 참여한 사람의 화면은 그대로 ────────────────────────────────────

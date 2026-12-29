@@ -12,7 +12,6 @@ import discord
 from ..bot import texts
 from ..bot.embeds import make_embed
 from ..dependencies import Deps
-from ..guide.commands import TUTORIAL_URL
 from ..news import service as news
 from ..scheduler.commands import open_button
 from ..settings.server import missing_permissions, news_select
@@ -20,6 +19,7 @@ from .start import settings_button, start_button
 
 log = logging.getLogger(__name__)
 
+TUTORIAL_URL = "https://maplemate.site/getting-started"
 _NEEDED = ("view_channel", "send_messages", "embed_links")
 _MAX_TRIES = 3
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다

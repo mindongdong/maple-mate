@@ -36,7 +36,6 @@ from maple_mate.bot.canvas import (
 from maple_mate.bot.character_card import (
     CharacterTile,
     render_character_list,
-    render_registered,
 )
 from maple_mate.bot.daily_card import (
     MAX_STARS,
@@ -575,10 +574,6 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),
     "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,
-    "등록 완료": lambda: render_registered("단풍이", 285, "스카니아", _picture("mage")),
-    "등록 완료, 긴 이름과 그림 없음": lambda: render_registered(
-        LONG, 300, "챌린저스4", None
-    ),
     "스케줄러 홈, 1명": lambda: _home(_THREE_LEFT[0]),
     "스케줄러 홈, 3명": lambda: _home(*_THREE_LEFT),
     "스케줄러 홈, 넥슨 장애": lambda: _home(

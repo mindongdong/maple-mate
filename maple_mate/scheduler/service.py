@@ -464,7 +464,7 @@ async def mark_alerted(
     return marked is not None
 
 
-# ── 본인 키 + 등록 캐릭터 전체 해석 (DB, bitik _self_target 패턴) ──────────────
+# ── 본인 키 + 등록 캐릭터 전체 해석 (DB) ──────────────
 
 
 async def resolve_self_characters(
@@ -478,14 +478,10 @@ async def resolve_self_characters(
     """
     target = await get_my_history_target(session_factory, discord_user_id)
     if target is None:
-        return None, [], "등록된 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
+        return None, [], texts.ME_CHARACTER_EMPTY
     if target.api_key_encrypted is None:
         if await key_state(session_factory, discord_user_id) is KeyState.INVALID:
             return None, [], texts.KEY_DEAD
-        return (
-            None,
-            [],
-            "개인 키 미등록이라 스케줄러를 볼 수 없어요. `/키등록`으로 키를 추가해 주세요.",
-        )
+        return None, [], texts.ME_ALERT_NEEDS_KEY
     characters = await get_characters(session_factory, discord_user_id)
     return target.api_key_encrypted, [(c.ocid, c.nickname) for c in characters], None

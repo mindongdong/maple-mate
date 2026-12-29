@@ -9,8 +9,7 @@
 
 스냅샷 키 = (discord_user_id, ocid, snapshot_date) — 캐릭터(ocid) 차원 포함(ADR-0018), 서버와 무관(ADR-0035).
 조회는 대상 캐릭터의 ocid 로 거른다.
-집계·매칭 키도 전부 ocid 다(labels = ocid → 표시 라벨) — 같은 유저의 캐릭터 N개가 한 판에 공존하는
-`/내캐릭터 경험치`와 유저당 대표 1캐릭인 서버 리더보드가 같은 파이프라인을 쓴다.
+집계·매칭 키도 전부 ocid 다(labels = ocid → 표시 라벨) — 같은 유저의 캐릭터 N개가 한 판에 나온다.
 """
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ class LeaderRow:
     """순위표 1행(전달 계층이 표로 렌더).
 
     ocid 는 라이브 레벨 덮어쓰기(with_live_levels)의 매칭 키(캐릭터 차원, ADR-0018 —
-    `/내캐릭터`는 한 유저의 캐릭터 N행이라 유저 키로는 구분 불가). nickname 은 표시 라벨
+    한 유저의 캐릭터 N행이라 유저 키로는 구분 불가). nickname 은 표시 라벨
     (캐릭터 닉). exp_rate 는 레벨 내 경험치 백분율(있을 때만
     'Lv.287 (45.2%)'). level·exp_rate 는 표시 시 character/basic 라이브 값으로 덮어써진다.
     """
@@ -436,7 +435,7 @@ async def history_progress(
     """그래프용 캐릭터별 진행도 시계열(라벨 → [(날짜, progress|None), ...]) — `dates` 만 조회.
 
     labels = ocid → 표시 라벨. 조회도 그 ocid 들만(수집이 전 캐릭터로 확장돼도 표시 대상은
-    호출측이 정한다 — 서버 리더보드는 대표 ocid, `/내캐릭터`는 내 캐릭 전부. ADR-0018).
+    호출측이 정한다 — ADR-0018).
     `dates` = 그래프 기간의 샘플 날짜(`sample_dates`, 오름차순, 끝 = 기준일). 각 날짜 d 의
     progress = character_level + exp_rate/100(예: Lv.287 45.2% → 287.452) — 레벨업을 넘어
     연속이다. exp_rate 가 없거나 그날 스냅샷이 없으면 None(선 끊김). 절대 progress 만 반환한다.

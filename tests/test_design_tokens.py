@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageColor, ImageFont
 
-from maple_mate.bot import canvas, embeds, table_image, tokens
+from maple_mate.bot import canvas, embeds, tokens
 from maple_mate.bot.canvas import Canvas
 from scripts.card_gallery import SAMPLES
 
@@ -63,7 +63,7 @@ def test_embed_and_grade_colors_come_from_the_css():
         "에픽": "epic",
         "레어": "rare",
     }
-    assert table_image.GRADE_COLORS == {
+    assert canvas.GRADE_COLORS == {
         grade: _css_rgb(f"grade-{name}") for grade, name in grades.items()
     }
 

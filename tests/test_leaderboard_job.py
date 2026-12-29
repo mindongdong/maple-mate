@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 
 from maple_mate.leaderboard import broadcast
-from maple_mate.registration.realm import Realm
 
 pytestmark = pytest.mark.usefixtures("challengers_enabled")
 
@@ -92,48 +91,3 @@ async def test_refresh_always_backfills_then_fetches(monkeypatch):
     skipped = await broadcast.refresh(_deps(), [object()], date(2026, 6, 13))
     assert calls == ["backfill", "fetch"]  # 게이트 없이 항상 백필 → 적재
     assert skipped == 2
-
-
-# ── ensure_guild_data: 온디맨드(그 realm 빈 과거일 백필 — 표시는 build_payload 라이브) ──
-
-
-async def test_ensure_guild_data_backfills_realm_gaps(monkeypatch):
-    seen = {}
-
-    async def get_all_character_targets(sf, guild_id, realm=None):
-        seen["realm"] = realm
-        # 같은 유저의 캐릭터 2개 — 수집은 대표만이 아니라 등록 전 캐릭터(ADR-0018 결정 5).
-        return [
-            SimpleNamespace(discord_user_id=10, nickname="손바", ocid="o1"),
-            SimpleNamespace(discord_user_id=10, nickname="부캐", ocid="o2"),
-        ]
-
-    backfilled: list[int] = []
-
-    async def backfill(deps, targets):
-        backfilled.append(len(targets))
-
-    monkeypatch.setattr(
-        broadcast, "get_all_character_targets", get_all_character_targets
-    )
-    monkeypatch.setattr(broadcast.service, "backfill", backfill)
-    await broadcast.ensure_guild_data(_deps(), 1, Realm.CHALLENGERS)
-    assert seen["realm"] is Realm.CHALLENGERS  # 그 realm 캐릭터만(realm 혼합 없음)
-    assert backfilled == [2]  # 전 캐릭터의 이력 공백만 메움(현재값은 라이브)
-
-
-async def test_ensure_guild_data_noop_when_no_targets(monkeypatch):
-    backfilled: list[int] = []
-
-    async def get_all_character_targets(sf, guild_id, realm=None):
-        return []  # 등록 캐릭터 없음
-
-    async def backfill(deps, targets):
-        backfilled.append(len(targets))
-
-    monkeypatch.setattr(
-        broadcast, "get_all_character_targets", get_all_character_targets
-    )
-    monkeypatch.setattr(broadcast.service, "backfill", backfill)
-    await broadcast.ensure_guild_data(_deps(), 1)
-    assert backfilled == []  # 대상 0 → 백필 안 함

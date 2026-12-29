@@ -1,25 +1,22 @@
-"""서버 소식 잡·버튼 단위테스트 (ADR-0031). DB·넥슨·디스코드는 페이크로 막고 제어흐름만 본다."""
+"""서버 소식 잡 단위테스트 (ADR-0031). DB·넥슨·디스코드는 페이크로 막고 제어흐름만 본다."""
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 
 import discord
 import httpx
 import pytest
 
-from maple_mate.compare import people
-from maple_mate.news import broadcast, commands, service
+from maple_mate.news import broadcast, service
 from maple_mate.news.messages import Message
 from maple_mate.news.rules import DAY_START_HOUR, Entry, PairState
 from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
-from maple_mate.onboarding import start
 from maple_mate.registration import service as registration
-from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
@@ -60,26 +57,11 @@ class _Store:
         self.pairs: dict = {}
         self.pruned: list = []
         self.channels: list[tuple[int, int]] = []
-        self.stopped = False  # 참여자만 보던 방식으로 켜져 있던 서버
         self.boards: list[tuple[int, int]] = []
         self.fetched = 0
 
         async def participant_ids(sf, guild_id):
             return [m for m in self.members if m in self.keys]
-
-        async def is_member(sf, guild_id, user_id):
-            return user_id in self.members
-
-        async def has_personal_key(sf, user_id):
-            return user_id in self.keys
-
-        async def join(sf, guild_id, user_id):
-            if user_id not in self.members:
-                self.members.append(user_id)
-
-        async def leave(sf, guild_id, user_id):
-            if user_id in self.members:
-                self.members.remove(user_id)
 
         async def get_targets(sf, guild_id, user_ids=None, realm=None):
             return [
@@ -117,17 +99,6 @@ class _Store:
         async def enabled_channels(sf, guild_id=None):
             return list(self.channels)
 
-        async def needs_channel(sf, guild_id):
-            return self.stopped
-
-        async def enable_channel(sf, guild_id, channel_id):
-            self.channels, self.stopped = [(guild_id, channel_id)], False
-
-        async def disable_channel(sf, guild_id, channel_id):
-            was_on = self.stopped or (guild_id, channel_id) in self.channels
-            self.channels, self.stopped = [], False
-            return was_on
-
         async def enhance_switches(sf, guild_id):
             return {}  # 강화 소식은 `test_news_enhance_job.py` 가 본다
 
@@ -145,12 +116,16 @@ class _Store:
                 monkeypatch.setattr(service, name, fake)
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
         monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
-        monkeypatch.setattr(commands, "has_personal_key", has_personal_key)
 
 
 @pytest.fixture
 def store(monkeypatch) -> _Store:
     return _Store(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def fresh_memory():
+    broadcast._outages.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -682,289 +657,6 @@ async def test_job_removes_old_boards(store, error, left):
     await broadcast.run_news_job(bot, DEPS)
     assert store.boards == left
     assert deleted == ([] if error else [555])
-
-
-# ── 버튼·명령 ───────────────────────────────────────────────────────────────
-
-
-class _Response:
-    def __init__(self):
-        self.sent, self.edited, self.modals, self.deferred = [], [], [], []
-
-    def is_done(self):
-        return bool(self.deferred or self.sent or self.edited or self.modals)
-
-    async def send_message(self, **kwargs):
-        self.sent.append(kwargs)
-
-    async def edit_message(self, **kwargs):
-        self.edited.append(kwargs)
-
-    async def send_modal(self, modal):
-        self.modals.append(modal)
-
-    async def defer(self, **kwargs):
-        self.deferred.append(kwargs)
-
-
-class _Message:
-    """버튼이 달린 메시지. ephemeral=False 면 채널에 남은 옛 현황판이나 소식이다."""
-
-    def __init__(self, *, ephemeral=False):
-        self.flags, self.deleted = SimpleNamespace(ephemeral=ephemeral), False
-
-    async def delete(self):
-        self.deleted = True
-
-
-def _interaction(
-    custom_id="",
-    user_id=1,
-    at=0.0,
-    message=None,
-    manager=False,
-    channel_type=discord.ChannelType.text,
-    bot_permissions=None,
-    options=(),
-):
-    followups = []
-
-    async def send(**kwargs):
-        followups.append(kwargs)
-
-    deps = SimpleNamespace(session_factory=object(), nexon=object())
-    return SimpleNamespace(
-        data={"custom_id": custom_id},
-        created_at=datetime.fromtimestamp(1_000_000 + at, tz=timezone.utc),
-        guild=_guild(),
-        guild_id=9,
-        channel_id=100,
-        channel=SimpleNamespace(type=channel_type),
-        user=SimpleNamespace(id=user_id),
-        client=SimpleNamespace(deps=deps),
-        message=message or _Message(),
-        response=_Response(),
-        followup=SimpleNamespace(send=send),
-        permissions=discord.Permissions(manage_guild=manager),
-        app_permissions=bot_permissions or discord.Permissions.all(),
-        namespace=discord.app_commands.Namespace(
-            SimpleNamespace(_state=None, guild=None, guild_id=9), {}, list(options)
-        ),
-        followups=followups,
-    )
-
-
-@pytest.fixture(autouse=True)
-def fresh_memory():
-    broadcast._outages.clear()
-    commands._POSITION_COOLDOWN._buckets.clear()
-    commands._SETTING_COOLDOWN._buckets.clear()
-
-
-def _shown(message: dict) -> tuple[str, list[str]]:
-    """(본인만 보이는 답의 문구, 버튼 id)."""
-    return message["embed"].description, [b.custom_id for b in message["view"].children]
-
-
-async def _click(custom_id, **kwargs):
-    interaction = _interaction(custom_id, **kwargs)
-    await commands.handle_component(interaction)
-    return interaction
-
-
-@pytest.mark.parametrize(
-    ("user_id", "button"), [(3, "mm:start:join"), (99, "mm:start:key")]
-)
-@pytest.mark.parametrize("on_board", [True, False])
-async def test_old_join_button_opens_start_and_does_not_join(
-    store, monkeypatch, user_id, button, on_board
-):
-    """새 참여는 강화·파괴 소식도 켠다. 그 말이 있는 동의 화면을 거쳐야 한다."""
-
-    async def characters(*args):
-        return [start.service.CharacterInfo("o", "캐릭", 200, True)]
-
-    async def no_picture(*args):
-        return None
-
-    async def no_key(*args):
-        return KeyState.NONE
-
-    async def edit(**kwargs):
-        edits.append(kwargs)
-
-    for name in ("is_member", "has_personal_key"):
-        fake = getattr(commands if name == "has_personal_key" else service, name)
-        monkeypatch.setattr(people, name, fake)
-    monkeypatch.setattr(start.service, "get_characters", characters)
-    monkeypatch.setattr(start, "render_list", no_picture)
-    monkeypatch.setattr(start, "key_state", no_key)
-    start._OPEN_COOLDOWN._buckets.clear()
-    edits: list[dict] = []
-    message = _Message(ephemeral=not on_board)
-    interaction = _interaction(commands.JOIN_ID, user_id=user_id, message=message)
-    interaction.edit_original_response = edit
-    await commands.handle_component(interaction)
-    assert store.members == [1, 2]
-    answers = interaction.response.sent if on_board else interaction.response.edited
-    assert len(answers) == 1 and (not on_board or answers[0]["ephemeral"] is True)
-    shown = (answers + edits)[-1]
-    assert button in [b.custom_id for b in shown["view"].children]
-    assert message.deleted is on_board  # 옛 현황판에는 명단이 있다
-
-
-async def test_leave_from_an_old_board_answers_privately_and_removes_it(store):
-    interaction = await _click(commands.LEAVE_ID, user_id=1)
-    assert store.members == [2]
-    [sent] = interaction.response.sent
-    assert sent["ephemeral"] is True and _shown(sent)[1] == [commands.JOIN_ID]
-    assert interaction.message.deleted
-
-
-async def test_my_status_message_is_changed_in_place(store):
-    message = _Message(ephemeral=True)
-    interaction = await _click(commands.LEAVE_ID, message=message)
-    assert interaction.response.sent == [] and not message.deleted
-    assert _shown(interaction.response.edited[0])[1] == [commands.JOIN_ID]
-
-
-async def test_settings_show_only_my_status(store):
-    interaction = _interaction()
-    await commands.handle_settings(DEPS, interaction)
-    [sent] = interaction.response.sent
-    assert sent["ephemeral"] is True and _shown(sent)[1] == [commands.LEAVE_ID]
-    # 키를 지운 참여자는 참여가 남아 있고, 그대로 두거나 취소할 수 있다.
-    store.keys.remove(1)
-    interaction = _interaction()
-    await commands.handle_settings(DEPS, interaction)
-    text, ids = _shown(interaction.response.sent[0])
-    assert "API 키를 등록하면" in text and ids == [commands.JOIN_ID, commands.LEAVE_ID]
-
-
-async def test_only_managers_are_told_to_pick_a_channel_again(store):
-    store.stopped = True
-    member = _interaction(user_id=2)
-    await commands.handle_settings(DEPS, member)
-    text, _ = _shown(member.response.sent[0])
-    assert "없어져" not in text and "소식을 올리는 채널이 없어요" in text
-    manager = _interaction(manager=True)
-    await commands.handle_settings(DEPS, manager)
-    text, _ = _shown(manager.response.sent[0])
-    assert "참여자만 보던 방식이 없어져" in text and "`/소식알림 켜기`" in text
-    store.members = []
-    manager = await _click("mm:news:position:main", manager=True)
-    [notice] = manager.followups
-    assert notice["ephemeral"] is True and "없어져" in notice["embed"].description
-    # 다시 고르면 안내가 사라진다.
-    await commands.handle_enable(DEPS, _interaction(manager=True))
-    manager = _interaction(manager=True)
-    await commands.handle_settings(DEPS, manager)
-    assert "없어" not in _shown(manager.response.sent[0])[0]
-
-
-async def test_enable_picks_this_channel(store):
-    store.channels = [(9, 200), (9, 300)]
-    interaction = _interaction(manager=True)
-    await commands.handle_enable(DEPS, interaction)
-    assert store.channels == [(9, 100)]
-    assert _shown(interaction.response.sent[0])[1] == ["mm:me:home"]
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "reason"),
-    [
-        ({"manager": False}, "서버 관리 권한"),
-        ({"channel_type": discord.ChannelType.private_thread}, "비공개 스레드"),
-        (
-            {"options": [{"type": 3, "name": "공개", "value": "members"}]},
-            "채널에 공개",
-        ),
-        ({"bot_permissions": discord.Permissions(view_channel=True)}, "파일 첨부"),
-    ],
-)
-async def test_enable_is_refused(store, kwargs, reason):
-    interaction = _interaction(**{"manager": True, **kwargs})
-    await commands.handle_enable(DEPS, interaction)
-    [sent] = interaction.response.sent
-    assert sent["ephemeral"] is True and reason in sent["embed"].description
-    assert store.channels == []
-
-
-async def test_disable_needs_permission_and_works_on_a_stopped_channel(store):
-    store.stopped = True
-    member = _interaction()
-    await commands.handle_disable(DEPS, member)
-    assert store.stopped and member.response.sent[0]["ephemeral"] is True
-    await commands.handle_disable(DEPS, _interaction(manager=True))
-    assert not store.stopped
-    again = _interaction(manager=True)
-    await commands.handle_disable(DEPS, again)
-    assert "받고 있지 않았어요" in again.response.sent[0]["embed"].description
-
-
-def test_channel_command_is_shown_to_managers_only():
-    from maple_mate.bot.core import MapleMateBot
-
-    bot = MapleMateBot(deps=object(), dev_guild_id=None)
-    bot._register_commands()
-    group = bot.tree.get_command("소식알림")
-    assert group.default_permissions == discord.Permissions(manage_guild=True)
-    assert group.get_command("켜기").parameters == []
-
-
-async def test_position_keeps_the_place_of_a_friend_whose_check_failed(
-    store, monkeypatch
-):
-    async def progress_on(deps, ocid, day):
-        return None
-
-    async def build_position(nexon, me, scene, weekly):
-        assert set(scene.roster) == {"o1", "o2"} and "o2" not in scene.current
-        return Message(discord.Embed(title="위치"))
-
-    monkeypatch.setattr(service, "progress_on", progress_on)
-    monkeypatch.setattr(commands, "build_position", build_position)
-    store.channels = [(9, 100)]
-    store.entries = {"o2": _entry(288.34), "gone": _entry(295.0)}
-    store.progress = {"o1": 288.30}
-    interaction = _interaction("mm:news:position:main")
-    await commands.handle_component(interaction)
-    assert interaction.followups[0]["embed"].title == "위치"
-
-
-async def test_position_is_private_and_limited(store, monkeypatch):
-    async def progress_on(deps, ocid, day):
-        return None
-
-    async def build_position(nexon, me, scene, weekly):
-        assert me == "o1" and scene.realm is Realm.MAIN
-        return Message(discord.Embed(title="위치"))
-
-    monkeypatch.setattr(service, "progress_on", progress_on)
-    monkeypatch.setattr(commands, "build_position", build_position)
-    # 채널 설정은 보지 않는다 — 소식을 끈 채널에 남은 버튼도 본인에게만 답한다.
-    first = await _click("mm:news:position:main")
-    assert first.response.deferred[0]["ephemeral"] is True
-    assert first.followups[0]["embed"].title == "위치"
-    assert first.followups[0]["ephemeral"] is True
-    again = await _click("mm:news:position:main", at=9)
-    assert again.followups == [] and again.response.sent[0]["ephemeral"] is True
-    later = await _click("mm:news:position:main", at=11)
-    assert len(later.followups) == 1
-
-
-async def test_position_for_non_participant_does_not_use_the_cooldown(store):
-    store.members, store.keys = [1, 2, 3], {1, 2}  # 3은 키가 없는 참여자
-    for user_id, at in ((3, 0), (3, 1), (99, 0)):
-        interaction = await _click("mm:news:position:main", user_id=user_id, at=at)
-        [sent] = interaction.response.sent
-        assert sent["ephemeral"] is True and "참여하면" in sent["embed"].description
-
-
-async def test_other_components_are_ignored(store):
-    interaction = _interaction("mm:panel:exp")
-    await commands.handle_component(interaction)
-    assert not interaction.response.is_done()
 
 
 # ── 넥슨 조회(실제 클라이언트) ──────────────────────────────────────────────

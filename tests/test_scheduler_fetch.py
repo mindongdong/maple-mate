@@ -320,7 +320,7 @@ def test_every_change_of_key_or_characters_forgets_the_values():
         source = path.read_text(encoding="utf-8")
         if count := len(changes.findall(source)):
             found[path.name] = (count, source.count("fetch.forget("))
-    assert found == {"start.py": (1, 1), "me.py": (2, 2), "commands.py": (4, 4)}
+    assert found == {"start.py": (1, 1), "me.py": (2, 2)}
 
 
 # ── 얼굴 ────────────────────────────────────────────────────────────────────

@@ -19,11 +19,8 @@ from ..metrics import service as metrics
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import key_state
-from ..registration import prompt as register_prompt
 from ..scheduler.commands import OPEN_COMMAND
 from . import command_links, emojis, old_buttons, texts
-from .comparison import TooManyTargets
-from .cooldowns import cooldown_embed
 from .embeds import make_embed
 
 log = logging.getLogger(__name__)
@@ -35,25 +32,7 @@ DISCONNECT_GRACE = 60.0
 async def on_app_command_error(
     interaction: discord.Interaction, error: app_commands.AppCommandError
 ) -> None:
-    """트리 공통 에러 핸들러 (스케일 튜닝 3-3).
-
-    CommandOnCooldown 은 ephemeral 로 남은 시간 안내(쿨다운은 callback 실행 전이라
-    defer 미수행 → response 로 응답). 그 외는 앱로그만 — 명령별 에러 임베드 경로는
-    각 핸들러가 이미 처리하므로 여기는 최종 안전망.
-    """
-    if isinstance(error, app_commands.CommandOnCooldown):
-        embed = cooldown_embed(error.retry_after)
-        if interaction.response.is_done():
-            await interaction.followup.send(embed=embed, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-        return
-    # 비교 대상 지정 상한(ADR-0021) — 쿨다운보다 먼저 걸러져 쿨다운 미소모.
-    if isinstance(error, TooManyTargets):
-        await interaction.response.send_message(
-            embed=make_embed("대상 지정", str(error)), ephemeral=True
-        )
-        return
+    """트리 공통 에러 핸들러. 화면의 오류는 각 핸들러가 이미 답했으므로 여기는 최종 안전망이다."""
     # 디스코드 화면에 남아 있는 옛 명령 — 답하지 않으면 '응답하지 않음'으로만 보인다.
     if isinstance(
         error, app_commands.CommandNotFound | app_commands.CommandSignatureMismatch
@@ -73,7 +52,7 @@ class MapleMateBot(discord.Client):
         # 쓰는 것만 요청한다(docs/STATE.md).
         # guilds: 서버와 채널 캐시 — 소식을 올릴 곳을 찾고 서버에서 나간 것을 안다.
         # members(특권, ADR-0015): 서버 별명과 서버를 떠났는지 — 소식의 guild.chunk,
-        # /비교와 패널의 get_member. ⚠️ 개발자 포털의 Server Members Intent 가
+        # /비교의 get_member. ⚠️ 개발자 포털의 Server Members Intent 가
         # 꺼져 있으면 디스코드가 연결을 끊어(4014) 봇이 뜨지 않는다.
         intents = discord.Intents(guilds=True, members=True)
         # 비교 임베드의 유저 태그(@닉)는 '누가 어떤 캐릭 주인'인지 표시용 — 핑(알림)은 울리지
@@ -84,7 +63,7 @@ class MapleMateBot(discord.Client):
         self.deps = deps
         self._dev_guild_id = dev_guild_id
         self.tree = app_commands.CommandTree(self)
-        self.tree.error(on_app_command_error)  # 쿨다운 ephemeral 안내 + 최종 안전망
+        self.tree.error(on_app_command_error)  # 없어진 명령 안내 + 최종 안전망
         self.scheduler: AsyncIOScheduler | None = (
             None  # 봇이 소유(setup_hook 시작 / close 종료)
         )
@@ -126,18 +105,13 @@ class MapleMateBot(discord.Client):
         """고정 custom_id 버튼·입력창 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 한다(ADR-0026)."""
         if interaction.type is discord.InteractionType.component:
             from ..compare.commands import handle_component as handle_compare
-            from ..news.commands import handle_component as handle_news
             from ..onboarding.start import handle_component as handle_start
-            from ..panel.commands import handle_component as handle_panel
             from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.me import handle_component as handle_me
             from ..settings.server import handle_component as handle_server
 
             pressed = interaction.data.get("custom_id")
             old_buttons.reroute(interaction)
-            await register_prompt.handle_component(interaction)
-            await handle_panel(interaction)
-            await handle_news(interaction)
             await handle_compare(interaction)
             await handle_start(interaction)
             await handle_me(interaction)
@@ -173,33 +147,13 @@ class MapleMateBot(discord.Client):
         await super().close()
 
     def _register_commands(self) -> None:
-        """도메인별 commands.setup 을 모아 트리에 등록. 새 명령은 도메인 commands.py 에 추가."""
-        from ..character.commands import setup as setup_character
+        """트리에 등록한다. 서버의 명령은 `/비교`, 봇 DM 은 `/스케줄러` 하나뿐이다(ADR-0034, ADR-0036)."""
         from ..compare.commands import setup as setup_compare
-        from ..guide.commands import setup as setup_guide
-        from ..leaderboard.commands import setup_leaderboard
-        from ..mychar.commands import setup as setup_mychar
-        from ..news.commands import setup as setup_news
-        from ..notification.commands import setup as setup_notification
-        from ..panel.commands import setup as setup_panel
-        from ..registration.commands import setup as setup_registration
         from ..scheduler.commands import setup as setup_scheduler
         from ..settings.me import setup as setup_me
-        from ..union.commands import setup as setup_union
 
-        setup_compare(self)  # /비교
-        setup_registration(self)
-        setup_union(self)
-        setup_character(self)  # /스펙
-        setup_mychar(self)  # /내캐릭터 (본인 캐릭터끼리 비교 — 솔로 모드)
-        # /비틱은 효용 낮아 봇에서 숨김(ADR-0017 작업지시서 #1). bitik/ 코드·테스트는 보존 —
-        # 부활 시 setup_bitik import + 호출 두 줄만 되돌리면 됨.
-        setup_leaderboard(self)  # /경험치
+        setup_compare(self)  # /비교 · 유저 우클릭 `나와 비교`
         setup_scheduler(self)  # /스케줄러 (봇 DM)
-        setup_notification(self)  # /썬데이
-        setup_news(self)  # /소식알림 · /소식설정
-        setup_guide(self)  # /가이드 (봇 기능 안내 · /핑 흡수)
-        setup_panel(self)  # /패널 · 유저 우클릭 메뉴 (명령 입력 없는 진입점)
         setup_me(self)  # 유저 우클릭 `메이트 설정`
 
     async def on_ready(self) -> None:

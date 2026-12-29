@@ -23,7 +23,6 @@ from ..bot.embeds import make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..dependencies import Deps
-from ..guide.commands import TUTORIAL_URL
 from ..mychar.commands import handle_my_exp, handle_my_spec
 from ..news import service as news
 from ..nexon.client import KST
@@ -48,6 +47,7 @@ from ..onboarding.start import (
     _too_soon,
     start_button,
 )
+from ..onboarding.welcome import TUTORIAL_URL
 from ..registration import service
 from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_info, key_state
@@ -378,11 +378,11 @@ async def _compare_mine(
 
 
 async def _my_level(deps: Deps, interaction: discord.Interaction) -> None:
-    await handle_my_exp(deps, interaction, ephemeral=True)
+    await handle_my_exp(deps, interaction)
 
 
 async def _my_power(deps: Deps, interaction: discord.Interaction) -> None:
-    await handle_my_spec(deps, interaction, [], ephemeral=True)
+    await handle_my_spec(deps, interaction, [])
 
 
 # ── 알림 ────────────────────────────────────────────────────────────────────

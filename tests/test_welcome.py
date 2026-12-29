@@ -9,10 +9,10 @@ import discord
 import pytest
 
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.guide.commands import TUTORIAL_URL
 from maple_mate.guilds import cleanup
 from maple_mate.metrics import service as metrics
 from maple_mate.news import service
+from maple_mate.onboarding.welcome import TUTORIAL_URL
 
 from .test_settings_server import GUILD_ID, Channel, make_guild
 

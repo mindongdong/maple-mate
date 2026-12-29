@@ -1,21 +1,18 @@
-"""`/스펙` 비교 카드 (ADR-0033) — 순위별 표정·걷기 프레임·GIF 렌더·서버 별명."""
+"""내 캐릭터 전투력 카드 (ADR-0033) — 순위별 표정·걷기 프레임·GIF 렌더."""
 
 from __future__ import annotations
 
 import io
 from types import SimpleNamespace
 
-import discord
 import pytest
 from PIL import Image
 
-from maple_mate.bot import comparison
 from maple_mate.bot.canvas import ACCENT, SCALE, Canvas, foot_y, load_character
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.character import motion
 from maple_mate.character.commands import rank_emotions
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
-from maple_mate.registration.service import Target
 
 _RED = (200, 30, 30)
 
@@ -156,24 +153,3 @@ async def test_walk_frames_is_all_or_nothing():
     fail = True
     assert await motion.walk_frames(nexon, "https://img/a", "E03") == []
     assert await motion.walk_frames(nexon, None, "E03") == []
-
-
-def test_owner_name_uses_server_nickname():
-    members = {1: SimpleNamespace(display_name="수찬")}
-    guild = SimpleNamespace(get_member=members.get)
-
-    def name(uid, where=guild):
-        return comparison.owner_name(
-            where, Target(guild_id=1, discord_user_id=uid, nickname="닉", ocid="o")
-        )
-
-    assert name(1) == "수찬"
-    assert name(2) == ""  # 서버를 나간 유저
-    assert name(0) == ""  # 미등록 캐릭터
-    assert name(1, None) == ""
-
-
-def test_image_message_without_targets_has_no_legend():
-    embed, _ = comparison.image_message("t", b"GIF", [], filename="spec.gif")
-    assert embed.description is None
-    assert isinstance(embed, discord.Embed)

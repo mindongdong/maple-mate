@@ -1,8 +1,7 @@
 """스타포스 기대값·운빨 엔진 (순수). 메소 컬럼(기대/실제)과 운빨 백분위 산출.
 
 - expected_meso: 마르코프 흡수 기대비용(시작★→최종★). 파괴→12성 되돌림을 고정점으로 풀이.
-- actual_meso: 이력 시도들의 시도당 정가 비용 합산(파괴 추가비 0). /비틱 등 정가 경로 전용.
-- actual_paid_meso: 실지불(할인 반영) 합산 — /스타포스 운빨·손익의 분자(ADR-0016).
+- actual_paid_meso: 실지불(할인 반영) 합산 — 운빨·손익의 분자(ADR-0016).
 - net_meso: 총 사용 − 기댓값 (기댓값 대비 손익, CONTEXT.md).
 - meso_luck_percentile: 실제 총 메소가 가능한 결과 분포에서 상위 몇 %인지(ADR-0002).
   손익과 같은 메소 기반 → 정렬 일치, 파괴 손해 반영. 몬테카를로(레벨 무관 시도분포 캐시).
@@ -110,20 +109,11 @@ def expected_meso(
     return a[start_star] + b[start_star] * x
 
 
-def actual_meso(level: int, before_stars: Iterable[int]) -> int:
-    """이력 시도들의 실제 소모(분자, 정가). 각 행 cost(level, before_star) 합. 파괴 추가비 0.
-
-    재등반 시도는 이력에 별도 행으로 이미 존재(before_star 가 낮아짐) → 자동 반영.
-    /비틱(정가 경로) 전용. /스타포스 는 actual_paid_meso(할인 반영)를 쓴다(ADR-0016).
-    """
-    return sum(cost(level, s) for s in before_stars)
-
-
 def actual_paid_meso(level: int, attempts: Iterable[tuple[int, bool]]) -> float:
     """이력 시도들의 실지불 합(분자, 할인 반영). attempts = [(before_star, 할인적용여부), ...].
 
     각 시도의 **실제** 할인 플래그로 정확 계산(ADR-0016 §3-3): 할인 시 정가×0.7, 아니면 정가.
-    float 유지(표시에서 정수화). 무이벤트(전부 False)면 actual_meso 와 동일.
+    float 유지(표시에서 정수화). 무이벤트(전부 False)면 정가 합산이다.
     """
     return sum(
         discounted_cost(level, s) if discounted else float(cost(level, s))
