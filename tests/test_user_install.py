@@ -111,8 +111,8 @@ OPEN_COMMANDS = {
     "대표지정",
     "캐릭터목록",
     "내캐릭터",
-    "스케줄러",
 }
+DM_COMMANDS = {"스케줄러"}  # 봇 DM 에서만 보인다(ADR-0036). 배선은 test_scheduler_open
 GATED_COMMANDS = {"스케줄러알림", "공지알림", "썬데이알림"}
 CLOSED_COMMANDS = {
     "스펙",
@@ -139,7 +139,7 @@ def test_all_tree_commands_classified(bot):
         cmd.name
         for cmd in bot.tree.get_commands(type=discord.AppCommandType.chat_input)
     }
-    assert names == OPEN_COMMANDS | GATED_COMMANDS | CLOSED_COMMANDS
+    assert names == OPEN_COMMANDS | DM_COMMANDS | GATED_COMMANDS | CLOSED_COMMANDS
 
 
 def test_user_menus_are_guild_only(bot):
@@ -211,19 +211,6 @@ async def test_register_in_dm_is_for_the_user(monkeypatch, where):
     assert captured == {"register": 10, "key": 10}
     [sent] = interaction.followup.sent
     assert sent["file"].filename == "registered.png" and sent["ephemeral"]
-
-
-@pytest.mark.parametrize("where", _DMS)
-async def test_scheduler_in_dm_is_for_the_user(monkeypatch, where):
-    captured: list = []
-
-    async def fake_build(deps, user_id):
-        captured.append(user_id)
-        return [], "개인 키 미등록이라 스케줄러를 볼 수 없어요."
-
-    monkeypatch.setattr(sched_commands, "build_homeworks", fake_build)
-    await sched_commands.handle_scheduler(_deps(), _interaction(**where))
-    assert captured == [10]
 
 
 async def test_reminder_on_in_dm_subscribes_the_user(monkeypatch):

@@ -28,7 +28,7 @@ from ..history.potential_commands import handle_potential
 from ..history.service import DEFAULT_PRESET
 from ..leaderboard.commands import handle_leaderboard
 from ..registration.commands import handle_character_list
-from ..scheduler.commands import handle_scheduler
+from ..scheduler.commands import handle_open
 
 log = logging.getLogger(__name__)
 
@@ -42,12 +42,15 @@ _PANEL_FAILED = "⚠️ 불러오지 못했어요. 잠시 후 다시 시도해 �
 
 @dataclass(frozen=True)
 class _Action:
-    """패널 버튼 하나 — 모양 + 같은 명령의 슬래시 쿨다운 간격 + 실행할 핸들러."""
+    """패널 버튼 하나 — 모양 + 같은 명령의 슬래시 쿨다운 간격 + 실행할 핸들러.
+
+    cooldown 이 None 이면 간격과 답까지 핸들러가 맡는다.
+    """
 
     label: str
     style: discord.ButtonStyle
     row: int
-    cooldown: cooldowns.ComponentCooldown
+    cooldown: cooldowns.ComponentCooldown | None
     run: Callable[[Deps, discord.Interaction], Awaitable[None]]
 
 
@@ -88,7 +91,7 @@ _ACTIONS: dict[str, _Action] = {
         lambda d, i: handle_potential(d, i, [], DEFAULT_PRESET, None, None),
     ),
     "mm:panel:homework": _Action(
-        "내 숙제", _SECONDARY, 1, _spec_class(), lambda d, i: handle_scheduler(d, i)
+        "내 숙제", _SECONDARY, 1, None, lambda d, i: handle_open(i)
     ),
     "mm:panel:manage": _Action(
         "내 캐릭터 관리",
@@ -123,6 +126,9 @@ async def handle_component(interaction: discord.Interaction) -> None:
     """패널 버튼 클릭이면 그 명령을 기본값으로 실행한다(그 외 컴포넌트는 무시)."""
     action = _ACTIONS.get((interaction.data or {}).get("custom_id", ""))
     if action is None:
+        return
+    if action.cooldown is None:
+        await action.run(interaction.client.deps, interaction)  # type: ignore[attr-defined]
         return
     retry_after = action.cooldown.retry_after(interaction)
     if retry_after is not None:

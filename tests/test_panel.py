@@ -23,7 +23,6 @@ _HANDLERS = (
     "handle_leaderboard",
     "handle_starforce",
     "handle_potential",
-    "handle_scheduler",
     "handle_character_list",
 )
 
@@ -70,7 +69,7 @@ def _interaction(custom_id: str | None = None, user_id: int = 10, at: float = 0.
 
 @pytest.fixture
 def calls(monkeypatch) -> list[tuple]:
-    """조회 핸들러 7종을 기록용 페이크로 바꾼다. 기록 = (핸들러 이름, deps 뒤 인자들)."""
+    """조회 핸들러들을 기록용 페이크로 바꾼다. 기록 = (핸들러 이름, deps 뒤 인자들)."""
     recorded: list[tuple] = []
 
     def fake(name):
@@ -82,7 +81,8 @@ def calls(monkeypatch) -> list[tuple]:
     for name in _HANDLERS:
         monkeypatch.setattr(panel, name, fake(name))
     for action in panel._ACTIONS.values():  # 테스트마다 쿨다운 버킷 비우기
-        action.cooldown._buckets.clear()
+        if action.cooldown is not None:
+            action.cooldown._buckets.clear()
     return recorded
 
 
@@ -122,7 +122,6 @@ def test_panel_view_buttons_have_fixed_ids_in_two_rows():
         ("mm:panel:exp", "handle_leaderboard", ()),
         ("mm:panel:starforce", "handle_starforce", ([], DEFAULT_PRESET, None, None)),
         ("mm:panel:potential", "handle_potential", ([], DEFAULT_PRESET, None, None)),
-        ("mm:panel:homework", "handle_scheduler", ()),
         ("mm:panel:manage", "handle_character_list", ()),
     ],
 )
@@ -135,6 +134,20 @@ async def test_my_spec_targets_the_clicker(calls):
     interaction = _interaction("mm:panel:my-spec")
     await panel.handle_component(interaction)
     assert calls == [("handle_spec", "DEPS", ([interaction.user],))]
+
+
+async def test_homework_button_opens_the_scheduler_in_dm(calls, monkeypatch):
+    """없어진 화면은 가장 가까운 새 화면으로 잇는다. 답과 간격은 `mm:sch:open` 과 같은 처리가 맡는다."""
+    opened: list = []
+
+    async def handle_open(interaction) -> None:
+        opened.append(interaction)
+
+    monkeypatch.setattr(panel, "handle_open", handle_open)
+    interaction = _interaction("mm:panel:homework")
+    await panel.handle_component(interaction)
+    assert opened == [interaction]
+    assert not interaction.response.sent and not interaction.closed
 
 
 async def test_button_shows_private_loading_note_then_removes_it(calls):

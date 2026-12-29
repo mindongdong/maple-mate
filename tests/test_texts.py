@@ -71,7 +71,7 @@ _LEGACY = {
     "notification/toggle.py": (3, _SETTINGS),
     "panel/commands.py": (5, _SETTINGS),
     "bot/scheduler_card.py": (4, _SCHEDULER),
-    "scheduler/commands.py": (18, _SCHEDULER),
+    "scheduler/commands.py": (12, _SCHEDULER),
     "scheduler/service.py": (3, _SCHEDULER),
     "bitik/commands.py": (19, _OLD_COMMANDS),
     "bot/comparison.py": (5, _OLD_COMMANDS),
