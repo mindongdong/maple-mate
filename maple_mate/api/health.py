@@ -1,4 +1,4 @@
-"""`/health` — DB·디스코드·넥슨·잡의 상태 (#154).
+"""`/health` — DB·디스코드·넥슨·잡·오류·장애 채널의 상태 (#154, #155).
 
 로그인 없이 열리는 경로다. 정해진 값과 시각만 내보내고 자세한 오류는 로그에만 남긴다.
 
@@ -15,6 +15,7 @@ import time
 from datetime import datetime
 
 from ..dependencies import Deps
+from ..error_log.watch import ErrorCounter
 from ..nexon.client import KST
 from ..notification import scheduler
 
@@ -22,11 +23,14 @@ log = logging.getLogger(__name__)
 
 DB_TIMEOUT = 3.0
 CACHE_SECONDS = 5.0  # 공개 경로로 DB를 몰아치지 못하게 결과를 다시 쓴다
+_OPS_CHANNEL_NEEDS = ("view_channel", "send_messages", "embed_links")
 
 
 class Health:
     def __init__(self, deps: Deps) -> None:
         self._deps = deps
+        self.errors = ErrorCounter()  # main 이 루트 로거에 단다
+        self.ops_channel_id = deps.config.admin_channel_id
         self._since = datetime.now(KST)
         self._was_ready = False
         self._lock = asyncio.Lock()
@@ -51,11 +55,17 @@ class Health:
             if bot.scheduler
             else {}
         )
+        errors = self.errors.state()
+        # 끊긴 동안에는 채널 목록을 믿을 수 없다
+        ops_channel = self._ops_channel(bot) if discord == "ok" else "unknown"
 
         if db != "ok" or discord != "ok":
             status = "down"
-        elif nexon not in ("ok", "unknown") or any(
-            job["state"] == "late" for job in jobs.values()
+        elif (
+            nexon not in ("ok", "unknown")
+            or errors != "ok"
+            or ops_channel != "ok"
+            or any(job["state"] == "late" for job in jobs.values())
         ):
             status = "degraded"
         else:
@@ -70,7 +80,23 @@ class Health:
                 "checked_at": checked_at and checked_at.isoformat(timespec="seconds"),
             },
             "jobs": jobs,
+            "errors": errors,
+            "ops_channel": ops_channel,
         }
+
+    def _ops_channel(self, bot) -> str:
+        """봇의 알림과 운영 요약이 가는 채널. 여기에 못 쓰면 봇은 스스로 알릴 수 없다."""
+        try:
+            channel = bot.get_channel(self.ops_channel_id)
+            guild = getattr(channel, "guild", None)
+            if guild is None:
+                return "missing"
+            granted = channel.permissions_for(guild.me)
+        except Exception as exc:  # 500이 나가면 Railway가 봇을 다시 켠다
+            log.warning("헬스체크: 장애 채널을 확인하지 못함: %s", type(exc).__name__)
+            return "unknown"
+        allowed = all(getattr(granted, name) for name in _OPS_CHANNEL_NEEDS)
+        return "ok" if allowed else "forbidden"
 
     async def _read_db(self) -> tuple[str, dict[str, datetime] | None]:
         # DB가 멈추면 취소한 조회의 연결 정리도 함께 멈춘다. 그래서 정리를 기다리지 않고 답하고,

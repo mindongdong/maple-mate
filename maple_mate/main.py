@@ -18,6 +18,7 @@ from .bot.core import MapleMateBot
 from .config import Config, ConfigError, load_config
 from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
+from .error_log import watch
 from .nexon.client import NexonClient
 from .security.crypto import KeyCipher
 
@@ -49,6 +50,8 @@ async def serve(config: Config) -> None:
     bot = MapleMateBot(deps=deps, dev_guild_id=config.dev_guild_id)
     app = create_app(deps)
     app.state.bot = bot  # 수동 썬데이 HTTP 핸들러가 broadcast 에 쓸 봇 레퍼런스(#1)
+    health = app.state.health
+    logging.getLogger().addHandler(health.errors)
     server = uvicorn.Server(
         uvicorn.Config(
             app, host=HTTP_HOST, port=HTTP_PORT, log_level="info", loop="asyncio"
@@ -62,15 +65,16 @@ async def serve(config: Config) -> None:
     bot_task = asyncio.create_task(
         bot.start(config.discord_bot_token), name="discord-bot"
     )
+    watch_task = asyncio.create_task(watch.run(bot, health), name="watch")
     tasks = {server_task, bot_task}
     try:
         # 둘 중 하나라도 끝나거나 실패하면 전체를 종료(한쪽만 살아남는 상태 방지).
         done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
     finally:
         server.should_exit = True  # uvicorn graceful stop 신호
-        for task in tasks:
+        for task in (*tasks, watch_task):
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, watch_task, return_exceptions=True)
         await deps.nexon.aclose()
         if not bot.is_closed():
             await bot.close()

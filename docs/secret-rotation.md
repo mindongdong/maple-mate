@@ -1,6 +1,6 @@
 # 비밀 교체 절차
 
-비밀 값은 Railway 변수(봇과 백업 예약 서비스 `db-backup`)에만 둔다. 레포, 이슈, 채팅, 에이전트 작업 폴더에는 적지 않는다. 교체는 소유자가 한다.
+비밀 값은 Railway 변수(봇과 백업 예약 서비스 `db-backup`)에만 둔다. 장애 채널의 웹후크 주소만은 GitHub의 Actions 비밀과 Railway의 웹후크 설정에 둔다. 레포, 이슈, 채팅, 에이전트 작업 폴더에는 적지 않는다. 교체는 소유자가 한다.
 
 ## 순서
 
@@ -20,6 +20,7 @@
 | 운영자 토큰 | `OPERATOR_TOKEN` | 임의의 긴 문자열 | 아래 [운영자 토큰 확인](#운영자-토큰-확인) |
 | DB 비밀번호 | `DATABASE_URL` | Railway의 Postgres 서비스에서 비밀번호를 다시 만든다. 변수가 참조가 아니라 직접 넣은 값이면 새 주소로 바꾼다 | `/health`의 `db`가 `ok`. 옛 주소로는 접속되지 않는다. `db-backup`을 한 번 돌려 백업도 되는지 본다 |
 | 백업 저장소 키 | `db-backup`의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 저장소 `backup-bucket`의 Credentials 탭에서 다시 만든다. 변수는 참조라 그대로 두고 `db-backup`을 다시 배포한다. 이 키로 백업 전체를 읽을 수 있으므로, 샜으면 아래 [암호화 키](#암호화-키)도 함께 샜는지 본다 | `db-backup`을 한 번 돌려 `백업 완료`가 나온다([확인](db-backup.md#확인)) |
+| 장애 채널 웹후크 | Actions 비밀 `OPS_DISCORD_WEBHOOK` | 디스코드 채널 편집의 연동에서 옛 웹후크를 지우고 새로 만든다. Railway 프로젝트의 Webhooks에 넣은 주소도 함께 바꾼다. 봇은 다시 배포하지 않는다 | GitHub Actions의 `Watch`를 `시험 글 보내기`로 실행하면 장애 채널에 한 줄이 온다 |
 | 암호화 키 | `FERNET_MASTER_KEY` | 새 Fernet 키 | 아래 [암호화 키](#암호화-키) |
 
 임의의 긴 문자열과 Fernet 키는 개인 컴퓨터에서 만들어 바로 Railway에 붙여 넣는다.

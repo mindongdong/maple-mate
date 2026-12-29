@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from maple_mate.nexon.errors import NexonAPIError
 from maple_mate.notification import scheduler
 
 SECRET = "postgresql://maple:hunter2@db.internal/maple"
+OPS_CHANNEL = 987654321012345678
 
 
 class _Db:
@@ -44,12 +46,33 @@ class _Db:
         return [(f"job:{job_id}", at) for job_id, at in self.runs.items()]
 
 
-def _app(db: _Db, *, discord: str = "ok", nexon=("ok", datetime.now(KST))):
+class _Channel:
+    def __init__(self, *denied: str):
+        self.guild, self._denied = SimpleNamespace(me=object()), denied
+
+    def permissions_for(self, me):
+        assert me is self.guild.me
+        names = ("view_channel", "send_messages", "embed_links")
+        return SimpleNamespace(**{name: name not in self._denied for name in names})
+
+
+def _app(
+    db: _Db,
+    *,
+    discord: str = "ok",
+    nexon=("ok", datetime.now(KST)),
+    channel: object | None = None,
+):
     deps = SimpleNamespace(
-        session_factory=db, nexon=SimpleNamespace(app_key_result=nexon)
+        session_factory=db,
+        nexon=SimpleNamespace(app_key_result=nexon),
+        config=SimpleNamespace(admin_channel_id=OPS_CHANNEL),
     )
     app = create_app(deps)
-    app.state.bot = SimpleNamespace(discord_state=lambda: discord, scheduler=None)
+    channels = {OPS_CHANNEL: channel or _Channel()}
+    app.state.bot = SimpleNamespace(
+        discord_state=lambda: discord, scheduler=None, get_channel=channels.get
+    )
     return app
 
 
@@ -108,7 +131,15 @@ def test_db_timeout_and_error_are_told_apart_without_details(monkeypatch):
     got = client.get("/health")
     assert got.json()["db"] == "error"
     assert "hunter2" not in got.text and "internal" not in got.text
-    assert set(got.json()) == {"status", "db", "discord", "nexon", "jobs"}
+    assert set(got.json()) == {
+        "status",
+        "db",
+        "discord",
+        "nexon",
+        "jobs",
+        "errors",
+        "ops_channel",
+    }
 
     db.fail, db.delay = None, 5
     started = time.monotonic()
@@ -147,6 +178,65 @@ async def test_simultaneous_requests_query_the_db_once(monkeypatch):
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
         got = await asyncio.gather(*(client.get("/health") for _ in range(20)))
     assert {r.status_code for r in got} == {200} and db.queries == 1
+
+
+# ── 오류와 장애 채널 (#155) ─────────────────────────────────────────
+
+
+def test_error_spike_makes_the_status_degraded_without_details():
+    app = _app(_Db())
+    client = TestClient(app)
+    assert client.get("/health").json()["errors"] == "ok"
+    for _ in range(5):
+        app.state.health.errors.handle(
+            logging.LogRecord("maple", logging.ERROR, "", 0, SECRET, None, None)
+        )
+    got = client.get("/health")
+    body = got.json()
+    assert (got.status_code, body["status"], body["errors"]) == (
+        200,
+        "degraded",
+        "spike",
+    )
+    assert "hunter2" not in got.text and "maple" not in got.text
+
+
+@pytest.mark.parametrize("denied", ["view_channel", "send_messages", "embed_links"])
+def test_ops_channel_without_a_permission_is_forbidden(denied):
+    got = TestClient(_app(_Db(), channel=_Channel(denied))).get("/health")
+    body = got.json()
+    assert (got.status_code, body["status"]) == (200, "degraded")
+    assert body["ops_channel"] == "forbidden"
+    assert str(OPS_CHANNEL) not in got.text
+
+
+def test_ops_channel_not_found_is_missing():
+    app = _app(_Db())
+    app.state.bot.get_channel = lambda channel_id: None
+    got = TestClient(app).get("/health")
+    assert (got.status_code, got.json()["status"]) == (200, "degraded")
+    assert got.json()["ops_channel"] == "missing"
+    assert str(OPS_CHANNEL) not in got.text
+
+
+def test_ops_channel_that_cannot_be_checked_is_unknown_and_not_a_500(caplog):
+    """500이면 Railway가 멀쩡한 봇을 다시 켠다. 부모를 잃은 스레드가 이런 예외를 낸다."""
+
+    def broken(me):
+        raise RuntimeError(f"Parent channel not found: {OPS_CHANNEL}")
+
+    channel = _Channel()
+    channel.permissions_for = broken
+    got = TestClient(_app(_Db(), channel=channel)).get("/health")
+    assert (got.status_code, got.json()["status"]) == (200, "degraded")
+    assert got.json()["ops_channel"] == "unknown"
+    assert str(OPS_CHANNEL) not in got.text + caplog.text
+
+
+def test_ops_channel_is_not_judged_while_discord_is_away():
+    app = _app(_Db(), discord="disconnected")
+    app.state.bot.get_channel = lambda channel_id: None
+    assert TestClient(app).get("/health").json()["ops_channel"] == "unknown"
 
 
 # ── 잡 ──────────────────────────────────────────────────────────────

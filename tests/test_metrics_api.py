@@ -25,7 +25,7 @@ def usage(monkeypatch):
         return {"follow_ratio": 0.5}
 
     monkeypatch.setattr(service, "report", report)
-    config = SimpleNamespace(operator_token=TOKEN)
+    config = SimpleNamespace(operator_token=TOKEN, admin_channel_id=1)
     app = create_app(SimpleNamespace(config=config, session_factory="DB"))
     client = TestClient(app)
 

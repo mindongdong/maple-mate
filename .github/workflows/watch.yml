@@ -1,0 +1,47 @@
+name: Watch
+
+# 비밀을 쓰므로 PR과 푸시에서는 돌지 않는다. 예약 실행은 main에 있는 이 파일로만 돈다
+on:
+  schedule:
+    - cron: "3-58/5 * * * *"  # 정각은 GitHub이 밀려 늦어진다
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 시험 글 보내기 (장애 채널에 한 줄을 올리고 끝낸다)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 겹쳐 돌면 같은 장애를 두 번 알린다
+concurrency:
+  group: watch-${{ inputs.test && 'test' || 'state' }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.repository == 'mindongdong/maple-mate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      # 직전에 알린 것. 캐시는 덮어쓸 수 없어 달라질 때마다 새 이름으로 두고 가장 최근 것을 찾는다
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: .watch
+          key: watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: watch-
+      - id: watch
+        run: python3 -m ops.watch .watch/state.json
+        env:
+          OPS_HEALTH_URL: ${{ secrets.OPS_HEALTH_URL }}
+          OPS_DISCORD_WEBHOOK: ${{ secrets.OPS_DISCORD_WEBHOOK }}
+          OPS_TEST: ${{ inputs.test }}
+      - if: always() && steps.watch.outputs.changed == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: .watch
+          key: watch-${{ github.run_id }}-${{ github.run_attempt }}
