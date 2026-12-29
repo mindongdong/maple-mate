@@ -1,8 +1,9 @@
-"""새 친구 환영의 기록을 실제 Postgres 에서 (#175) — 함께 눌러도, 돌아와도 한 번이다."""
+"""새 친구 환영의 기록을 실제 Postgres 에서 (#175) — 함께 눌러도, 돌아와도, 키를 지워도 그날은 한 번이다."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -26,6 +27,7 @@ pytestmark = pytest.mark.db
 
 GUILD, OTHER_GUILD = 1, 2
 ME, FRIEND = 101, 102
+NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
 def test_only_the_first_of_many_is_new(user_db):
@@ -56,8 +58,9 @@ class Discord:
 class Click:
     """본인만 보는 동의 화면의 `참여하기`."""
 
-    def __init__(self, sf, discord, user_id) -> None:
+    def __init__(self, sf, discord, user_id, at) -> None:
         self.answered = False
+        self.created_at = at
         self.data = {"custom_id": start.JOIN_ID}
         self.extras: dict = {}
         self.guild_id = GUILD
@@ -90,11 +93,11 @@ def press(user_db, monkeypatch):
     channel = {"guild_id": GUILD, "channel_id": GUILD, "news_alert": True}
     insert(user_db, "channel_settings", [channel])
 
-    def go(*users) -> list[str]:
+    def go(*users, at=NOW) -> list[str]:
         discord = Discord()
 
         async def work(sf):
-            clicks = [Click(sf, discord, user) for user in users]
+            clicks = [Click(sf, discord, user, at) for user in users]
             await asyncio.gather(*map(start.handle_component, clicks))
 
         bot(user_db, work)
@@ -103,7 +106,7 @@ def press(user_db, monkeypatch):
     return go
 
 
-def test_a_person_is_welcomed_once_until_the_key_is_deleted(user_db, press):
+def test_a_person_is_welcomed_once_a_day_even_if_the_key_is_deleted(user_db, press):
     hello = [f"별명{ME} 님이 참여했어요"]
     register_key(user_db, ME, "key")
     assert press(ME, ME, ME) == hello  # 두 번 눌러도, 봇이 둘이어도
@@ -113,10 +116,19 @@ def test_a_person_is_welcomed_once_until_the_key_is_deleted(user_db, press):
     fetch(user_db, "UPDATE user_profile SET key_invalid_at = now() RETURNING 1")
     register_key(user_db, ME, "key")  # 무효가 된 키를 다시 넣었다
     assert press(ME) == []
-    bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, ME))
-    assert owners(user_db, "guild_welcome") == set()
-    register_key(user_db, ME, "key")
-    assert press(ME) == hello
+
+    def start_over():
+        bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, ME))
+        assert ME not in owners(user_db, "guild_welcome")
+        register_key(user_db, ME, "key")
+
+    for hours in (0, 1, 23):  # 키를 지우고 다시 참여해도 그날은 다시 환영하지 않는다
+        start_over()
+        assert press(ME, at=NOW + timedelta(hours=hours)) == []
+    register_key(user_db, FRIEND, "other")
+    assert press(FRIEND) == [f"별명{FRIEND} 님이 참여했어요"]  # 간격은 사람마다
+    start_over()
+    assert press(ME, at=NOW + timedelta(hours=25)) == hello
 
 
 def test_a_member_from_before_is_not_new(user_db, press):

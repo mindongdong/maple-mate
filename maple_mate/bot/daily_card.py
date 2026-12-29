@@ -48,7 +48,7 @@ class Star:
     """소식의 주인공 한 명."""
 
     name: str  # 서버 별명
-    feats: Sequence[str]  # "Lv.288", "전투력 5억", "수찬 님을 역전", "22성 성공"
+    feats: Sequence[str]  # "Lv.288", "전투력 5억", "서준 님을 역전", "22성 성공"
     image: bytes | None  # 없거나 깨졌으면 실루엣
     alt_name: str = ""  # name 에 그릴 수 있는 글자가 없을 때
     rest: str = ""  # "외 1건". 얼굴 줄에서만 쓰고, 한 일이 길어도 남긴다

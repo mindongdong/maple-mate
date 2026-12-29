@@ -14,6 +14,7 @@ import discord
 
 from ..bot import cooldowns, status, texts
 from ..bot.embeds import make_embed
+from ..bot.scope import in_uninvited_guild
 from ..dependencies import Deps
 from ..news import service as news
 from ..notification import service as notification
@@ -171,7 +172,9 @@ async def _pick(
 async def handle_component(interaction: discord.Interaction) -> None:
     """서버 설정의 버튼과 메뉴면 처리한다(그 외 컴포넌트는 무시). 권한은 누를 때마다 본다."""
     custom_id = (interaction.data or {}).get("custom_id") or ""
-    if custom_id not in (HOME_ID, *_COOLDOWNS) or interaction.guild is None:
+    if custom_id not in (HOME_ID, *_COOLDOWNS):
+        return
+    if interaction.guild is None or in_uninvited_guild(interaction):
         return
     in_panel = interaction.message.flags.ephemeral
     deps: Deps = interaction.client.deps  # type: ignore[attr-defined]

@@ -44,6 +44,7 @@ SPEC_CACHE_MAX = 100
 IMAGE_MAX_BYTES = 1_000_000
 IMAGE_MAX_SIDE = 1000  # 한 변(px)
 IMAGE_FORMATS = ("PNG", "GIF", "JPEG", "WEBP")
+IMAGE_CACHE_MAX = 500  # 기억하는 아이콘 수. 넘으면 먼저 받은 것부터 버린다
 
 
 # 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
@@ -144,7 +145,7 @@ class NexonClient:
         self._buckets: dict[str | None, _ThrottleBucket] = {}
         self._image_cache: dict[
             str, bytes
-        ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 영구 캐시)
+        ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 기한 없음)
         # 앱 키로 한 마지막 호출의 (상태, 시각). 아직 부른 적이 없으면 None.
         self.app_key_result: tuple[str, datetime] | None = None
         # 최신 스펙 단기 캐시(D5): ocid 또는 길드 키 → (첫 조회 시각 monotonic, path → 응답).
@@ -251,7 +252,7 @@ class NexonClient:
         실패는 NexonAPIError(TIMEOUT)로 raise (호출자가 잡아 아이콘 없이 렌더).
         봇이 여는 외부 이미지는 모두 여기를 지난다 — 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
 
-        cache=False: 영구 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
+        cache=False: 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
         max_retry: 재시도 횟수(미지정 = 클라이언트 기본). 꾸밈용은 0 으로 빨리 포기한다.
         """
         retries = self._max_retry if max_retry is None else max_retry
@@ -278,6 +279,8 @@ class NexonClient:
             _check_image(data)
             if cache:
                 self._image_cache[url] = data
+                if len(self._image_cache) > IMAGE_CACHE_MAX:
+                    del self._image_cache[next(iter(self._image_cache))]
             return data
 
     async def _download_image(self, url: str) -> bytes:

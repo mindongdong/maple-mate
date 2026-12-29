@@ -28,7 +28,7 @@ from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.realm import Realm
 
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
-NAMES = {"a": "동민", "b": "수찬", "c": "진혁"}
+NAMES = {"a": "예린", "b": "서준", "c": "지훈"}
 
 
 def _png(width: int = 60) -> bytes:
@@ -94,8 +94,8 @@ async def test_overtake_card_and_text():
     message = await build_message(
         nexon, [OVERTAKE], _scene(caption="67일 만에 바뀐 1위"), overnight=False
     )
-    assert message.embed.title == "수찬 님이 동민 님의 경험치를 앞질렀어요"
-    assert message.embed.description == "동민 님, 다시 따라잡을 수 있어요!"
+    assert message.embed.title == "서준 님이 예린 님의 경험치를 앞질렀어요"
+    assert message.embed.description == "예린 님, 다시 따라잡을 수 있어요!"
     assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
     assert message.embed.image.url == "attachment://news-main.png"
     assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 840)
@@ -129,17 +129,17 @@ async def test_image_failure_falls_back_to_text(caplog):
     # 글로만 나간 까닭을 남긴다. 유저 이름과 그림 주소는 적지 않는다.
     [record] = caplog.records
     assert "글로 보냄" in record.message
-    assert not any(word in record.message for word in ("동민", "수찬", "https"))
+    assert not any(word in record.message for word in ("예린", "서준", "https"))
     assert message.files == () and message.embed.image.url is None
     assert message.embed.description == (
-        "동민 님, 다시 따라잡을 수 있어요!\n수찬 Lv.288 (34%) · 동민 Lv.288 (30%)"
+        "예린 님, 다시 따라잡을 수 있어요!\n서준 Lv.288 (34%) · 예린 Lv.288 (30%)"
     )
 
 
 async def test_broken_image_falls_back_to_text():
     nexon = _Nexon(image=b"broken")
     message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
-    assert message.files == () and "수찬 Lv.288 (34%)" in message.embed.description
+    assert message.files == () and "서준 Lv.288 (34%)" in message.embed.description
 
 
 async def test_only_first_event_is_a_card_and_rest_are_lines():
@@ -147,7 +147,7 @@ async def test_only_first_event_is_a_card_and_rest_are_lines():
         _Nexon(), [OVERTAKE, WIDEN], _scene(), overnight=False
     )
     assert message.embed.description.endswith(
-        "\n\n**벌리기** 진혁 님이 동민 님과 경험치 차이를 벌렸어요"
+        "\n\n**벌리기** 지훈 님이 예린 님과 경험치 차이를 벌렸어요"
     )
     assert len(message.files) == 1
 
@@ -157,7 +157,7 @@ async def test_overnight_digest_and_overflow():
     message = await build_message(_Nexon(), events, _scene(), overnight=True)
     lines = message.embed.description.split("\n")
     assert message.embed.title == "밤사이 소식 7건"
-    assert lines[0] == "**역전** 수찬 님이 동민 님의 경험치를 앞질렀어요"
+    assert lines[0] == "**역전** 서준 님이 예린 님의 경험치를 앞질렀어요"
     assert len(lines) == 6 and lines[-1] == "외 2건"
 
 
@@ -174,7 +174,7 @@ async def test_digest_after_an_outage():
     # 밤과 점검이 이어졌으면 멈춘 동안 전부를 가리킨다.
     assert await title(events, overnight=True) == "그동안의 소식 2건"
     alone = await title([OVERTAKE], overnight=False)
-    assert alone == "수찬 님이 동민 님의 경험치를 앞질렀어요"
+    assert alone == "서준 님이 예린 님의 경험치를 앞질렀어요"
 
 
 @pytest.mark.parametrize("kind", ["순간", "하루"])
@@ -196,7 +196,7 @@ async def test_challengers_title_prefix():
     message = await build_message(
         _Nexon(), [OVERTAKE], _scene(Realm.CHALLENGERS), overnight=False
     )
-    assert message.embed.title.startswith("🏆 챌린저스 수찬 님이")
+    assert message.embed.title.startswith("🏆 챌린저스 서준 님이")
 
 
 @pytest.mark.parametrize(
@@ -204,14 +204,14 @@ async def test_challengers_title_prefix():
     [
         (
             Event(Kind.OVERTAKE, "a", ("b", "c")),
-            "동민 님이 수찬 · 진혁 님의 경험치를 앞질렀어요",
+            "예린 님이 서준 · 지훈 님의 경험치를 앞질렀어요",
         ),
         (
             Event(Kind.RECLAIM, "a", ("b",), days=3),
-            "동민 님이 사흘 만에 자리를 되찾았어요",
+            "예린 님이 사흘 만에 자리를 되찾았어요",
         ),
-        (Event(Kind.APPROACH, "a", ("b",)), "동민 님이 수찬 님을 바짝 따라붙었어요"),
-        (Event(Kind.WIDEN, "a", ("b",)), "동민 님이 수찬 님과 경험치 차이를 벌렸어요"),
+        (Event(Kind.APPROACH, "a", ("b",)), "예린 님이 서준 님을 바짝 따라붙었어요"),
+        (Event(Kind.WIDEN, "a", ("b",)), "예린 님이 서준 님과 경험치 차이를 벌렸어요"),
     ],
 )
 def test_headlines(event, title):
@@ -226,9 +226,9 @@ async def test_forecast_and_previous_gap_on_approach():
         _scene(forecast="이 속도면 10일쯤 뒤에 역전이에요"),
         overnight=False,
     )
-    assert message.embed.title == "동민 님이 수찬 님을 바짝 따라붙었어요"
+    assert message.embed.title == "예린 님이 서준 님을 바짝 따라붙었어요"
     assert message.embed.description == (
-        "이 속도면 10일쯤 뒤에 역전이에요. 수찬 님, 여기까지 앞서 온 것도 멋져요"
+        "이 속도면 10일쯤 뒤에 역전이에요. 서준 님, 여기까지 앞서 온 것도 멋져요"
     )
 
 
@@ -257,7 +257,7 @@ async def test_top_line_escapes_names_too():
 
 def test_card_drops_glyphs_the_font_lacks():
     canvas = Canvas(100, 100)
-    assert canvas.printable("🔥수찬🔥 K") == "수찬 K"
+    assert canvas.printable("🔥서준🔥 K") == "서준 K"
     assert canvas.printable("🔥🔥") == ""  # 카드에서는 캐릭터 닉네임으로 대신한다
 
 
@@ -404,7 +404,7 @@ def test_three_daily_cheers_take_turns():
 
 # ── 하루 상한을 넘친 소식 (#128) ────────────────────────────────────────────
 
-FRIENDS = {"s": ("수찬", "캐릭s"), "d": ("동민", "캐릭d"), "z": ("🔥🔥", "예티")}
+FRIENDS = {"s": ("서준", "캐릭s"), "d": ("예린", "캐릭d"), "z": ("🔥🔥", "예티")}
 
 
 def _busy(name="민지", *feats, **kwargs) -> Person:
@@ -422,11 +422,11 @@ def _busy(name="민지", *feats, **kwargs) -> Person:
 @pytest.mark.parametrize(
     ("feats", "expected"),
     [
-        ([("overtake", ("s",))], "수찬 님을 역전"),
-        ([("overtake", ("s", "d"))], "수찬 님 외 1명을 역전"),
-        ([("reclaim", ("s",))], "수찬 님을 다시 역전"),
-        ([("approach", ("s",))], "수찬 님을 추격"),
-        ([("widen", ("s",))], "수찬 님과 차이 벌림"),
+        ([("overtake", ("s",))], "서준 님을 역전"),
+        ([("overtake", ("s", "d"))], "서준 님 외 1명을 역전"),
+        ([("reclaim", ("s",))], "서준 님을 다시 역전"),
+        ([("approach", ("s",))], "서준 님을 추격"),
+        ([("widen", ("s",))], "서준 님과 차이 벌림"),
         ([("star", 22)], "22성 성공"),
         ([("legend", 0)], "레전드리"),
         ([("destroy", 21)], "21성에서 파괴"),
@@ -445,7 +445,7 @@ def _busy(name="민지", *feats, **kwargs) -> Person:
                 ("approach", ("d",)),
                 *[("destroy", 21)] * 2,
             ],
-            "수찬 님을 역전 · 22성 성공 2번 · 레전드리 · 외 3건",
+            "서준 님을 역전 · 22성 성공 2번 · 레전드리 · 외 3건",
         ),
     ],
 )
@@ -506,7 +506,7 @@ async def test_spilled_card_failure_falls_back_to_text(monkeypatch):
     message = await _daily(_busy("민지", ("overtake", ("s",)), ("star", 22)))
     assert message.embed.description.split("\n") == [
         "친구 1명의 소식을 모았어요",
-        "민지 님: 수찬 님을 역전 · 22성 성공",
+        "민지 님: 서준 님을 역전 · 22성 성공",
     ]
 
 
@@ -593,7 +593,7 @@ async def test_enhance_and_race_share_a_message():
     )
     assert message.embed.title == "민지 님이 22성에 성공했어요"
     assert message.embed.description.endswith(
-        "\n\n**벌리기** 진혁 님이 동민 님과 경험치 차이를 벌렸어요"
+        "\n\n**벌리기** 지훈 님이 예린 님과 경험치 차이를 벌렸어요"
     )
     message = await build_message(
         _Nexon(), [OVERTAKE, DESTROYED], _scene(), overnight=False

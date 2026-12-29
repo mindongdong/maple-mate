@@ -196,6 +196,20 @@ async def test_fetch_image_downloads_and_caches():
     assert calls["n"] == 1  # 두 번째는 캐시 → 네트워크 1회만
 
 
+async def test_kept_icons_do_not_pile_up(monkeypatch):
+    monkeypatch.setattr(client_mod, "IMAGE_CACHE_MAX", 2)
+    png, asked = _image(), []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+
+    async with _client(handler) as client:
+        for name in "abcbca":  # c 가 오면 가장 먼저 받은 a 를 버린다
+            await client.fetch_image(f"https://x/{name}")
+    assert asked == ["/a", "/b", "/c", "/a"]
+
+
 async def test_fetch_image_failure_raises_timeout_class():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404)

@@ -23,7 +23,7 @@
 - **미커밋(이 렌더/UX 이터레이션, working tree):** `bot/{comparison,core,table_image(신규),item_card(신규)}.py`·`character/{commands,service,item}.py`·`union/commands.py`·`nexon/client.py`(**fetch_image+캐시**)·`pyproject.toml`(**Pillow 추가**)·`uv.lock`·테스트(`test_comparison`·`test_character_{item,spec}`·`test_nexon_client`·`test_item_card`(신규)). **`uv run pytest -q` = 135 통과.**
   - → 만족 시 **"렌더/이미지 표·아이템 카드·태그·랭킹" 한 논리 커밋**으로 정리 예정(아직 안 함).
 - ⚠️ **레포 루트에 stray PNG**(`spec*.png`·`union.png`·`스크린샷 *.png`·`아이템{1,2,3}.png`)가 있다 — 사용자가 받은/캡처한 파일. **커밋 금지.** `.gitignore`에 `/*.png`+`스크린샷*.png` 있어 자동 제외됨(확인 완료).
-- **봇 실행 중**(Mac Mini). 운영 메모는 §9. **DEV 길드 등록 캐릭:** 손바·네벨루크·라딘라면·점프투파이썬.
+- **봇 실행 중**(Mac Mini). 운영 메모는 §9. **DEV 길드 등록 캐릭:** 단풍이·초록달팽이·주황버섯·핑크빈.
 
 ## 2. 명령별 현재 렌더 모드
 
@@ -178,7 +178,7 @@ from maple_mate.bot import item_card
 async def m():
     nx = NexonClient(load_config().nexon_app_key)
     cards = []
-    for nick in ("손바", "네벨루크"):           # 닉→ocid (DB 정답이나 미리보기는 닉 조회)
+    for nick in ("단풍이", "초록달팽이"):           # 닉→ocid (DB 정답이나 미리보기는 닉 조회)
         ocid = await nx.get_ocid(nick)
         result = await item.fetch_item(nx, ocid, "모자")
         icon = await _fetch_icon(nx, result)     # NexonClient.fetch_image(캐시)

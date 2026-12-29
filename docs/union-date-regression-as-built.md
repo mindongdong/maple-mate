@@ -24,11 +24,11 @@
 
 | 캐릭터 | `date` 무지정(봇 기존) | `date=D-1` 명시 |
 |---|---|---|
-| 손바 (Lv287) | level=**null**, artifact=**null** ❌ | **9333 / 53** ✅ |
-| 라딘라면 | level=**null**, artifact=**null** ❌ | **9353 / 51** ✅ |
-| 솝상 (대조군) | 10270 / 60 ✅ | 10270 / 60 ✅ |
+| 단풍이 (Lv287) | level=**null**, artifact=**null** ❌ | **9333 / 53** ✅ |
+| 주황버섯 | level=**null**, artifact=**null** ❌ | **9353 / 51** ✅ |
+| 슬라임 (대조군) | 10270 / 60 ✅ | 10270 / 60 ✅ |
 
-- **영향 범위 = `user/union` 단일.** 손바 ocid 로 전 엔드포인트를 무지정 호출 시 `user/union` 만 null, `union-artifact`·`union-champion`·`character/basic`·`character/stat` 은 정상. → 챔피언은 별도 호출이라 데이터가 떠서 "유니온·아티팩트만 빈칸" 증상.
+- **영향 범위 = `user/union` 단일.** 단풍이 ocid 로 전 엔드포인트를 무지정 호출 시 `user/union` 만 null, `union-artifact`·`union-champion`·`character/basic`·`character/stat` 은 정상. → 챔피언은 별도 호출이라 데이터가 떠서 "유니온·아티팩트만 빈칸" 증상.
 - **date 함정:** 오늘/미래 date → `OPENAPI00004`(거부, 전일 데이터는 익일 02시부터 생성). 무효 ocid → `OPENAPI00003`(INVALID_ID). 봇은 INVALID_PARAM·INVALID_ID 둘 다 stale-ocid 로 분류하므로, date 에러를 바깥으로 흘리면 엉뚱하게 닉 재조회가 돈다 → fetch_union 내부에서 흡수해야 함.
 
 ## 구현 (as-built)

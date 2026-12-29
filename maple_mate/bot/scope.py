@@ -21,7 +21,7 @@ def _is_user_install(interaction: discord.Interaction) -> bool:
 
 
 def in_uninvited_guild(interaction: discord.Interaction) -> bool:
-    """봇이 없는 서버에서 유저 설치로 부른 것인가. 시작하기와 내 설정이 받지 않는다."""
+    """봇이 없는 서버에서 유저 설치로 부른 것인가. 비교, 시작하기, 설정이 받지 않는다."""
     return (
         interaction.guild_id is not None
         and _is_user_install(interaction)
