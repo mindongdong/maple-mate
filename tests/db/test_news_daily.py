@@ -13,6 +13,7 @@ from maple_mate.news.daily import Feat
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 
+from ..news_helpers import news_in
 from .helpers import alembic, bot, fetch, insert
 from .test_accounts import add_characters, add_profile, join
 
@@ -186,10 +187,10 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
+        async def send(**message):
             if channel_id in self.broken:
                 raise OSError("끊김")
-            self.sent[channel_id] += [e.description.splitlines()[0] for e in embeds]
+            self.sent[channel_id] += [title for title, _ in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 

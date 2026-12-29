@@ -305,6 +305,8 @@ NEWS_APPROACH = "{actor} 님이 {others} 님을 바짝 따라붙었어요"
 NEWS_WIDEN = "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요"
 NEWS_OVERNIGHT = "밤사이 소식 {count}건"
 NEWS_RECOVERED = "그동안의 소식 {count}건"
+# 본문의 맨 끝 줄. 디스코드가 읽는 때에 맞춰 "3분 전 기준" 으로 바꿔 보여 준다
+NEWS_AS_OF = "<t:{at}:R> 기준"
 
 # ── 소식의 본문. 응원은 종류마다 3가지를 돌려 쓴다. other = 뒤처지거나 쫓기는 사람 ──
 
@@ -338,7 +340,6 @@ NEWS_CAPTION_BEFORE = "전에는 {gap}"
 
 # ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
 
-DAILY_TITLE = "오늘의 소식"
 DAILY_ONE = "{name} 님 {feat} 달성!"
 DAILY_ONE_MANY = "{name} 님이 새 기록을 {count}개나 세웠어요"
 DAILY_MANY = "친구 {count}명이 새 기록을 세웠어요"
@@ -347,8 +348,8 @@ DAILY_PLACES = (
     "함께하는 친구 중 두 번째예요",
     "함께하는 친구 중 세 번째예요",
 )
-DAILY_ONE_MORE = "{name} 님도 해냈어요"
-DAILY_MORE = "{name} 님 외 {count}명도 해냈어요"
+# 두 명부터는 응원 대신 이름. who = "서준, 지우 님", "서준, 지우, 하늘, 민지, 도윤 님 외 2명"
+DAILY_NAMES = "{who}을 함께 축하해 주세요!"
 DAILY_CHEERS = (
     "함께 축하해 주세요!",
     "다음 기록도 응원할게요",
@@ -367,9 +368,8 @@ NEWCOMER_PAIR = "반가워요! 이제 둘이 비교할 수 있어요"
 # ── 하루 상한을 넘친 소식이 든 일일 소식 (#128). who = "서준 님", "서준 님 외 1명" ──
 
 DAILY_SPILLED = "친구 {count}명의 소식을 모았어요"
-DAILY_SPILLED_ONE_MORE = "{name} 님의 소식도 있어요"
-DAILY_SPILLED_MORE = "{name} 님 외 {count}명의 소식도 있어요"
-# 파괴와 추격도 섞여 있어 축하 대신 응원을 쓴다
+# 파괴와 추격도 섞여 있어 축하하지 않는다
+DAILY_SPILLED_NAMES = "{who}의 소식이에요"
 DAILY_SPILLED_CHEERS = (
     "모두의 모험을 응원할게요",
     "다음 소식도 기대할게요",

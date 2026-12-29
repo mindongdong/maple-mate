@@ -17,6 +17,7 @@ from maple_mate.notification.scheduler import _run_once
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 
+from ..news_helpers import news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import CIPHER, add_characters, add_profile, join, register_key
 
@@ -196,9 +197,9 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
+        async def send(**message):
             await asyncio.sleep(0.05)
-            self.sent += [f"{e.title}\n{e.description}" for e in embeds]
+            self.sent += ["\n".join(news) for news in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 
@@ -265,8 +266,8 @@ def test_spilled_news_arrive_once_across_restarts_and_two_bots(town):
 
     ten = ELEVEN.replace(hour=10) + DAY
     [daily] = town.run(ten)
-    title, first, line = daily.split("\n")
-    assert (title, first) == ("오늘의 소식", "친구 1명의 소식을 모았어요")
+    title, line = daily.split("\n")
+    assert title == "친구 1명의 소식을 모았어요"
     assert line == f"별명{FRIEND} 님: 22성 성공 2번"
     assert town.run(ten + QUARTER) == town.run(ten + DAY) == []
     assert fetch(town.url, PENDING) == []

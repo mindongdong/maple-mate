@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import discord
@@ -17,6 +18,7 @@ from maple_mate.onboarding import start
 from maple_mate.registration.realm import Realm
 
 from .compare_helpers import CHANNEL_ID, GUILD_ID, custom_ids
+from .news_helpers import news_in
 from .test_onboarding_start import ME, Start, _submit, _text, account  # noqa: F401
 
 LINE, PAIR = "반가워요!", "반가워요! 이제 둘이 비교할 수 있어요"
@@ -69,10 +71,7 @@ class News:
     @property
     def lines(self) -> list[tuple[str, str, int]]:
         """(제목, 글, 그림 수)."""
-        return [
-            (m["embeds"][0].title, m["embeds"][0].description, len(m["files"]))
-            for m in self.sent
-        ]
+        return [(*news, len(m["files"])) for m in self.sent for news in news_in(m)]
 
 
 @pytest.fixture
@@ -104,13 +103,15 @@ async def test_a_newcomer_is_welcomed_with_one_line(server, news, friends):
         "비교하기": "mm:compare:power:-",
         "내 설정": "mm:me:home",
     }
-    assert message["embeds"][0].footer.text is None  # 넥슨의 값이 없다
+    # 넥슨의 값이 없어 기준 줄도 없다
+    assert message["content"] == f"**민지 님이 참여했어요**\n{LINE}"
+    assert "embeds" not in message and message["silent"] is False
 
 
 async def test_the_name_is_only_letters(server, news):
     await news.join(name="@everyone **<@1>**")
     [message] = news.sent
-    title = message["embeds"][0].title
+    title = message["content"].split("\n")[0]
     assert "@everyone" not in title and r"\*\*\<@" in title
     allowed = message["allowed_mentions"]
     assert (allowed.everyone, allowed.users, allowed.roles) == (False, False, False)
@@ -133,9 +134,10 @@ async def test_the_second_person_brings_the_first_card(server, news, monkeypatch
     assert _is_comparison(await news.join())
     assert news.lines == [("민지 님이 참여했어요", PAIR, 1)]
     [message] = news.sent
-    embed, [file] = message["embeds"][0], message["files"]
-    assert embed.image.url == f"attachment://{file.filename}"
-    assert embed.footer.text.endswith("기준 · NEXON Open API")
+    [file] = message["files"]
+    assert "embeds" not in message
+    last = message["content"].split("\n")[-1]
+    assert re.fullmatch(r"-# <t:\d+:R> 기준 · NEXON Open API", last)
     assert len(file.fp.read()) < 1_000_000
     assert custom_ids(message)["비교하기"] == "mm:compare:power:main"
     # 내 화면에는 (나)가 있고 채널의 카드에는 없다. 앞선 사람이 오른쪽이다

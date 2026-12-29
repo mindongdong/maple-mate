@@ -13,6 +13,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
+from typing import Any
 
 import discord
 
@@ -411,22 +412,35 @@ async def _send(
     return sent
 
 
+def payload(messages: Sequence[Message]) -> dict[str, Any]:
+    """소식 메시지의 모양(`channel.send` 의 인자). 본문, 첨부, 버튼, 알림 소리를 모두 여기서 정한다.
+
+    한 건이면 본문 글과 큰 첨부 그림, 여러 건이거나 두 월드가 함께면 임베드다.
+    """
+    from .commands import message_view  # 순환 import 회피
+
+    if len(messages) > 1 or messages[0].bundled:
+        shape = {"embeds": [message.to_embed() for message in messages]}
+    else:
+        # 별명에 든 주소가 미리보기로 펼쳐지지 않게 한다. 첨부 그림은 그대로 보인다
+        shape = {"content": messages[0].to_content(), "suppress_embeds": True}
+    return shape | {
+        "files": [file for message in messages for file in message.to_files()],
+        "view": message_view(messages[0].compare),
+        "allowed_mentions": discord.AllowedMentions.none(),
+        "silent": all(message.silent for message in messages),
+    }
+
+
 async def _post(
     bot: discord.Client, channel_id: int, messages: Sequence[Message]
 ) -> bool:
     """채널에 올렸으면 True, 채널이 없거나 권한이 없으면 False. 그 밖의 오류는 예외 그대로."""
-    from .commands import message_view  # 순환 import 회피
-
     try:
         channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
         if not _can_post(channel):
             return False
-        await channel.send(
-            embeds=[message.embed for message in messages],
-            files=[file for message in messages for file in message.to_files()],
-            view=message_view(messages[0].compare),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        await channel.send(**payload(messages))
     except (discord.NotFound, discord.Forbidden) as exc:
         if exc.code in _CLOSED_CODES:
             return False

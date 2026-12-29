@@ -20,6 +20,7 @@ from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm, in_realm
 from maple_mate.registration.service import Target
 
+from .news_helpers import news_in
 from .test_news_enhance_job import BOTH, DESTROY, ENHANCE, _World
 
 ELEVEN = datetime(2027, 1, 8, 11, 0, tzinfo=KST)
@@ -115,16 +116,10 @@ class _Town(_World):
         monkeypatch.setattr(messages, "_render", render)
 
     async def news(self, now: datetime) -> list[str]:
-        """이번에 온 임베드의 제목. 일일 소식은 `제목: 첫 줄`."""
+        """이번에 온 소식의 첫 줄."""
         before = len(self.sent[9])
         await self.run(now)
-        embeds = [e for m in self.sent[9][before:] for e in m["embeds"]]
-        return [
-            f"{e.title}: {e.description.splitlines()[0]}"
-            if e.title.endswith("오늘의 소식")
-            else e.title
-            for e in embeds
-        ]
+        return [title for m in self.sent[9][before:] for title, _ in news_in(m)]
 
     def success(self, uid: int, now: datetime, star=22, who=None) -> None:
         """직전 확인과 이번 확인(now) 사이의 성공."""
@@ -159,7 +154,8 @@ def town(monkeypatch):
 
 
 def _described(town) -> str:
-    return town.sent[9][-1]["embeds"][0].description
+    [(_, text)] = news_in(town.sent[9][-1])
+    return text
 
 
 # ── 1명 ─────────────────────────────────────────────────────────────────────
@@ -171,7 +167,7 @@ async def test_one_person_gets_enhance_news_now_and_levels_at_ten(town):
     now = await alone.fill(count=1)
     alone.nexon.level["o1"] = 287.1
     assert await alone.news(now) == []
-    assert await alone.news(TEN) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await alone.news(TEN) == ["민지 님 Lv.287 달성!"]
     assert alone.state.get((9, Realm.MAIN), {}) == {}  # 순위는 보지 않는다
     assert alone.cards == {}
 
@@ -199,7 +195,7 @@ async def test_two_people_get_everything(town):
     [title] = await pair.news(now)  # 여섯째도 나간다
     assert title == "하늘 님이 민지 님의 경험치를 앞질렀어요"
     assert "**22성 성공** 민지 님" in _described(pair)
-    assert await pair.news(TEN) == ["오늘의 소식: 하늘 님 Lv.287 달성!"]
+    assert await pair.news(TEN) == ["하늘 님 Lv.287 달성!"]
     assert pair.cards == {} and pair.pending == []
 
 
@@ -226,6 +222,7 @@ async def test_a_new_day_starts_at_eight(town):
     morning = midnight.replace(hour=8, minute=0)
     many.success(3, morning)
     assert await many.news(morning) == ["지우 님이 22성에 성공했어요"]
+    assert many.sent[9][-1]["silent"] is True  # 밤사이 소식은 소리 없이
 
 
 async def test_a_card_is_one_check_no_matter_how_many_channels_or_news(town):
@@ -273,7 +270,7 @@ async def test_what_spilled_over_is_one_daily_message(town, monkeypatch):
     many.success(2, now + QUARTER)
     assert await many.news(now + QUARTER) == []
     drawn = many.drawn(monkeypatch)
-    assert await many.news(TEN) == ["오늘의 소식: 친구 2명의 소식을 모았어요"]
+    assert await many.news(TEN) == ["친구 2명의 소식을 모았어요"]
     assert drawn == [[("하늘", ["level", "overtake", "star"]), ("지우", ["star"])]]
     assert many.sent[9][-1]["view"].children[0].custom_id == "mm:compare:level:main"
     assert await many.news(TEN + QUARTER) == []
@@ -297,7 +294,7 @@ async def test_what_happens_at_ten_goes_into_that_daily(town):
     await many.fill(TEN - (CARDS_PER_DAY + 2) * QUARTER)
     many.marked = None
     many.success(2, TEN)
-    assert await many.news(TEN) == ["오늘의 소식: 친구 1명의 소식을 모았어요"]
+    assert await many.news(TEN) == ["친구 1명의 소식을 모았어요"]
 
 
 async def test_another_character_of_mine_stands_in_my_place(town, monkeypatch):

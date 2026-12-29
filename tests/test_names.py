@@ -35,6 +35,8 @@ def test_ordinary_names_are_unchanged(name):
         "> 인용",
         "- 목록",
         "-# 작은 글",
+        "discord.gg/abc",
+        "1. 목록",
         "\\",
         "**<@1>** [a](https://b_c)",
     ],
@@ -45,7 +47,7 @@ def test_markup_is_escaped_and_reads_the_same(name):
     assert re.sub(r"\\([^0-9A-Za-z\s])", r"\1", out) == name
     # 이스케이프된 글자를 글자로 치면 꾸밈·멘션·링크·주소를 여는 기호가 남지 않는다
     left = re.sub(r"\\[^0-9A-Za-z\s]", "x", out)
-    assert not re.search(r"[*_~|`<\[\\]|://|^[#>-]", left)
+    assert not re.search(r"[*_~|`<\[\\]|/|^[#>-]|^\d+\.", left)
 
 
 @pytest.mark.parametrize("word", ["everyone", "here"])

@@ -1,6 +1,6 @@
-"""서버 소식 문구·카드 조립 (ADR-0031). 판정 결과(Event)를 디스코드 임베드로 바꾼다.
+"""서버 소식 문구·카드 조립 (ADR-0031). 판정 결과(Event)를 `Message` 로 바꾼다.
 
-문장은 `bot/texts.py` 에 있다.
+문장은 `bot/texts.py` 에 있다. 본문으로 보낼지 임베드로 보낼지는 `broadcast.payload` 가 정한다.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from ..bot.daily_card import (
     render_daily,
     render_enhance,
 )
-from ..bot.embeds import BRAND_COLOR, append_source, format_footer
+from ..bot.embeds import append_source, format_footer, make_embed
 from ..bot.names import safe_name
 from ..bot.news_card import Gap, RaceCard, Runner, render_race_card
 from ..bot.tokens import COLOR
@@ -43,11 +43,12 @@ from .service import Current
 log = logging.getLogger(__name__)
 
 MAX_EVENTS = 5  # 한 메시지에 담는 소식 수. 넘치면 '외 N건'
-_MAX_DAILY_LINES = 5  # 일일 소식의 카드를 못 그렸을 때 글로 적는 사람 수
+_MAX_DAILY_NAMES = 5  # 일일 소식의 글에 적는 사람 수. 넘치면 '외 N명'
 _MAX_FEATS = 3  # 일일 소식에서 한 사람에 적는 일. 넘치면 '외 N건'
 # 카드에 적는 상대 이름의 폭. 이름을 먼저 줄여야 뒤의 '님을 역전' 이 잘리지 않는다
 _FRIEND_WIDTH = 120
-_EMBED_TITLE_LIMIT = 256
+_TITLE_LIMIT = 256  # 임베드 제목의 한도. 본문의 첫 줄도 같이 자른다
+_CONTENT_LIMIT = 2000
 
 # 장면별 (동작, 표정) — 작업지시서 §5. 앞선 쪽, 뒤처진 쪽.
 _WINNER_JUMP = ("A06", "E09")
@@ -124,16 +125,47 @@ _RACES = {
 }
 
 
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 @dataclass(frozen=True)
 class Message:
-    """한 realm 의 소식 1개. 채널마다 새 File 이 필요해 바이트로 들고 있는다."""
+    """한 realm 의 소식 1개. 모양은 보낼 때 정한다 — 두 realm 이 함께 실릴지 그때 안다(`broadcast.payload`).
 
-    embed: discord.Embed
+    title·lines 에 넣는 별명과 아이템 이름은 `safe_name` 을 거친 것이다.
+    """
+
+    title: str
+    lines: tuple[str, ...] = ()
+    as_of: datetime | None = None  # 넥슨의 값이 없는 글은 None
+    # 채널마다 새 File 이 필요해 바이트로 들고 있는다
     files: tuple[tuple[str, bytes], ...] = ()
     compare: str | None = None  # `비교하기` 가 여는 화면의 custom_id
+    bundled: bool = False  # 소식이 두 건 이상
+    silent: bool = False  # 알림 소리 없이
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]
+
+    def to_content(self) -> str:
+        """본문 글. 첫 줄은 굵게, 끝에 작은 기준 줄."""
+        end = ""
+        if self.as_of is not None:
+            as_of = texts.NEWS_AS_OF.format(at=int(self.as_of.timestamp()))
+            end = f"\n-# {append_source(as_of)}"
+        text = "\n".join([f"**{_cut(self.title, _TITLE_LIMIT)}**", *self.lines])
+        return _cut(text, _CONTENT_LIMIT - len(end)) + end
+
+    def to_embed(self) -> discord.Embed:
+        footer = None
+        if self.as_of is not None:
+            footer = append_source(format_footer(self.as_of, self.as_of))
+        title = _cut(self.title, _TITLE_LIMIT)
+        embed = make_embed(title, "\n".join(self.lines), footer=footer)
+        if self.files:
+            embed.set_image(url=f"attachment://{self.files[0][0]}")
+        return embed
 
 
 @dataclass(frozen=True)
@@ -316,13 +348,8 @@ def _file_name(realm: Realm) -> str:
     return f"news-{realm.name.lower()}.png"
 
 
-def _embed(title: str, description: str, realm: Realm, now: datetime) -> discord.Embed:
-    title = realm_title(title, realm)
-    if len(title) > _EMBED_TITLE_LIMIT:
-        title = title[: _EMBED_TITLE_LIMIT - 1] + "…"
-    embed = discord.Embed(title=title, description=description, color=BRAND_COLOR)
-    embed.set_footer(text=append_source(format_footer(now, now)))
-    return embed
+def _files(realm: Realm, card: bytes | None) -> tuple[tuple[str, bytes], ...]:
+    return () if card is None else ((_file_name(realm), card),)
 
 
 async def build_message(
@@ -369,12 +396,15 @@ async def build_message(
             pair = (top.actor, top.others[0])
             numbers = (f"{escaped[o]} {level_label(scene.roster[o])}" for o in pair)
             lines.insert(1, " · ".join(numbers))
-    embed = _embed(title, "\n".join(lines), scene.realm, scene.now)
-    if card is None:
-        return Message(embed, compare=compare)
-    name = _file_name(scene.realm)
-    embed.set_image(url=f"attachment://{name}")
-    return Message(embed, ((name, card),), compare)
+    return Message(
+        realm_title(title, scene.realm),
+        tuple(lines),
+        scene.now,
+        _files(scene.realm, card),
+        compare,
+        bundled=len(events) > 1,
+        silent=overnight,
+    )
 
 
 # ── 일일 소식 (#126) ────────────────────────────────────────────────────────
@@ -448,46 +478,49 @@ async def build_daily(
     하루 상한을 넘친 소식(#128)이 들면 새 기록이 아닌 것도 있어 글과 카드의 모양이 다르다.
     """
     names = [safe_name(person.name) for person in people]
-    top, rest = people[0], len(people) - MAX_STARS
+    top = people[0]
     spilled = any(feat.kind in INSTANT for person in people for feat in person.feats)
     if spilled:
-        first = texts.DAILY_SPILLED.format(count=len(people))
+        title = texts.DAILY_SPILLED.format(count=len(people))
     elif len(people) > 1:
-        first = texts.DAILY_MANY.format(count=len(people))
+        title = texts.DAILY_MANY.format(count=len(people))
     elif len(top.feats) > 1:
-        first = texts.DAILY_ONE_MANY.format(name=names[0], count=len(top.feats))
+        title = texts.DAILY_ONE_MANY.format(name=names[0], count=len(top.feats))
     else:
-        first = texts.DAILY_ONE.format(name=names[0], feat=top.line())
+        title = texts.DAILY_ONE.format(name=names[0], feat=top.line())
 
-    second = random.choice(
-        texts.DAILY_SPILLED_CHEERS if spilled else texts.DAILY_CHEERS
-    )
-    if place is not None and place <= len(texts.DAILY_PLACES):
+    rest = len(people) - _MAX_DAILY_NAMES
+    if len(people) > 1:  # 디스코드 검색에 걸리게 이름을 적는다
+        who = texts.DAILY_WHO_MORE if rest > 0 else texts.DAILY_WHO
+        second = texts.DAILY_SPILLED_NAMES if spilled else texts.DAILY_NAMES
+        second = second.format(
+            who=who.format(name=", ".join(names[:_MAX_DAILY_NAMES]), count=rest)
+        )
+    elif place is not None and place <= len(texts.DAILY_PLACES):
         second = texts.DAILY_PLACES[place - 1]
-    elif rest > 0:
-        one, more = texts.DAILY_ONE_MORE, texts.DAILY_MORE
-        if spilled:
-            one, more = texts.DAILY_SPILLED_ONE_MORE, texts.DAILY_SPILLED_MORE
-        text = more if rest > 1 else one
-        second = text.format(name=names[MAX_STARS], count=rest - 1)
+    else:
+        second = random.choice(
+            texts.DAILY_SPILLED_CHEERS if spilled else texts.DAILY_CHEERS
+        )
 
     card = await _daily_card(nexon, realm, people[:MAX_STARS], rows=spilled)
-    lines = [first, second]
+    lines = [second]
     if card is None and (len(people) > 1 or spilled):
-        lines = [first]
         form = texts.DAILY_SPILLED_LINE if spilled else texts.DAILY_LINE
-        for name, person in list(zip(names, people, strict=True))[:_MAX_DAILY_LINES]:
-            lines.append(form.format(name=name, feats=person.line()))
-        if len(people) > _MAX_DAILY_LINES:
-            count = len(people) - _MAX_DAILY_LINES
-            lines.append(texts.DAILY_REST.format(count=count))
+        lines = [
+            form.format(name=name, feats=person.line())
+            for name, person in list(zip(names, people, strict=True))[:_MAX_DAILY_NAMES]
+        ]
+        if rest > 0:
+            lines.append(texts.DAILY_REST.format(count=rest))
     elif card is None and len(top.feats) > 1:
-        lines.insert(1, top.line())
+        lines.insert(0, top.line())
 
-    embed = _embed(texts.DAILY_TITLE, "\n".join(lines), realm, now)
-    compare = compare_id("level", realm)
-    if card is None:
-        return Message(embed, compare=compare)
-    file = _file_name(realm)
-    embed.set_image(url=f"attachment://{file}")
-    return Message(embed, ((file, card),), compare)
+    return Message(
+        realm_title(title, realm),
+        tuple(lines),
+        now,
+        _files(realm, card),
+        compare_id("level", realm),
+        silent=True,
+    )

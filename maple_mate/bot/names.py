@@ -15,13 +15,17 @@ _HIDDEN = re.compile(
     r"[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 # 꾸밈·멘션·링크를 여는 기호. discord 의 escape_markdown 은 `<` 와 둘째 링크부터를 남겨 직접 막는다.
-_MARKUP = re.compile(r"[\\*_~`|<\[]|://|^[#>-]")
+# `/` 를 막는 까닭: `discord.gg/…` 는 `://` 없이도 초대로 읽힌다.
+_MARKUP = re.compile(r"[\\*_~`|<\[/]|:(?=/)|^[#>-]")
+# 줄 앞의 "1. " 은 번호 목록이 된다. 숫자 앞의 역슬래시는 그대로 보여 점을 막는다.
+_NUMBERED = re.compile(r"^(\d+)\.")
 
 
 def safe_name(name: str) -> str:
     """이름을 화면에 같은 글자로 보이면서 꾸밈·멘션·링크가 되지 않는 한 줄 글로."""
     line = " ".join(_HIDDEN.sub("", name).split())
-    return _MARKUP.sub(r"\\\g<0>", discord.utils.escape_mentions(line))
+    line = _MARKUP.sub(r"\\\g<0>", discord.utils.escape_mentions(line))
+    return _NUMBERED.sub(r"\1\\.", line)
 
 
 def with_topic(name: str) -> str:
