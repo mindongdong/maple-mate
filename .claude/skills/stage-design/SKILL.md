@@ -28,7 +28,7 @@ disable-model-invocation: true
 
 ## 결과
 
-`comment`에 시안의 경로와 정한 것의 근거를 적는다.
+`comment`에 시안의 경로와 정한 것의 근거, `나중에 검토할 것`을 적는다.
 
 ```json
 {"issue": $ARGUMENTS, "result": "pass", "comment": "## 시안\n…"}
