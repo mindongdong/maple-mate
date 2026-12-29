@@ -9,23 +9,26 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from weakref import WeakValueDictionary
 
 import discord
 
-from ..bot.cooldowns import SPEC_PER
+from ..bot.cooldowns import HISTORY_PER, SPEC_PER
 from ..bot.status import Missing
 from ..character.equipment_slots import SLOT_CHOICES
 from ..character.item import ItemSlotView, find_slot_item, parse_item
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
+from ..error_log import service as error_log
+from ..history.luck import summarize
+from ..history.service import get_history_targets
 from ..news.rules import Entry
 from ..news.service import to_entry
 from ..nexon.client import KST
-from ..nexon.errors import ErrorClass, NexonAPIError
+from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
 from ..registration.realm import Realm
 from ..registration.service import fetch_each
 from . import limits, people
@@ -37,12 +40,20 @@ FRESH = timedelta(minutes=40)  # 이 안에 받은 값은 다시 묻지 않는�
 KEEP = timedelta(hours=24)  # 넥슨 장애 때 마지막 값으로 쓸 수 있는 동안
 FAILED_FOR = timedelta(seconds=SPEC_PER)  # 실패한 사람을 다시 묻기까지
 PERSON_LIMIT = 20.0  # 한 사람의 조회를 기다리는 시간(초)
+# 강화 운은 개인 키로 하루에 부를 수 있는 수(1,000회)를 아낀다. 다시 묻는 때는 누르는 간격에 맞춘다.
+LIMITS = {"luck": 8.0}
+_FRESH = {"luck": timedelta(minutes=15)}
+_FAILED_FOR = {"luck": timedelta(seconds=HISTORY_PER)}
 PICTURE_LIMIT = 1.5  # 그림을 기다리는 시간(초). 넘으면 실루엣
 _CHUNK_LIMIT = 10.0
 
 
 class Unavailable(Exception):
-    """아무의 값도 받지 못했다."""
+    """아무의 값도 받지 못했다. missing 은 `Loaded` 와 같다."""
+
+    def __init__(self, missing: Sequence[tuple[str, Missing]]) -> None:
+        super().__init__()
+        self.missing = missing
 
 
 @dataclass(frozen=True)
@@ -62,11 +73,18 @@ class Level:
         return self.entry.progress
 
 
+@dataclass(frozen=True)
+class Luck:
+    value: int  # 100 − `상위 N%` 의 N. 클수록 운이 좋다
+    tierups: int  # 잠재 등업 횟수
+    image_url: str | None = None  # 카드에 설 사람만 `with_images` 가 채운다
+
+
 Worn = Mapping[str, ItemSlotView]  # 부위 → 지금 낀 장비. 끼지 않은 부위는 없다
 
 
 class Got(NamedTuple):
-    value: Any  # Power, Level, Worn. 받지 못했으면 Missing
+    value: Any  # Power, Level, Luck, Worn. 받지 못했으면 Missing
     at: datetime
 
 
@@ -110,21 +128,35 @@ async def load(ctx: Context, kind: str, per: float) -> Loaded:
         fetched = await asyncio.gather(*(refresh(ctx.deps, p, kind) for p in stale))
         known.update(zip(stale, fetched, strict=True))
     got = {p: g for p, g in known.items() if not isinstance(g.value, Missing)}
+    missing = [
+        (p.owner, g.value) for p, g in known.items() if p not in got and ctx.shows(p)
+    ]
     if not any(map(ctx.shows, got)):
-        raise Unavailable
+        raise Unavailable(missing)
     return Loaded(
         values={p: g.value for p, g in got.items()},
-        missing=[
-            (p.owner, g.value)
-            for p, g in known.items()
-            if p not in got and ctx.shows(p)
-        ],
+        missing=missing,
         as_of=min(g.at for g in got.values()),
     )
 
 
+async def with_images(
+    ctx: Context, loaded: Loaded, players: Sequence[Player]
+) -> Loaded:
+    """강화 운의 값에 이 사람들의 그림 주소를 채운다. 주소는 레벨과 함께 온다."""
+
+    async def pictured(player: Player) -> Luck:
+        level = await picture(refresh(ctx.deps, player, "level"), None)
+        url = getattr(level and level.value, "image_url", None)
+        return replace(loaded.values[player], image_url=url)
+
+    found = await asyncio.gather(*map(pictured, players))
+    values = {**loaded.values, **dict(zip(players, found, strict=True))}
+    return replace(loaded, values=values)
+
+
 async def refresh(
-    deps: Deps, player: Player, kind: str, *, max_age: timedelta = FRESH
+    deps: Deps, player: Player, kind: str, *, max_age: timedelta | None = None
 ) -> Got:
     """한 사람의 값을 받는다. 기다리는 사이 다른 조회가 받아 두었으면 그 값을 쓴다."""
     key = kind, player.ocid
@@ -134,7 +166,9 @@ async def refresh(
             return known
         value = await _fetch(deps, player, kind)
         got = Got(value, datetime.now(KST))
-        (_failed if isinstance(value, Missing) else _values)[key] = got
+        # 강화 기록이 없는 것은 실패가 아니라 답이다.
+        failed = isinstance(value, Missing) and value is not Missing.NO_HISTORY
+        (_failed if failed else _values)[key] = got
         # 전투력을 받으면 레벨도 함께 온다.
         if isinstance(value, Power) and value.entry:
             level = Level(value.entry, value.image_url)
@@ -157,9 +191,11 @@ async def picture[T](waiting: Awaitable[T], instead: T) -> T:
         return instead
 
 
-def _known(kind: str, ocid: str, max_age: timedelta = FRESH) -> Got | None:
+def _known(kind: str, ocid: str, max_age: timedelta | None = None) -> Got | None:
     now = datetime.now(KST)
-    for store, limit in ((_values, max_age), (_failed, FAILED_FOR)):
+    fresh = max_age or _FRESH.get(kind, FRESH)
+    failed_for = _FAILED_FOR.get(kind, FAILED_FOR)
+    for store, limit in ((_values, fresh), (_failed, failed_for)):
         got = store.get((kind, ocid))
         if got and now - got.at < limit:
             return got
@@ -168,7 +204,7 @@ def _known(kind: str, ocid: str, max_age: timedelta = FRESH) -> Got | None:
 
 async def _fetch(
     deps: Deps, player: Player, kind: str
-) -> Power | Level | Worn | Missing:
+) -> Power | Level | Luck | Worn | Missing:
     async def fetch(ocid: str) -> Power | Level | Worn | Missing:
         try:
             return await _FETCH[kind](deps, ocid)
@@ -178,7 +214,9 @@ async def _fetch(
             raise
 
     try:
-        async with asyncio.timeout(PERSON_LIMIT):
+        async with asyncio.timeout(LIMITS.get(kind, PERSON_LIMIT)):
+            if kind == "luck":
+                return await _luck(deps, player)
             [outcome] = await fetch_each(
                 targets=[player],
                 nexon=deps.nexon,
@@ -216,6 +254,36 @@ async def _level(deps: Deps, ocid: str) -> Level | Missing:
     if entry is None:
         return Missing.UNAVAILABLE
     return Level(entry, basic.get("character_image"))
+
+
+async def _luck(deps: Deps, player: Player) -> Luck | Missing:
+    """개인 키로 읽는다. 아직 이 서버의 참여자인 사람만 읽고, 로그에는 오류의 종류만 남긴다."""
+    try:
+        targets = await get_history_targets(
+            deps.session_factory, player.guild_id, [player.discord_user_id]
+        )
+        if not targets:
+            return Missing.UNAVAILABLE
+        target = replace(targets[0], ocid=player.ocid)
+        summary = await summarize(deps, target, datetime.now(KST))
+    except NexonAPIError as exc:
+        if error_type := to_error_log_type(exc.error_class):
+            await error_log.record(
+                deps.session_factory,
+                error_type=error_type,
+                command="비교",
+                guild_id=player.guild_id,
+                discord_user_id=player.discord_user_id,
+                target_ocid=player.ocid,
+                detail=exc.code,
+            )
+        return Missing.UNAVAILABLE
+    except Exception as exc:  # DB 오류의 원문에는 계정 식별자와 기록이 들어 있다
+        log.warning("강화 기록을 읽지 못함 (%s, %s)", player.ocid, type(exc).__name__)
+        return Missing.UNAVAILABLE
+    if summary is None:
+        return Missing.NO_HISTORY
+    return Luck(100 - summary.top, summary.tierups)
 
 
 async def _worn(deps: Deps, ocid: str) -> Worn:

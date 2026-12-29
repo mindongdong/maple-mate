@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
@@ -46,16 +46,23 @@ async def build(ctx: Context) -> Screen:
 
 async def draw(
     ctx: Context,
-    powers: Mapping[Player, data.Power],
+    values: Mapping[Player, data.Power | data.Luck],
     stands: Sequence[cast.Place],
     cells: Sequence[cast.Place] = (),
+    *,
+    label: Callable[[float], str] = format_eok,
+    owner: Callable[[Player], str] = lambda player: player.owner,
+    top: float | None = None,
 ) -> bytes:
-    """stands 를 왼쪽부터 단상에, cells 를 그 밑의 한 줄에 세운다."""
-    nexon, top = ctx.deps.nexon, max(p.value for p in stands) or 1
+    """stands 를 왼쪽부터 단상에, cells 를 그 밑의 한 줄에 세운다.
+
+    top 은 단상이 가장 높아지는 값이다. 비우면 이 카드에서 가장 높은 값이다.
+    """
+    nexon, top = ctx.deps.nexon, top or max(p.value for p in stands) or 1
     walks = asyncio.gather(
         *(
             data.picture(
-                walk_frames(nexon, powers[p.player].image_url, _emotion(p, stands)), []
+                walk_frames(nexon, values[p.player].image_url, _emotion(p, stands)), []
             )
             for p in stands
         )
@@ -63,7 +70,7 @@ async def draw(
     faces = asyncio.gather(
         *(
             data.picture(
-                pose_image(nexon, powers[p.player].image_url, "A00", "E02"), None
+                pose_image(nexon, values[p.player].image_url, "A00", "E02"), None
             )
             for p in cells
         )
@@ -73,8 +80,8 @@ async def draw(
         [
             Stand(
                 place.player.nickname,
-                place.player.owner,
-                format_eok(place.value),
+                owner(place.player),
+                label(place.value),
                 ratio=place.value / top,
                 rank=place.rank,
                 tied=place.tied,
@@ -88,7 +95,7 @@ async def draw(
             RankCell(
                 place.rank,
                 place.player.nickname,
-                format_eok(place.value),
+                label(place.value),
                 face,
                 tied=place.tied,
                 accent=place.rank == 1,

@@ -45,6 +45,7 @@ def render_solo(
     c.box(64, _FLOOR, 360, _FLOOR + 3, 1, LINE)
     name = c.fit(name, SIZE_HERO, True, WIDTH - _TEXT_X - _PAD)
     c.text(_TEXT_X, 84, name, SIZE_HERO, NAME, bold=True, anchor="la")
+    detail = c.fit(detail, SIZE_BODY, False, WIDTH - _TEXT_X - _PAD)
     c.text(_TEXT_X, 129, detail, SIZE_BODY, TEXT, anchor="la")
     c.text(_TEXT_X, 186, label, SIZE_SMALL, MUTED, anchor="la")
     c.text(_TEXT_X, 212, value, SIZE_HERO, NAME, bold=True, anchor="la")
