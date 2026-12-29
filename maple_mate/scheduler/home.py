@@ -12,11 +12,13 @@ import discord
 
 from ..bot import status, texts
 from ..bot.embeds import append_source, format_footer, make_embed
+from ..bot.names import safe_name, with_topic
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..onboarding.key_notice import KEY_ID, how_button
+from ..onboarding.key_notice import KEY_ID, again_button, dead_key, how_button
 from ..onboarding.start import OPEN_ID as RELOAD_ID
+from ..registration.key_state import KeyState, key_state
 from ..registration.service import has_personal_key
 from . import fetch, service
 from .category_filter import ALL_BUCKETS
@@ -40,7 +42,8 @@ class Screen:
     buttons: Sequence[discord.ui.Item] = ()
     picture: bytes | None = None
     content: str | None = None  # 카드 위의 한 줄 글
-    left: int | None = None  # 홈의 남은 수. 카드가 없는 화면은 None
+    left: int | None = None  # 홈의 남은 수. 새로 받은 카드가 아니면 None
+    outage: bool = False  # 넥슨 장애의 두 화면
 
     def send(self) -> dict:
         view = {"view": _view(self.buttons)} if self.buttons else {}
@@ -78,15 +81,17 @@ def button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.B
 async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
     """전 캐릭터의 남은 것 한 장. 저장된 묶음 끄기를 적용한다. fresh = 넥슨에서 다시 받는다."""
     if not await has_personal_key(deps.session_factory, user_id):
-        return start()
+        return await no_key(deps, user_id)
     got = await fetch.load(deps, user_id, fresh=fresh)
+    if got.failed and not await has_personal_key(deps.session_factory, user_id):
+        return await no_key(deps, user_id)  # 받다가 죽은 키로 드러났다
     saved = await service.get_subscription(deps.session_factory, user_id)
     excluded = saved.excluded if saved else frozenset()
     rows = service.home_rows(((c.ocid, c.homework) for c in got.characters), excluded)
     to_settings = button(texts.SCHEDULER_SETTINGS, SETTINGS_ID)
     if not rows and got.failed:
         retry = button(texts.RETRY, REFRESH_ID, primary=True)
-        return Screen(status.error(texts.SCHEDULER_UNAVAILABLE), [retry, to_settings])
+        return await _outage(deps, got, excluded, [retry, to_settings])
     refresh = button(texts.SCHEDULER_REFRESH, REFRESH_ID)
     if not rows:
         _key, wanted = got.source
@@ -105,8 +110,43 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         notes.append(texts.SCHEDULER_ALERT_OFF)
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
     notes.append(hidden(excluded))
-    embed = notice(" · ".join(filter(None, notes)), got.at)
+    lines = [_missing(got.failed), " · ".join(filter(None, notes))]
+    embed = notice("\n".join(filter(None, lines)), got.at)
     return Screen(embed, [*items, refresh, to_settings], picture, left=left)
+
+
+async def _outage(
+    deps: Deps,
+    got: fetch.Loaded,
+    excluded: frozenset[str],
+    buttons: Sequence[discord.ui.Item],
+) -> Screen:
+    """새로 받은 것으로 그릴 캐릭터가 없다. 오늘 받아 둔 값이 있으면 그 값의 카드, 없으면 오류."""
+    rows = service.home_rows(((c.ocid, c.homework) for c in got.last), excluded)
+    if not rows:
+        return Screen(status.error(texts.SCHEDULER_UNAVAILABLE), buttons, outage=True)
+    emotions = {row.ocid: emotion(row) for row in rows}
+    oldest = min(c.at for c in got.last if c.ocid in emotions)
+    badge = texts.SCHEDULER_STALE.format(time=f"{oldest:%H:%M}")
+    faces = await fetch.faces(deps, got, emotions)
+    picture = await asyncio.to_thread(
+        render_scheduler_home, rows, faces, oldest.date(), badge=badge
+    )
+    embed = status.notice(texts.SCHEDULER_MAINTENANCE)
+    embed.set_footer(text=append_source(None))  # 기준 시각은 카드의 알약에 있다
+    return Screen(embed, buttons, picture, outage=True)
+
+
+def _missing(names: Sequence[str]) -> str:
+    """못 받아 카드에서 빠진 캐릭터를 알리는 한 줄. 없으면 빈 글."""
+    if not names:
+        return ""
+    who = with_topic(names[0])
+    if len(names) > 1:
+        who = texts.SCHEDULER_MISSING_MANY.format(
+            name=safe_name(names[0]), count=len(names) - 1
+        )
+    return texts.SCHEDULER_MISSING.format(who=who)
 
 
 async def turn_on_alert(deps: Deps, user_id: int) -> Screen:
@@ -150,6 +190,13 @@ def notice(text: str, at: datetime) -> discord.Embed:
     embed = status.notice(text)
     embed.set_footer(text=append_source(format_footer(at, datetime.now(KST))))
     return embed
+
+
+async def no_key(deps: Deps, user_id: int) -> Screen:
+    """쓸 수 있는 키가 없는 사람. 무효가 된 키면 다시 등록하는 길을, 키가 없으면 시작 화면을 보여 준다."""
+    if await key_state(deps.session_factory, user_id) is KeyState.INVALID:
+        return Screen(dead_key(), [again_button(), how_button()])
+    return start()
 
 
 def start() -> Screen:

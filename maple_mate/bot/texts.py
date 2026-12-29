@@ -232,7 +232,7 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "다른 부위 고르기"
 COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
 
-# ── 스케줄러 (#180, #181, #182, #183, #185) ─────────────────────────────────
+# ── 스케줄러 (#180, #181, #182, #183, #185, #186) ───────────────────────────
 
 SCHEDULER_OPEN = "스케줄러 열기"
 SCHEDULER_OPEN_IN_DM = "DM에서 스케줄러 열기"
@@ -261,6 +261,10 @@ SCHEDULER_DUE_WEDNESDAY = "수요일까지"
 SCHEDULER_DUE_MONTH = "이달 말까지"
 SCHEDULER_REFRESH = "새로고침"
 SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
+SCHEDULER_MAINTENANCE = COMPARE_MAINTENANCE
+SCHEDULER_STALE = "{time} 기준 · 지금 값이 아니에요"
+SCHEDULER_MISSING = "{who} 지금 불러올 수 없어요"
+SCHEDULER_MISSING_MANY = "{name} 외 {count}개는"
 SCHEDULER_EMPTY = (
     "아직 보여 줄 것이 없어요\n"
     "게임의 메이플 스케줄러에 일일·주간·보스를 등록하면 여기에 나와요"
@@ -275,7 +279,11 @@ SCHEDULER_SETTINGS = "설정"
 SCHEDULER_BACK = "스케줄러로"
 SCHEDULER_SENT = "DM으로 스케줄러를 보냈어요"
 SCHEDULER_GO_TO_DM = "DM으로 가기"
-SCHEDULER_DM_FAILED = "DM을 보낼 수 없어요"
+SCHEDULER_DM_FAILED = (
+    "DM을 보낼 수 없어요\n"
+    "디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
+    "메이트와의 DM에서 /스케줄러를 입력해 주세요"
+)
 
 # ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
 

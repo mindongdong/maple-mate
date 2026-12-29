@@ -12,6 +12,7 @@ from ..scheduler.service import HomeRow
 from . import texts
 from .canvas import (
     ACCENT,
+    BADGE_ROW,
     LINE,
     MUTED,
     NAME,
@@ -61,12 +62,17 @@ def name_line(
 
 
 def render_scheduler_home(
-    rows: Sequence[HomeRow], faces: Mapping[str, bytes | None], day: date
+    rows: Sequence[HomeRow],
+    faces: Mapping[str, bytes | None],
+    day: date,
+    *,
+    badge: str | None = None,
 ) -> bytes:
-    """rows 는 그릴 순서대로 1~25개. faces = ocid → 캐릭터 PNG(300×300)."""
+    """rows 는 그릴 순서대로 1~25개. faces = ocid → 캐릭터 PNG(300×300). badge = 맨 아래의 표시 알약."""
     wide = len(rows) <= _WIDE_MAX
     lines, height = (len(rows), _WIDE_H) if wide else (-(-len(rows) // 2), _HALF_H)
-    c = Canvas(WIDTH, _TOP + lines * (height + _S2) - _S2 + _S4)
+    below = BADGE_ROW - _S2 if badge else 0
+    c = Canvas(WIDTH, _TOP + lines * (height + _S2) - _S2 + _S4 + below)
     _head(c, sum(row.count for row in rows), day)
     images = [load_character(faces.get(row.ocid)) for row in rows]
     if wide:
@@ -79,6 +85,8 @@ def render_scheduler_home(
             line, column = divmod(i, 2)
             x, y = _S4 + column * (width + _S2), _TOP + line * (height + _S2)
             _half_row(c, row, image, x, y, width)
+    if badge:
+        c.badge(badge)
     return png(c.image)
 
 

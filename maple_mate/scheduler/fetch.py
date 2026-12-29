@@ -1,7 +1,8 @@
 """스케줄러 화면에 쓸 값을 넥슨에서 받는다 (ADR-0036).
 
 캐릭터 수만큼 부르므로 한꺼번에 걸어 개인 키의 호출 간격만 기다린다. 방금 받은 값은 메모리에 두고, 화면을
-옮길 때는 다시 묻지 않는다.
+옮길 때는 다시 묻지 않는다. 캐릭터마다 오늘 마지막으로 받은 값도 메모리에 두었다가 넥슨 장애 때 쓴다(#186).
+키나 캐릭터를 바꾸는 곳은 `forget` 을 부른다.
 """
 
 from __future__ import annotations
@@ -37,37 +38,62 @@ class Fetched:
     ocid: str
     homework: Homework
     image_url: str | None
+    at: datetime  # 넥슨에 물은 시각
 
 
 @dataclass(frozen=True)
 class Loaded:
     characters: tuple[Fetched, ...]  # 레벨이 높은 순. 조회 대상이 아닌 캐릭터는 없다
-    failed: tuple[str, ...]  # 못 받은 캐릭터의 이름
+    failed: tuple[str, ...]  # 못 받은 캐릭터의 이름, 레벨이 높은 순
     at: datetime
     source: tuple = field(repr=False)  # 부를 때의 (키 암호문, 캐릭터들)
     # (ocid, 표정) → 얼굴 그림. 받지 못했으면 None
     pictures: dict[tuple[str, str], bytes | None] = field(default_factory=dict)
+    last: tuple[Fetched, ...] = ()  # 못 받은 캐릭터 가운데 오늘 받아 둔 값이 있는 것
 
 
 _loaded: dict[int, Loaded] = {}  # 유저마다 마지막으로 받은 것
+_today: dict[int, dict[str, Fetched]] = {}  # 유저 → ocid → 마지막으로 받은 값
 _locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
 
 async def load(deps: Deps, user_id: int, *, fresh: bool = False) -> Loaded:
     """뺀 것을 제외하고 레벨이 높은 25개의 값. fresh = 방금 받은 값이 있어도 다시 받는다."""
-    key, characters, _ = await service.resolve_self_characters(
-        deps.session_factory, user_id
-    )
-    source = key, characters[:MAX_CHARACTERS]
     lock = _locks.setdefault(user_id, asyncio.Lock())
     async with lock:  # 연달아 눌러도 한 번만 부른다
+        key, characters, _ = await service.resolve_self_characters(
+            deps.session_factory, user_id
+        )
+        source = key, characters[:MAX_CHARACTERS]
         now = datetime.now(KST)
-        for user in [u for u, got in _loaded.items() if now - got.at >= FRESH]:
-            del _loaded[user]
+        for user, got in list(_loaded.items()):
+            if now - got.at >= FRESH or got.at.date() != now.date():
+                del _loaded[user]
         known = _loaded.get(user_id)
         if known is None or known.source != source or fresh:
-            known = _loaded[user_id] = await _fetch(deps, user_id, source)
+            known = await _fetch(deps, user_id, source)
+            if _locks.get(user_id) is lock:  # 받는 동안 `forget` 하지 않았다
+                _loaded[user_id] = known
+                values = _today.setdefault(user_id, {})
+                values.update((c.ocid, c) for c in known.characters)
         return known
+
+
+def forget(user_id: int) -> None:
+    """키를 지우거나 바꿨을 때, 캐릭터를 빼거나 넣었을 때. 지금 받고 있는 값도 남지 않는다."""
+    for kept in (_loaded, _today, _locks):
+        kept.pop(user_id, None)
+
+
+def forget_old() -> None:
+    """자정이 지난 값을 지운다. 일일 항목이 초기화돼 맞지 않는다."""
+    today = datetime.now(KST).date()
+    for user_id, values in list(_today.items()):
+        kept = {ocid: c for ocid, c in values.items() if c.at.date() == today}
+        if kept:
+            _today[user_id] = kept
+        else:
+            del _today[user_id]
 
 
 async def faces(
@@ -82,26 +108,31 @@ async def faces(
                 deps.nexon, character.image_url, "A00", key[1]
             )
 
-    await asyncio.gather(*(face(c) for c in got.characters if c.ocid in emotions))
+    shown = [c for c in (*got.characters, *got.last) if c.ocid in emotions]
+    await asyncio.gather(*map(face, shown))
     return {ocid: got.pictures[ocid, emotion] for ocid, emotion in emotions.items()}
 
 
 async def _fetch(deps: Deps, user_id: int, source: tuple) -> Loaded:
     key, wanted = source
+    asked = datetime.now(KST)  # 받는 사이에 자정이 지나면 어제 값으로 본다
     homeworks, urls = await asyncio.gather(
         _homeworks(deps, user_id, key, wanted),
         asyncio.gather(*(_image_url(deps.nexon, ocid) for ocid, _ in wanted)),
     )
-    characters, failed = [], []
+    now, known = datetime.now(KST), _today.get(user_id, {})
+    characters, failed, last = [], [], []
     for (ocid, name), homework, url in zip(wanted, homeworks, urls, strict=True):
         if isinstance(homework, Homework):
-            characters.append(Fetched(ocid, homework, url))
+            characters.append(Fetched(ocid, homework, url, asked))
         elif homework is not None:
             failed.append(name)
+            if ocid in known and known[ocid].at.date() == now.date():
+                last.append(known[ocid])
             # 넥슨이 준 글은 남기지 않는다
             reason = getattr(homework, "code", None) or type(homework).__name__
             log.warning("스케줄러 조회 실패 (ocid=%s): %s", ocid, reason)
-    return Loaded(tuple(characters), tuple(failed), datetime.now(KST), source)
+    return Loaded(tuple(characters), tuple(failed), now, source, last=tuple(last))
 
 
 async def _homeworks(
