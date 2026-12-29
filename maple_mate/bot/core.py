@@ -147,9 +147,17 @@ class MapleMateBot(discord.Client):
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """서버에 초대됐다. 켜질 때 이미 있던 서버나 장애에서 돌아온 서버에는 오지 않는다."""
+        from ..guilds.cleanup import joined
         from ..onboarding.welcome import post
 
+        await joined(self, self.deps, guild.id)
         await post(self.deps, guild)
+
+    async def on_guild_remove(self, guild: discord.Guild) -> None:
+        """서버에서 나갔다. 디스코드 장애로 잠깐 안 보이는 서버에는 오지 않는다."""
+        from ..guilds.cleanup import left
+
+        await left(self, self.deps, guild.id)
 
     async def close(self) -> None:
         if self.scheduler is not None:
@@ -188,8 +196,11 @@ class MapleMateBot(discord.Client):
         setup_me(self)  # 유저 우클릭 `메이트 설정`
 
     async def on_ready(self) -> None:
+        from ..guilds.cleanup import sync
+
         user = self.user
         log.info("봇 온라인: %s (id=%s)", user, getattr(user, "id", "?"))
+        await sync(self, self.deps)  # 꺼져 있던 동안 나간 서버
 
     async def on_disconnect(self) -> None:
         # 다시 붙기에 실패할 때마다 또 온다. 처음 끊긴 때만 적는다.

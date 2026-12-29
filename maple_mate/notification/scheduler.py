@@ -27,6 +27,7 @@ from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..error_log import summary as ops_summary
+from ..guilds import cleanup
 from ..history import service as history_cache
 from ..leaderboard import service as leaderboard_service
 from ..news.rules import DAY_START_HOUR
@@ -348,6 +349,7 @@ async def run_ops_summary_job(bot: discord.Client, deps: Deps) -> None:
         pruned_cache,
         pruned_exp,
     )
+    await cleanup.sync(bot, deps)  # 나간 서버 정리(#149)도 같은 일일 잡에 편승
 
 
 def build_notice_embeds(items: Sequence[NoticeItem]) -> list[discord.Embed]:

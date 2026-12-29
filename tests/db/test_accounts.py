@@ -347,6 +347,45 @@ def test_deleting_the_key_removes_only_that_user_everywhere(user_db):
     assert bot(user_db, lambda sf: service.delete_user(sf, CIPHER, ME)) is False
 
 
+def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
+    """DB 의 모든 표를 훑는다. 유저나 캐릭터가 든 표를 새로 만들고 지우지 않으면 여기서 드러난다."""
+    user, friend = 900000000000000101, 900000000000000102
+    for someone in (user, friend):
+        seed_everything(user_db, someone)
+    pair = {"guild_id": GUILD, "realm": "본서버", "leader": f"a{user}"}
+    insert(
+        user_db,
+        "news_pair_state",
+        [{**pair, "ocid_a": f"a{user}", "ocid_b": f"a{friend}"}],
+    )
+    error = {"error_type": "internal", "discord_user_id": user, "guild_id": GUILD}
+    insert(user_db, "error_log", [{**error, "target_ocid": f"a{user}"}])
+    accounts = [CIPHER.account_key(f"{kind}-{user}") for kind in ("key", "old")]
+
+    def traces() -> set[str]:
+        """유저 ID, 캐릭터 식별자(`a<유저 ID>`), 이력 캐시의 이름표가 어느 열에든 남은 표."""
+        return {
+            table
+            for (table,) in fetch(
+                user_db,
+                "SELECT table_name FROM information_schema.tables"
+                " WHERE table_schema = 'public'",
+            )
+            for (row,) in fetch(user_db, f'SELECT t::text FROM "{table}" t')
+            if any(name in row for name in (str(user), *accounts))
+        }
+
+    personal = fetch(
+        user_db,
+        "SELECT DISTINCT table_name FROM information_schema.columns"
+        " WHERE table_schema = 'public' AND (column_name LIKE '%ocid%'"
+        " OR column_name IN ('discord_user_id', 'account_key'))",
+    )
+    assert traces() == {table for (table,) in personal}  # 빠짐없이 채웠다
+    bot(user_db, lambda sf: service.delete_user(sf, CIPHER, user))
+    assert traces() == {"error_log"}  # 90일 뒤 지운다
+
+
 def test_history_of_a_key_a_friend_also_uses_is_kept(user_db):
     for user in (ME, FRIEND):
         register_key(user_db, user, "same")
