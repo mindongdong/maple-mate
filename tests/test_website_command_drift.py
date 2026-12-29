@@ -38,8 +38,7 @@ _TUTORIAL_CMD_RE = re.compile(
 _EXPECTED_VISIBILITY = {
     "스펙": "public",
     "유니온": "public",
-    "스타포스": "public",
-    "잠재": "public",
+    "비교": "public",
     "경험치": "public",
     "내캐릭터": "public",
     "스케줄러": "private",

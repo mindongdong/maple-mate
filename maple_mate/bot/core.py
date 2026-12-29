@@ -70,7 +70,7 @@ class MapleMateBot(discord.Client):
         # 쓰는 것만 요청한다(docs/STATE.md).
         # guilds: 서버와 채널 캐시 — 소식을 올릴 곳을 찾고 서버에서 나간 것을 안다.
         # members(특권, ADR-0015): 서버 별명과 서버를 떠났는지 — 소식의 guild.chunk,
-        # /스타포스·/잠재·카드의 get_member. ⚠️ 개발자 포털의 Server Members Intent 가
+        # /비교와 패널의 get_member. ⚠️ 개발자 포털의 Server Members Intent 가
         # 꺼져 있으면 디스코드가 연결을 끊어(4014) 봇이 뜨지 않는다.
         intents = discord.Intents(guilds=True, members=True)
         # 비교 임베드의 유저 태그(@닉)는 '누가 어떤 캐릭 주인'인지 표시용 — 핑(알림)은 울리지
@@ -152,8 +152,6 @@ class MapleMateBot(discord.Client):
         from ..character.commands import setup as setup_character
         from ..compare.commands import setup as setup_compare
         from ..guide.commands import setup as setup_guide
-        from ..history.commands import setup as setup_history
-        from ..history.potential_commands import setup as setup_potential
         from ..leaderboard.commands import setup_leaderboard
         from ..mychar.commands import setup as setup_mychar
         from ..news.commands import setup as setup_news
@@ -168,8 +166,6 @@ class MapleMateBot(discord.Client):
         setup_union(self)
         setup_character(self)  # /스펙
         setup_mychar(self)  # /내캐릭터 (본인 캐릭터끼리 비교 — 솔로 모드)
-        setup_history(self)  # /스타포스
-        setup_potential(self)  # /잠재
         # /비틱은 효용 낮아 봇에서 숨김(ADR-0017 작업지시서 #1). bitik/ 코드·테스트는 보존 —
         # 부활 시 setup_bitik import + 호출 두 줄만 되돌리면 됨.
         setup_leaderboard(self)  # /경험치

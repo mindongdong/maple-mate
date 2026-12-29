@@ -39,10 +39,6 @@ function embedFor(name: string): { node: ReactNode; caption: string } | null {
       return { node: shot('item.png', '아이템 카드 — 부위별 스타포스·잠재·추가옵션'), caption: '/아이템 · 부위별 비교' }
     case '유니온':
       return { node: shot('union.png', '유니온 비교표 — 유니온·아티팩트·챔피언'), caption: '/유니온' }
-    case '스타포스':
-      return { node: shot('starforce.png', '스타포스 이력 비교표 — 운빨·사용 메소·건수'), caption: '/스타포스 · 10성 이상만 집계' }
-    case '잠재':
-      return { node: shot('potential.png', '잠재 이력 비교표 — 재설정·큐브·메소·등업'), caption: '/잠재 · 계정 전체 합산' }
     case '경험치':
       return { node: shot('exp.png', '경험치 리더보드 — 최근 30일 레벨 추이와 캐릭터 순위'), caption: '/경험치 · 최근 30일 레벨 추이 그래프' }
     case '스케줄러':

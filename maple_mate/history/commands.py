@@ -1,4 +1,4 @@
-"""`/스타포스` 디스코드 어댑터 (얇은 전달 계층). 운지수·손익메소 비교 PNG 표.
+"""옛 패널의 `스타포스` 버튼 (#120 이 `/비교` 로 잇는다). 운지수·손익메소 비교 PNG 표.
 
 대상 = 그 서버의 참여자. 기간 페치 → 레벨 3단 매칭 → 집계.
 운지수 낮을수록 운 좋음 → 최저 행 강조. 부분 성공(키미등록·기록없음·조회실패)은 묶음 필드.
@@ -11,9 +11,8 @@ import logging
 from datetime import date, datetime
 
 import discord
-from discord import app_commands
 
-from ..bot import comparison, cooldowns, table_image, texts
+from ..bot import comparison, table_image, texts
 from ..bot.embeds import KST, append_source, defer, make_embed
 from ..character.service import format_eok
 from ..dependencies import Deps
@@ -28,7 +27,6 @@ from .equipment_level import (
     match_level,
 )
 from .service import (
-    DEFAULT_PRESET,
     HistoryTarget,
     StarforceSummary,
     aggregate_starforce,
@@ -38,20 +36,6 @@ from .service import (
 )
 
 log = logging.getLogger(__name__)
-
-_PERIOD_CHOICES = [
-    app_commands.Choice(name=p, value=p)
-    for p in (
-        "오늘",
-        "어제",
-        "최근7일",
-        "최근30일",
-        "최근90일",
-        "최근1년",
-        "이번주",
-        "이번달",
-    )
-]
 
 
 def _to_spec_target(t: HistoryTarget, display_name: str) -> Target:
@@ -382,52 +366,3 @@ async def handle_starforce(
     # 본인 키 미등록 안내는 키 등록 버튼과 함께 본인에게만 한 번 더 보낸다(ADR-0026).
     if self_note:
         await send_register_prompt(interaction, self_note)
-
-
-def setup(bot: discord.Client) -> None:
-    deps: Deps = bot.deps  # type: ignore[attr-defined]
-
-    @bot.tree.command(  # type: ignore[attr-defined]
-        name="스타포스",
-        description="스타포스 운지수·손익메소를 비교합니다 (참여자 대상, 미지정 시 본인 포함 랜덤 최대 10명).",
-    )
-    @app_commands.allowed_installs(guilds=True, users=False)
-    @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
-    @app_commands.choices(period=_PERIOD_CHOICES)
-    @app_commands.rename(
-        period="기간",
-        start="시작일",
-        end="종료일",
-        member1="대상1",
-        member2="대상2",
-        member3="대상3",
-        member4="대상4",
-        member5="대상5",
-    )
-    @app_commands.describe(
-        period="조회 기간 프리셋 (기본 최근7일, 시작/종료일 지정 시 무시)",
-        start="시작일 YYYY-MM-DD (선택)",
-        end="종료일 YYYY-MM-DD (선택)",
-        member1="비교할 유저 (미지정 시 이 서버 참여자 중 본인 포함 랜덤 최대 10명)",
-        member2="추가 비교 대상",
-        member3="추가 비교 대상",
-        member4="추가 비교 대상",
-        member5="추가 비교 대상",
-    )
-    @cooldowns.history_cooldown()
-    async def starforce_command(
-        interaction: discord.Interaction,
-        period: app_commands.Choice[str] | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        member1: discord.Member | None = None,
-        member2: discord.Member | None = None,
-        member3: discord.Member | None = None,
-        member4: discord.Member | None = None,
-        member5: discord.Member | None = None,
-    ) -> None:
-        members = [
-            m for m in (member1, member2, member3, member4, member5) if m is not None
-        ]
-        preset = period.value if period is not None else DEFAULT_PRESET
-        await handle_starforce(deps, interaction, members, preset, start, end)
