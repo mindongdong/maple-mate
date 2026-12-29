@@ -161,6 +161,13 @@ async def get_my_history_target(
     return targets[0] if targets else None
 
 
+async def get_users_history_targets(
+    session_factory: async_sessionmaker[AsyncSession], user_ids: Sequence[int]
+) -> list[HistoryTarget]:
+    """유저마다 1대상. 서버와 상관없이 한 번만 조회하는 소식용이다. 캐릭터가 없는 유저는 빠진다."""
+    return await _load_history_targets(session_factory, user_ids)
+
+
 async def _load_history_targets(
     session_factory: async_sessionmaker[AsyncSession],
     users: Select[tuple[int]] | Sequence[int],

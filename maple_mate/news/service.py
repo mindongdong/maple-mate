@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
@@ -15,15 +16,30 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
+from ..history.potential_service import fetch_potential_records
+from ..history.service import (
+    HistoryTarget,
+    fetch_starforce_records,
+    get_users_history_targets,
+)
 from ..leaderboard.models import UserExpSnapshot
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..notification.models import ChannelSettings, NoticeState
+from ..registration.participants import participants
 from ..registration.realm import Realm
-from ..registration.service import Target, fetch_each
+from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
+from . import enhance
 from .daily import KINDS, Feat
-from .models import NewsBest, NewsMember, NewsPairState, NewsPending, NewsState
+from .models import (
+    NewsBest,
+    NewsEnhanceMark,
+    NewsMember,
+    NewsPairState,
+    NewsPending,
+    NewsState,
+)
 from .rules import Entry, PairKey, PairState
 
 log = logging.getLogger(__name__)
@@ -444,6 +460,170 @@ async def take_pending(session_factory: SessionFactory, guild_id: int) -> list[F
         for realm, ocid, kind, detail in rows
         if kind in KINDS and isinstance(detail.get("value"), int)
     ]
+
+
+# ── 강화 소식 (#125) ────────────────────────────────────────────────────────
+
+_HISTORY_LIMIT = 8.0  # 한 사람. 하루 한도를 다 쓴 키는 다시 시도하느라 12초까지 간다
+_HISTORY_AT_ONCE = 10
+
+
+@dataclass(frozen=True)
+class Switches:
+    """한 서버에서 켠 강화 소식."""
+
+    enhance: bool
+    destroy: bool
+
+    def allow(self, kind: enhance.FeatKind) -> bool:
+        return self.destroy if kind is enhance.FeatKind.DESTROY else self.enhance
+
+
+async def enhance_switches(
+    session_factory: SessionFactory, guild_id: int
+) -> dict[int, Switches]:
+    """참여자 → 켠 것. 둘 다 끈 사람은 빠진다 — 그 사람의 키는 쓰지 않는다."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(
+                NewsMember.discord_user_id,
+                NewsMember.enhance_news,
+                NewsMember.destroy_news,
+            ).where(
+                NewsMember.guild_id == guild_id,
+                NewsMember.discord_user_id.in_(participants(guild_id)),
+                NewsMember.enhance_news | NewsMember.destroy_news,
+            )
+        )
+        return {uid: Switches(on, broken) for uid, on, broken in rows}
+
+
+async def load_marks(
+    session_factory: SessionFactory, user_ids: Iterable[int]
+) -> dict[int, dict[str, datetime]]:
+    """유저 → 이력의 종류 → 마지막으로 본 기록의 시각."""
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(NewsEnhanceMark).where(
+                NewsEnhanceMark.discord_user_id.in_(list(user_ids))
+            )
+        )
+        marks: dict[int, dict[str, datetime]] = {}
+        for row in rows:
+            marks.setdefault(row.discord_user_id, {})[row.kind] = row.seen_at
+        return marks
+
+
+async def save_marks(
+    session_factory: SessionFactory, marks: Mapping[int, Mapping[str, datetime]]
+) -> None:
+    """표시는 뒤로 가지 않는다."""
+    rows = [
+        {"discord_user_id": uid, "kind": kind, "seen_at": at}
+        for uid, by_kind in marks.items()
+        for kind, at in by_kind.items()
+    ]
+    if not rows:
+        return
+    stmt = pg_insert(NewsEnhanceMark).values(rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["discord_user_id", "kind"],
+        set_={"seen_at": func.greatest(NewsEnhanceMark.seen_at, stmt.excluded.seen_at)},
+    )
+    async with session_factory() as session:
+        await session.execute(stmt)
+        await session.commit()
+
+
+async def prune_marks(
+    session_factory: SessionFactory,
+    starforce: Collection[int],
+    potential: Collection[int],
+) -> None:
+    """이제 보지 않는 유저의 표시를 지운다. 다시 켜면 첫 확인이라 쉬는 동안의 강화가 쏟아지지 않는다.
+
+    starforce, potential = 그 이력을 계속 볼 유저.
+    """
+    is_starforce = NewsEnhanceMark.kind == enhance.STAR_SOURCE
+    async with session_factory() as session:
+        for of_kind, keep in ((is_starforce, starforce), (~is_starforce, potential)):
+            await session.execute(
+                delete(NewsEnhanceMark).where(
+                    of_kind, NewsEnhanceMark.discord_user_id.not_in(list(keep))
+                )
+            )
+        await session.commit()
+
+
+async def fetch_feats(
+    deps: Deps, users: Mapping[int, bool], now: datetime
+) -> dict[int, list[tuple[Target, enhance.Feat]]]:
+    """유저 → 지난 확인 뒤의 (캐릭터, 강화 소식). users = 유저 → 큐브와 재설정도 볼지.
+
+    서버와 상관없이 유저마다 한 번만 조회한다. 못 받은 유저는 표시가 그대로라 다음 확인에서 잡힌다.
+    발송이 실패해도 같은 강화를 되풀이하지 않도록 표시를 먼저 저장한다.
+    """
+    if not users:
+        return {}
+    sf = deps.session_factory
+    marks = await load_marks(sf, users)
+    slots = asyncio.Semaphore(_HISTORY_AT_ONCE)
+
+    async def look(target: HistoryTarget) -> enhance.Records | None:
+        uid = target.discord_user_id
+        try:
+            async with slots, asyncio.timeout(_HISTORY_LIMIT):
+                return await _history(deps, target, now, potential=users[uid])
+        except Exception as exc:  # 한 사람의 오류가 모두의 소식을 막지 않는다
+            # 오류의 원문은 적지 않는다 — 키나 이력의 식별자가 들어 있을 수 있다
+            nexon = isinstance(exc, NexonAPIError)
+            reason = exc.code if nexon else type(exc).__name__
+            log.warning("강화 이력 조회 실패 (user=%s): %s", uid, reason)
+            return None
+
+    targets = [
+        target
+        for target in await get_users_history_targets(sf, list(users))
+        if target.api_key_encrypted is not None
+    ]
+    found: dict[int, list[enhance.Feat]] = {}
+    seen: dict[int, dict[str, datetime]] = {}
+    for target, records in zip(
+        targets, await asyncio.gather(*map(look, targets)), strict=True
+    ):
+        if records is not None:
+            uid = target.discord_user_id
+            found[uid], seen[uid] = enhance.pick(records, marks.get(uid, {}), now)
+    await save_marks(sf, seen)
+
+    result: dict[int, list[tuple[Target, enhance.Feat]]] = {}
+    for uid, feats in found.items():
+        if not feats:
+            continue
+        # 저장하지 않았거나 본인이 뺀 캐릭터는 소식에 나오지 않는다
+        mine = {t.nickname: t for t in await get_my_character_targets(sf, uid)}
+        result[uid] = [(mine[f.character], f) for f in feats if f.character in mine]
+    return result
+
+
+async def _history(
+    deps: Deps, target: HistoryTarget, now: datetime, *, potential: bool
+) -> enhance.Records:
+    """강화 소식이 개인 키로 넥슨을 부르는 유일한 곳."""
+    days = enhance.dates(now)
+    stars = await fetch_starforce_records(deps, target, days, now=now)
+    if not potential:
+        return dict(zip(enhance.SOURCES, [stars], strict=False))
+    rolled = await fetch_potential_records(deps, target, days, now=now)
+    return dict(zip(enhance.SOURCES, [stars, *rolled], strict=True))
+
+
+async def picture_url(deps: Deps, ocid: str) -> str | None:
+    """캐릭터 그림의 주소. 받지 못하면 None."""
+    try:
+        return (await deps.nexon.character_basic(ocid)).get("character_image")
+    except NexonAPIError:
+        return None
 
 
 # ── 넥슨 조회 ───────────────────────────────────────────────────────────────

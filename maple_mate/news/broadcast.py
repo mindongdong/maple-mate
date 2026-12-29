@@ -2,8 +2,8 @@
 
 15분마다 참여자의 현재 경험치를 직전 확인과 비교해, 소식이 생긴 서버의 채널에 보낸다.
 확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서, 넥슨 장애 동안의 변화는 복구 뒤 첫 확인에서
-한 메시지로 묶인다. 레벨업과 업적은 여기서 보내지 않고, 10시 이후의 첫 확인이 끝에서 일일 소식으로 모아 보낸다
-(#126).
+한 메시지로 묶인다. 같은 확인에서 참여자의 강화 이력도 받아 성공·레전드리·파괴를 함께 보낸다(#125).
+레벨업과 업적은 여기서 보내지 않고, 10시 이후의 첫 확인이 끝에서 일일 소식으로 모아 보낸다(#126).
 """
 
 from __future__ import annotations
@@ -25,8 +25,17 @@ from ..notification.scheduler import _resolve_channel
 from ..registration.participants import participant_ids
 from ..registration.realm import Realm, is_challengers
 from ..registration.service import Target, get_targets
-from . import daily, service
-from .messages import Message, Person, Scene, build_daily, build_message, day_word
+from . import daily, enhance, service
+from .enhance import FeatKind
+from .messages import (
+    Enhanced,
+    Message,
+    Person,
+    Scene,
+    build_daily,
+    build_message,
+    day_word,
+)
 from .rules import (
     DAY_START_HOUR,
     Event,
@@ -45,6 +54,16 @@ LEVEL_FROM = {Realm.MAIN: 285, Realm.CHALLENGERS: 280}
 FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
 _CHUNK_TIMEOUT = 30.0
+# 한 메시지에 싣는 순서. 맨 앞이 카드가 된다 — 축하할 일이 먼저, 파괴는 끝
+_ORDER = (
+    Kind.OVERTAKE,
+    Kind.RECLAIM,
+    FeatKind.STAR,
+    FeatKind.LEGEND,
+    Kind.APPROACH,
+    Kind.WIDEN,
+    FeatKind.DESTROY,
+)
 # 모두의 조회가 실패한 서버 → 일부만 복구됐을 때 나머지를 이미 한 번 기다렸는지.
 # 재시작으로 잊어도 소식은 빠지거나 겹치지 않는다 — 직전 값이 DB 에 그대로 있다.
 _outages: dict[int, bool] = {}
@@ -94,6 +113,10 @@ class Check:
     now: datetime
     current: Mapping[str, service.Current]  # 조회에 성공한 캐릭터만
     week_ago: dict[str, float | None] = field(default_factory=dict)  # 예보용 7일 전 값
+    # 서버 → 강화 소식
+    enhanced: Mapping[int, Sequence[Enhanced]] = field(default_factory=dict)
+    # 이번에 조회하지 않은 캐릭터의 그림 주소
+    pictures: dict[str, str | None] = field(default_factory=dict)
 
 
 async def _forecast(deps: Deps, event: Event, scene: Scene, check: Check) -> str:
@@ -146,10 +169,10 @@ async def plan_realm(
     return RealmPlan(realm, names, targets) if comparable else None
 
 
-async def check_realm(
-    deps: Deps, guild_id: int, plan: RealmPlan, check: Check, *, recovered: bool
-) -> Message | None:
-    """직전 값과 비교하고 상태를 저장한다. 보낼 소식이 있으면 메시지."""
+async def _judge_race(
+    deps: Deps, guild_id: int, plan: RealmPlan, check: Check
+) -> tuple[list[Event], Scene]:
+    """직전 값과 비교하고 상태를 저장한다."""
     realm, now = plan.realm, check.now
     prev, pairs = await service.load_state(deps.session_factory, guild_id, realm)
     # 레벨은 내려가지 않는다 — 낮아졌으면 넥슨이 돌려준 옛 값이라 조회 실패로 본다.
@@ -164,9 +187,6 @@ async def check_realm(
     events, changed = detect(prev, entries, pairs, today=news_day(now))
     # 발송이 실패해도 같은 소식을 되풀이하지 않도록 먼저 저장한다.
     await service.save_state(deps.session_factory, guild_id, realm, entries, changed)
-    if not events:
-        return None
-
     scene = Scene(
         realm=realm,
         names=plan.names,
@@ -174,46 +194,150 @@ async def check_realm(
         roster={**prev, **entries},
         now=now,
     )
-    top = events[0]
-    if top.kind in (Kind.OVERTAKE, Kind.RECLAIM):
+    return events, scene
+
+
+async def check_realm(
+    deps: Deps,
+    guild_id: int,
+    plan: RealmPlan,
+    check: Check,
+    *,
+    recovered: bool,
+    enhanced: Sequence[Enhanced] = (),
+) -> Message | None:
+    """순위 소식과 강화 소식을 합친다. 보낼 소식이 있으면 메시지."""
+    now = check.now
+    events: list[Event] = []
+    scene = Scene(plan.realm, {}, {}, {}, now)
+    if plan.names:
+        events, scene = await _judge_race(deps, guild_id, plan, check)
+    news = _arrange(events, enhanced)
+    if not news:
+        return None
+
+    top = news[0]
+    if isinstance(top, Enhanced):
+        news[0] = replace(top, image_url=await _picture(deps, top.ocid, check))
+    elif top.kind in (Kind.OVERTAKE, Kind.RECLAIM):
         scene = replace(scene, caption=await _caption(deps, top, scene))
     elif top.kind is Kind.APPROACH:
         scene = replace(scene, forecast=await _forecast(deps, top, scene, check))
     overnight = now.hour == DAY_START_HOUR and now.minute < 15
     return await build_message(
-        deps.nexon, events, scene, overnight=overnight, recovered=recovered
+        deps.nexon, news, scene, overnight=overnight, recovered=recovered
     )
 
 
-async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message]:
-    """한 서버를 확인한다. 돌려준 소식(realm 마다 하나까지)은 한 메시지로 보낸다."""
+def _arrange(
+    events: Sequence[Event], enhanced: Sequence[Enhanced]
+) -> list[Event | Enhanced]:
+    ordered = [*events, *sorted(enhanced, key=lambda e: enhance.order(e.feat))]
+    return sorted(
+        ordered,
+        key=lambda e: _ORDER.index(e.feat.kind if isinstance(e, Enhanced) else e.kind),
+    )
+
+
+async def _picture(deps: Deps, ocid: str, check: Check) -> str | None:
+    """카드에 설 캐릭터의 그림 주소. 이번에 조회하지 않은 캐릭터만 넥슨에 한 번 묻는다."""
+    if ocid in check.current:
+        return check.current[ocid].image_url
+    if ocid not in check.pictures:  # 실패(None)도 다시 부르지 않는다
+        check.pictures[ocid] = await service.picture_url(deps, ocid)
+    return check.pictures[ocid]
+
+
+def _race_ready(plan: GuildPlan, check: Check) -> tuple[bool, bool]:
+    """(순위를 지금 비교할지, 장애 뒤의 첫 비교인지)."""
     wanted = [ocid for realm in plan.realms for ocid in realm.names]
     if not wanted:
-        return []
+        return False, False
 
     received = sum(ocid in check.current for ocid in wanted)
     if not received:  # 넥슨 장애. 직전 값을 그대로 두어 복구 뒤에 한꺼번에 비교한다
         _outages.setdefault(plan.guild_id, False)
-        return []
+        return False, False
     if _outages.get(plan.guild_id) is False and received < len(wanted):
         _outages[plan.guild_id] = True  # 나머지를 한 번만 기다려 한 메시지로 묶는다
-        return []
-    recovered = _outages.pop(plan.guild_id, None) is not None
+        return False, False
+    return True, _outages.pop(plan.guild_id, None) is not None
 
+
+async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message]:
+    """한 서버를 확인한다. 돌려준 소식(realm 마다 하나까지)은 한 메시지로 보낸다.
+
+    순위를 비교하지 않는 회차에도 이미 받은 강화 소식은 보낸다. 표시를 옮겨 다음에는 나오지 않는다.
+    """
+    ready, recovered = _race_ready(plan, check)
+    races = {race.realm: race for race in plan.realms} if ready else {}
     messages: list[Message] = []
-    for realm in plan.realms:
+    for realm in Realm:
+        race = races.get(realm)
+        mine = [e for e in check.enhanced.get(plan.guild_id, ()) if e.realm is realm]
+        if race is None and not mine:
+            continue
         try:
             message = await check_realm(
-                deps, plan.guild_id, realm, check, recovered=recovered
+                deps,
+                plan.guild_id,
+                race or RealmPlan(realm, {}, ()),
+                check,
+                recovered=recovered,
+                enhanced=mine,
             )
         except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
-            log.exception(
-                "소식 확인 실패 (guild=%s realm=%s)", plan.guild_id, realm.realm
-            )
+            log.exception("소식 확인 실패 (guild=%s realm=%s)", plan.guild_id, realm)
             continue
         if message is not None:
             messages.append(message)
     return messages
+
+
+# ── 강화 소식 (#125) ────────────────────────────────────────────────────────
+
+
+async def find_enhanced(
+    bot: discord.Client, deps: Deps, plans: Sequence[GuildPlan], now: datetime
+) -> dict[int, list[Enhanced]]:
+    """서버 → 올릴 강화 소식. 유저마다 한 번 조회하고, 켜고 끈 것은 서버마다 본다."""
+    sf = deps.session_factory
+    ready = {plan.guild_id for plan in plans}
+    names: dict[int, dict[int, str]] = {}
+    switches: dict[int, dict[int, service.Switches]] = {}
+    for guild_id in await _channels(deps):
+        on = await service.enhance_switches(sf, guild_id)
+        if guild_id in ready:
+            names[guild_id] = member_names(bot.get_guild(guild_id), list(on))
+            on = {uid: on[uid] for uid in names[guild_id]}
+        switches[guild_id] = on
+    # 멤버 목록을 못 받은 서버의 참여자는 조회하지 않지만 표시는 남긴다
+    kept = [(uid, on) for by_user in switches.values() for uid, on in by_user.items()]
+    await service.prune_marks(
+        sf, {uid for uid, _ in kept}, {uid for uid, on in kept if on.enhance}
+    )
+
+    users: dict[int, bool] = {}  # 유저 → 큐브와 재설정도 볼지
+    for guild_id, by_user in names.items():
+        for uid in by_user:
+            users[uid] = users.get(uid, False) or switches[guild_id][uid].enhance
+    found = await service.fetch_feats(deps, users, now)
+    news: dict[int, list[Enhanced]] = {}
+    for guild_id, by_user in names.items() if found else ():
+        on = await service.enhance_switches(sf, guild_id)  # 받는 사이에 껐을 수 있다
+        news[guild_id] = [
+            Enhanced(
+                name=name,
+                character=target.nickname,
+                ocid=target.ocid,
+                realm=Realm.CHALLENGERS if is_challengers(target.world) else Realm.MAIN,
+                feat=feat,
+            )
+            for uid, name in by_user.items()
+            for target, feat in found.get(uid, ())
+            if uid in on and on[uid].allow(feat.kind)
+        ]
+    return news
 
 
 # ── 발송 ────────────────────────────────────────────────────────────────────
@@ -235,7 +359,7 @@ async def _send(
             await channel.send(
                 embeds=[message.embed for message in messages],
                 files=[file for message in messages for file in message.to_files()],
-                view=message_view(),
+                view=message_view(messages[0].compare),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             sent += 1
@@ -412,7 +536,13 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     now = datetime.now(KST)
     plans = await collect(bot, deps)
     targets = [t for plan in plans for realm in plan.realms for t in realm.targets]
-    check = Check(now, await service.fetch_current(deps, targets))
+    current = await service.fetch_current(deps, targets)
+    try:
+        enhanced = await find_enhanced(bot, deps, plans, now)
+    except Exception:  # 강화 소식 때문에 순위 소식을 막지 않는다
+        log.exception("강화 소식 확인 실패")
+        enhanced = {}
+    check = Check(now, current, enhanced=enhanced)
     sent = 0
     for plan in plans:
         if messages := await check_guild(deps, plan, check):
