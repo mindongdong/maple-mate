@@ -26,7 +26,7 @@ run() {
     -e PGDATABASE="${db:-source}" \
     -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test -e AWS_DEFAULT_REGION=us-east-1 \
     -e AWS_ENDPOINT_URL=http://localhost:5000 -e AWS_CONFIG_FILE=/work/aws-config \
-    -e BACKUP_BUCKET=backup db-backup "$@"
+    -e BACKUP_BUCKET=backup -e PGOPTIONS db-backup "$@"
 }
 sql() { run psql -X -At -v ON_ERROR_STOP=1 -c "$1"; }
 check() { run psql -X -f check.sql; }
@@ -51,6 +51,14 @@ run bash -c 'set -e
     echo old | aws s3 cp - "s3://backup/db/$name"
   done'
 before=$(check)
+
+echo "== 읽기 전용으로 백업: DB에 쓰지 않는다"
+PGOPTIONS="-c default_transaction_read_only=on" run
+[ "$(sql "SELECT count(*) FROM notice_state WHERE category = 'job:db_backup'")" = 0 ] ||
+  fail "읽기 전용인데 DB에 썼다"
+[ "$(check)" = "$before" ] || fail "읽기 전용인데 DB가 바뀌었다"
+run bash -c 'aws s3 rm "s3://backup/$(aws s3api list-objects-v2 --bucket backup --prefix db/maple-mate-2 \
+  --query "Contents[-1].Key" --output text)"'
 
 echo "== 백업"
 run

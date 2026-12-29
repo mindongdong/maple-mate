@@ -81,11 +81,17 @@ for file in $old $left; do
   echo "삭제: $file"
 done
 
-# 봇의 /health가 읽는다 (maple_mate/notification/scheduler.py)
+# 봇의 /health가 읽는다 (maple_mate/notification/scheduler.py).
+# PGOPTIONS로 읽기 전용으로 돌리면 DB에 쓰지 않는다. 그 기록을 읽는 봇이 운영에 나가기 전까지 그렇게 둔다
 step="성공 시각 기록"
-psql -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO notice_state (category, updated_at)
-  VALUES ('job:db_backup', now())
-  ON CONFLICT (category) DO UPDATE SET updated_at = excluded.updated_at"
+read_only=$(psql -X -At -v ON_ERROR_STOP=1 -c "SHOW transaction_read_only")
+if [ "$read_only" = on ]; then
+  echo "읽기 전용이라 성공 시각은 DB에 적지 않았다"
+else
+  psql -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO notice_state (category, updated_at)
+    VALUES ('job:db_backup', now())
+    ON CONFLICT (category) DO UPDATE SET updated_at = excluded.updated_at"
+fi
 
 echo "백업 완료: $key"
 echo "크기: $(($(wc -c < "$tmp/new")))바이트"

@@ -54,7 +54,10 @@ for arg in "$@"; do case "$arg" in --file=*) echo "-- dump" > "${arg#--file=}";;
 """,
     "psql": """
 fails psql && exit 1
-case "$*" in *pg_tables*) cat "$FAKE/tables";; esac
+case "$*" in
+  *pg_tables*) cat "$FAKE/tables";;
+  *transaction_read_only*) if [[ "${PGOPTIONS:-}" == *read_only=on* ]]; then echo on; else echo off; fi;;
+esac
 """,
     "aws": """
 path() { echo "$FAKE/bucket/${1#s3://test-bucket/}"; }
@@ -275,6 +278,16 @@ def test_deletes_nothing_when_the_new_file_is_not_the_newest(fake, case):
     assert code != 0 and "정리" in log
     assert before < fake.files()
     assert "job:db_backup" not in fake.calls()
+
+
+def test_a_read_only_session_writes_nothing_to_the_db(fake):
+    """리뉴얼 전에는 운영 DB에 한 줄도 쓰지 않게 읽기 전용으로 돌린다."""
+    fake.put(*OLD)
+    fake.env["PGOPTIONS"] = "-c default_transaction_read_only=on"
+    code, log = fake.run("backup.sh")
+    assert code == 0 and "백업 완료" in log
+    assert len(fake.files()) == 7
+    assert "INSERT" not in fake.calls()
 
 
 def test_a_backup_that_cannot_be_recorded_fails(fake):
