@@ -11,11 +11,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import replace
 
 import discord
 from discord import app_commands
 
 from ..bot import cooldowns, status, texts
+from ..bot.scope import in_bot_dm
 from ..dependencies import Deps
 from . import detail, home
 from .home import ALERT_ID, CHARACTER_ID, HOME_ID, REFRESH_ID, Screen, button
@@ -45,14 +47,9 @@ def settings_button(tab: str, label: str) -> discord.ui.Button:
     return button(label, f"{OPEN_ID}:{tab}")
 
 
-def _in_bot_dm(interaction: discord.Interaction) -> bool:
-    """둘만 보는 봇 DM 인지. 그룹 DM 도 `guild_id` 가 없지만 다른 사람이 함께 본다."""
-    return interaction.guild_id is None and not interaction.context.private_channel
-
-
 async def handle_open(interaction: discord.Interaction, tab: str | None = None) -> None:
     """새 메시지로 홈이나 설정의 한 칸을 연다. 누른 메시지는 그대로 둔다."""
-    in_dm = _in_bot_dm(interaction)
+    in_dm = in_bot_dm(interaction)
     await interaction.response.send_message(
         embed=status.loading(texts.SCHEDULER_LOADING), ephemeral=not in_dm
     )
@@ -63,6 +60,15 @@ async def handle_open(interaction: discord.Interaction, tab: str | None = None) 
 
     # DM 에서 다시 시도하면 방금 만든 메시지를 고친다
     await _fill(interaction, draw, HOME_ID if in_dm else OPEN_ID)
+
+
+async def fill_home(interaction: discord.Interaction, content: str | None) -> None:
+    """봇 DM 에서 이미 답한 자리를 홈으로 채운다. content = 홈 위의 한 줄 글."""
+
+    async def draw(deps: Deps) -> Screen:
+        return replace(await home.home(deps, interaction.user.id), content=content)
+
+    await _fill(interaction, draw, HOME_ID)
 
 
 async def _change(interaction: discord.Interaction, draw: Draw) -> None:
@@ -130,7 +136,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
     elif custom_id.startswith(f"{OPEN_ID}:"):
         tab = custom_id.removeprefix(f"{OPEN_ID}:")
         await handle_open(interaction, tab if tab in TABS else None)
-    elif not _in_bot_dm(interaction):
+    elif not in_bot_dm(interaction):
         return
     elif custom_id == HOME_ID:
         await _change(interaction, lambda deps: home.home(deps, me))

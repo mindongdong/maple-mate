@@ -11,7 +11,6 @@ import pytest
 from maple_mate.bot import core, texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.nexon.client import KST
-from maple_mate.registration.prompt import KEY_BUTTON_ID
 from maple_mate.scheduler import commands, fetch, home
 from maple_mate.scheduler.service import ContentItem, Homework, Subscription
 
@@ -275,7 +274,13 @@ async def test_without_a_key_the_start_screen_opens(bot, mine):
     await bot.on_interaction(press)
     screen = press.last("edit")
     assert screen["embed"].title == "스케줄러를 시작해요"
-    assert _buttons(screen) == [("API 키 등록", KEY_BUTTON_ID)]
+    assert screen["embed"].description == (
+        "API 키를 한 번 등록하면 캐릭터를 자동으로 가져오고, 매일 남은 것을 챙겨 드려요"
+    )
+    assert _buttons(screen) == [
+        ("API 키 등록", "mm:start:key"),
+        ("키 발급 방법", "https://maplemate.site/getting-started"),
+    ]
     assert mine.built == []
 
 

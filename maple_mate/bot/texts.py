@@ -66,8 +66,6 @@ KEY_DEAD_DM = (
 )
 KEY_AGAIN = "키 다시 등록"
 KEY_HOW = "키 발급 방법"
-KEY_SAVED = "키를 등록했어요"
-KEY_BACK = "키를 다시 등록했어요. 설정과 참여가 그대로 돌아왔어요"
 KEY_MERGED_TITLE = "API 키를 하나로 모았어요"
 KEY_MERGED = (
     "서버마다 다르던 키 중 하나를 골랐어요\n"
@@ -234,7 +232,7 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "다른 부위 고르기"
 COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
 
-# ── 스케줄러 (#180, #181, #182, #183) ───────────────────────────────────────────
+# ── 스케줄러 (#180, #181, #182, #183, #185) ─────────────────────────────────
 
 SCHEDULER_OPEN = "스케줄러 열기"
 SCHEDULER_OPEN_IN_DM = "DM에서 스케줄러 열기"
@@ -271,6 +269,8 @@ SCHEDULER_START_TITLE = "스케줄러를 시작해요"
 SCHEDULER_START = (
     "API 키를 한 번 등록하면 캐릭터를 자동으로 가져오고, 매일 남은 것을 챙겨 드려요"
 )
+SCHEDULER_START_KEY = "API 키 등록"
+SCHEDULER_FETCHED = "캐릭터 {count}개를 가져왔어요"
 SCHEDULER_SETTINGS = "설정"
 SCHEDULER_BACK = "스케줄러로"
 SCHEDULER_SENT = "DM으로 스케줄러를 보냈어요"

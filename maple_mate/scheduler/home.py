@@ -1,4 +1,4 @@
-"""스케줄러 화면 (ADR-0036). 캐릭터 상세는 `detail.py`, 키가 없는 사람의 화면은 #185, 설정은 #184 가 채운다."""
+"""스케줄러 화면 (ADR-0036). 캐릭터 상세는 `detail.py`, 설정은 #184 가 채운다."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from ..bot.embeds import append_source, format_footer, make_embed
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..registration.prompt import key_button
+from ..onboarding.key_notice import KEY_ID, how_button
+from ..onboarding.start import OPEN_ID as RELOAD_ID
 from ..registration.service import has_personal_key
 from . import fetch, service
 from .category_filter import ALL_BUCKETS
@@ -38,19 +39,21 @@ class Screen:
     embed: discord.Embed
     buttons: Sequence[discord.ui.Item] = ()
     picture: bytes | None = None
+    content: str | None = None  # 카드 위의 한 줄 글
     left: int | None = None  # 홈의 남은 수. 카드가 없는 화면은 None
 
     def send(self) -> dict:
         view = {"view": _view(self.buttons)} if self.buttons else {}
         file = {"file": self._file()} if self.picture else {}
-        return {"embed": self.embed, **file, **view}
+        text = {"content": self.content} if self.content else {}
+        return {"embed": self.embed, **text, **file, **view}
 
     def edit(self) -> dict:
-        """앞 화면의 버튼과 그림, 정시 알림의 글은 남기지 않는다."""
+        """앞 화면의 글, 버튼, 그림은 남기지 않는다."""
         view = _view(self.buttons) if self.buttons else None
         files = [self._file()] if self.picture else []
         return {
-            "content": None,
+            "content": self.content,
             "embed": self.embed,
             "attachments": files,
             "view": view,
@@ -86,6 +89,9 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         return Screen(status.error(texts.SCHEDULER_UNAVAILABLE), [retry, to_settings])
     refresh = button(texts.SCHEDULER_REFRESH, REFRESH_ID)
     if not rows:
+        _key, wanted = got.source
+        if not wanted:
+            return _no_characters()
         return Screen(status.empty(texts.SCHEDULER_EMPTY), [refresh, to_settings])
 
     emotions = {row.ocid: emotion(row) for row in rows}
@@ -100,7 +106,7 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
     notes.append(hidden(excluded))
     embed = notice(" · ".join(filter(None, notes)), got.at)
-    return Screen(embed, [*items, refresh, to_settings], picture, left)
+    return Screen(embed, [*items, refresh, to_settings], picture, left=left)
 
 
 async def turn_on_alert(deps: Deps, user_id: int) -> Screen:
@@ -147,9 +153,17 @@ def notice(text: str, at: datetime) -> discord.Embed:
 
 
 def start() -> Screen:
-    """키가 없는 사람의 첫 화면."""
+    """키가 없는 사람의 첫 화면. 입력창과 그 뒤는 `onboarding/start.py` 가 잇는다."""
     embed = make_embed(texts.SCHEDULER_START_TITLE, texts.SCHEDULER_START)
-    return Screen(embed, [key_button()])
+    key = button(texts.SCHEDULER_START_KEY, KEY_ID, primary=True)
+    return Screen(embed, [key, how_button()])
+
+
+def _no_characters() -> Screen:
+    """키는 있는데 저장된 캐릭터가 없다. 시작하기의 `캐릭터 없음` 과 같다."""
+    reload = button(texts.START_RELOAD, RELOAD_ID, primary=True)
+    other = button(texts.START_OTHER_KEY, KEY_ID)
+    return Screen(status.empty(texts.START_NO_CHARACTER), [reload, other])
 
 
 def settings() -> Screen:

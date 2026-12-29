@@ -6,16 +6,19 @@ from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
+from discord.app_commands import AppCommandContext
 
+from maple_mate.bot import texts
 from maple_mate.compare import commands as compare
 from maple_mate.compare.people import Standing
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.onboarding import start
 from maple_mate.registration import service
 from maple_mate.registration.auto_sync import sync_characters
+from maple_mate.scheduler import home as scheduler
 from maple_mate.security.crypto import KeyCipher
 
-from .helpers import bot, fetch, on_db
+from .helpers import bot, fetch, insert, on_db
 
 pytestmark = pytest.mark.db
 
@@ -54,6 +57,11 @@ class Nexon:
                 "x", "x", http_status=500, error_class=ErrorClass.NEXON_API
             )
         return self.characters
+
+    async def scheduler_character_state(self, key, ocid):
+        flags = {"registration_flag": "true", "type": "contents"}
+        item = {"content_name": "몬스터파크", "now_count": 0, "max_count": 1}
+        return {"character_name": ocid, "daily_contents": [item | flags]}
 
     async def character_basic(self, ocid, **kwargs):
         raise NexonAPIError("x", "x", http_status=500, error_class=ErrorClass.NEXON_API)
@@ -110,10 +118,28 @@ async def _register(sf, nexon, user_id=ME) -> None:
     assert result.ok
 
 
-async def _submit(sf, nexon) -> Click:
-    click = Click(sf, nexon, start.SUBMIT_ID)
+def _dialog(sf, nexon, **kwargs) -> Click:
+    click = Click(sf, nexon, start.SUBMIT_ID, **kwargs)
     box = {"type": 4, "value": "live_fake"}
     click.data["components"] = [{"type": 18, "component": box}]
+    return click
+
+
+async def _submit(sf, nexon) -> Click:
+    click = _dialog(sf, nexon)
+    await start.handle_component(click)
+    return click
+
+
+async def _submit_in_dm(sf, nexon) -> Click:
+    click = _dialog(sf, nexon, guild_id=None)
+    click.context = AppCommandContext(dm_channel=True, private_channel=False)
+
+    async def send_message(*, ephemeral, **kwargs) -> None:
+        assert ephemeral is False
+        click.shown.append(kwargs)
+
+    click.response.send_message = send_message
     await start.handle_component(click)
     return click
 
@@ -160,6 +186,35 @@ def test_one_key_then_only_consent_in_the_next_server(user_db):
     assert members == [(GUILD, ME, True, True), (OTHER_GUILD, ME, True, True)]
     assert fetch(user_db, "SELECT count(*) FROM user_profile") == [(1,)]
     assert sorted(_characters(user_db)) == [f"o{i:02}" for i in range(2, 12)]
+
+
+def test_a_key_in_the_bot_dm_opens_the_scheduler_without_joining(user_db):
+    """닉네임만 등록했던 사람. 있던 캐릭터는 남고, 계정의 캐릭터가 더해진다 (#185)."""
+    insert(user_db, "user_profile", [{"discord_user_id": ME}])
+    saved = [("o00", "캐릭00", 100), ("other", "다른계정", 290)]
+    names = ("discord_user_id", "ocid", "maple_nickname", "level", "pinned", "excluded")
+    rows = [dict(zip(names, (ME, *row, True, False), strict=True)) for row in saved]
+    insert(user_db, "user_character", rows)
+
+    async def go(sf):
+        deps = SimpleNamespace(session_factory=sf)
+        before = await scheduler.home(deps, ME)
+        assert before.embed.title == texts.SCHEDULER_START_TITLE
+        return await _submit_in_dm(sf, Nexon(count=3))
+
+    submitted = bot(user_db, go)
+    home = submitted.shown[-1]
+    assert home["content"] == "캐릭터 4개를 가져왔어요" and home["attachments"]
+    assert submitted.buttons == [
+        scheduler.CHARACTER_ID,
+        scheduler.ALERT_ID,
+        scheduler.REFRESH_ID,
+        scheduler.SETTINGS_ID,
+    ]
+    assert sorted(_characters(user_db)) == ["o00", "o01", "o02", "other"]
+    kept = "SELECT count(*) FROM user_profile WHERE api_key_encrypted IS NOT NULL"
+    assert fetch(user_db, kept) == [(1,)]
+    assert fetch(user_db, "SELECT count(*) FROM news_member") == [(0,)]
 
 
 def test_an_account_without_characters_only_keeps_the_key(user_db):
