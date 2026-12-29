@@ -12,7 +12,6 @@ from PIL import Image
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.registration.prompt import KEY_BUTTON_ID
 from maple_mate.scheduler import commands, detail, fetch, home
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
@@ -219,15 +218,24 @@ async def test_nothing_registered_is_dropped_without_a_word(mine, press, answer)
     assert [value for _, value in _items(screen)[0]] == ["bean", "snail"]
 
 
-@pytest.mark.parametrize("answer", [_state("빈"), error("OPENAPI00004"), None])
+@pytest.mark.parametrize("answer", [_state("빈"), error("OPENAPI00004")])
 async def test_nothing_to_show(mine, press, answer):
-    if answer is None:
-        mine.characters = []
     mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), answer)
     screen = _changed(await press())
     assert screen["embed"].description == texts.SCHEDULER_EMPTY
     assert screen["attachments"] == []
     assert _items(screen) == (None, [REFRESH, SETTINGS])
+
+
+async def test_a_key_without_characters(mine, press):
+    """게임의 스케줄러에 등록하라는 안내가 아니라, 목록을 다시 받는 길을 준다."""
+    mine.characters = []
+    screen = _changed(await press())
+    assert screen["embed"].description == texts.START_NO_CHARACTER
+    assert _items(screen) == (
+        None,
+        [("다시 불러오기", "mm:start:open"), ("다른 키 입력", "mm:start:key")],
+    )
 
 
 # ── 끈 묶음과 알림 ──────────────────────────────────────────────────────────
@@ -279,7 +287,8 @@ async def test_alert_is_not_turned_on_without_a_key(mine, press):
     mine.has_key, mine.subscription = False, None
     screen = _changed(await press("mm:sch:alert"))
     assert mine.subscription is None
-    assert _items(screen) == (None, [("API 키 등록", KEY_BUTTON_ID)])
+    buttons = [("API 키 등록", "mm:start:key"), ("키 발급 방법", None)]
+    assert _items(screen) == (None, buttons)
 
 
 # ── 버튼 ────────────────────────────────────────────────────────────────────

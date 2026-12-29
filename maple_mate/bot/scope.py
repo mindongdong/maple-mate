@@ -27,6 +27,11 @@ GUILD_CONTEXTS = app_commands.AppCommandContext(
 )
 
 
+def in_bot_dm(interaction: discord.Interaction) -> bool:
+    """둘만 보는 봇 DM 인지. 그룹 DM 도 `guild_id` 가 없지만 다른 사람이 함께 본다."""
+    return interaction.guild_id is None and not interaction.context.private_channel
+
+
 def _is_user_install(interaction: discord.Interaction) -> bool:
     """유저 설치 경로 인터랙션인가. 판별 메서드가 없는 가짜(테스트 SimpleNamespace)는 길드 설치로 간주."""
     checker = getattr(interaction, "is_user_integration", None)
