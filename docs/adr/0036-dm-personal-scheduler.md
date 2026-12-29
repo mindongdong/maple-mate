@@ -47,6 +47,8 @@ flowchart LR
 
 ![스케줄러 화면](../mockups/dm-scheduler/scheduler.png)
 
+홈은 [디자인 시스템의 부품으로 다시 그린 시안](../mockups/dm-scheduler/home.png)(#181)을 따른다.
+
 ### DM에 도착하는 것
 
 ![DM에 도착하는 것](../mockups/dm-scheduler/arrivals.png)
