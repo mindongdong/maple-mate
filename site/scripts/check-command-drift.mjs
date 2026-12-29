@@ -1,54 +1,45 @@
 #!/usr/bin/env node
 /**
  * commands.json 구조 검증 (사이트측 sanity check).
- * 봇 트리와의 진짜 드리프트 가드는 pytest(tests/test_website_command_drift.py)가 담당한다.
- * 여기서는 JSON 파싱·필수 필드·tier 유효성·이름 중복,
- * 그리고 튜토리얼 스텝(data/tutorial-steps.tsx)이 참조하는 명령 이름의 실재만 본다.
+ * 봇과 견주는 일은 pytest(tests/test_website_command_drift.py)가 한다.
+ * 여기서는 JSON 파싱, 필수 필드, 이름 중복, 짝이 안 맞는 칩 표시만 본다.
  */
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const data = JSON.parse(readFileSync(join(here, '..', 'data', 'commands.json'), 'utf8'))
+const data = JSON.parse(
+  readFileSync(new URL('../data/commands.json', import.meta.url), 'utf8'),
+)
 
 const errors = []
-const tiers = new Set(Object.keys(data.tiers ?? {}))
 const seen = new Set()
 
-for (const group of data.groups ?? []) {
-  if (!group.id || !group.title) errors.push(`그룹 필수 필드 누락: ${JSON.stringify(group.id)}`)
-  for (const cmd of group.commands ?? []) {
-    if (!cmd.name) errors.push(`명령 name 누락 (그룹 ${group.id})`)
-    if (!cmd.summary) errors.push(`/${cmd.name} summary 누락`)
-    if (!tiers.has(cmd.tier)) errors.push(`/${cmd.name} tier 불명: ${cmd.tier}`)
-    if (seen.has(cmd.name)) errors.push(`명령 이름 중복: /${cmd.name}`)
-    seen.add(cmd.name)
-  }
+function check(name, summary, where) {
+  if (!name) errors.push(`${where}: name 누락`)
+  if (!summary) errors.push(`${where} ${name}: 설명 누락`)
+  if ((summary ?? '').split('`').length % 2 === 0) errors.push(`${where} ${name}: \` 의 짝이 안 맞음`)
 }
 
-// ---- 튜토리얼 스텝 명령 참조 검증 (data/tutorial-steps.tsx) ----
-// 명령 객체는 name(·visibility·label 선택, 이 순서) 리터럴 고정(파일 상단 주석).
-// label 은 칩 표시 전용이라 여기선 캡처만 하고 검증하지 않는다.
-// /가이드 는 사이트 카드에서 뺀 명령(_SITE_EXEMPT)이지만 튜토리얼에선 언급 허용.
-const TUTORIAL_EXEMPT = new Set(['가이드'])
-const tutorialSrc = readFileSync(
-  join(here, '..', 'data', 'tutorial-steps.tsx'),
-  'utf8',
-)
-const cmdRe =
-  /\{\s*name:\s*'([^']+)'(?:\s*,\s*visibility:\s*'([^']+)')?(?:\s*,\s*label:\s*'[^']+')?\s*\}/g
-const tutorialRefs = [...tutorialSrc.matchAll(cmdRe)]
-if (tutorialRefs.length === 0) {
-  errors.push('tutorial-steps.tsx 에서 명령 참조를 못 읽음 — 리터럴 형식이 깨졌는지 확인')
+function once(name, where) {
+  if (seen.has(name)) errors.push(`${where}: 이름 중복 ${name}`)
+  seen.add(name)
 }
-for (const [, name, visibility] of tutorialRefs) {
-  if (!seen.has(name) && !TUTORIAL_EXEMPT.has(name)) {
-    errors.push(`tutorial-steps.tsx 가 commands.json 에 없는 명령을 참조: /${name}`)
+
+const commands = data.groups.flatMap((group) => group.commands)
+for (const command of commands) {
+  check(command.name, command.summary, '명령')
+  once(command.name, '명령')
+  if (!['public', 'private'].includes(command.visibility)) {
+    errors.push(`명령 ${command.name}: visibility 불명 ${command.visibility}`)
   }
-  if (visibility && visibility !== 'public' && visibility !== 'private') {
-    errors.push(`tutorial-steps.tsx /${name} visibility 불명: ${visibility}`)
-  }
+  for (const button of command.buttons ?? []) check(button.name, button.summary, '버튼')
+}
+for (const menu of data.menus) {
+  check(menu.name, menu.summary, '메뉴')
+  once(menu.name, '메뉴')
+}
+for (const row of data.moved) {
+  check(row.commands?.[0], row.now, '예전 명령')
+  for (const name of [...row.commands, ...(row.menus ?? [])]) once(name, '예전 명령')
 }
 
 if (errors.length) {
@@ -57,6 +48,5 @@ if (errors.length) {
   process.exit(1)
 }
 console.log(
-  `commands.json OK — ${seen.size}개 명령, ${data.groups.length}개 그룹 · ` +
-    `tutorial-steps ${tutorialRefs.length}개 명령 참조 검증`,
+  `commands.json OK — 명령 ${commands.length}개, 메뉴 ${data.menus.length}개, 예전 명령 ${data.moved.length}줄`,
 )

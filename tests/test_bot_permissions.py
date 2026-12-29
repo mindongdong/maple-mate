@@ -23,7 +23,8 @@ def test_bot_asks_only_for_the_intents_it_uses():
 @pytest.mark.parametrize("path", ["site/lib/site.ts", "docs/website-deploy-runbook.md"])
 def test_invite_link_asks_only_for_the_permissions_we_check(path):
     text = (ROOT / path).read_text(encoding="utf-8")
-    (link,) = re.findall(r"https://discord\.com/oauth2/authorize\?[^'`]+", text)
+    links = re.findall(r"https://discord\.com/oauth2/authorize\?[^'`]+", text)
+    (link,) = (link for link in links if "scope=bot" in link)
     value = re.search(r"&permissions=(\d+)", link)
     assert value, link
     checked = dict.fromkeys(["send_messages", *_SEND_PERMISSIONS], True)

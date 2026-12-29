@@ -59,7 +59,7 @@ def test_guide_view_has_register_buttons_and_tutorial_link():
     assert key.label == "API 키로 한 번에"
     assert isinstance(button, discord.ui.Button)
     assert button.style is discord.ButtonStyle.link
-    assert button.url == TUTORIAL_URL == "https://maplemate.site/tutorial"
+    assert button.url == TUTORIAL_URL == "https://maplemate.site/getting-started"
 
 
 async def test_guide_responds_ephemeral_embed_with_view(bot):

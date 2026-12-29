@@ -1,28 +1,18 @@
 import data from '@/data/commands.json'
 
-export type Tier = 'free' | 'character' | 'apikey'
-
 export interface Command {
   name: string
-  tier: Tier
+  visibility: 'public' | 'private'
   summary: string
+  buttons?: { name: string; summary: string; when?: string }[]
   tip?: string
 }
-export interface Group {
-  id: string
-  title: string
-  icon: string
-  commands: Command[]
-}
-export interface TierMeta {
-  label: string
-  icon: string
-  tone: 'green' | 'indigo' | 'amber'
+export interface Moved {
+  commands: string[]
+  menus?: string[]
+  now: string
 }
 
-export const GROUPS = data.groups as Group[]
-export const TIERS = data.tiers as Record<Tier, TierMeta>
-
-export function groupById(id: string): Group | undefined {
-  return GROUPS.find((g) => g.id === id)
-}
+export const GROUPS = data.groups as { id: string; commands: Command[] }[]
+export const MENUS = data.menus
+export const MOVED = data.moved as Moved[]

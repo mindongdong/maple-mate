@@ -17,29 +17,30 @@ _DAILY = f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}까지"
 _PAGE = Path(__file__).parents[1] / "site/content/privacy.mdx"
 
 
-def _item(title: str) -> str:
-    """`- **title**` 로 시작하는 항목 하나. 줄바꿈은 빈칸으로 본다."""
-    [item] = [
-        part
-        for part in _PAGE.read_text().split("\n- ")
-        if part.startswith(f"**{title}**")
+def _lines(title: str) -> list[str]:
+    """title 로 시작하는 표의 줄과 문단. 저장하는 것과 보관 기간의 표에 같은 이름이 있다."""
+    return [
+        line
+        for line in _PAGE.read_text().splitlines()
+        if line.removeprefix("| ").startswith(title)
     ]
-    return " ".join(item.split())
 
 
 @pytest.mark.parametrize(
     ("title", "text"),
     [
-        ("남는 데이터", f"경험치 스냅샷 {EXP_DAYS}일"),
-        ("남는 데이터", f"조회 캐시 {HISTORY_CACHE_RETENTION_DAYS}일"),
-        ("오류 기록", f"{ERROR_DAYS}일 뒤"),
-        ("봇 내보내기", "그 서버의 채널 설정과 소식 참여 기록을 지워요"),
-        ("봇 내보내기", f"늦어도 {_DAILY}"),
-        ("봇 내보내기", f"봇이 오프라인이었으면 다시 연결된 {_DAILY}"),
+        ("레벨과 경험치 기록 | ", f"{EXP_DAYS}일 뒤"),
+        ("스타포스·잠재 조회 기록 | ", f"{HISTORY_CACHE_RETENTION_DAYS}일 뒤"),
+        ("오류 기록(", f"{ERROR_DAYS}일 뒤"),
+        ("메이트를 서버에서 내보내면", "그 서버의 채널 설정과 소식 참여 기록을 지워요"),
+        (
+            "메이트를 서버에서 내보내면",
+            f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}",
+        ),
     ],
 )
 def test_the_page_tells_the_real_retention(title, text):
-    assert text in _item(title)
+    assert any(text in line for line in _lines(title))
 
 
 def test_the_second_check_fits_in_a_day():

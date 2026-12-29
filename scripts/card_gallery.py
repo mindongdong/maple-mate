@@ -609,6 +609,10 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
             ]
         )
     ),
+    # 사이트의 첫 화면(site/scripts/render_demo_shots.py). 1위의 별명만 지어낸 이름이다
+    "사이트, 시상대": lambda: _podium(
+        _stand(2, mine=True), replace(_stand(1), owner="민지"), _stand(3)
+    ),
 }
 
 

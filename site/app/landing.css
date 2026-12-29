@@ -1,0 +1,157 @@
+/* 첫 화면 (시안: docs/mockups/site/index.html) */
+
+/* Nextra 본문의 여백을 없애고 띠를 화면 폭까지 넓힌다 */
+article:has(.mm-landing) {
+  padding: 0;
+}
+article:has(.mm-landing) > div:last-child {
+  display: none; /* Nextra 가 본문 아래에 두는 빈 칸 */
+}
+.mm-hero,
+.mm-begin {
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+}
+.mm-wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 32px;
+}
+.mm-row {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  align-items: center;
+  gap: 56px;
+}
+.mm-words {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.mm-landing p {
+  color: var(--tx-secondary);
+  font-size: 16px;
+  line-height: 1.7;
+}
+.mm-landing h2 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.mm-hero {
+  background: var(--hero-band-bg);
+}
+.mm-hero .mm-wrap {
+  padding: 56px 32px 72px;
+}
+.mm-hero h1 {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.mm-hero p {
+  font-size: 17px;
+}
+/* 마스코트가 카드 뒤에서 내다본다 */
+.mm-hero .mm-shot {
+  gap: 0;
+}
+.mm-hero figcaption {
+  margin-top: 10px;
+}
+.mm-peek {
+  width: 88px;
+  height: auto;
+  margin: 0 0 -17px 32px;
+}
+
+.mm-does {
+  display: flex;
+  flex-direction: column;
+  gap: 72px;
+  padding: 80px 32px;
+}
+
+.mm-begin {
+  background: var(--bg-subtle);
+}
+.mm-begin .mm-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding: 72px 32px;
+}
+.mm-begin ol {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+}
+.mm-begin li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mm-begin h3 {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.mm-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 8px;
+  border-radius: 20px;
+  background: var(--hero-band-bg);
+  color: var(--hero-band-text);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+@media (max-width: 720px) {
+  .mm-wrap {
+    padding: 0 20px;
+  }
+  .mm-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .mm-words {
+    gap: 14px;
+  }
+  .mm-landing h2 {
+    font-size: 22px;
+  }
+  .mm-hero .mm-wrap {
+    gap: 28px;
+    padding: 36px 20px 44px;
+  }
+  .mm-hero h1 {
+    font-size: 28px;
+  }
+  .mm-hero p {
+    font-size: 16px;
+  }
+  .mm-peek {
+    width: 64px;
+    margin: 0 0 -12px 20px;
+  }
+  .mm-does {
+    gap: 56px;
+    padding: 56px 20px;
+  }
+  .mm-begin .mm-wrap {
+    gap: 28px;
+    padding: 52px 20px;
+  }
+  .mm-begin ol {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .mm-num {
+    margin-bottom: 4px;
+  }
+}
