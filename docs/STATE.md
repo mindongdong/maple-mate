@@ -16,7 +16,7 @@
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
 | 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
 | DB 백업 | **백업 일정이 없다.** 백업은 1개뿐이고 2027-01-12에 만료된다 | #159 (2026-12-28 확인) |
-| Railway 접근 | 권한은 계정 단위이고 프로젝트 토큰은 쓸 수 없다. 커넥터로 상태, 배포 목록, 로그, 웹훅, 백업 일정을 다룰 수 있고 롤백 도구는 없다. 에이전트는 1.0.0까지 읽기만 한다. 재배포도 하지 않는다 | #136 (2026-12-28 확인, 범위는 2026-12-29 소유자 결정) |
+| Railway 접근 | 에이전트는 1.0.0까지 읽기만 한다. 재배포와 되돌리기도 하지 않는다. 도구와 범위는 [Railway 접근](#railway-접근)에 있다 | #136 (2026-12-29 소유자 결정) |
 | 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다. 샜을 때는 [비밀 교체 절차](secret-rotation.md)를 따른다 | [.env.example](../.env.example) |
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
 | 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
@@ -33,6 +33,40 @@
 | 운영 DB의 위치와 버전 | 로컬과 CI는 Postgres 16이다 | #153, #159 |
 | Railway가 CI 통과를 기다리는지 | | #137 |
 | Vercel의 운영 브랜치와 도메인 | | #134 |
+| Railway 커넥터의 범위가 maple-mate 프로젝트뿐인지 | 소유자가 커넥터를 다시 연결한 뒤 `list-workspaces`와 `list-projects`로 본다 | #136 |
+| 막은 Railway 도구가 클라우드 세션에서 빠지는지 | 소유자가 도구 권한을 정한 뒤 새 세션의 도구 목록에 `delete-service`, `restore-service-backup`, `reset-database-password`, `list-variables`, `set-variables`, `redeploy`가 없어야 한다. 그대로 보이면 커넥터를 끈다 | #136 |
+
+## Railway 접근
+
+1.0.0까지 읽기만 한다 (2026-12-29 소유자 결정, #136). 재배포와 되돌리기는 무인 운영을 시작하기 전에 #157에서 더한다.
+
+| 항목 | 결정 |
+| --- | --- |
+| 붙는 길 | 계정의 Railway 커넥터(OAuth) 하나. `railway` CLI와 `railway mcp`는 쓰지 않는다. CLI 로그인이나 API 토큰으로 붙으면 변수 값이 평문으로 읽힌다 |
+| 범위 | maple-mate 프로젝트만. 커넥터를 연결할 때 Railway 동의 화면에서 소유자가 고른다. 프로젝트 토큰은 쓸 수 없다([문서](https://docs.railway.com/reference/mcp-server)) |
+| 읽는 세션 | 총괄 세션과 아침 보고. 단계 세션은 읽지 않는다 |
+| 로그 | 원문을 이슈, PR, 문서에 옮기지 않는다. 닉네임과 디스코드 ID가 있고 레포가 공개다 |
+
+### 부르는 도구
+
+| 볼 것 | 도구 |
+| --- | --- |
+| 연결 | `whoami`, `list-workspaces`, `list-projects` |
+| 상태 | `list-services`, `get-status`, `environment-status` |
+| 배포 목록 | `list-deployments` |
+| 로그 | `railql-schema`, `railql-validate`, `railql-query` |
+| 백업 목록 | `list-service-backups` |
+| Railway 문서 | `search-docs`, `fetch-docs` |
+
+표에 없는 도구는 부르지 않는다. 변수(`list-variables`), 설정 읽기(`describe-*`, `get-service-config`), 바꾸는 도구, `railway-agent`가 모두 들어간다. 설정 읽기는 변수 이름을 함께 준다. Railway가 도구를 더해도 이 표에 적기 전에는 쓰지 않는다. 응답에 변수 값이나 비밀이 보이면 옮겨 적지 않고 그 도구를 표에서 뺀다.
+
+### 세션별 차단
+
+| 세션 | 막는 곳 |
+| --- | --- |
+| 맥미니의 단계 세션 | `ops/agent_loop.py`의 `BANNED`. MCP 도구 전부와 `railway` 명령을 뺀다 |
+| 클라우드의 총괄 세션, 아침 보고, 거기서 띄운 단계 세션 | 소유자의 커넥터 설정(프로젝트 범위와 도구 권한). 이 세션들은 레포의 권한 설정을 읽지 않는다([문서](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)). 설정하기 전에는 위 표와 `CLAUDE.md`의 규칙으로만 지킨다 |
+| 소유자가 직접 연 세션 | 같은 커넥터 설정 |
 
 ## 진행 중인 에픽
 
