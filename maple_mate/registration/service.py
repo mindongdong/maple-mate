@@ -37,6 +37,7 @@ from ..leaderboard.models import UserExpSnapshot
 from ..news.models import (
     GuildWelcome,
     NewsBest,
+    NewsEnhanceMark,
     NewsMember,
     NewsPairState,
     NewsPending,
@@ -234,7 +235,8 @@ async def register_key(
 ) -> KeyRegisterResult:
     """개인 키 등록·교체. 유효성 검증 + Fernet 암호화 → user_profile upsert(키만).
 
-    무효 표시와 키 통합 안내 표시를 지운다. 다른 키면 등록 시각을 새로 적고 이전 키의 이력 캐시를 지운다.
+    무효 표시와 키 통합 안내 표시를 지운다. 다른 키면 등록 시각을 새로 적고, 이전 키의 이력 캐시와
+    강화 소식이 어디까지 봤는지를 지운다.
     """
     api_key_encrypted, err = await verify_and_encrypt_key(nexon, cipher, api_key)
     if api_key_encrypted is None:
@@ -256,6 +258,11 @@ async def register_key(
         }
         if old is None or _account_key(cipher, old) != account_key:
             values["key_registered_at"] = func.now()
+            await session.execute(
+                delete(NewsEnhanceMark).where(
+                    NewsEnhanceMark.discord_user_id == discord_user_id
+                )
+            )
         await session.execute(
             update(UserProfile)
             .where(UserProfile.discord_user_id == discord_user_id)
@@ -520,6 +527,7 @@ async def reset_representative(
 # 유저마다 행이 있는 테이블. 키 삭제가 모두 지운다
 _OWNED = (
     NewsMember,
+    NewsEnhanceMark,
     GuildWelcome,
     UserNotification,
     UserSchedulerSubscription,
@@ -545,7 +553,8 @@ async def delete_user(
 ) -> bool:
     """키 삭제 — 이 유저의 모든 것을 한 트랜잭션에서 지운다(ADR-0035 결정 5). 키가 있었으면 True.
 
-    유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
+    유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값,
+    강화 소식의 표시, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
     다시 등록하면 새 유저다.
     """
     mine = UserCharacter.discord_user_id == discord_user_id

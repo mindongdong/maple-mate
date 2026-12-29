@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from maple_mate.bot.canvas import ACCENT, BADGE_ROW, NAME, TEXT
-from maple_mate.bot.daily_card import MAX_STARS, Star, render_daily
+from maple_mate.bot.canvas import ACCENT, BADGE_ROW, MUTED, NAME, TEXT
+from maple_mate.bot.daily_card import (
+    MAX_STARS,
+    EnhanceStar,
+    Star,
+    render_daily,
+    render_enhance,
+)
+from maple_mate.bot.tokens import COLOR
 
 from .card_helpers import PICTURE, opened, painted, texts
 
@@ -76,3 +83,56 @@ def test_long_names_are_cut_and_emoji_names_use_the_character(monkeypatch, count
     written = [text for text, *_ in drawn]
     assert any(text.startswith("WW") and text.endswith("…") for text in written)
     assert count == 1 or "단풍이" in written
+
+
+# ── 강화 소식 (#125) ────────────────────────────────────────────────────────
+
+
+def _enhanced(**kwargs) -> EnhanceStar:
+    given = {
+        "name": "민지",
+        "character": "단풍이",
+        "first": "★ 22성 성공!",
+        "color": COLOR["starforce"],
+        "item": "앱솔랩스 케이프",
+        "tail": "",
+        "image": PICTURE,
+    }
+    return EnhanceStar(**given | kwargs)
+
+
+def test_enhance_color_is_only_on_the_first_line(monkeypatch):
+    drawn = texts(monkeypatch)
+    image = opened(render_enhance(_enhanced()))
+    assert image.size == (1560, 472)
+    assert [(text, y, color) for text, _, y, _, color in drawn] == [
+        ("★ 22성 성공!", 52, COLOR["starforce"]),
+        ("민지", 88, NAME),
+        ("앱솔랩스 케이프", 136, TEXT),
+        ("단풍이", 166, MUTED),
+    ]
+    assert painted(image, ACCENT) is None
+
+
+@pytest.mark.parametrize("name", ["단풍이", "🔥🔥", "단풍이 🔥"])
+def test_enhance_writes_the_same_name_once_and_moves_to_the_middle(monkeypatch, name):
+    drawn = texts(monkeypatch)
+    render_enhance(_enhanced(name=name))
+    assert [(text, y) for text, _, y, *_ in drawn] == [
+        ("★ 22성 성공!", 66),
+        ("단풍이", 102),
+        ("앱솔랩스 케이프", 150),
+    ]
+
+
+def test_enhance_cuts_the_item_but_keeps_which_potential(monkeypatch):
+    drawn = texts(monkeypatch)
+    tail = "\u00a0·\u00a0에디셔널"
+    render_enhance(_enhanced(name=_LONG, item="긴 이름 " * 20, tail=tail, image=None))
+    _, name, item, _ = (text for text, *_ in drawn)
+    assert name.endswith("…") and item.endswith("…" + tail)
+
+
+def test_enhance_badge_adds_a_row_at_the_bottom():
+    marked = opened(render_enhance(_enhanced(), badge="챌린저스"))
+    assert marked.height / 2 == 236 + BADGE_ROW

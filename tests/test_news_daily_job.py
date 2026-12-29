@@ -77,6 +77,12 @@ class _World:
         async def enabled_channels(sf, guild_id=None):
             return [(guild_id, guild_id) for guild_id in self.joined]
 
+        async def enhance_switches(sf, guild_id):
+            return {}  # 강화 소식은 `test_news_enhance_job.py` 가 본다
+
+        async def prune_marks(sf, starforce, potential):
+            pass
+
         async def boards(sf):
             return []
 
@@ -216,7 +222,8 @@ async def test_everything_new_is_one_message(world):
     assert await world.run(TEN) == ["오늘의 소식: 친구 2명이 새 기록을 세웠어요"]
     [message] = world.sent[9]
     assert message["embeds"][0].footer.text == "10:00 기준 · NEXON Open API"
-    assert [b.custom_id for b in message["view"].children] == ["mm:me:home"]
+    ids = [b.custom_id for b in message["view"].children]
+    assert ids == ["mm:compare:level:main", "mm:me:home"]
     assert message["allowed_mentions"].users is False
     assert len(message["files"]) == 1
 
