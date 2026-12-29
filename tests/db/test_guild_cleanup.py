@@ -71,7 +71,10 @@ def seed(url: str) -> None:
                 "seen_at": datetime(2026, 12, 1, tzinfo=UTC),
             }
         ],
-        "notice_state": [{"category": "job:news"}, {"category": "sunday"}],
+        "notice_state": [
+            {"category": name}
+            for name in ("job:news", "sunday", *(f"first-pair:{g}" for g in (G, STAY)))
+        ],
     }
     for table, values in rows.items():
         insert(url, table, values)
@@ -105,7 +108,12 @@ def dump(url: str) -> dict[str, list[str]]:
 def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
     """그 서버의 설정, 참여 기록, 소식 기억만 뺀 것."""
     return {
-        table: [r for r in values if table not in FORGOTTEN or str(guild_id) not in r]
+        table: [
+            r
+            for r in values
+            if (table not in FORGOTTEN or str(guild_id) not in r)
+            and not r.startswith(f"(first-pair:{guild_id},")
+        ]
         for table, values in rows.items()
     }
 

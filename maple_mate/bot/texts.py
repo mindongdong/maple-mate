@@ -341,6 +341,12 @@ DAILY_CHEERS = (
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
 
+# ── 새 친구 환영 (#175) ─────────────────────────────────────────────────────
+
+NEWCOMER = "{name} 님이 참여했어요"
+NEWCOMER_LINE = "반가워요!"
+NEWCOMER_PAIR = "반가워요! 이제 둘이 비교할 수 있어요"
+
 # ── 하루 상한을 넘친 소식이 든 일일 소식 (#128). who = "수찬 님", "수찬 님 외 1명" ──
 
 DAILY_SPILLED = "친구 {count}명의 소식을 모았어요"

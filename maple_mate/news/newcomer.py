@@ -1,0 +1,86 @@
+"""새 친구 환영 (#175) — 그 서버에 처음 참여한 사람을 소식 채널에 알린다.
+
+봇이 초대된 직후의 환영 메시지(`onboarding/welcome.py`)와 다르다. 환영은 서버마다 한 사람에 한 번이고,
+참여자가 둘이 되는 순간에는 `/비교` 의 두 사람 카드를 서버마다 한 번 붙인다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime
+
+import discord
+
+from ..bot import texts
+from ..bot.embeds import append_source, format_footer, make_embed
+from ..bot.names import safe_name
+from ..compare import data, ids
+from ..compare.context import Context, Screen
+from ..compare.fields import power
+from ..dependencies import Deps
+from ..nexon.client import KST
+from ..registration.realm import Realm
+from . import service
+from .broadcast import _send
+from .messages import Message
+
+log = logging.getLogger(__name__)
+
+_FILE = "first-pair.gif"
+
+
+async def greet(deps: Deps, interaction: discord.Interaction) -> None:
+    """방금 참여한 사람을 환영한다. 실패해도 그 사람의 화면은 그대로다."""
+    try:
+        await _greet(deps, interaction)
+    except Exception:
+        log.exception("새 친구 환영 실패 (guild=%s)", interaction.guild_id)
+
+
+async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
+    sf, guild_id = deps.session_factory, interaction.guild_id
+    # 먼저 적는다. 발송이 실패해도, 채널을 나중에 골라도 다시 알리지 않는다.
+    if not await service.welcome(sf, guild_id, interaction.user.id):
+        return
+    channels = await service.enabled_channels(sf, guild_id)
+    if not channels:
+        return
+    try:
+        pair = await _first_pair(deps, interaction)
+    except Exception:  # 카드 때문에 환영을 버리지 않는다
+        log.warning("첫 비교 카드를 그리지 못함 (guild=%s)", guild_id, exc_info=True)
+        pair = None
+
+    title = texts.NEWCOMER.format(name=safe_name(interaction.user.display_name))
+    if pair is None:
+        embed = make_embed(title, texts.NEWCOMER_LINE)
+        message = Message(embed, compare=ids.compare_id("power", None))
+    else:
+        world, screen = pair
+        footer = append_source(format_footer(screen.as_of, datetime.now(KST)))
+        embed = make_embed(title, texts.NEWCOMER_PAIR, footer=footer)
+        embed.set_image(url=f"attachment://{_FILE}")
+        files = ((_FILE, screen.picture),)
+        message = Message(embed, files, ids.compare_id("power", world))
+    await _send(interaction.client, channels, [message])
+
+
+async def _first_pair(
+    deps: Deps, interaction: discord.Interaction
+) -> tuple[Realm, Screen] | None:
+    """참여자가 둘뿐인 서버의 첫 비교 카드. 이미 올렸거나 둘의 값이 다 있지 않으면 None."""
+    people = await data.participants(deps, interaction.guild)
+    users = {p.discord_user_id for players in people.values() for p in players}
+    world = next((world for world in Realm if len(people[world]) == 2), None)
+    if len(users) != 2 or world is None:
+        return None
+    # 참여한 사람의 화면이 방금 받은 값을 쓴다. 그 화면이 실패했을 때만 여기서 받는다.
+    await asyncio.gather(*(data.refresh(deps, p, power.KEY) for p in people[world]))
+    ctx = Context(deps, interaction, people, world, only=tuple(users), public=True)
+    screen = await power.build(ctx)
+    if len(screen.cast) < 2 or screen.outage:
+        return None
+    if not await service.mark_first_pair(deps.session_factory, interaction.guild_id):
+        return None
+    return world, screen

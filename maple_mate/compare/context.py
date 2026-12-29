@@ -35,10 +35,13 @@ class Context:
     note: str | None = None  # 월드 대신 카드에 붙이는 표시
     stale: datetime | None = None  # 넥슨 장애라 마지막 값으로 그릴 때 그 값의 시각
     joined: bool = True  # 누른 사람이 이 서버에 참여했는지
+    public: bool = (
+        False  # 봇이 채널에 올리는 카드. 보는 사람이 정해지지 않아 `(나)` 가 없다
+    )
 
     @property
     def me(self) -> int:
-        return self.interaction.user.id
+        return 0 if self.public else self.interaction.user.id
 
     @property
     def players(self) -> Sequence[Player]:
