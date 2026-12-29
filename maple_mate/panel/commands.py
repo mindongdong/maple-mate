@@ -5,7 +5,8 @@
 
 - `/패널`(서버 관리 권한): 채널에 버튼 메시지를 게시한다. 버튼은 고정 custom_id 이고 클릭은
   봇의 `on_interaction` → `handle_component` 가 받는다(ADR-0026) — 봇이 재시작해도 동작한다.
-- 유저 우클릭 메뉴: `스펙 보기`·`나와 비교`·`아이템 보기`. 고른 유저가 곧 대상이다.
+- 유저 우클릭 메뉴: `스펙 보기`·`나와 비교`·`아이템 보기`. 고른 유저가 곧 대상이다. `나와 비교` 는
+  `/비교` 의 둘이 선 카드를 연다(#114).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from discord import app_commands
 from ..bot import cooldowns, emojis
 from ..bot.embeds import make_embed
 from ..character.commands import handle_item, handle_spec
+from ..compare.commands import handle_versus
 from ..dependencies import Deps
 from ..history.commands import handle_starforce
 from ..history.potential_commands import handle_potential
@@ -187,12 +189,8 @@ def setup(bot: discord.Client) -> None:
     @bot.tree.context_menu(name="나와 비교")  # type: ignore[attr-defined]
     @app_commands.allowed_installs(guilds=True, users=False)
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
-    @cooldowns.spec_cooldown()
     async def versus_menu(interaction: discord.Interaction, member: discord.Member):
-        members = [interaction.user]
-        if member.id != interaction.user.id:
-            members.append(member)
-        await handle_spec(deps, interaction, members)
+        await handle_versus(deps, interaction, member)
 
     @bot.tree.context_menu(name="아이템 보기")  # type: ignore[attr-defined]
     @app_commands.allowed_installs(guilds=True, users=False)

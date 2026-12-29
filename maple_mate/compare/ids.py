@@ -23,6 +23,11 @@ def compare_id(field: str, world: Realm | None) -> str:
     return f"mm:compare:{field}:{_WORLD_CODES[world]}"
 
 
+def pair_id(field: str, world: Realm | None, user_ids: Iterable[int]) -> str:
+    """`나와 비교` 카드. 두 사람을 담아 누가 눌러도 같은 두 사람이 나온다."""
+    return f"mm:pair:{field}:{_WORLD_CODES[world]}:{pack_users(user_ids)}"
+
+
 def split(custom_id: str) -> tuple[str, list[str]] | None:
     """`mm:<화면>:<값>…` → (화면, 값들)."""
     prefix, *rest = custom_id.split(":")

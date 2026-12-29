@@ -27,7 +27,10 @@ _AHEAD, _ME, _BEHIND = ("A02.1", "E01"), ("A00", "E02"), ("A02.1", "E07")
 async def build(ctx: Context) -> Screen:
     loaded = await data.load(ctx, KEY, SPEC_PER)
     places = cast.rank({p: level.value for p, level in loaded.values.items()})
-    line = cast.neighbors(places, ctx.me)
+    if ctx.only:
+        line = cast.pair(places, ctx.only)
+    else:
+        line = cast.neighbors(places, ctx.me)
     if len(line) == 1:
         [only] = line
         level = loaded.values[only.player]

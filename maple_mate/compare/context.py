@@ -30,6 +30,7 @@ class Context:
     people: Mapping[Realm, Sequence[Player]]
     world: Realm
     field: str = "power"
+    only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
 
     @property
     def me(self) -> int:
@@ -39,6 +40,10 @@ class Context:
     def players(self) -> Sequence[Player]:
         """이 월드의 참여자."""
         return self.people[self.world]
+
+    def shows(self, player: Player) -> bool:
+        """카드에 설 수 있는 사람인지."""
+        return not self.only or player.discord_user_id in self.only
 
     @property
     def badge(self) -> str | None:

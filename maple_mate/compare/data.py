@@ -105,11 +105,15 @@ async def load(ctx: Context, kind: str, per: float) -> Loaded:
         fetched = await asyncio.gather(*(refresh(ctx.deps, p, kind) for p in stale))
         known.update(zip(stale, fetched, strict=True))
     got = {p: g for p, g in known.items() if not isinstance(g.value, Missing)}
-    if not got:
+    if not any(map(ctx.shows, got)):
         raise Unavailable
     return Loaded(
         values={p: g.value for p, g in got.items()},
-        missing=[(p.owner, g.value) for p, g in known.items() if p not in got],
+        missing=[
+            (p.owner, g.value)
+            for p, g in known.items()
+            if p not in got and ctx.shows(p)
+        ],
         as_of=min(g.at for g in got.values()),
     )
 

@@ -243,7 +243,7 @@ async def test_my_private_message_changes_in_place(server):
         "mm:compare:power:main:3",
         "mm:compare:union:main",
         "mm:rank:power:main:1",
-        "mm:pair:power:main:1.2",
+        "mm:pair:power:main",
         "mm:item:compare:power:main:1.2:weapon",
         "mm:invite:1",
     ],

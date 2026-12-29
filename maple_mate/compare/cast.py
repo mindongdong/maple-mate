@@ -46,6 +46,11 @@ def below(places: Sequence[Place], me: int) -> list[Place]:
     return list(places[max(i - 1, 3) : i + 2])
 
 
+def pair(places: Sequence[Place], users: Sequence[int]) -> list[Place]:
+    """이 사람들만. 뒤 → 앞이라 앞선 사람이 오른쪽에 선다."""
+    return [p for p in reversed(places) if p.player.discord_user_id in users]
+
+
 def neighbors(places: Sequence[Place], me: int) -> list[Place]:
     """레벨 카드에 나란히 설 나와 바로 위아래 친구. 뒤 → 앞. 내가 없으면 상위 세 명."""
     i = index_of(places, me)
