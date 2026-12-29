@@ -1,7 +1,7 @@
 """`/공지알림`·`/썬데이알림` 디스코드 어댑터 (얇은 전달 계층, ADR-0017).
 
 두 알림을 `켜기`/`끄기` 서브커맨드 그룹으로 통일하고 **권한 없이** 토글한다. 각 서브커맨드는
-`대상`(채널/개인) 인자를 받아 채널 발송(channel_settings)·본인 DM 구독(notification_subscription)을
+`대상`(채널/개인) 인자를 받아 채널 발송(channel_settings)·본인 DM 구독(user_notification)을
 고른다 — 켜기 기본=채널, 끄기 기본=둘 다. 토글 본체는 notification.toggle.handle_toggle 공유.
 """
 
