@@ -16,7 +16,7 @@
 | 비밀 | 변수 | 새 값 | 바꾼 뒤 확인 |
 | --- | --- | --- | --- |
 | 봇 토큰 | `DISCORD_BOT_TOKEN` | 디스코드 개발자 포털의 Bot에서 다시 발급한다. 옛 토큰은 바로 죽고, 새 토큰으로 배포할 때까지 봇이 꺼진다 | `/health`의 `discord`가 `ok` |
-| 넥슨 앱 키 | `NEXON_APP_KEY` | 넥슨 Open API에서 새 키를 발급하고 옛 키를 없앤다 | `/스펙`을 실행한 뒤 `/health`의 `nexon.state`가 `ok`. 새 키가 서비스 단계인지 본다. 개발 단계면 `NEXON_THROTTLE`을 비운다 |
+| 넥슨 앱 키 | `NEXON_APP_KEY` | 넥슨 Open API에서 새 키를 발급하고 옛 키를 없앤다 | 서버에서 `/비교`의 `전투력`을 연 뒤 `/health`의 `nexon.state`가 `ok`. 새 키가 서비스 단계인지 본다. 개발 단계면 `NEXON_THROTTLE`을 비운다 |
 | 운영자 토큰 | `OPERATOR_TOKEN` | 임의의 긴 문자열 | 아래 [운영자 토큰 확인](#운영자-토큰-확인) |
 | DB 비밀번호 | `DATABASE_URL` | Railway의 Postgres 서비스에서 비밀번호를 다시 만든다. 변수가 참조가 아니라 직접 넣은 값이면 새 주소로 바꾼다 | `/health`의 `db`가 `ok`. 옛 주소로는 접속되지 않는다. `db-backup`을 한 번 돌려 백업도 되는지 본다 |
 | 백업 저장소 키 | `db-backup`의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 저장소 `backup-bucket`의 Credentials 탭에서 다시 만든다. 변수는 참조라 그대로 두고 `db-backup`을 다시 배포한다. 이 키로 백업 전체를 읽을 수 있으므로, 샜으면 아래 [암호화 키](#암호화-키)도 함께 샜는지 본다 | `db-backup`을 한 번 돌려 `백업 완료`가 나온다([확인](db-backup.md#확인)) |

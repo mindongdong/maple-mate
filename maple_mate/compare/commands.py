@@ -9,6 +9,8 @@ from functools import partial
 import discord
 from discord import app_commands
 
+from .. import switches
+from ..bot import status, texts
 from ..bot.old_buttons import OLD
 from ..bot.scope import in_uninvited_guild
 from ..dependencies import Deps
@@ -83,7 +85,13 @@ async def handle_compare(deps: Deps, interaction: discord.Interaction) -> None:
 
 async def fill_compare(deps: Deps, interaction: discord.Interaction) -> None:
     """본인만 보는 `불러오는 중` 자리에 첫 화면을 채운다 — 참여한 직후."""
-    await respond.fill(interaction, partial(_open, deps, interaction, _compare, _FIRST))
+
+    async def draw() -> Screen | Notice:
+        if switches.is_off("compare"):  # 시작하기에서 이어져 관문을 지나지 않았다
+            return Notice(status.notice(texts.PAUSED), retry=True)
+        return await _open(deps, interaction, _compare, _FIRST)
+
+    await respond.fill(interaction, draw)
 
 
 async def handle_versus(

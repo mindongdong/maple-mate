@@ -14,6 +14,7 @@
 | 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행, 오류 급증(`errors`), 장애 채널에 쓸 수 있는지(`ops_channel`)를 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 감시와 알림 | 운영 서버의 장애 채널 한 곳에 고장과 복구를 한 번씩 올린다. 봇이 1분마다 자기 상태를 보고 `ADMIN_CHANNEL_ID` 채널에 직접 올리고(2번 이어질 때, 10분에 ERROR 5건이면 급증), GitHub Actions의 `Watch`가 5분마다 밖에서 `/health`를 불러 응답 없음, `down`, `ops_channel`의 고장을 웹후크로 올린다. 배포 실패와 크래시는 Railway의 웹후크가 올린다. `Watch`는 Actions 비밀 `OPS_HEALTH_URL`과 `OPS_DISCORD_WEBHOOK`이 없으면 건너뛰고, 1.1.0이 main에 나간 뒤부터 돈다. 연결은 소유자가 1.1.0을 내보낼 때 한다 | [error_log/watch.py](../maple_mate/error_log/watch.py), [ops/watch.py](../ops/watch.py), [watch.yml](../.github/workflows/watch.yml), #155, #160 |
+| 기능 스위치 | 운영자가 `/ops/switches`로 기능 일곱 개를 배포 없이 끄고 켠다. 값은 `notice_state`에 있어 재시작해도 남고, 꺼진 이름은 `/health`의 `off`에 나온다. 쓰는 법은 [기능 스위치](#기능-스위치)에 있다. 1.1.0이 main에 나간 뒤부터 된다 | [switches.py](../maple_mate/switches.py), #156 |
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
 | 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
 | DB | Railway 서비스 `maple-mate-db`. Postgres 18(`postgres-ssl:18`), 볼륨 500MB, 공개 주소 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-29 확인) |
@@ -71,6 +72,43 @@
 | 맥미니의 단계 세션 | `ops/agent_loop.py`의 `BANNED`. MCP 도구 전부와 `railway` 명령을 뺀다 |
 | 클라우드의 총괄 세션, 아침 보고, 거기서 띄운 단계 세션 | 소유자의 커넥터 설정(프로젝트 범위와 도구 권한). 이 세션들은 레포의 권한 설정을 읽지 않는다([문서](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)). 설정하기 전에는 위 표와 `CLAUDE.md`의 규칙으로만 지킨다 |
 | 소유자가 직접 연 세션 | 같은 커넥터 설정 |
+
+## 기능 스위치
+
+| 이름 | 끄면 멈추는 것 |
+| --- | --- |
+| `compare` | `/비교`, 우클릭 `나와 비교`, 비교 카드의 버튼, 새 친구 환영의 첫 비교 카드 |
+| `scheduler` | 봇 DM의 `/스케줄러`와 스케줄러의 버튼 |
+| `start` | 시작하기 (키 등록, 참여 동의) |
+| `news` | 즉시 카드, 일일 소식, 새 친구 환영 |
+| `notice` | 공지 알림 |
+| `sunday` | 썬데이 알림. 수동 썬데이 발송은 그대로다 |
+| `reminder` | 스케줄러 정시 알림 |
+
+운영자 토큰(`OPERATOR_TOKEN`)으로만 보고 바꾼다. 토큰은 입력해도 화면에 나오지 않는다.
+
+상태 보기:
+
+```bash
+(read -rs TOKEN
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+  curl -s -K - https://<봇 주소>/ops/switches)
+```
+
+끄기. `on`을 `true`로 보내면 다시 켜진다:
+
+```bash
+(read -rs TOKEN
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+  curl -s -K - https://<봇 주소>/ops/switches \
+    -d '{"feature": "news", "on": false, "note": "넥슨 업데이트 대응"}')
+```
+
+- 스위치 일곱 개의 상태가 답으로 오면(200) 바로 적용된 것이다. 다른 답이거나 답이 없으면 **바뀌었는지 모른다.** 거의 바뀌지 않은 것이지만, 저장이 끝난 뒤 답만 늦으면 바뀌었을 수 있다. 1분 뒤에 위의 상태 보기로 확인하고, 그대로면 다시 보낸다. DB가 멈춰 있어도 10초 안에 답한다.
+- 이미 돌고 있던 잡은 끝까지 돈다.
+- `note`는 100자까지이고 유저에게 보이지 않는다.
+- 꺼진 동안의 공지와 순위 변화는 다시 켠 뒤 첫 확인에서 올라온다. 썬데이와 정시 알림은 그 시각이 지나면 보내지 않는다.
+- DB를 읽지 못하면 마지막으로 읽은 값을 쓴다. 뜬 뒤 한 번도 읽지 못했으면 모두 켜진 채로 돌고, 1분마다 다시 읽는다.
 
 ## 진행 중인 에픽
 
