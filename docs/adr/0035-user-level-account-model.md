@@ -1,6 +1,6 @@
 # ADR-0035 — 유저 단위 계정 모델: 키는 한 번 등록, 서버에는 참여 동의와 소식 설정만
 
-- **상태:** 제안 (Proposed) — PR 머지로 채택. 구현은 이슈 #105
+- **상태:** 채택 (Accepted) — 구현은 이슈 #105
 - **일자:** 2026-12-28
 - **관련 문서:** 이슈 #103(이 결정)·#93(확정한 방향), [이관 계획](../account-model-migration-plan.md), [ADR-0001](0001-nexon-personal-key-model.md)(개인 키), [ADR-0006](0006-multi-character-data-model.md)(등록 모델), [ADR-0019](0019-user-install-dm-workspace.md)(DM 워크스페이스), [ADR-0024](0024-history-cache-account-key.md)(이력 캐시 이름표), [ADR-0025](0025-account-character-sync.md)(계정 동기화), [ADR-0031](0031-server-news.md)(소식 참여)
 - **대체:** ADR-0006의 서버별 키, ADR-0019 결정 1·2(`guild_id=0` 별도 데이터), ADR-0025 결정 4·6(후보를 직접 고르기, 자동 동기화 없음)
@@ -41,7 +41,7 @@ flowchart LR
 | 테이블 | PK | 열 |
 | --- | --- | --- |
 | `user_profile` | `discord_user_id` | `api_key_encrypted`, `key_registered_at`, `key_invalid_at`, `key_merge_notice`, `representative_ocid` |
-| `user_character` | `discord_user_id, ocid` | `maple_nickname`, `level`, `world`, `pinned`, `excluded` |
+| `user_character` | `discord_user_id, ocid` | `maple_nickname`, `level`, `world`, `pinned`, `excluded`, `created_at` |
 | `user_notification` | `discord_user_id, kind` | `kind`는 `notice`, `sunday` |
 | `user_scheduler_subscription` | `discord_user_id` | `hour`, `excluded_categories`, 켜짐 여부([ADR-0036](0036-dm-personal-scheduler.md): 알림을 꺼도 시각과 묶음을 남긴다) |
 | `user_exp_snapshot` | `discord_user_id, ocid, snapshot_date` | 지금의 `exp_snapshot`에서 `guild_id`만 뺀다 |
@@ -52,7 +52,7 @@ flowchart LR
 2. **서버에는 참여 동의와 소식 설정만 남는다.** 동의는 비교와 소식을 함께 허락한다. 테이블은 `news_member`를 이름
    그대로 쓴다. 뜻만 넓어지고, 이름을 바꾸면 이전 버전으로 되돌릴 때 깨진다.
    - **강화 소식과 파괴 소식은 서버마다 끈다.** 참여를 서버마다 정하므로 같은 행에 둔다. 새로 참여하면 둘 다 켜진 상태다.
-     참여를 취소하면 이 설정도 지워진다.
+     참여를 취소하면 이 설정도 지워진다. 이관 전부터 참여 중인 사람은 둘 다 꺼진 채로 옮긴다.
    - **환영한 기록은 `guild_welcome`에 따로 둔다.** 참여를 취소해도 남아, 다시 참여할 때 환영을 또 올리지 않는다.
      `news_member`는 이전 버전이 행이 있으면 참여로 읽으므로, 취소한 사람의 행을 거기에 남기지 않는다.
 3. **비교와 소식의 대상은 한 조건으로 정한다.** 지금 그 서버의 멤버이고, 그 서버의 참여 동의가 있고, 키가 있고,
@@ -82,9 +82,7 @@ stateDiagram-v2
 | 무효 | `key_invalid_at` 기록, 그 키로 더 호출하지 않음 | 제외 | 유지. 재등록하면 그대로 복귀 |
 | 삭제 | 유저 단위 행과 모든 서버의 참여 동의·환영 기록, 이력 캐시 삭제. 다시 등록하면 새 유저로 보고 환영한다 | 제외 | 함께 삭제 |
 
-   키를 삭제하면 서버마다 `참여 취소`와 같은 처리를 한다. 비공개 스레드와 참여 현황판은 리뉴얼에서
-   없어지지만([ADR-0034](0034-single-compare-command.md)), 남아 있는 동안에는 스레드에서 내보내고 현황판도 고친다. 행만
-   지우면 스레드에 남아 다른 참여자의 소식을 계속 볼 수 있다.
+   키를 삭제하면 소식의 직전 비교 값도 함께 지운다. 비공개 스레드와 참여 현황판은 이미 없어져(#129) 따로 할 일이 없다.
 
    `OPENAPI00002`(권한 없음)도 지금은 `AUTH_INVALID`로 묶이지만 키가 죽었다는 뜻이 아니므로 무효로 바꾸지 않는다.
    만료는 넥슨이 따로 알려 주지 않으므로 무효와 같게 다룬다. 감지와 안내는 이슈 #109다.
