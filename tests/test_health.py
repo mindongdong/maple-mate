@@ -187,8 +187,21 @@ async def test_job_never_recorded_waits_then_becomes_late(jobs):
 
 async def test_jobs_are_unknown_when_the_db_cannot_be_read(jobs):
     states = jobs(None, _kst(1, 0, 0), _kst(28, 9, 0))
-    assert len(states) == 6
+    assert len(states) == 7
     assert {tuple(s.values()) for s in states.values()} == {("unknown", None)}
+
+
+async def test_backup_is_late_an_hour_after_the_next_schedule(jobs):
+    """백업은 봇 밖에서 돌고 04:40에 시작한다 (#159)."""
+    runs, since = {"db_backup": _kst(27, 4, 41)}, _kst(1, 0, 0)
+    assert jobs(runs, since, _kst(28, 5, 39))["db_backup"]["state"] == "ok"
+    assert jobs(runs, since, _kst(28, 5, 41))["db_backup"]["state"] == "late"
+
+
+async def test_backup_never_recorded_is_not_late(jobs):
+    """테스트 봇과 로컬에는 백업이 없다."""
+    states = jobs({}, _kst(1, 0, 0), _kst(28, 9, 0))
+    assert states["db_backup"] == {"state": "waiting", "last_run": None}
 
 
 async def test_late_job_makes_the_status_degraded():

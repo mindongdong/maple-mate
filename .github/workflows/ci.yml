@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18  # 운영 DB와 같은 버전
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -75,6 +75,10 @@ jobs:
       - run: uv sync --frozen
       - run: uv run alembic upgrade head
       - run: uv run alembic check
+      # 백업 이미지로 가짜 저장소에 올렸다가 새 DB에 복구해 본다
+      - run: bash ops/backup/ci_test.sh
+        env:
+          S3_IMAGE: motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
       # 저장소 비밀 없이 빌드하고, 올리지 않는다
       - run: docker build -t maple-mate .
       - name: 이미지가 root가 아닌 사용자로 뜬다

@@ -71,6 +71,9 @@ NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
 JOB_KEY = "job:"
 # 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
 JOB_LATE_AFTER = timedelta(hours=1)
+# 봇 밖에서 도는 잡. 끝나면 같은 자리에 시각을 남긴다(ops/backup/backup.sh, #159). 시각을 바꾸면
+# Railway 예약 서비스의 Cron Schedule 도 바꾼다.
+OUTSIDE_JOBS = {"db_backup": CronTrigger(hour=4, minute=40, timezone=KST_ZONE)}
 
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
@@ -516,19 +519,21 @@ def job_states(
 ) -> dict[str, dict[str, str | None]]:
     """`/health`용 잡별 상태. since 는 봇이 뜬 시각으로, 기록이 없는 잡은 이때부터 늦음을 센다.
 
-    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown.
+    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown. 봇 밖의 잡은 켜지 않은 곳(테스트
+    봇, 로컬)이 있어, 기록이 없으면 계속 waiting.
     """
     states: dict[str, dict[str, str | None]] = {}
-    for job in scheduler.get_jobs():
-        last = (runs or {}).get(job.id)
-        due = job.trigger.get_next_fire_time(last or since, now)
+    triggers = {job.id: job.trigger for job in scheduler.get_jobs()} | OUTSIDE_JOBS
+    for job_id, trigger in triggers.items():
+        last = (runs or {}).get(job_id)
+        due = trigger.get_next_fire_time(last or since, now)
         if runs is None:
             state = "unknown"
-        elif now > due + JOB_LATE_AFTER:
+        elif now > due + JOB_LATE_AFTER and (last or job_id not in OUTSIDE_JOBS):
             state = "late"
         else:
             state = "ok" if last else "waiting"
-        states[job.id] = {
+        states[job_id] = {
             "state": state,
             "last_run": last and last.astimezone(KST).isoformat(timespec="seconds"),
         }
