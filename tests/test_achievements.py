@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,37 @@ def test_settings_match_the_product_table():
     assert (RULES["union"].values, RULES["union"].step) == ((8000,), 1000)
     assert RULES["power"].values == (_EOK, 3 * _EOK, 5 * _EOK, 10 * _EOK)
     assert RULES["power"].step is None
+
+
+def _product_table(heading: str) -> dict[str, str]:
+    """`PRODUCT.md` 의 소제목 아래 표. 첫 칸 → 둘째 칸."""
+    product = Path(__file__).resolve().parents[1] / "PRODUCT.md"
+    text = product.read_text(encoding="utf-8")
+    [section] = re.findall(rf"^### {heading}\n(.*?)^#", text, re.M | re.S)
+    return dict(re.findall(r"^\| ([^|]+?) \| ([^|]+?) \|$", section, re.M))
+
+
+def test_product_and_settings_have_the_same_thresholds():
+    """한쪽만 고치면 실패한다. 기준은 `achievements.toml`, 설명은 `PRODUCT.md` 의 업적 표다."""
+    table = _product_table("업적")
+    assert table.keys() == {"업적", "---", "레벨", "유니온", "전투력"}
+    level, *_ = table["레벨"].split(".")
+    start, step = re.fullmatch(r"([\d,]+)부터 ([\d,]+)마다", table["유니온"]).groups()
+    power = re.fullmatch(r"\d+억(?:, \d+억)*", table["전투력"])[0]
+
+    def numbers(text):
+        return tuple(int(n) for n in re.findall(r"\d+", text))
+
+    assert numbers(level) == RULES["level"].values and RULES["level"].step is None
+    assert numbers(start.replace(",", "")) == RULES["union"].values
+    assert numbers(step.replace(",", "")) == (RULES["union"].step,)
+    assert tuple(n * _EOK for n in numbers(power)) == RULES["power"].values
+    assert RULES["power"].step is None
+
+
+def test_product_and_code_start_level_ups_at_the_same_level():
+    text = _product_table("보내는 기준")["레벨업"]
+    assert text == f"본서버 {_MAIN}, 챌린저스 {_CHALLENGERS}부터"
 
 
 def test_changing_the_file_changes_the_result(tmp_path):

@@ -43,7 +43,7 @@ def order_grades(counts: dict[str, int]) -> list[tuple[str, int]]:
     return known + unknown
 
 
-async def _union_latest(nexon: NexonClient, ocid: str, now: datetime) -> dict:
+async def union_latest(nexon: NexonClient, ocid: str, now: datetime) -> dict:
     """user/union 최신값을 **명시적 D-1(KST)** 로 가져온다(미준비면 D-2 폴백).
 
     ⚠️ 넥슨이 user/union 의 date 무지정(=최신) 호출을 2026-06 업데이트 이후 일부 캐릭터에
@@ -84,10 +84,10 @@ async def fetch_union(
     union-artifact 엔드포인트는 효과/크리스탈/잔여 AP 만 반환하고 레벨은 없으므로, 불필요한 호출을
     피하려 union 응답에서 직접 읽는다(필요 항목: 레벨 + 아티팩트 레벨 + 챔피언 분포 — design §3.3).
 
-    union 은 date 무지정이 깨져 D-1 명시로 호출하지만(_union_latest), union-champion 은 date
+    union 은 date 무지정이 깨져 D-1 명시로 호출하지만(union_latest), union-champion 은 date
     무지정이 정상이라 그대로 둔다(영향 범위 = user/union 단일 엔드포인트, 실측).
     """
-    union = await _union_latest(nexon, ocid, now or datetime.now(KST))
+    union = await union_latest(nexon, ocid, now or datetime.now(KST))
     champion = await nexon.union_champion(ocid)
 
     counts = count_champion_grades(champion.get("union_champion"))

@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
 from maple_mate.history.service import get_history_targets, get_my_history_target
@@ -296,6 +297,14 @@ def seed_everything(url: str, user: int) -> None:
             }
         ],
     )
+    best = {"ocid": f"a{user}", "kind": "level", "value": 280}
+    insert(url, "news_best", [best])
+    line = {"ocid": f"a{user}", "realm": "본서버", "kind": "level", "detail": "{}"}
+    pending = sa.text(
+        "INSERT INTO news_pending (guild_id, realm, ocid, kind, detail)"
+        " VALUES (1, :realm, :ocid, :kind, CAST(:detail AS jsonb))"
+    )
+    on_db(url, lambda conn: conn.execute(pending, line))
     add_history(url, f"key-{user}", f"old-{user}")
 
 
@@ -323,7 +332,8 @@ def test_deleting_the_key_removes_only_that_user_everywhere(user_db):
 
     for table in (*USER_TABLES, *LEGACY):
         assert owners(user_db, table) == {FRIEND}, table
-    assert fetch(user_db, "SELECT ocid FROM news_state") == [(f"a{FRIEND}",)]
+    for table in ("news_state", "news_best", "news_pending"):
+        assert fetch(user_db, f"SELECT ocid FROM {table}") == [(f"a{FRIEND}",)], table
     assert fetch(user_db, "SELECT count(*) FROM news_pair_state") == [(0,)]
     keys = [f"{kind}-{user}" for kind in ("key", "old") for user in (ME, FRIEND)]
     assert cached(user_db, *keys) == {f"key-{FRIEND}", f"old-{FRIEND}"}

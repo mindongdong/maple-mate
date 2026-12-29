@@ -146,6 +146,17 @@ def store(monkeypatch) -> _Store:
     return _Store(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def no_daily_news(monkeypatch):
+    """일일 소식은 `test_news_daily_job.py` 가 본다. 테스트를 돌리는 시각에 따라 끼어들지 않게 한다."""
+
+    async def last_daily(sf):
+        return None
+
+    monkeypatch.setattr(service, "last_daily", last_daily)
+    monkeypatch.setattr(broadcast.daily, "due", lambda now, last: False)
+
+
 @pytest.fixture
 def built(monkeypatch) -> list:
     """build_message 를 기록용으로 대체 — (이벤트, 장면, 밤사이?, 장애 뒤?)."""
@@ -212,7 +223,7 @@ async def test_departed_member_is_dropped(store, built):
 
 
 async def test_stale_state_is_dropped_while_nobody_to_compare(store, built):
-    # 혼자 남은 동안의 묵은 값으로 재개 첫 확인에 레벨업·역전이 쏟아지면 안 된다.
+    # 혼자 남은 동안의 묵은 값으로 재개 첫 확인에 역전이 쏟아지면 안 된다.
     await _check()
     store.members = [1]
     await _check()
@@ -275,8 +286,16 @@ async def test_participant_without_a_key_is_left_out(store, built):
     assert set(store.entries) == {"o1", "o2", "o3"}
 
 
+async def test_a_level_up_waits_for_the_daily_news(store, built):
+    store.entries = {"o1": _entry(288.9), "o2": _entry(284.9)}
+    store.pairs = {("o1", "o2"): PairState("o1", 4.0)}
+    store.progress = {"o1": 289.1, "o2": 285.1}
+    assert await _check(now=NOW.replace(hour=9, minute=45)) is None
+    assert store.entries["o1"].level == 289
+
+
 async def test_an_older_level_from_nexon_is_not_news_twice(store, built):
-    # 285 → 284(옛 값) → 285. 레벨업도, 그 사이 순위가 바뀐 것도 다시 알리지 않는다.
+    # 285 → 284(옛 값) → 285. 그 사이 순위가 바뀐 것을 다시 알리지 않는다.
     store.entries = {"o1": _entry(284.9), "o2": _entry(285.0)}
     store.pairs = {("o1", "o2"): PairState("o2", 0.1)}
     store.progress = {"o1": 285.1, "o2": 285.0}
