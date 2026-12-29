@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -607,6 +608,20 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         id="news",
         name="서버 소식",
         misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다
+        coalesce=True,
+        max_instances=1,
+    )
+    from ..compare import warm  # 순환 import 회피
+
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(warm.EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["compare_warm", warm.run_warm_job, bot, deps],
+        id="compare_warm",
+        name="비교 미리 받기",
+        next_run_time=datetime.now(KST) + warm.FIRST,
         coalesce=True,
         max_instances=1,
     )

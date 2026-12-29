@@ -111,12 +111,14 @@ class MapleMateBot(discord.Client):
     async def on_interaction(self, interaction: discord.Interaction) -> None:
         """고정 custom_id 버튼 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 하는 버튼(ADR-0026)."""
         if interaction.type is discord.InteractionType.component:
+            from ..compare.commands import handle_component as handle_compare
             from ..news.commands import handle_component as handle_news
             from ..panel.commands import handle_component as handle_panel
 
             await register_prompt.handle_component(interaction)
             await handle_panel(interaction)
             await handle_news(interaction)
+            await handle_compare(interaction)
 
     async def close(self) -> None:
         if self.scheduler is not None:
@@ -127,6 +129,7 @@ class MapleMateBot(discord.Client):
     def _register_commands(self) -> None:
         """도메인별 commands.setup 을 모아 트리에 등록. 새 명령은 도메인 commands.py 에 추가."""
         from ..character.commands import setup as setup_character
+        from ..compare.commands import setup as setup_compare
         from ..guide.commands import setup as setup_guide
         from ..history.commands import setup as setup_history
         from ..history.potential_commands import setup as setup_potential
@@ -139,6 +142,7 @@ class MapleMateBot(discord.Client):
         from ..scheduler.commands import setup as setup_scheduler
         from ..union.commands import setup as setup_union
 
+        setup_compare(self)  # /비교
         setup_registration(self)
         setup_union(self)
         setup_character(self)  # /스펙 · /아이템

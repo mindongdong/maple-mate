@@ -1,0 +1,56 @@
+"""버튼의 custom_id 를 만들고 읽는다 (ADR-0034).
+
+누른 사람과 서버는 담지 않는다. 클릭에서 읽는다. 읽을 때 모르는 값은 None 이다 — 없어진 버튼으로 본다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from ..registration.realm import Realm
+
+_FIELDS = ("power", "level", "luck")
+_WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
+_WORLD_CODES = {world: code for code, world in _WORLDS.items()}
+
+_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+_USERS = re.compile(r"[0-9a-z]{1,13}(\.[0-9a-z]{1,13}){0,3}")
+
+
+def compare_id(field: str, world: Realm | None) -> str:
+    """world 가 None 이면 월드를 나누지 않는 분야거나, 누른 사람의 월드로 연다."""
+    return f"mm:compare:{field}:{_WORLD_CODES[world]}"
+
+
+def split(custom_id: str) -> tuple[str, list[str]] | None:
+    """`mm:<화면>:<값>…` → (화면, 값들)."""
+    prefix, *rest = custom_id.split(":")
+    return (rest[0], rest[1:]) if prefix == "mm" and rest else None
+
+
+def read_spot(values: list[str]) -> tuple[str, Realm | None] | None:
+    """[분야, 월드] → 값. 개수가 다르거나 표에 없으면 None."""
+    match values:
+        case [field, world] if field in _FIELDS and world in _WORLDS:
+            return field, _WORLDS[world]
+    return None
+
+
+def pack_users(user_ids: Iterable[int]) -> str:
+    """유저 ID 들을 36진수로 줄여 `.` 으로 잇는다 — 네 명이 custom_id 상한 100자에 든다."""
+    return ".".join(map(_base36, user_ids))
+
+
+def unpack_users(text: str) -> list[int] | None:
+    if not _USERS.fullmatch(text):
+        return None
+    return [int(part, 36) for part in text.split(".")]
+
+
+def _base36(number: int) -> str:
+    digits = ""
+    while number:
+        number, rest = divmod(number, 36)
+        digits = _DIGITS[rest] + digits
+    return digits
