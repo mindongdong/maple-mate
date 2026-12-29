@@ -114,8 +114,8 @@
 | 제목 줄 | 왼쪽 위에 제목(`size-title`), 그 옆에 개수(`size-small`, `muted`) | `Canvas.heading` |
 | 바닥 줄 | 막대 아래 한 줄. 양 끝은 `muted`, 가운데 설명은 `text`. `size-small` | `news_card.py` |
 | 알약 | 높이는 글자 크기 + 16, 모서리는 높이의 절반. 격차는 `accent`나 `neutral` 바탕에 `size-name`(두 명)이나 `size-body`(세 명), 표시는 `badge-bg` 바탕에 `size-note`, `나`는 `neutral` 바탕에 `on-accent` 글자 `size-note` | `Canvas.pill` |
-| 진행 막대 | 높이 10, 모서리 5. 바탕은 `line`, 채움은 끝낸 수 ÷ 전체만큼 `text`. 다 끝내면 `neutral`. 끝낸 것이 있으면 채움은 10보다 짧아지지 않는다 | 아직 없다 (#181) |
-| 스케줄러 줄 | `tile` 칸에 얼굴, 이름과 `8개 남음`(굵게 `name`, 다 끝냈으면 `다 끝냈어요`를 `muted`), 진행 막대, 묶음별 남은 수(`muted`). 줄 사이 `space-2`. 4명까지 한 줄에 하나: 높이 96, 얼굴 64, 이름과 수 `size-name`, 묶음 `size-title`을 막대 오른쪽에. 막대 길이는 카드 안에서 모두 같다. 5명부터 한 줄에 둘: 높이 88, 얼굴 52, 이름과 수 `size-title`, 묶음 `size-small`을 막대 아래에. 왼쪽에서 오른쪽으로, 위에서 아래로 채운다 | 아직 없다 (#181) |
+| 진행 막대 | 높이 10, 모서리 5. 바탕은 `line`, 채움은 끝낸 수 ÷ 전체만큼 `text`. 다 끝내면 `neutral`. 끝낸 것이 있으면 채움은 10보다 짧아지지 않는다 | `scheduler_home_card.py` |
+| 스케줄러 줄 | `tile` 칸에 얼굴, 이름과 `8개 남음`(굵게 `name`, 다 끝냈으면 `다 끝냈어요`를 `muted`), 진행 막대, 묶음별 남은 수(`muted`). 줄 사이 `space-2`. 4명까지 한 줄에 하나: 높이 96, 얼굴 64, 이름과 수 `size-name`, 묶음 `size-title`을 막대 오른쪽에. 막대 길이는 카드 안에서 모두 같다. 5명부터 한 줄에 둘: 높이 88, 얼굴 52, 이름과 수 `size-title`, 묶음 `size-small`을 막대 아래에. 왼쪽에서 오른쪽으로, 위에서 아래로 채운다 | `scheduler_home_card.py` |
 | 캐릭터 칸 | `tile` 칸에 캐릭터, 이름(`size-small`), 레벨(`size-note`). 대표는 `accent` 테두리와 `대표` 알약 | `character_card.py` |
 | 아이템 표 | 위에 사람마다 얼굴 52와 이름(`size-body`), 나는 얼굴 오른쪽에 회색 `나` 알약. 아래에 부위마다 높이 96의 `bg` 줄, 줄 사이 `space-2`. 줄 왼쪽에 부위 이름(`size-small`), 첫 줄에만 그 밑에 `잠재`와 `에디셔널`(`size-note`, `muted`). 칸은 장비 그림(64, `panel` 바탕, 잠재 등급 색 테두리)과 그 오른쪽의 별(`size-body`, `name`), 잠재 등급, 에디셔널 등급(`size-small`, 등급 색). 0성은 적지 않고, 등급이 없거나 끼지 않은 부위는 `-`. 주황은 쓰지 않는다. 등급 글자의 대비 때문에 줄은 `tile`이 아니라 `bg`다 | `item_compare_card.py` |
 

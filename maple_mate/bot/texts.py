@@ -141,17 +141,26 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "다른 부위 고르기"
 COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
 
-# ── 스케줄러 (#180) ─────────────────────────────────────────────────────────
+# ── 스케줄러 (#180, #181) ───────────────────────────────────────────────────
 
 SCHEDULER_OPEN = "스케줄러 열기"
 SCHEDULER_OPEN_IN_DM = "DM에서 스케줄러 열기"
 SCHEDULER_ALERT_SETTINGS = "알림 설정"
 SCHEDULER_LOADING = "오늘 남은 것을 불러오고 있어요"
+SCHEDULER_TITLE = "오늘의 스케줄러"
 SCHEDULER_LEFT = "{count}개 남음"
 SCHEDULER_DONE = "다 끝냈어요"
+SCHEDULER_COMPLETED = "완료 {count}개"
+SCHEDULER_HIDDEN = "{buckets} 숨김"
+SCHEDULER_ALERT_OFF = "알림이 꺼져 있어요"
+SCHEDULER_TURN_ON_ALERT = "알림 켜기"
+SCHEDULER_PICK = "캐릭터 골라서 자세히 보기"
+SCHEDULER_ALL = "전체 보기"
+SCHEDULER_REFRESH = "새로고침"
+SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
 SCHEDULER_EMPTY = (
-    "아직 보여 줄 것이 없어요."
-    " 게임의 메이플 스케줄러에 일일·주간·보스를 등록하면 여기에 나와요"
+    "아직 보여 줄 것이 없어요\n"
+    "게임의 메이플 스케줄러에 일일·주간·보스를 등록하면 여기에 나와요"
 )
 SCHEDULER_START_TITLE = "스케줄러를 시작해요"
 SCHEDULER_START = (

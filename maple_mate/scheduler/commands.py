@@ -2,7 +2,7 @@
 
 - `/스케줄러`: 봇 DM 에서만 보인다. 화면은 `home.py` 가 만들고 일반 메시지로 보낸다.
 - `mm:sch:open[:<칸>]`: 새 메시지로 홈이나 설정을 연다. 서버에서 누르면 그 사람의 DM 으로 보낸다.
-- `mm:sch:home`: 누른 메시지를 홈으로 바꾼다.
+- `mm:sch:home`·`refresh`·`char`·`alert`: 봇 DM 에서 누른 메시지를 바꾼다. 간격은 `refresh` 에만 있다.
 - `/스케줄러알림 켜기 [시각] [카테고리]` / `끄기`: per-user DM 구독 토글(결정 2·4).
   켜기는 키·캐릭터 없으면 구독 거부(fail fast, 결정 7a). 발송은 매시 정각 cron(broadcast).
   realm 모드 인자 없음 — 한 구독이 등록 캐릭터 전부(본+챌)를 받는다(ADR-0017).
@@ -29,16 +29,19 @@ from .category_filter import (
     merge_excluded,
     summarize,
 )
-from .home import HOME_ID, Screen, button
+from .home import ALERT_ID, CHARACTER_ID, HOME_ID, REFRESH_ID, Screen, button
 from .service import DEFAULT_HOUR
 
 log = logging.getLogger(__name__)
 
+Draw = Callable[[Deps], Awaitable[Screen]]
+
 OPEN_COMMAND = "스케줄러"
 OPEN_ID = "mm:sch:open"
+SETTINGS_PREFIX = "mm:me:"
 TABS = ("alert", "character", "key")  # 설정의 칸: 알림, 캐릭터, API 키
 
-_OPEN_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+_REFRESH_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
 
 _TITLE_REMINDER = "스케줄러 알림"
 
@@ -75,12 +78,6 @@ def settings_button(tab: str, label: str) -> discord.ui.Button:
 async def handle_open(interaction: discord.Interaction, tab: str | None = None) -> None:
     """새 메시지로 홈이나 설정의 한 칸을 연다. 누른 메시지는 그대로 둔다."""
     in_dm = interaction.guild_id is None
-    if tab is None:  # 홈만 넥슨을 부른다
-        retry_after = _OPEN_COOLDOWN.retry_after(interaction)
-        if retry_after is not None:
-            wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(OPEN_ID)])
-            await interaction.response.send_message(**wait.send(), ephemeral=True)
-            return
     await interaction.response.send_message(
         embed=status.loading(texts.SCHEDULER_LOADING), ephemeral=not in_dm
     )
@@ -93,10 +90,25 @@ async def handle_open(interaction: discord.Interaction, tab: str | None = None) 
     await _fill(interaction, draw, HOME_ID if in_dm else OPEN_ID)
 
 
-async def _handle_home(interaction: discord.Interaction) -> None:
-    """누른 메시지를 홈으로 바꾼다."""
+async def _change(interaction: discord.Interaction, draw: Draw) -> None:
+    """누른 메시지를 다른 화면으로 바꾼다."""
     await interaction.response.defer()
-    await _fill(interaction, lambda deps: home.home(deps, interaction.user.id), HOME_ID)
+    await _fill(interaction, draw, HOME_ID)
+
+
+async def _handle_refresh(interaction: discord.Interaction) -> None:
+    """넥슨에서 다시 받는다. 너무 자주 누르면 본인에게만 알리고 화면은 그대로 둔다."""
+    retry_after = _REFRESH_COOLDOWN.retry_after(interaction)
+    if retry_after is not None:
+        wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(REFRESH_ID)])
+        await interaction.response.send_message(**wait.send(), ephemeral=True)
+        return
+    me = interaction.user.id
+    await _change(interaction, lambda deps: home.home(deps, me, fresh=True))
+
+
+async def _temporary_settings(deps: Deps) -> Screen:
+    return home.settings()
 
 
 async def _send_to_dm(interaction: discord.Interaction, screen: Screen) -> Screen:
@@ -112,7 +124,7 @@ async def _send_to_dm(interaction: discord.Interaction, screen: Screen) -> Scree
 
 async def _fill(
     interaction: discord.Interaction,
-    draw: Callable[[Deps], Awaitable[Screen]],
+    draw: Draw,
     retry_id: str,
 ) -> None:
     """첫 답의 자리를 화면으로 채운다. 실패하면 다시 누를 수 있는 안내로 끝낸다."""
@@ -134,14 +146,28 @@ def _retry(custom_id: str) -> discord.ui.Button:
 
 async def handle_component(interaction: discord.Interaction) -> None:
     """스케줄러 버튼이면 처리한다(그 외 컴포넌트는 무시)."""
-    custom_id = (interaction.data or {}).get("custom_id", "")
+    data = interaction.data or {}
+    custom_id = data.get("custom_id", "")
+    me = interaction.user.id
     if custom_id == OPEN_ID:
         await handle_open(interaction)
     elif custom_id.startswith(f"{OPEN_ID}:"):
         tab = custom_id.removeprefix(f"{OPEN_ID}:")
         await handle_open(interaction, tab if tab in TABS else None)
-    elif custom_id == HOME_ID and interaction.guild_id is None:
-        await _handle_home(interaction)
+    elif interaction.guild_id is not None:
+        return
+    elif custom_id == HOME_ID:
+        await _change(interaction, lambda deps: home.home(deps, me))
+    elif custom_id == REFRESH_ID:
+        await _handle_refresh(interaction)
+    elif custom_id == CHARACTER_ID:
+        [ocid] = data["values"]
+        await _change(interaction, lambda deps: home.character(deps, me, ocid))
+    elif custom_id == ALERT_ID:
+        await _change(interaction, lambda deps: home.turn_on_alert(deps, me))
+    elif custom_id.startswith(SETTINGS_PREFIX) and not interaction.response.is_done():
+        # 봇 DM 의 설정은 #184 가 만든다. 그때까지 아무도 답하지 않은 클릭에 임시 화면을 보여 준다.
+        await _change(interaction, _temporary_settings)
 
 
 # ── /스케줄러알림 ───────────────────────────────────────────────────────────

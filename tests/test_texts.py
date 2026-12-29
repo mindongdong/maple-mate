@@ -72,7 +72,7 @@ _LEGACY = {
     "panel/commands.py": (5, _SETTINGS),
     "bot/scheduler_card.py": (4, _SCHEDULER),
     "scheduler/commands.py": (12, _SCHEDULER),
-    "scheduler/service.py": (3, _SCHEDULER),
+    "scheduler/service.py": (2, _SCHEDULER),
     "bitik/commands.py": (19, _OLD_COMMANDS),
     "bot/comparison.py": (5, _OLD_COMMANDS),
     "bot/comparison_tabs.py": (8, _OLD_COMMANDS),

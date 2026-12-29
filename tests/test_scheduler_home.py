@@ -1,0 +1,403 @@
+"""스케줄러 홈 (#181) — 저장된 것과 넥슨을 가짜로 두고, 버튼을 눌러 나온 메시지를 본다."""
+
+from __future__ import annotations
+
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from maple_mate.bot import texts
+from maple_mate.bot.canvas import ACCENT
+from maple_mate.bot.core import MapleMateBot
+from maple_mate.registration.prompt import KEY_BUTTON_ID
+from maple_mate.scheduler import commands, fetch, home
+from maple_mate.scheduler.category_filter import (
+    BUCKET_BOSS,
+    BUCKET_DAILY,
+    BUCKET_GUILD,
+    BUCKET_WEEKLY,
+)
+from maple_mate.scheduler.service import Subscription
+
+from . import card_helpers
+from .test_scheduler_fetch import Nexon, error
+from .test_scheduler_open import ME, Press
+
+REFRESH, SETTINGS = ("새로고침", "mm:sch:refresh"), ("설정", "mm:me:home")
+ALERT = ("알림 켜기", "mm:sch:alert")
+RETRY = ("다시 시도", "mm:sch:refresh")
+
+
+def _state(name: str, *, daily=0, weekly=0, boss=0, guild=(), done=0) -> dict:
+    """넥슨의 응답. guild = 길드 콘텐츠마다 이번 주 점수."""
+
+    def item(name, now=0, most=1):
+        flags = {"registration_flag": "true", "type": "contents"}
+        return {"content_name": name, "now_count": now, "max_count": most, **flags}
+
+    return {
+        "character_name": name,
+        "world_name": "스카니아",
+        "character_level": 285,
+        "daily_contents": [item("몬스터파크")] * daily + [item("끝냄", 1)] * done,
+        "weekly_contents": [item("에픽 던전")] * weekly
+        + [item("[길드] 지하 수로", score, 0) for score in guild],
+        "boss_contents": [
+            {
+                "content_name": "스우",
+                "complete_flag": "false",
+                "registration_flag": "true",
+            }
+        ]
+        * boss,
+    }
+
+
+@pytest.fixture(scope="module")
+def bot() -> MapleMateBot:
+    return MapleMateBot(deps=object(), dev_guild_id=None)
+
+
+@pytest.fixture
+def mine(monkeypatch):
+    """누른 사람의 저장된 것과 넥슨. 처음에는 핑크빈 8개, 별사탕 6개, 초록달팽이 다 끝냄."""
+    nexon = Nexon()
+    state = SimpleNamespace(
+        nexon=nexon,
+        has_key=True,
+        characters=[("snail", "초록달팽이"), ("star", "별사탕"), ("bean", "핑크빈")],
+        subscription=Subscription(ME, 8),
+        words=[],
+    )
+    nexon.answers = {
+        "bean": _state("핑크빈", daily=3, weekly=2, boss=3, done=9),
+        "star": _state("별사탕", daily=2, weekly=1, boss=3, done=9),
+        "snail": _state("초록달팽이", done=11),
+    }
+
+    async def has_personal_key(session_factory, user_id):
+        return state.has_key and user_id == ME
+
+    async def resolve(session_factory, user_id):
+        return "암호문", state.characters, None
+
+    async def get_subscription(session_factory, user_id):
+        return state.subscription
+
+    async def set_subscription(session_factory, *, discord_user_id, hour, excluded):
+        state.subscription = Subscription(discord_user_id, hour, excluded)
+
+    monkeypatch.setattr(home, "has_personal_key", has_personal_key)
+    monkeypatch.setattr(home.service, "resolve_self_characters", resolve)
+    monkeypatch.setattr(home.service, "get_subscription", get_subscription)
+    monkeypatch.setattr(home.service, "set_subscription", set_subscription)
+    monkeypatch.setattr(fetch, "_loaded", {})
+    commands._REFRESH_COOLDOWN._buckets.clear()
+    state.words = card_helpers.texts(monkeypatch)
+    return state
+
+
+@pytest.fixture
+def press(bot, mine):
+    async def run(custom_id="mm:sch:home", *, value=None, **kwargs) -> Press:
+        clicked = Press(custom_id, **kwargs)
+        if value is not None:
+            clicked.data["values"] = [value]
+        clicked.client.deps = SimpleNamespace(
+            session_factory=None,
+            nexon=mine.nexon,
+            cipher=SimpleNamespace(decrypt=lambda encrypted: "개인 키"),
+        )
+        mine.words.clear()
+        await bot.on_interaction(clicked)
+        return clicked
+
+    return run
+
+
+def _items(message: dict) -> tuple[list | None, list]:
+    """(메뉴에 나온 글과 값, 버튼의 이름과 id)."""
+    menu, buttons = None, []
+    for item in message["view"].children:
+        if hasattr(item, "options"):
+            assert item.custom_id == "mm:sch:char"
+            assert item.placeholder == "캐릭터 골라서 자세히 보기"
+            menu = [(option.label, option.value) for option in item.options]
+        else:
+            buttons.append((item.label, item.custom_id))
+    return menu, buttons
+
+
+def _words(mine) -> list[str]:
+    return [word for word, *_ in mine.words]
+
+
+def _changed(clicked: Press) -> dict:
+    """누른 메시지를 한 번 바꿨고 새 메시지는 없다."""
+    assert clicked.steps == ["defer", "edit"]
+    return clicked.last("edit")
+
+
+def _states(mine) -> int:
+    return mine.nexon.count("state")
+
+
+# ── 한 장 ───────────────────────────────────────────────────────────────────
+
+
+async def test_home_is_one_card_with_every_character(mine, press):
+    screen = _changed(await press())
+    [card] = screen["attachments"]
+    assert Image.open(io.BytesIO(card.fp.read())).format == "PNG"
+    words = _words(mine)
+    assert "14개 남음" in words
+    names = [word for word in words if word in {"핑크빈", "별사탕", "초록달팽이"}]
+    assert names == ["핑크빈", "별사탕", "초록달팽이"]  # 저장된 순서와 다르다
+    assert {"일일 3 · 주간 2 · 보스 3", "완료 11개"} <= set(words)
+    assert screen["embed"].footer.text.endswith("기준 · NEXON Open API")
+    assert not screen["embed"].description
+    menu, buttons = _items(screen)
+    assert menu == [
+        ("핑크빈 · 8개 남음", "bean"),
+        ("별사탕 · 6개 남음", "star"),
+        ("초록달팽이 · 다 끝냈어요", "snail"),
+    ]
+    assert buttons == [REFRESH, SETTINGS]
+
+
+@pytest.mark.parametrize("count", [1, 3, 10, 25, 30])
+async def test_any_number_of_characters_is_one_message(mine, press, count):
+    mine.characters = [(f"o{i}", f"이름{i}") for i in range(count)]
+    for ocid, name in mine.characters:
+        mine.nexon.answers[ocid] = _state(name, daily=1)
+    screen = _changed(await press())
+    shown = min(count, 25)
+    assert len(screen["attachments"]) == 1
+    assert len(_items(screen)[0]) == _states(mine) == shown
+    assert f"{shown}개 남음" in _words(mine)
+
+
+async def test_faces_cheer_when_everything_is_done(mine, press):
+    await press()
+    images = {url for kind, url in mine.nexon.calls if kind == "image"}
+    assert {("snail" in url, "emotion=E09" in url) for url in images} == {
+        (True, True),
+        (False, False),
+    }
+
+
+async def test_all_done(mine, press):
+    mine.characters = [("snail", "초록달팽이")]
+    screen = _changed(await press())
+    assert "다 끝냈어요" in _words(mine)
+    assert not any(color == ACCENT for *_, color in mine.words)
+    assert _items(screen) == (None, [REFRESH, SETTINGS])  # 고를 것이 없다
+
+
+async def test_guild_counts_until_it_has_a_score(mine, press):
+    mine.characters = [("bean", "핑크빈")]
+    mine.nexon.answers["bean"] = _state("핑크빈", guild=(0, 0, 120))
+    await press()
+    assert {"2개 남음", "길드 2"} <= set(_words(mine))
+
+
+# ── 뺀 캐릭터 ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "answer", [_state("별사탕"), error("OPENAPI00003"), error("OPENAPI00004")]
+)
+async def test_nothing_registered_is_dropped_without_a_word(mine, press, answer):
+    mine.nexon.answers["star"] = answer
+    screen = _changed(await press())
+    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)
+    assert not screen["embed"].description
+    assert [value for _, value in _items(screen)[0]] == ["bean", "snail"]
+
+
+@pytest.mark.parametrize("answer", [_state("빈"), error("OPENAPI00004"), None])
+async def test_nothing_to_show(mine, press, answer):
+    if answer is None:
+        mine.characters = []
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), answer)
+    screen = _changed(await press())
+    assert screen["embed"].description == texts.SCHEDULER_EMPTY
+    assert screen["attachments"] == []
+    assert _items(screen) == (None, [REFRESH, SETTINGS])
+
+
+# ── 끈 묶음과 알림 ──────────────────────────────────────────────────────────
+
+
+async def test_hidden_buckets_are_not_counted(mine, press):
+    mine.nexon.answers["bean"] = _state("핑크빈", daily=2, guild=(0,))
+    mine.nexon.answers["star"] = _state("별사탕", guild=(0, 0))  # 길드만 등록했다
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_GUILD}))
+    screen = _changed(await press())
+    words = _words(mine)
+    assert words.count("2개 남음") == 2  # 합계와 핑크빈
+    assert "별사탕" not in words and not any("길드" in word for word in words)
+    assert screen["embed"].description == "길드 숨김"
+
+
+async def test_hidden_buckets_apply_while_the_alert_is_off(mine, press):
+    hidden = frozenset({BUCKET_GUILD, BUCKET_WEEKLY})
+    mine.subscription = Subscription(ME, 21, hidden, enabled=False)
+    screen = _changed(await press())
+    assert screen["embed"].description == "알림이 꺼져 있어요 · 주간·길드 숨김"
+    assert "11개 남음" in _words(mine)
+
+
+@pytest.mark.parametrize(
+    ("saved", "hour", "hidden"),
+    [
+        (None, 21, frozenset()),
+        (
+            Subscription(ME, 8, frozenset({BUCKET_BOSS}), enabled=False),
+            8,
+            {BUCKET_BOSS},
+        ),
+    ],
+)
+async def test_turning_the_alert_on(mine, press, saved, hour, hidden):
+    mine.subscription = saved
+    screen = _changed(await press())
+    assert screen["embed"].description.startswith("알림이 꺼져 있어요")
+    assert _items(screen)[1] == [ALERT, REFRESH, SETTINGS]
+    screen = _changed(await press("mm:sch:alert"))
+    assert mine.subscription == Subscription(ME, hour, frozenset(hidden))
+    assert "알림" not in (screen["embed"].description or "")
+    assert _items(screen)[1] == [REFRESH, SETTINGS]
+    assert _states(mine) == 3  # 받아 둔 값으로 다시 그린다
+
+
+async def test_alert_is_not_turned_on_without_a_key(mine, press):
+    mine.has_key, mine.subscription = False, None
+    screen = _changed(await press("mm:sch:alert"))
+    assert mine.subscription is None
+    assert _items(screen) == (None, [("API 키 등록", KEY_BUTTON_ID)])
+
+
+# ── 버튼 ────────────────────────────────────────────────────────────────────
+
+
+async def test_refresh_asks_nexon_again_once_in_ten_seconds(mine, press):
+    await press()
+    mine.nexon.answers["star"] = _state("별사탕", done=15)
+    screen = _changed(await press("mm:sch:refresh", at=1))
+    assert _states(mine) == 6
+    assert _items(screen)[0][1] == ("초록달팽이 · 다 끝냈어요", "snail")
+
+    again = await press("mm:sch:refresh", at=6)
+    assert again.steps == ["send"]  # 누른 화면은 그대로다
+    assert again.last("send")["ephemeral"] is True
+    assert "잠시 뒤에 다시 눌러 주세요" in again.last("send")["embed"].description
+    assert _items(again.last("send"))[1] == [RETRY]
+    assert _states(mine) == 6
+
+    _changed(await press("mm:sch:refresh", at=12))
+    assert _states(mine) == 9
+
+
+async def test_moving_between_screens_never_waits(mine, press):
+    await press()
+    for custom_id, value in [
+        ("mm:sch:char", "bean"),
+        ("mm:sch:home", None),
+        ("mm:sch:alert", None),
+        ("mm:me:home", None),
+        ("mm:sch:home", None),
+    ]:
+        _changed(await press(custom_id, value=value, at=1))
+    assert _states(mine) == 3
+
+
+async def test_opening_again_uses_the_values_at_hand(mine, press):
+    await press()
+    opened = await press("mm:sch:open", at=1)
+    assert opened.steps == ["send", "edit"] and _states(mine) == 3
+
+
+async def test_picking_a_character(mine, press):
+    screen = _changed(await press("mm:sch:char", value="bean"))
+    assert len(screen["attachments"]) == 1
+    assert _items(screen) == (None, [("전체 보기", "mm:sch:home")])
+
+
+@pytest.mark.parametrize("value", ["someone-else", "", "<@1>"])
+async def test_an_unknown_character_stays_home(mine, press, value):
+    await press()
+    before = list(mine.nexon.calls)
+    screen = _changed(await press("mm:sch:char", value=value))
+    assert len(_items(screen)[0]) == 3
+    assert mine.nexon.calls == before
+
+
+@pytest.mark.parametrize("custom_id", ["mm:me:home", "mm:me:alert"])
+async def test_settings_change_the_message(mine, press, custom_id):
+    screen = _changed(await press(custom_id))
+    assert screen["embed"].title == "설정"
+    assert screen["attachments"] == []  # 앞 화면의 그림을 지운다
+    assert _items(screen)[1] == [("스케줄러로", "mm:sch:home")]
+    assert mine.nexon.calls == []
+
+
+@pytest.mark.parametrize(
+    "custom_id",
+    ["mm:sch:refresh", "mm:sch:char", "mm:sch:alert", "mm:sch:home", "mm:me:home"],
+)
+async def test_buttons_work_only_in_the_bot_dm(mine, press, custom_id):
+    clicked = await press(custom_id, value="bean", guild_id=1)
+    assert clicked.log == [] and mine.nexon.calls == []
+
+
+async def test_settings_leave_an_answered_click_alone(mine):
+    """`mm:me:*` 를 이미 다른 곳에서 답했으면 임시 설정 화면으로 덮지 않는다."""
+    clicked = Press("mm:me:home")
+    await clicked.response.defer()
+    await commands.handle_component(clicked)
+    assert clicked.steps == ["defer"]
+
+
+# ── 넥슨 오류와 키 ──────────────────────────────────────────────────────────
+
+
+async def test_some_failures_leave_the_rest(mine, press):
+    mine.nexon.answers["star"] = error("OPENAPI00011")
+    screen = _changed(await press())
+    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)
+    assert [value for _, value in _items(screen)[0]] == ["bean", "snail"]
+
+
+@pytest.mark.parametrize("empty_one", [False, True])
+async def test_when_nexon_is_down(mine, press, empty_one):
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), error("OPENAPI00011"))
+    if empty_one:  # 받은 캐릭터가 있어도 보여 줄 것이 없다
+        mine.nexon.answers["snail"] = _state("초록달팽이")
+    screen = _changed(await press())
+    assert screen["embed"].description == "지금은 넥슨에서 기록을 불러올 수 없어요"
+    assert screen["attachments"] == []
+    assert _items(screen) == (None, [RETRY, SETTINGS])
+
+
+async def test_without_a_key_nexon_is_not_asked(mine, press):
+    mine.has_key = False
+    screen = _changed(await press("mm:sch:refresh"))
+    assert screen["embed"].title == "스케줄러를 시작해요"
+    assert mine.nexon.calls == []
+
+
+async def test_missing_pictures_do_not_stop_the_home(mine, press):
+    mine.nexon.no_picture = {"bean", "star", "snail"}
+    assert len(_changed(await press())["attachments"]) == 1
+
+
+async def test_homework_is_not_said_anywhere(mine, press):
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_DAILY}), enabled=False)
+    screen = _changed(await press())
+    said = [*_words(mine), json.dumps(screen["embed"].to_dict(), ensure_ascii=False)]
+    said += [str(item.to_component_dict()) for item in screen["view"].children]
+    assert not any("숙제" in text for text in said)

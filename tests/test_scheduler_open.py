@@ -10,15 +10,10 @@ import pytest
 
 from maple_mate.bot import core, texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.nexon.client import KST
 from maple_mate.registration.prompt import KEY_BUTTON_ID
-from maple_mate.scheduler import commands, home
-from maple_mate.scheduler.category_filter import BUCKET_BOSS
-from maple_mate.scheduler.service import (
-    BossItem,
-    ContentItem,
-    Homework,
-    Subscription,
-)
+from maple_mate.scheduler import commands, fetch, home
+from maple_mate.scheduler.service import ContentItem, Homework, Subscription
 
 ME = 10
 DM_CHANNEL = 777
@@ -40,7 +35,9 @@ class Press:
             else discord.InteractionType.application_command
         )
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
-        self.client = SimpleNamespace(deps=SimpleNamespace(session_factory=None))
+        self.client = SimpleNamespace(
+            deps=SimpleNamespace(session_factory=None, nexon=None)
+        )
         self.blocked = blocked
         self.user = SimpleNamespace(id=ME, send=self._send_dm)
         self.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=False))
@@ -86,18 +83,18 @@ def _http_error(kind, status):
 
 def _buttons(message: dict) -> list[tuple]:
     view = message.get("view")
-    return [(b.label, b.custom_id or b.url) for b in view.children] if view else []
+    buttons = [b for b in view.children if hasattr(b, "label")] if view else []
+    return [(b.label, b.custom_id or b.url) for b in buttons]
 
 
-def _homework(name: str, left: int, done: int = 0, boss: int = 0) -> Homework:
+def _homework(name: str, left: int, done: int = 0) -> Homework:
     items = [ContentItem(f"할 일{i}", int(i < done), 1) for i in range(left + done)]
-    bosses = [BossItem(f"보스{i}", "하드", False) for i in range(boss)]
-    return Homework(name, "스카니아", 285, items, [], bosses, 0, 12)
+    return Homework(name, "스카니아", 285, items, [], [], 0, 12)
 
 
 @pytest.fixture
 def mine(monkeypatch):
-    """누른 사람의 저장된 것. built = 넥슨에서 받아 온 유저들."""
+    """누른 사람의 저장된 것. built = 값을 받아 온 유저들. 홈의 내용은 test_scheduler_home 이 본다."""
     state = SimpleNamespace(
         has_key=True,
         homeworks=[
@@ -105,26 +102,25 @@ def mine(monkeypatch):
             _homework("별사탕", 6),
             _homework("초록달팽이", 0, done=11),
         ],
-        subscription=None,
         built=[],
     )
 
     async def has_personal_key(session_factory, user_id):
         return state.has_key
 
-    async def build_homeworks(deps, user_id):
+    async def load(deps, user_id, *, fresh=False):
         state.built.append(user_id)
         if isinstance(state.homeworks, Exception):
             raise state.homeworks
-        return state.homeworks, None
+        found = [fetch.Fetched(h.character_name, h, None) for h in state.homeworks]
+        return fetch.Loaded(tuple(found), (), datetime.now(KST), ())
 
     async def get_subscription(session_factory, user_id):
-        return state.subscription
+        return Subscription(ME, 21)
 
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
-    monkeypatch.setattr(home, "build_homeworks", build_homeworks)
+    monkeypatch.setattr(home.fetch, "load", load)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
-    commands._OPEN_COOLDOWN._buckets.clear()
     return state
 
 
@@ -135,7 +131,11 @@ def bot() -> MapleMateBot:
     return bot
 
 
-HOME_LINES = "핑크빈 · 8개 남음\n별사탕 · 6개 남음\n초록달팽이 · 다 끝냈어요"
+def _is_home(message: dict) -> bool:
+    files = message.get("attachments") or [message.get("file")]
+    ids = [custom_id for _, custom_id in _buttons(message)]
+    return len(files) == 1 and files[0] is not None and "mm:sch:refresh" in ids
+
 
 # 유저 설치를 한 사람과 서버만 공유한 사람(ADR-0036 결정 3)
 _WHO = pytest.mark.parametrize("user_install", [True, False])
@@ -160,7 +160,7 @@ async def test_command_opens_one_home_as_a_plain_message(bot, mine, user_install
     assert press.steps == ["send", "edit"]  # 캐릭터가 셋이어도 메시지는 하나
     assert texts.SCHEDULER_LOADING in press.last("send")["embed"].description
     assert not press.last("send")["ephemeral"]
-    assert press.last("edit")["embed"].description == HOME_LINES
+    assert _is_home(press.last("edit"))
     assert "NEXON Open API" in press.last("edit")["embed"].footer.text
     assert mine.built == [ME]
 
@@ -189,7 +189,7 @@ async def test_open_in_dm_leaves_the_pressed_message(bot, mine, user_install):
     # 첫 답이 새 메시지라 뒤의 edit 은 그 새 메시지를 채운다. 누른 메시지를 고치는 defer 는 없다.
     assert press.steps == ["send", "edit"]
     assert not press.last("send")["ephemeral"]
-    assert press.last("edit")["embed"].description == HOME_LINES
+    assert _is_home(press.last("edit"))
 
 
 @pytest.mark.parametrize("tab", ["alert", "character", "key"])
@@ -207,7 +207,7 @@ async def test_open_settings_in_dm(bot, mine, tab):
 async def test_unknown_tab_opens_home(bot, mine, custom_id):
     press = Press(custom_id)
     await bot.on_interaction(press)
-    assert press.last("edit")["embed"].description == HOME_LINES
+    assert _is_home(press.last("edit"))
 
 
 async def test_back_to_home_changes_the_pressed_message(bot, mine):
@@ -215,40 +215,17 @@ async def test_back_to_home_changes_the_pressed_message(bot, mine):
     await bot.on_interaction(press)
     assert press.steps == ["defer", "edit"]
     screen = press.last("edit")
-    assert screen["embed"].description == HOME_LINES
-    assert screen["view"] is None  # 앞 화면의 버튼은 남기지 않는다
+    assert _is_home(screen)
 
 
 @pytest.mark.parametrize(
     ("custom_id", "guild_id"),
-    [("mm:sch:home", 1), ("mm:sch:opened", None), ("mm:sch:refresh", None)],
+    [("mm:sch:home", 1), ("mm:sch:opened", None), ("mm:sch:refreshed", None)],
 )
 async def test_other_ids_are_ignored(bot, mine, custom_id, guild_id):
     press = Press(custom_id, guild_id=guild_id)
     await bot.on_interaction(press)
     assert press.log == []
-
-
-# ── 홈의 임시 내용 ──────────────────────────────────────────────────────────
-
-
-async def test_home_hides_the_saved_buckets(mine):
-    mine.homeworks = [_homework("핑크빈", 2, boss=3), _homework("보스만", 0, boss=1)]
-    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_BOSS}), enabled=False)
-    screen = await home.home(SimpleNamespace(session_factory=None), ME)
-    assert screen.embed.description == "핑크빈 · 2개 남음"
-
-
-async def test_home_escapes_names(mine):
-    mine.homeworks = [_homework("**굵게**", 1)]
-    screen = await home.home(SimpleNamespace(session_factory=None), ME)
-    assert screen.embed.description == r"\*\*굵게\*\* · 1개 남음"
-
-
-async def test_home_without_anything_registered(mine):
-    mine.homeworks = [_homework("빈캐릭", 0)]
-    screen = await home.home(SimpleNamespace(session_factory=None), ME)
-    assert screen.embed.description == texts.SCHEDULER_EMPTY
 
 
 async def test_without_a_key_the_start_screen_opens(bot, mine):
@@ -269,7 +246,7 @@ async def test_open_in_server_sends_a_dm_and_links_to_it(bot, mine):
     await bot.on_interaction(press)
     assert press.steps == ["send", "dm", "edit"]
     assert press.last("send")["ephemeral"] is True
-    assert press.last("dm")["embed"].description == HOME_LINES
+    assert _is_home(press.last("dm"))
     answer = press.last("edit")
     assert answer["embed"].description == "DM으로 스케줄러를 보냈어요"
     assert _buttons(answer) == [
@@ -289,24 +266,12 @@ async def test_open_in_server_with_blocked_dm(bot, mine):
 
 
 @pytest.mark.parametrize("guild_id", [1, None])
-async def test_open_waits_ten_seconds(bot, mine, guild_id):
-    await bot.on_interaction(Press("mm:sch:open", guild_id=guild_id))
-    again = Press("mm:sch:open", guild_id=guild_id, at=5)
-    await bot.on_interaction(again)
-    assert again.steps == ["send"]  # DM 도 넥슨도 부르지 않는다
-    assert again.last("send")["ephemeral"] is True
-    assert "잠시 뒤에 다시 눌러 주세요" in again.last("send")["embed"].description
-    assert _buttons(again.last("send")) == [("다시 시도", "mm:sch:open")]
-    assert mine.built == [ME]
-
-    # 설정은 넥슨을 부르지 않아 기다리지 않는다
-    settings = Press("mm:sch:open:alert", guild_id=guild_id, at=5)
-    await bot.on_interaction(settings)
-    assert settings.steps[-1] == "edit"
-
-    later = Press("mm:sch:open", guild_id=guild_id, at=11)
-    await bot.on_interaction(later)
-    assert mine.built == [ME, ME]
+async def test_opening_again_does_not_wait(bot, mine, guild_id):
+    """간격은 `새로고침` 에만 있다. 방금 받은 값을 다시 쓰는 것은 test_scheduler_fetch 가 본다."""
+    for at in (0, 1):
+        press = Press("mm:sch:open", guild_id=guild_id, at=at)
+        await bot.on_interaction(press)
+        assert _is_home(press.last("dm" if guild_id else "edit"))
 
 
 # ── 실패 ────────────────────────────────────────────────────────────────────
