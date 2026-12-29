@@ -39,6 +39,8 @@ flowchart TD
   DATABASE_URL='<운영 DB 주소>' FERNET_MASTER_KEY='<마스터 키>' uv run python -m scripts.account_merge_dry_run
   ```
 
+  임시 주소를 여는 법과 줄마다의 뜻은 [1.0.0 배포 순서](release-1.0.0.md#3-이관-미리-보기)에 있다.
+
 - 키 비교에 `FERNET_MASTER_KEY`가 필요하다. 키가 있는 행이 있을 때만 읽어, 빈 DB로 도는 CI는 그대로 통과한다.
 - 복호화에 실패한 키가 하나라도 있으면 리비전이 예외를 내고 멈춘다. 마스터 키가 틀린 채 전원이 미등록으로 옮겨지는
   것을 막는다. dry-run에서 원인을 확인한 실패만 환경변수

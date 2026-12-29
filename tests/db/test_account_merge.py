@@ -34,6 +34,7 @@ def seed(url: str) -> list[str]:
         (2, TWO_KEYS): cipher.encrypt("plain-key-two"),
         (1, ONE_KEY): cipher.encrypt("plain-key-three"),
         (0, ONE_KEY): cipher.encrypt("plain-key-three"),
+        (2, ONE_KEY): None,  # 이 서버에서는 키를 지웠거나 넣지 않았다
         (1, NO_KEY): None,
         (2, BROKEN): other.encrypt("plain-key-four"),
     }
@@ -177,10 +178,21 @@ def test_dry_run_reports_counts_without_keys_or_nicknames(legacy_db):
     assert "user_profile 중 키 있음: 2" in lines
     assert "서버마다 키가 다른 유저: 1" in lines
     assert "참여 중이지만 키가 없는 유저: 2" in lines
+    # 두 서버에 키가 있는 유저와 키가 아예 없는 유저는 세지 않는다
+    assert "키가 없던 서버에 다른 서버의 키가 쓰이는 유저: 1" in lines
+    assert "그중 그 서버에 참여 중이라 강화 운도 비교에 나오는 유저: 0" in lines
     assert "복호화 실패: 1" in lines
     assert f"- 서버 2, 유저 {BROKEN}" in lines
     for secret in hidden:
         assert secret not in run.stdout + run.stderr
+
+
+def test_dry_run_counts_members_who_get_the_key_of_another_server(legacy_db):
+    """키를 지워도 그 서버의 참여는 남는다. 유저의 키가 하나가 되면 그 서버에서도 키를 쓴다."""
+    seed(legacy_db)
+    insert(legacy_db, "news_member", [{"guild_id": 2, "discord_user_id": ONE_KEY}])
+    lines = dry_run(legacy_db, FERNET_MASTER_KEY=MASTER).stdout.splitlines()
+    assert "그중 그 서버에 참여 중이라 강화 운도 비교에 나오는 유저: 1" in lines
 
 
 def test_dry_run_fails_while_the_migration_would_stop(legacy_db):
