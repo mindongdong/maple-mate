@@ -3,8 +3,8 @@
 8개 [필드 파생 카테고리](ADR-0013)를 사용자 어휘 **4묶음(일일·주간·보스·길드)** 으로 묶어
 표시 필터를 건다. 기본은 전부 켜짐 — 제외집합이 비면 8필드 전부 표시(기존과 100% 동일).
 
-- 온디맨드(`/스케줄러`)는 **무상태**: 안 적은 파라미터=켜기(보임), 매 호출이 완전 선언(`parse_ondemand`).
-- 알림 구독은 **tri-state 병합**: 미지정(None)=기존 유지, 켜기/끄기=델타(`merge_excluded`).
+- 끈 묶음은 유저에 한 값이고 화면(`/스케줄러`)과 알림에 함께 적용한다(ADR-0036 결정 10).
+- `/스케줄러알림 켜기` 는 **tri-state 병합**: 미지정(None)=기존 유지, 켜기/끄기=델타(`merge_excluded`).
 - 저장은 **EXCLUDED 집합** CSV(NULL/빈=제외 없음=전부 표시) — 하위·상위호환(`to_csv`/`from_csv`).
 
 `modes.py` 와 동류로 app_commands.Choice 를 들이지만 로직은 순수(I/O·부작용 없음).
@@ -39,26 +39,12 @@ def _pairs(
     boss: app_commands.Choice[str] | None,
     guild: app_commands.Choice[str] | None,
 ) -> tuple[tuple[str, app_commands.Choice[str] | None], ...]:
-    """(묶음, 그 묶음 파라미터) 쌍 — parse/merge 공유. ALL_BUCKETS 순서."""
+    """(묶음, 그 묶음 파라미터) 쌍. ALL_BUCKETS 순서."""
     return (
         (BUCKET_DAILY, daily),
         (BUCKET_WEEKLY, weekly),
         (BUCKET_BOSS, boss),
         (BUCKET_GUILD, guild),
-    )
-
-
-def parse_ondemand(
-    daily: app_commands.Choice[str] | None,
-    weekly: app_commands.Choice[str] | None,
-    boss: app_commands.Choice[str] | None,
-    guild: app_commands.Choice[str] | None,
-) -> frozenset[str]:
-    """온디맨드 4파라미터 → 제외집합. `off` 인 묶음만 제외, `None`/`on`=표시(무상태). 순수."""
-    return frozenset(
-        bucket
-        for bucket, choice in _pairs(daily, weekly, boss, guild)
-        if choice is not None and choice.value == _OFF
     )
 
 

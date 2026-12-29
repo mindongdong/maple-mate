@@ -1,7 +1,7 @@
 """스케줄러 알리미 Discord 어댑터 + 명령 본체 공유 (작업지시서 #4).
 
 전달-무관 service 위에 넥슨 페치·PNG 카드·DM 발송을 얹는 얇은 어댑터. `build_homeworks` 는
-`/스케줄러` 온디맨드와 매시 정각 DM 잡이 공유하는 산출물 빌더(결정 6) — realm 캐릭터 전부를
+스케줄러 홈(`home.py`)과 매시 정각 DM 잡이 공유하는 산출물 빌더(결정 6) — realm 캐릭터 전부를
 캐릭터별 Homework 리스트로 낸다. `build_card_payload` 는 그 Homework 를 (content 한 줄, PNG
 카드 bytes)로 렌더한다(ADR-0013). `run_scheduler_reminder_job` 은 그 시각 구독 0개면 스킵(넥슨
 0콜) → 구독별 캐릭터 전부 빌드 → 캐릭터당 카드 DM. 키없음·4xx·빈 숙제·DM 차단은 모두 **조용히

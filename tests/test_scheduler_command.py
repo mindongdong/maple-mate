@@ -1,6 +1,6 @@
-"""`/스케줄러`·`/스케줄러알림` 핸들러 단위테스트 — 결과 분기 + 구독 가드 (작업지시서 #5).
+"""`/스케줄러알림` 핸들러 단위테스트 — 구독 가드 (작업지시서 #5). `/스케줄러` 는 test_scheduler_open.
 
-가짜 Interaction 으로 핸들러를 직접 호출하고, build_homeworks·service DB 함수는 monkeypatch
+가짜 Interaction 으로 핸들러를 직접 호출하고, service DB 함수는 monkeypatch
 (test_guide·test_leaderboard_commands 패턴). 실제 발송은 라이브 1회 확인.
 """
 
@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import discord
 from discord import app_commands
 
 from maple_mate.scheduler import commands
@@ -18,12 +17,7 @@ from maple_mate.scheduler.category_filter import (
     BUCKET_GUILD,
     BUCKET_WEEKLY,
 )
-from maple_mate.scheduler.service import (
-    BossItem,
-    ContentItem,
-    Homework,
-    Subscription,
-)
+from maple_mate.scheduler.service import Subscription
 
 
 def _off() -> app_commands.Choice[str]:
@@ -67,73 +61,6 @@ def _deps():
     return SimpleNamespace(
         session_factory=object(), nexon=SimpleNamespace(), cipher=SimpleNamespace()
     )
-
-
-def _homework(name: str = "내캐릭", empty: bool = False) -> Homework:
-    if empty:
-        return Homework(name, "스카니아", 200, [], [], [], 0, 0)
-    return Homework(
-        name,
-        "스카니아",
-        285,
-        [ContentItem("무릉도장", 1, 1)],
-        [],
-        [BossItem("검은마법사", "하드", True)],
-        8,
-        14,
-    )
-
-
-# ── /스케줄러 온디맨드 분기 ──────────────────────────────────────────────────
-
-
-async def test_scheduler_shows_error_when_build_fails(monkeypatch):
-    async def build_homeworks(deps, u):
-        return [], "개인 키 미등록이라 스케줄러를 볼 수 없어요."
-
-    monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
-    interaction = _interaction()
-    await commands.handle_scheduler(_deps(), interaction)
-    [sent] = interaction.followup.sent
-    assert "개인 키 미등록" in sent["embed"].description
-    assert sent["ephemeral"] is True
-
-
-async def test_scheduler_empty_homework_message(monkeypatch):
-    async def build_homeworks(deps, u):
-        return [_homework(empty=True)], None  # 전 캐릭터 빈 숙제
-
-    monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
-    interaction = _interaction()
-    await commands.handle_scheduler(_deps(), interaction)
-    [sent] = interaction.followup.sent
-    assert "등록된 숙제" in sent["embed"].description  # 빈 안내(체크리스트 아님)
-
-
-async def test_scheduler_renders_one_message_per_character(monkeypatch):
-    async def build_homeworks(deps, u):
-        return [_homework(name="캐릭A"), _homework(name="캐릭B")], None
-
-    monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
-    interaction = _interaction()
-    await commands.handle_scheduler(_deps(), interaction)
-    sent = interaction.followup.sent
-    # 캐릭터당 카드 1개(파일 첨부 + content 한 줄, 임베드 셸 없음).
-    assert [s["content"].split(" —")[0] for s in sent] == ["캐릭A", "캐릭B"]
-    assert all("embed" not in s for s in sent)
-    assert all(isinstance(s["file"], discord.File) for s in sent)
-    assert all(s["ephemeral"] is True for s in sent)
-
-
-async def test_scheduler_skips_empty_characters_renders_rest(monkeypatch):
-    async def build_homeworks(deps, u):
-        return [_homework(name="캐릭A"), _homework(name="빈캐릭", empty=True)], None
-
-    monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
-    interaction = _interaction()
-    await commands.handle_scheduler(_deps(), interaction)
-    contents = [s["content"] for s in interaction.followup.sent]
-    assert len(contents) == 1 and contents[0].startswith("캐릭A")  # 빈 캐릭터 생략
 
 
 # ── /스케줄러알림 켜기: fail fast 가드 + 시각 저장 ───────────────────────────
@@ -233,35 +160,6 @@ async def test_reminder_off_when_not_subscribed(monkeypatch):
 
 
 # ── 카테고리 필터(ADR-0014) ──────────────────────────────────────────────────
-
-
-async def test_scheduler_excludes_bucket_renders_card(monkeypatch):
-    async def build_homeworks(deps, u):
-        return [_homework(name="캐릭A")], None  # daily 무릉도장 + boss 검은마법사
-
-    monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
-    interaction = _interaction()
-    await commands.handle_scheduler(_deps(), interaction, frozenset({BUCKET_BOSS}))
-    [sent] = interaction.followup.sent
-    # 보스 묶음 제외 경로도 카드 발송(필드 검사는 렌더러 테스트가 담당).
-    assert isinstance(sent["file"], discord.File) and "embed" not in sent
-    assert sent["content"].startswith("캐릭A")
-
-
-async def test_scheduler_all_off_guard_before_build(monkeypatch):
-    calls: list[str] = []
-
-    async def build_homeworks(deps, u):
-        calls.append("build")
-        return [_homework()], None
-
-    monkeypatch.setattr(commands, "build_homeworks", build_homeworks)
-    interaction = _interaction()
-    excluded = frozenset({BUCKET_DAILY, BUCKET_WEEKLY, BUCKET_BOSS, BUCKET_GUILD})
-    await commands.handle_scheduler(_deps(), interaction, excluded)
-    [sent] = interaction.followup.sent
-    assert "최소 하나" in sent["embed"].description
-    assert calls == []  # 빌드(페치) 전에 거부
 
 
 async def test_reminder_on_merges_with_stored_excluded(monkeypatch):

@@ -50,7 +50,7 @@
       "title": "스케줄러 숙제",
       "icon": "calendar-check",
       "commands": [
-        { "name": "스케줄러", "tier": "apikey", "summary": "내 등록 캐릭터 전체의 일일·주간·보스 숙제 현황을 봅니다. 본인에게만 보여요." },
+        { "name": "스케줄러", "tier": "apikey", "summary": "봇 DM에서 남은 것을 한 화면으로 봅니다." },
         { "name": "스케줄러알림", "tier": "apikey", "summary": "매일 정한 시각에 숙제 체크리스트를 DM으로 받는 개인 구독입니다. 켜기·끄기로 관리해요.", "tip": "일일·주간·보스·길드 묶음을 필요에 따라 제외할 수 있습니다(opt-out)." }
       ]
     },

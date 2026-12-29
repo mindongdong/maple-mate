@@ -53,7 +53,6 @@ WELCOME_TITLE = "안녕하세요, 메이트예요"
 WELCOME = "친구들의 메이플 소식을 챙겨 드릴게요. 궁금할 때는 `/비교`로 불러 주세요"
 WELCOME_NEWS_CHANNEL = "지금은 {channel}에 소식을 올리고 있어요"
 WELCOME_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
-WELCOME_SCHEDULER = "DM에서 스케줄러 열기"
 WELCOME_GUIDE = "사용법"
 
 # ── 서버 설정 (#110) ────────────────────────────────────────────────────────
@@ -123,6 +122,28 @@ COMPARE_RANK_BACK = "돌아가기"
 COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "다른 부위 고르기"
 COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
+
+# ── 스케줄러 (#180) ─────────────────────────────────────────────────────────
+
+SCHEDULER_OPEN = "스케줄러 열기"
+SCHEDULER_OPEN_IN_DM = "DM에서 스케줄러 열기"
+SCHEDULER_ALERT_SETTINGS = "알림 설정"
+SCHEDULER_LOADING = "오늘 남은 것을 불러오고 있어요"
+SCHEDULER_LEFT = "{count}개 남음"
+SCHEDULER_DONE = "다 끝냈어요"
+SCHEDULER_EMPTY = (
+    "아직 보여 줄 것이 없어요."
+    " 게임의 메이플 스케줄러에 일일·주간·보스를 등록하면 여기에 나와요"
+)
+SCHEDULER_START_TITLE = "스케줄러를 시작해요"
+SCHEDULER_START = (
+    "API 키를 한 번 등록하면 캐릭터를 자동으로 가져오고, 매일 남은 것을 챙겨 드려요"
+)
+SCHEDULER_SETTINGS = "설정"
+SCHEDULER_BACK = "스케줄러로"
+SCHEDULER_SENT = "DM으로 스케줄러를 보냈어요"
+SCHEDULER_GO_TO_DM = "DM으로 가기"
+SCHEDULER_DM_FAILED = "DM을 보낼 수 없어요"
 
 # ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
 
