@@ -17,6 +17,7 @@ import pytest
 
 BACKUP = Path(__file__).resolve().parents[1] / "ops" / "backup"
 NAME = re.compile(r"maple-mate-\d{8}T\d{6}Z\.dump")
+UNVERIFIED = "db/unverified.dump"
 OLD = [f"db/maple-mate-202001{day:02}T194000Z.dump" for day in range(1, 10)]
 OTHERS = [
     "db/notes.txt",
@@ -59,7 +60,13 @@ case "$1 $2" in
       cp "$(path "$3")" "$4"
       if fails corrupt; then echo x >> "$4"; fi
     fi;;
-  "s3 rm") rm "$(path "$3")";;
+  "s3 rm") fails rm && exit 1; rm -f "$(path "$3")";;
+  "s3api copy-object")
+    fails copy && exit 1
+    while [ $# -gt 0 ]; do
+      case "$1" in --copy-source) from=${2#test-bucket/};; --key) to=$2;; esac; shift
+    done
+    cp "$FAKE/bucket/$from" "$FAKE/bucket/$to";;
   "s3api list-objects-v2")
     fails list && exit 1
     cd "$FAKE/bucket"
@@ -151,21 +158,48 @@ def test_deletes_nothing_until_there_are_more_than_seven(fake):
     fake.put(*OLD[:6])
     assert fake.run("backup.sh")[0] == 0
     assert set(OLD[:6]) < fake.files() and len(fake.files()) == 7
-    assert "s3 rm" not in fake.calls()
+    assert "s3 rm s3://test-bucket/db/maple-mate" not in fake.calls()
 
 
 @pytest.mark.parametrize(
-    "what", ["pg_dump", "pg_restore", "upload", "download", "corrupt", "list"]
+    "what", ["pg_dump", "pg_restore", "upload", "download", "corrupt", "copy"]
 )
 def test_a_failed_backup_deletes_nothing_and_is_not_recorded(fake, what):
     fake.put(*OLD, *OTHERS)
     fake.fail(what)
     code, log = fake.run("backup.sh")
     assert code != 0 and "백업 실패" in log
-    assert {*OLD, *OTHERS} <= fake.files()
-    assert "s3 rm" not in fake.calls() and "job:db_backup" not in fake.calls()
+    assert fake.files() == {*OLD, *OTHERS}  # 확인에 실패한 자기 파일도 남지 않는다
+    assert "job:db_backup" not in fake.calls()
     if what in ("pg_dump", "pg_restore"):
         assert "aws" not in fake.calls()
+
+
+def test_unverified_files_never_push_out_verified_backups(fake):
+    """확인 실패가 이어지고 지우지도 못한 뒤 한 번 성공해도, 확인된 백업은 하나만 밀려난다."""
+    fake.put(*OLD[:7], *OTHERS)
+    fake.fail("corrupt", "rm")
+    for _ in range(2):
+        code, log = fake.run("backup.sh")
+        assert code != 0 and "백업 실패: 올린 파일 확인" in log and UNVERIFIED in log
+        assert fake.files() == {*OLD[:7], *OTHERS, UNVERIFIED}
+        time.sleep(1.1)  # 이름은 초까지다
+    fake.fail()
+    assert fake.run("backup.sh")[0] == 0
+    (new,) = fake.files() - {*OLD, *OTHERS}
+    assert NAME.fullmatch(new.removeprefix("db/"))
+    assert fake.files() == {new, *OLD[1:7], *OTHERS}
+
+
+def test_a_failed_listing_deletes_no_backup_and_is_not_recorded(fake):
+    fake.put(*OLD, *OTHERS)
+    fake.fail("list")
+    code, log = fake.run("backup.sh")
+    assert code != 0 and "백업 실패" in log
+    (new,) = fake.files() - {*OLD, *OTHERS}  # 확인된 새 백업은 남긴다
+    assert NAME.fullmatch(new.removeprefix("db/"))
+    assert {*OLD, *OTHERS} < fake.files()
+    assert "job:db_backup" not in fake.calls()
 
 
 @pytest.mark.parametrize("case", ["hidden", "older"])
@@ -180,7 +214,7 @@ def test_deletes_nothing_when_the_new_file_is_not_the_newest(fake, case):
     code, log = fake.run("backup.sh")
     assert code != 0 and "정리" in log
     assert before < fake.files()
-    assert "s3 rm" not in fake.calls() and "job:db_backup" not in fake.calls()
+    assert "job:db_backup" not in fake.calls()
 
 
 def test_a_backup_that_cannot_be_recorded_fails(fake):
@@ -233,6 +267,20 @@ def test_restore_changes_nothing_when_the_dump_cannot_be_read(fake, dump):
     fake.fail("pg_restore")
     assert fake.run("restore.sh", dump, "--replace")[0] != 0
     assert "DROP SCHEMA" not in fake.calls()
+
+
+def test_restore_shows_the_target_before_touching_it(fake, dump):
+    fake.fail("psql")
+    code, log = fake.run("restore.sh", dump, "--replace")
+    assert code != 0 and log.splitlines()[0] == "넣을 DB: maple (db.test)"
+
+
+def test_restore_stops_without_a_database_name(fake, dump):
+    """비어 있으면 psql이 사용자 이름과 같은 DB에 넣는다."""
+    fake.env["PGDATABASE"] = ""
+    code, log = fake.run("restore.sh", dump, "--replace")
+    assert code != 0 and "PGDATABASE" in log
+    assert fake.calls() == ""
 
 
 def test_restore_rejects_unknown_arguments(fake, dump):

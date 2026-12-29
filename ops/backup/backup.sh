@@ -5,12 +5,17 @@ set -euo pipefail
 umask 077
 
 KEEP=7
+# 확인하기 전의 이름. 아래에서 세는 이름과 달라, 지우지 못해도 확인된 백업을 밀어내지 않는다
+UNVERIFIED=db/unverified.dump
 
 step="변수 확인"
+uploaded=""
 tmp=$(mktemp -d)
 finish() {
   local code=$?
   rm -rf "$tmp"
+  [ -z "$uploaded" ] || aws s3 rm "s3://$BACKUP_BUCKET/$UNVERIFIED" --only-show-errors ||
+    echo "확인 전 파일을 지우지 못했다: $UNVERIFIED. 다음 백업이 덮어쓰고 지운다" >&2
   [ "$code" = 0 ] || echo "백업 실패: $step" >&2
 }
 trap finish EXIT
@@ -35,13 +40,18 @@ pg_dump --format=custom --file="$tmp/new"
 pg_restore --list "$tmp/new" > /dev/null
 hash=$(hash_of "$tmp/new")
 
-step="올리기 ($key)"
-aws s3 cp "$tmp/new" "s3://$BACKUP_BUCKET/$key" --only-show-errors
+step="올리기"
+uploaded=1
+aws s3 cp "$tmp/new" "s3://$BACKUP_BUCKET/$UNVERIFIED" --only-show-errors
 
-step="올린 파일 확인 ($key)"
-aws s3 cp "s3://$BACKUP_BUCKET/$key" "$tmp/back" --only-show-errors
+step="올린 파일 확인"
+aws s3 cp "s3://$BACKUP_BUCKET/$UNVERIFIED" "$tmp/back" --only-show-errors
 [ "$(hash_of "$tmp/back")" = "$hash" ] || fail "다시 받은 파일이 올린 파일과 다르다"
 pg_restore --list "$tmp/back" > /dev/null
+
+step="확인된 이름으로 복사 ($key)"
+aws s3api copy-object --bucket "$BACKUP_BUCKET" --copy-source "$BACKUP_BUCKET/$UNVERIFIED" \
+  --key "$key" > /dev/null
 
 # 여기까지 와야 지운다. 이름이 우리 것인 파일만 본다. 이름순이 시간순이다
 step="오래된 파일 정리"

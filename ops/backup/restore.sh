@@ -13,6 +13,12 @@ if [ ! -r "$dump" ] || [ $# -gt 2 ] || { [ -n "$replace" ] && [ "$replace" != --
   exit 1
 fi
 
+if [ -z "${PGDATABASE:-}" ]; then
+  echo "PGDATABASE가 비어 있다. 넣을 DB 이름을 적는다" >&2
+  exit 1
+fi
+echo "넣을 DB: $PGDATABASE (${PGHOST:-이 컴퓨터})"
+
 tables=$(psql -X -At -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
 if [ "$tables" != 0 ] && [ -z "$replace" ]; then
   echo "이 DB에 테이블이 ${tables}개 있다. 지우고 넣으려면 --replace를 붙인다" >&2
