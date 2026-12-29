@@ -20,7 +20,7 @@ from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import key_state
 from ..scheduler.commands import OPEN_COMMAND
-from . import command_links, emojis, old_buttons, texts
+from . import command_links, emojis, old_buttons, paused, texts
 from .embeds import make_embed
 
 log = logging.getLogger(__name__)
@@ -47,6 +47,11 @@ async def on_app_command_error(
     log.error("슬래시 커맨드 오류 (/%s): %s", command, error, exc_info=error)
 
 
+class _Tree(app_commands.CommandTree):
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await paused.stop(interaction)
+
+
 class MapleMateBot(discord.Client):
     def __init__(self, *, deps: Deps, dev_guild_id: int | None):
         # 쓰는 것만 요청한다(docs/STATE.md).
@@ -62,7 +67,7 @@ class MapleMateBot(discord.Client):
         )
         self.deps = deps
         self._dev_guild_id = dev_guild_id
-        self.tree = app_commands.CommandTree(self)
+        self.tree = _Tree(self)
         self.tree.error(on_app_command_error)  # 없어진 명령 안내 + 최종 안전망
         self.scheduler: AsyncIOScheduler | None = (
             None  # 봇이 소유(setup_hook 시작 / close 종료)
@@ -112,6 +117,8 @@ class MapleMateBot(discord.Client):
 
             pressed = interaction.data.get("custom_id")
             old_buttons.reroute(interaction)
+            if await paused.stop(interaction):
+                return
             await handle_compare(interaction)
             await handle_start(interaction)
             await handle_me(interaction)
@@ -121,6 +128,8 @@ class MapleMateBot(discord.Client):
         elif interaction.type is discord.InteractionType.modal_submit:
             from ..onboarding.start import handle_component as handle_start
 
+            if await paused.stop(interaction):
+                return
             await handle_start(interaction)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:

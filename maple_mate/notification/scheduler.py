@@ -21,6 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from .. import switches
 from ..bot import emojis, texts
 from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
@@ -507,8 +508,11 @@ async def _run_once(
     """DB 잠금을 잡은 봇만 잡을 실행한다 — 배포로 봇 두 개가 함께 떠 있으면 같은 알림이 두 번 나간다.
 
     잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다. 예외 없이 끝난 잡만
-    시작한 시각을 남긴다.
+    시작한 시각을 남긴다. 스위치로 꺼진 잡은 돌지 않고 시각도 남기지 않는다(#156).
     """
+    if switches.is_off(switches.JOBS.get(job_id)):
+        log.info("잡 스킵: 꺼진 기능 (%s)", job_id)
+        return
     lock = func.pg_try_advisory_xact_lock(func.hashtext(JOB_KEY + job_id))
     async with deps.session_factory() as session:
         if not await session.scalar(select(lock)):
@@ -516,14 +520,16 @@ async def _run_once(
             return
         started = datetime.now(KST)
         await job(bot, deps)
-        await session.execute(
-            pg_insert(NoticeState)
-            .values(category=JOB_KEY + job_id, updated_at=started)
-            .on_conflict_do_update(
-                index_elements=["category"], set_={"updated_at": started}
-            )
-        )
+        await mark_run(session, job_id, started)
         await session.commit()
+
+
+async def mark_run(session: AsyncSession, job_id: str, at: datetime) -> None:
+    await session.execute(
+        pg_insert(NoticeState)
+        .values(category=JOB_KEY + job_id, updated_at=at)
+        .on_conflict_do_update(index_elements=["category"], set_={"updated_at": at})
+    )
 
 
 async def last_runs(
@@ -555,7 +561,9 @@ def job_states(
     for job_id, trigger in triggers.items():
         last = (runs or {}).get(job_id)
         due = trigger.get_next_fire_time(last or since, now)
-        if runs is None:
+        if switches.is_off(switches.JOBS.get(job_id)):
+            state = "off"
+        elif runs is None:
             state = "unknown"
         elif now > due + JOB_LATE_AFTER and (last or job_id not in OUTSIDE_JOBS):
             state = "late"

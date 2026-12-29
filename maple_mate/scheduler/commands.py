@@ -18,6 +18,7 @@ from dataclasses import replace
 import discord
 from discord import app_commands
 
+from .. import switches
 from ..bot import cooldowns, status, texts
 from ..bot.scope import in_bot_dm
 from ..dependencies import Deps
@@ -95,9 +96,16 @@ async def fill_home(interaction: discord.Interaction, content: str | None) -> No
     """봇 DM 에서 이미 답한 자리를 홈으로 채운다. content = 홈 위의 한 줄 글."""
 
     async def draw(deps: Deps) -> Screen:
-        return replace(await home.home(deps, interaction.user.id), content=content)
+        return replace(await _home(deps, interaction.user.id), content=content)
 
     await _fill(interaction, draw, HOME_ID)
+
+
+async def _home(deps: Deps, user_id: int) -> Screen:
+    """다른 화면에서 이어지는 홈. 그 버튼은 관문(`bot/paused.py`)이 막지 않아 여기서 본다."""
+    if switches.is_off("scheduler"):
+        return Screen(status.notice(texts.PAUSED), [_retry(OPEN_ID)])
+    return await home.home(deps, user_id)
 
 
 async def _change(interaction: discord.Interaction, draw: Draw) -> None:
@@ -133,7 +141,7 @@ async def _handle_resume(interaction: discord.Interaction) -> None:
         me = interaction.user.id
         delivery = await resume(interaction.client, deps.session_factory, me)
         if delivery is Delivery.SENT:
-            return await home.home(deps, me)
+            return await _home(deps, me)
         back = button(texts.SCHEDULER_BACK, HOME_ID)
         return Screen(resume_answer(delivery), [_retry(RESUME_ID), back])
 

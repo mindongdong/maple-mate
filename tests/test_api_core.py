@@ -21,6 +21,8 @@ def test_public_routes_are_health_and_operator_only():
         ("/health", "GET"),
         ("/sunday/broadcast", "POST"),
         ("/usage", "GET"),
+        ("/ops/switches", "GET"),
+        ("/ops/switches", "POST"),
     }
 
 

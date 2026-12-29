@@ -12,6 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from maple_mate import switches
 from maple_mate.api import health
 from maple_mate.api.core import create_app
 from maple_mate.bot.core import MapleMateBot
@@ -139,6 +140,7 @@ def test_db_timeout_and_error_are_told_apart_without_details(monkeypatch):
         "jobs",
         "errors",
         "ops_channel",
+        "off",
     }
 
     db.fail, db.delay = None, 5
@@ -306,6 +308,23 @@ async def test_late_job_makes_the_status_degraded():
         scheduler.shutdown(started)
     assert body["status"] == "degraded" and body["jobs"]["news"]["state"] == "late"
     assert body["jobs"]["notice"]["state"] == "waiting"
+
+
+async def test_switched_off_features_are_listed_and_not_a_failure(monkeypatch):
+    off = switches.Off(datetime.now(KST), "운영자 메모")
+    monkeypatch.setattr(switches, "_off", {"sunday": off, "news": off})
+    app = _app(_Db({"news": datetime.now(KST) - timedelta(days=3)}))
+    started = scheduler.start_scheduler(object(), object())
+    app.state.bot.scheduler = started
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            got = await c.get("/health")
+    finally:
+        scheduler.shutdown(started)
+    body = got.json()
+    assert (body["status"], body["off"]) == ("ok", ["news", "sunday"])
+    assert body["jobs"]["news"]["state"] == "off" and "메모" not in got.text
 
 
 # ── 디스코드 ────────────────────────────────────────────────────────

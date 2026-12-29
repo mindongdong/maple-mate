@@ -1,4 +1,4 @@
-"""운영자 Bearer 토큰 검증 — 상수시간 비교와 실패 제한 (수동 썬데이 HTTP, 핸드오프 #5, #145).
+"""운영자 Bearer 토큰 검증 — 상수시간 비교와 실패 제한 (수동 썬데이, 사용 지표, 기능 스위치 HTTP, 핸드오프 #5, #145).
 
 security/__init__.py 가 예고한 "OPERATOR_TOKEN 상수시간 비교" 자리. FastAPI 의존성으로
 수동 발송 라우트에 부착한다.
@@ -55,7 +55,7 @@ async def verify_operator_token(request: Request) -> None:
         del _failures[old]
     started, count = _failures.get(address, (now, 0))
     _failures[address] = (started, count + 1)
-    log.warning("수동 썬데이: 인증 실패")  # 앱로그만, error_log 미적재(#5)
+    log.warning("운영자 경로: 인증 실패")  # 앱로그만, error_log 미적재(#5)
     if count + 1 == MAX_FAILURES:
-        log.warning("수동 썬데이: 인증 실패 %d번, 주소 잠금", MAX_FAILURES)
+        log.warning("운영자 경로: 인증 실패 %d번, 주소 잠금", MAX_FAILURES)
     raise HTTPException(status_code=401, detail="unauthorized")
