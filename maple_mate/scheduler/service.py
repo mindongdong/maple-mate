@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select, update
@@ -31,7 +31,7 @@ DEFAULT_HOUR = 21
 
 
 # 콘텐츠 카테고리 — 이름 특수케이스 없이 필드+구조프리픽스로 파생(ADR-0013, 라이브 9캐릭 조사).
-# quest=완료/미완료(quest_state), [길드]프리픽스=길드 콘텐츠(점수제·완료개념 없음),
+# quest=완료/미완료(quest_state), [길드]프리픽스=길드 콘텐츠(점수제, 이번 주 점수가 있으면 완료),
 # max>1=회수형(몬스터파크), 그 외(max 0/1)=완료/미완료(에픽던전·무릉 포함, done=now>0).
 CAT_QUEST = "quest"
 CAT_GUILD = "guild"
@@ -98,12 +98,10 @@ class ContentItem:
 
     @property
     def done(self) -> bool:
-        """완료 판정 — 퀘스트=quest_state '2', 길드=완료개념 없음(False), 회수형=now>=max,
-        그 외(완료미완료)=now>0(상한 없는 에픽던전·무릉 포함)."""
+        """완료 판정 — 퀘스트=quest_state '2', 회수형=now>=max,
+        그 외=now>0(상한 없는 에픽던전·무릉, 점수제인 길드 포함)."""
         if self.category == CAT_QUEST:
             return self.quest_state == "2"
-        if self.category == CAT_GUILD:
-            return False
         if self.category == CAT_COUNT:
             return self.now_count >= self.max_count
         return self.now_count > 0
@@ -112,11 +110,6 @@ class ContentItem:
     def in_progress(self) -> bool:
         """게이지로 개별 표시할 부분 진행 — 회수형(max>1)의 0<now<max 만(퀘/길드/이진 제외)."""
         return self.category == CAT_COUNT and 0 < self.now_count < self.max_count
-
-    @property
-    def counts(self) -> bool:
-        """전체 '남은/완료' 집계 대상 — 길드(점수제, 완료개념 없음)·제외(qs0)는 빠진다."""
-        return not self.excluded and self.category != CAT_GUILD
 
 
 @dataclass(frozen=True)
@@ -149,10 +142,8 @@ class Homework:
 
     @property
     def remaining_total(self) -> tuple[int, int]:
-        """(완료, 집계대상 총) — 점수형·qs0 제외, 보스는 전부 집계. 부제/상태색 신호용."""
-        items = [c for c in (*self.daily, *self.weekly) if c.counts]
-        done = sum(1 for c in items if c.done) + sum(1 for b in self.boss if b.done)
-        return done, len(items) + len(self.boss)
+        """(완료, 집계대상 총) — qs0 제외, 보스는 전부 집계. 부제/상태색 신호용."""
+        return visible_remaining(self, frozenset())
 
 
 # ── 파싱 (순수) ───────────────────────────────────────────────────────────────
@@ -268,43 +259,63 @@ def boss_counts(items: Sequence[BossItem]) -> tuple[int, int]:
 # ── 카테고리 필터 재집계(순수, ADR-0014) ──────────────────────────────────────
 
 
-def visible_remaining(hw: Homework, excluded: frozenset[str]) -> tuple[int, int]:
-    """보이는 묶음만 (완료, 집계대상 총) 재집계 — 헤드라인·상태색 신호(ADR-0014 결정 3). 순수.
+def by_bucket(
+    hw: Homework, excluded: frozenset[str]
+) -> dict[str, list[ContentItem | BossItem]]:
+    """보이는 묶음 → 셀 항목(qs0 제외). 일일·주간 목록에 있어도 `[길드]` 항목은 길드 묶음이다. 순수."""
+    daily = [c for c in hw.daily if not c.excluded]
+    weekly = [c for c in hw.weekly if not c.excluded]
+    buckets = {
+        BUCKET_DAILY: [c for c in daily if c.category != CAT_GUILD],
+        BUCKET_WEEKLY: [c for c in weekly if c.category != CAT_GUILD],
+        BUCKET_BOSS: list(hw.boss),
+        BUCKET_GUILD: [c for c in (*daily, *weekly) if c.category == CAT_GUILD],
+    }
+    return {name: items for name, items in buckets.items() if name not in excluded}
 
-    길드는 점수제라 원래 집계 비대상(제외 여부 무관). 일일/주간/보스 묶음이 꺼지면 그 항목이
-    헤드라인에서도 빠져 화면과 일치한다. excluded 가 비면 remaining_total 과 동일.
-    """
-    items: list[ContentItem] = []
-    if BUCKET_DAILY not in excluded:
-        items += [c for c in hw.daily if c.counts]
-    if BUCKET_WEEKLY not in excluded:
-        items += [c for c in hw.weekly if c.counts]
-    bosses = [] if BUCKET_BOSS in excluded else list(hw.boss)
-    done = sum(1 for c in items if c.done) + sum(1 for b in bosses if b.done)
-    return done, len(items) + len(bosses)
+
+def visible_remaining(hw: Homework, excluded: frozenset[str]) -> tuple[int, int]:
+    """보이는 묶음만 (완료, 집계대상 총) 재집계 — 화면과 헤드라인이 일치한다(ADR-0014 결정 3). 순수."""
+    items = [item for kept in by_bucket(hw, excluded).values() for item in kept]
+    return sum(1 for item in items if item.done), len(items)
 
 
 def is_empty_filtered(hw: Homework, excluded: frozenset[str]) -> bool:
-    """보이는 묶음에 표시할 항목이 없으면 True — is_empty 의 필터 버전(ADR-0014 결정 5). 순수.
+    """보이는 묶음에 표시할 항목이 없으면 True — is_empty 의 필터 버전(ADR-0014 결정 5). 순수."""
+    return not any(by_bucket(hw, excluded).values())
 
-    카드 렌더러가 실제 그리는 섹션의 존재 여부를 묶음별로 본다(일일/주간=비길드 항목 qs0 제외,
-    길드=[길드] 항목, 보스=전체). 제외된 묶음은 건너뛴다.
-    """
-    daily_visible = BUCKET_DAILY not in excluded and bool(
-        by_category(hw.daily, CAT_QUEST)
-        or by_category(hw.daily, CAT_COUNT)
-        or by_category(hw.daily, CAT_BINARY)
-    )
-    weekly_visible = BUCKET_WEEKLY not in excluded and bool(
-        by_category(hw.weekly, CAT_QUEST)
-        or by_category(hw.weekly, CAT_COUNT)
-        or by_category(hw.weekly, CAT_BINARY)
-    )
-    guild_visible = BUCKET_GUILD not in excluded and bool(
-        by_category(hw.daily, CAT_GUILD) or by_category(hw.weekly, CAT_GUILD)
-    )
-    boss_visible = BUCKET_BOSS not in excluded and bool(hw.boss)
-    return not (daily_visible or weekly_visible or guild_visible or boss_visible)
+
+# ── 홈의 줄(순수, ADR-0036 결정 4) ───────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class HomeRow:
+    """홈에서 캐릭터 하나. left 는 남은 것이 있는 묶음만 (묶음, 수) 로 담는다."""
+
+    ocid: str
+    name: str
+    left: tuple[tuple[str, int], ...]
+    done: int
+
+    @property
+    def count(self) -> int:
+        return sum(count for _, count in self.left)
+
+
+def home_rows(
+    characters: Iterable[tuple[str, Homework]], excluded: frozenset[str]
+) -> list[HomeRow]:
+    """(ocid, 받은 값)들 → 남은 것이 많은 순서의 줄. 수가 같으면 받은 순서, 보여 줄 것이 없으면 뺀다. 순수."""
+    rows = []
+    for ocid, hw in characters:
+        buckets = by_bucket(hw, excluded)
+        if not any(buckets.values()):
+            continue
+        left = {b: sum(not item.done for item in items) for b, items in buckets.items()}
+        kept = tuple((bucket, count) for bucket, count in left.items() if count)
+        done, _ = visible_remaining(hw, excluded)
+        rows.append(HomeRow(ocid, hw.character_name, kept, done))
+    return sorted(rows, key=lambda row: -row.count)
 
 
 # ── 구독(DB) ─────────────────────────────────────────────────────────────────
@@ -358,6 +369,19 @@ async def set_subscription(
             .on_conflict_do_update(index_elements=["discord_user_id"], set_=values)
         )
         await session.commit()
+
+
+async def turn_on(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> None:
+    """알림만 켠다. 저장된 시각(없으면 21시)과 끈 묶음은 그대로 둔다(ADR-0036 결정 9)."""
+    saved = await get_subscription(session_factory, discord_user_id)
+    await set_subscription(
+        session_factory,
+        discord_user_id=discord_user_id,
+        hour=saved.hour if saved else DEFAULT_HOUR,
+        excluded=saved.excluded if saved else frozenset(),
+    )
 
 
 async def clear_subscription(
