@@ -14,7 +14,7 @@ from maple_mate.history.luck import Summary
 from maple_mate.onboarding import start
 
 from .card_helpers import texts as drawn_texts
-from .compare_helpers import GUILD_ID, Click, custom_ids, files
+from .compare_helpers import GUILD_ID, Click, custom_ids, files, forget_limits
 from .test_onboarding_start import ME, Start
 from .test_onboarding_start import account as account
 
@@ -46,7 +46,7 @@ def _restart() -> None:
     """봇이 다시 떴다. 메모리에 둔 것은 모두 사라진다."""
     data._values.clear()
     data._failed.clear()
-    limits._cooldowns.clear()
+    forget_limits()
     limits._busy.clear()
     start._OPEN_COOLDOWN._buckets.clear()
     start._SUBMIT_COOLDOWN._buckets.clear()

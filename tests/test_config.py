@@ -107,6 +107,25 @@ def test_nexon_throttle_invalid_errors():
     assert "NEXON_THROTTLE" in exc.value.invalid
 
 
+# ── COMPARE_WARM (#142) ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, True), (" ", True), ("1", True), ("0", False), (" 0 ", False)],
+)
+def test_compare_warm_is_on_unless_zero(value, expected):
+    env = _VALID if value is None else {**_VALID, "COMPARE_WARM": value}
+    assert Config.from_env(env).compare_warm is expected
+
+
+@pytest.mark.parametrize("value", ["off", "false", "2"])
+def test_compare_warm_takes_only_zero_or_one(value):
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, "COMPARE_WARM": value})
+    assert exc.value.invalid == ["COMPARE_WARM"]
+
+
 async def test_build_deps_injects_nexon_throttle():
     # 조립부(main.build_deps)가 NEXON_THROTTLE 을 NexonClient 앱 키 버킷 간격으로 주입.
     from cryptography.fernet import Fernet

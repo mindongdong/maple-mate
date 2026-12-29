@@ -339,6 +339,6 @@ async def test_known_values_cost_nothing(server):
     server.fill(5)
     await _compare(server, 1)
     calls = server.nexon.total
-    clicks = await asyncio.gather(*(_versus(server, 1, uid) for uid in (2, 3, 4)))
+    clicks = await asyncio.gather(*(_versus(server, 1, uid) for uid in (2, 3)))
     assert all(click.steps == ["send", "followup", "delete"] for click in clicks)
     assert server.nexon.total == calls

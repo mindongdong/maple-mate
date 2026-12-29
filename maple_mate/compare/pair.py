@@ -32,7 +32,6 @@ async def meet(ctx: Context, member: discord.Member) -> Screen | Notice:
     if not worlds:
         who = safe_name(member.display_name)
         return Notice(status.empty(texts.PAIR_NO_SHARED_WORLD.format(who=who)))
-    ctx.interaction.extras["retry"] = ids.pair_id("power", None, users)
     return await draw(ctx, users, "power", worlds[0])
 
 

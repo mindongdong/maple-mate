@@ -17,7 +17,6 @@ from weakref import WeakValueDictionary
 import discord
 
 from ..bot import status, texts
-from ..bot.cooldowns import HISTORY_PER, SPEC_PER
 from ..bot.status import Missing
 from ..character.equipment_slots import SLOT_CHOICES
 from ..character.item import ItemSlotView, find_slot_item, parse_item
@@ -39,14 +38,18 @@ log = logging.getLogger(__name__)
 
 FRESH = timedelta(minutes=40)  # 이 안에 받은 값은 다시 묻지 않는다
 KEEP = timedelta(hours=24)  # 넥슨 장애 때 마지막 값으로 쓸 수 있는 동안
-FAILED_FOR = timedelta(seconds=SPEC_PER)  # 실패한 사람을 다시 묻기까지
+FAILED_FOR = timedelta(seconds=30)  # 실패한 사람을 다시 묻기까지
+# 넥슨에 기록이 생기기를 기다리는 사람은 곧바로 다시 물어도 답이 같다.
+_WAIT_FOR = dict.fromkeys(
+    (Missing.NOT_UPDATED, Missing.NEW_CHARACTER), timedelta(minutes=30)
+)
 PERSON_LIMIT = 20.0  # 한 사람의 조회를 기다리는 시간(초)
-# 강화 운은 개인 키로 하루에 부를 수 있는 수(1,000회)를 아낀다. 다시 묻는 때는 누르는 간격에 맞춘다.
+# 강화 운은 개인 키로 하루에 부를 수 있는 수(1,000회)를 아낀다.
 LIMITS = {"luck": 8.0}
 _FRESH = {"luck": timedelta(minutes=15)}
-_FAILED_FOR = {"luck": timedelta(seconds=HISTORY_PER)}
 # 앱 키로 더 불러도 소용없는 상태(`NexonClient.app_key_result`)
 BLOCKED = {"maintenance", "rejected", "limited"}
+_UNKNOWN_OCID = (ErrorClass.INVALID_PARAM, ErrorClass.INVALID_ID)
 _STATE_FOR = timedelta(minutes=5)  # 그 상태를 지금의 것으로 보는 동안
 PICTURE_LIMIT = 1.5  # 그림을 기다리는 시간(초). 넘으면 실루엣
 _CHUNK_LIMIT = 10.0
@@ -232,19 +235,26 @@ async def image_url(deps: Deps, player: Player) -> str | None:
 
 
 async def refresh(
-    deps: Deps, player: Player, kind: str, *, max_age: timedelta | None = None
+    deps: Deps,
+    player: Player,
+    kind: str,
+    *,
+    max_age: timedelta | None = None,
+    background: bool = False,
 ) -> Got:
-    """한 사람의 값을 받는다. 기다리는 사이 다른 조회가 받아 두었으면 그 값을 쓴다."""
+    """한 사람의 값을 받는다. 기다리는 사이 다른 조회가 받아 두었으면 그 값을 쓴다.
+
+    background = 아무도 부르지 않은 미리 받기. 방금 실패한 사람도 다시 받고, 저장된 캐릭터는 고치지 않는다.
+    """
     whose = _whose(kind, player)
     lock = _locks.setdefault(whose, asyncio.Lock())
     async with lock:
-        if known := _known(kind, player, max_age):
+        known = _known(kind, player, max_age)
+        if known and not (background and _is_failure(known)):
             return known
-        value = await _fetch(deps, player, kind)
+        value = await _fetch(deps, player, kind, background)
         got = Got(value, datetime.now(KST))
-        # 강화 기록이 없는 것은 실패가 아니라 답이다.
-        failed = isinstance(value, Missing) and value is not Missing.NO_HISTORY
-        (_failed if failed else _values)[kind, whose] = got
+        (_failed if _is_failure(got) else _values)[kind, whose] = got
         # 전투력을 받으면 레벨도 함께 온다.
         if isinstance(value, Power) and value.entry:
             level = Level(value.entry, value.image_url)
@@ -254,9 +264,20 @@ async def refresh(
 
 def forget_old() -> None:
     now = datetime.now(KST)
-    for store, keep in ((_values, KEEP), (_failed, FAILED_FOR)):
-        for key in [key for key, got in store.items() if now - got.at >= keep]:
-            del store[key]
+    for key in [key for key, got in _values.items() if now - got.at >= KEEP]:
+        del _values[key]
+    for key in [key for key, got in _failed.items() if now - got.at >= _again(got)]:
+        del _failed[key]
+
+
+def _is_failure(got: Got) -> bool:
+    """강화 기록이 없는 것은 실패가 아니라 답이다."""
+    return isinstance(got.value, Missing) and got.value is not Missing.NO_HISTORY
+
+
+def _again(failure: Got) -> timedelta:
+    """이 실패를 기억하는 동안. 그 사이에는 누가 눌러도 넥슨에 다시 묻지 않는다."""
+    return _WAIT_FOR.get(failure.value, FAILED_FOR)
 
 
 async def picture[T](waiting: Awaitable[T], instead: T) -> T:
@@ -268,18 +289,17 @@ async def picture[T](waiting: Awaitable[T], instead: T) -> T:
 
 
 def _known(kind: str, player: Player, max_age: timedelta | None = None) -> Got | None:
-    now = datetime.now(KST)
-    fresh = max_age or _FRESH.get(kind, FRESH)
-    failed_for = _FAILED_FOR.get(kind, FAILED_FOR)
-    for store, limit in ((_values, fresh), (_failed, failed_for)):
-        got = store.get((kind, _whose(kind, player)))
-        if got and now - got.at < limit:
-            return got
+    now, key = datetime.now(KST), (kind, _whose(kind, player))
+    got, failure = _values.get(key), _failed.get(key)
+    if got and now - got.at < (max_age or _FRESH.get(kind, FRESH)):
+        return got
+    if failure and now - failure.at < _again(failure):
+        return failure
     return None
 
 
 async def _fetch(
-    deps: Deps, player: Player, kind: str
+    deps: Deps, player: Player, kind: str, background: bool
 ) -> Power | Level | Luck | Worn | Missing:
     async def fetch(ocid: str) -> Power | Level | Worn | Missing:
         try:
@@ -287,6 +307,10 @@ async def _fetch(
         except NexonAPIError as exc:
             if exc.error_class is ErrorClass.DATA_NOT_READY:
                 return Missing.NOT_UPDATED
+            # `fetch_each` 는 넥슨이 모르는 ocid 를 닉네임으로 다시 찾아 저장된 것을 바꾼다. 그 사이 남이 그
+            # 이름을 가져갔으면 남의 캐릭터가 되므로, 사람이 부른 조회에서만 한다.
+            if background and exc.error_class in _UNKNOWN_OCID:
+                return Missing.UNAVAILABLE
             raise
 
     try:

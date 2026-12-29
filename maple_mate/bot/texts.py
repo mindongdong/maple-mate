@@ -190,6 +190,7 @@ COMPARE_MAINTENANCE = "지금은 넥슨 점검 중이라 새로 불러올 수 �
 COMPARE_STALE = "{month}월 {day}일 {time} 기준 · 지금 값이 아니에요"
 COMPARE_MY_WEEK = "지난 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
+COMPARE_ONLY_ME = "방금 올린 카드가 있어 이번에는 나만 볼 수 있게 열었어요"
 
 # ── /비교: 한 명과 친구 초대 (#113) ─────────────────────────────────────────
 

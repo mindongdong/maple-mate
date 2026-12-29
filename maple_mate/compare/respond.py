@@ -3,6 +3,7 @@
 - 명령: 불러오는 중을 본인에게만 띄우고, 되면 결과를 채널에 새로 올린 뒤 지운다.
 - 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다.
 - 실패와 내 값이 없는 것은 본인에게만 알린다. 채널의 카드는 그대로 둔다.
+- 채널에 너무 자주 올리면 거절하지 않고 그 카드를 본인에게만 보여 준다(#142).
 """
 
 from __future__ import annotations
@@ -35,8 +36,10 @@ Draw = Callable[[], Awaitable[Screen | Notice]]
 async def post(interaction: discord.Interaction, draw: Draw) -> None:
     """명령의 답."""
     await _loading(interaction)
-    result = await _drawn(draw)
-    if isinstance(result, Screen) and not result.private:
+    result = await _drawn(interaction, draw)
+    public = isinstance(result, Screen) and not result.private
+    crowded = public and limits.post(interaction) is not None
+    if public and not crowded:
         message = _message(interaction, result)
         try:
             await interaction.followup.send(files=message.pop("attachments"), **message)
@@ -47,12 +50,13 @@ async def post(interaction: discord.Interaction, draw: Draw) -> None:
             with suppress(discord.HTTPException):  # 그 사이 본인이 닫았다
                 await interaction.delete_original_response()
             return
-    await interaction.edit_original_response(**_message(interaction, result))
+    note = texts.COMPARE_ONLY_ME if crowded else None
+    await interaction.edit_original_response(**_message(interaction, result, note))
 
 
 async def fill(interaction: discord.Interaction, draw: Draw) -> None:
     """부르는 쪽이 이미 띄운 본인만 보는 `불러오는 중` 을 답으로 바꾼다."""
-    result = await _drawn(draw)
+    result = await _drawn(interaction, draw)
     await interaction.edit_original_response(**_message(interaction, result))
 
 
@@ -68,7 +72,7 @@ async def click(interaction: discord.Interaction, draw: Draw) -> None:
             await interaction.response.defer()
         else:
             await _loading(interaction)
-        result = await _drawn(draw)
+        result = await _drawn(interaction, draw)
         message = _message(interaction, result)
         for_me = isinstance(result, Notice) or result.private
         if opened and for_me and not private:
@@ -125,9 +129,10 @@ async def _loading(interaction: discord.Interaction) -> None:
     )
 
 
-async def _drawn(draw: Draw) -> Screen | Notice:
-    """그리다 실패하면 다시 누를 수 있는 안내로 바꾼다."""
+async def _drawn(interaction: discord.Interaction, draw: Draw) -> Screen | Notice:
+    """너무 자주 눌렀거나 그리다 실패하면 다시 누를 수 있는 안내로 바꾼다."""
     try:
+        limits.act(interaction)
         return await draw()
     except limits.TooSoon as exc:
         return Notice(cooldown_embed(exc.retry_after), retry=True)
@@ -152,8 +157,10 @@ def _retry(interaction: discord.Interaction, *, primary: bool) -> discord.ui.But
     return _button(texts.RETRY, ids.retry_id(pressed), primary=primary, row=1)
 
 
-def _message(interaction: discord.Interaction, result: Screen | Notice) -> dict:
-    """edit 에 넘기는 인자. 새로 보낼 때는 attachments 를 files 로 바꾼다."""
+def _message(
+    interaction: discord.Interaction, result: Screen | Notice, note: str | None = None
+) -> dict:
+    """edit 에 넘기는 인자. 새로 보낼 때는 attachments 를 files 로 바꾼다. note = 카드 밑 글의 첫 줄."""
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
     for button in result.buttons:
         view.add_item(button)
@@ -163,7 +170,7 @@ def _message(interaction: discord.Interaction, result: Screen | Notice) -> dict:
         view.add_item(_retry(interaction, primary=not taken))
     if isinstance(result, Notice):
         return {"embed": result.embed, "attachments": [], "view": view}
-    lines = [result.outage] if result.outage else []
+    lines = [line for line in (note, result.outage) if line]
     lines += status.missing_lines(result.missing)
     embed = status.notice("\n".join(lines))
     embed.set_footer(text=append_source(format_footer(result.as_of, datetime.now(KST))))

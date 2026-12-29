@@ -325,12 +325,37 @@ async def test_open_in_server_with_blocked_dm(bot, mine):
 
 
 @pytest.mark.parametrize("guild_id", [1, None])
-async def test_opening_again_does_not_wait(bot, mine, guild_id):
-    """간격은 `새로고침` 에만 있다. 방금 받은 값을 다시 쓰는 것은 test_scheduler_fetch 가 본다."""
-    for at in (0, 1):
+@pytest.mark.parametrize("custom_id", ["mm:sch:open", "mm:sch:open:alert"])
+async def test_pressing_many_times_opens_one(bot, mine, guild_id, custom_id):
+    """누를 때마다 새 메시지가 하나 온다. 연달아 누르면 하나만 오고 나머지는 본인에게만 알린다(#142)."""
+    opened, held = [], []
+    for at in (0, 0.2, 0.4, 0.6, 4):
+        press = Press(custom_id, guild_id=guild_id, at=at)
+        await bot.on_interaction(press)
+        (held if press.steps == ["send"] else opened).append(press)
+    assert len(opened) == 1 and len(held) == 4
+    assert sum(press.steps.count("dm") for press in opened) == (1 if guild_id else 0)
+    for press in held:
+        notice = press.last("send")
+        assert notice["ephemeral"] is True
+        assert "잠시 뒤에 다시 눌러 주세요" in notice["embed"].description
+        assert _buttons(notice) == [("다시 시도", custom_id)]
+    assert len(mine.built) == (custom_id == "mm:sch:open")
+
+
+@pytest.mark.parametrize("guild_id", [1, None])
+async def test_opening_again_a_little_later(bot, mine, guild_id):
+    for at in (0, 6, 12):
         press = Press("mm:sch:open", guild_id=guild_id, at=at)
         await bot.on_interaction(press)
         assert _is_home(press.last("dm" if guild_id else "edit"))
+
+
+async def test_the_two_buttons_of_an_alert_do_not_block_each_other(bot, mine):
+    for custom_id in ("mm:sch:open", "mm:sch:open:alert"):
+        press = Press(custom_id)
+        await bot.on_interaction(press)
+        assert press.steps == ["send", "edit"]
 
 
 # ── 실패 ────────────────────────────────────────────────────────────────────

@@ -165,6 +165,7 @@ class Server:
             session_factory=None,
             combat_power_cache={},
             cipher=self.cipher,
+            config=SimpleNamespace(compare_warm=True),
         )
         self.asked: list[int] = []  # 개인 키를 읽은 유저
         self.errors: list[dict] = []  # error_log 에 남은 줄
@@ -282,13 +283,20 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(error_log, "record", record)
 
 
+def forget_limits() -> None:
+    """누른 수를 처음부터 센다."""
+    limits._cooldowns.clear()
+    for cooldown in (*limits._ACTIONS, *limits._POSTS):
+        cooldown._buckets.clear()
+
+
 @pytest.fixture
 async def server(monkeypatch):
     nexon = FakeNexon()
     server = Server(nexon)
     data._values.clear()
     data._failed.clear()
-    limits._cooldowns.clear()
+    forget_limits()
     limits._busy.clear()
     solo._invited.clear()
 

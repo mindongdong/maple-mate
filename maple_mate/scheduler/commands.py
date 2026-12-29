@@ -2,6 +2,7 @@
 
 - `/스케줄러`: 봇 DM 에서만 보인다. 화면은 `home.py` 가 만들고 일반 메시지로 보낸다.
 - `mm:sch:open[:<칸>]`: 새 메시지로 홈이나 설정을 연다. 서버에서 누르면 그 사람의 DM 으로 보낸다.
+  5초에 하나만 연다. 홈은 봇 DM 의 `mm:start:open` 과 함께 센다.
 - `mm:sch:home`·`refresh`·`char`·`alert`: 봇 DM 에서 누른 메시지를 바꾼다. 간격은 새로고침(`refresh`,
   `char:<ocid>`)에만 있고 함께 센다.
 """
@@ -33,6 +34,10 @@ SETTINGS_PREFIX = "mm:me:"
 TABS = ("alert", "character", "key")  # 설정의 칸: 알림, 캐릭터, API 키
 
 _REFRESH_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+# 여는 버튼은 누를 때마다 DM 이 하나 온다. 연달아 누른 것만 거른다. 홈과 설정의 칸은 따로 센다.
+_OPEN_COOLDOWNS = {
+    tab: cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER) for tab in (None, *TABS)
+}
 
 
 # ── 스케줄러 열기 ───────────────────────────────────────────────────────────
@@ -50,6 +55,9 @@ def settings_button(tab: str, label: str) -> discord.ui.Button:
 
 async def handle_open(interaction: discord.Interaction, tab: str | None = None) -> None:
     """새 메시지로 홈이나 설정의 한 칸을 연다. 누른 메시지는 그대로 둔다."""
+    again = f"{OPEN_ID}:{tab}" if tab else OPEN_ID
+    if await _too_soon(interaction, _OPEN_COOLDOWNS[tab], again):
+        return
     in_dm = in_bot_dm(interaction)
     await interaction.response.send_message(
         embed=status.loading(texts.SCHEDULER_LOADING), ephemeral=not in_dm
@@ -83,12 +91,20 @@ async def _handle_refresh(
     interaction: discord.Interaction, custom_id: str, draw: Draw
 ) -> None:
     """넥슨에서 다시 받는다. 너무 자주 누르면 본인에게만 알리고 화면은 그대로 둔다."""
-    retry_after = _REFRESH_COOLDOWN.retry_after(interaction)
-    if retry_after is not None:
-        wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(custom_id)])
-        await interaction.response.send_message(**wait.send(), ephemeral=True)
-        return
-    await _change(interaction, draw)
+    if not await _too_soon(interaction, _REFRESH_COOLDOWN, custom_id):
+        await _change(interaction, draw)
+
+
+async def _too_soon(
+    interaction: discord.Interaction, cooldown: cooldowns.ComponentCooldown, again: str
+) -> bool:
+    """간격이 지나지 않았으면 본인에게만 알리고 True. again = `다시 시도` 가 누르는 버튼."""
+    retry_after = cooldown.retry_after(interaction)
+    if retry_after is None:
+        return False
+    wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(again)])
+    await interaction.response.send_message(**wait.send(), ephemeral=True)
+    return True
 
 
 async def _temporary_settings(deps: Deps) -> Screen:

@@ -11,6 +11,7 @@ import pytest
 
 from maple_mate.compare import commands, data, people, warm
 from maple_mate.notification import scheduler
+from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
@@ -166,6 +167,69 @@ async def test_warm_goes_on_after_one_bad_character(server):
     server.nexon.fail["o1"] = "OPENAPI00009"
     await _warm(server)
     assert {"o2", "o3"} <= server.nexon.calls.keys()
+
+
+async def test_warm_asks_again_someone_who_just_failed(server):
+    """`/비교` 가 실패한 직후의 바퀴가 그 사람을 30분 뒤로 미루지 않는다."""
+    server.fill(2)
+    server.nexon.fail |= {"o1": "OPENAPI00001", "o2": "OPENAPI00009"}
+    await commands.handle_compare(server.deps, Click(server, 1))
+    server.nexon.fail.clear()
+    await _warm(server)
+    assert data._values.keys() >= {("power", "o1"), ("power", "o2")}
+
+
+@pytest.mark.parametrize("hangs", [False, True], ids=["500", "답 없음"])
+async def test_warm_gives_up_when_nexon_does_not_answer(server, monkeypatch, hangs):
+    server.fill(6)
+    if hangs:
+        monkeypatch.setattr(data, "PERSON_LIMIT", 0.05)
+        server.nexon.latency = 5
+    else:
+        server.nexon.fail |= {f"o{uid}": "OPENAPI00001" for uid in range(2, 7)}
+    await _warm(server)
+    asked = {"o1", "o2", "o3"} | (set() if hangs else {"o4"})
+    assert server.nexon.calls.keys() - {"guild"} == asked
+
+
+@pytest.mark.parametrize("code", ["OPENAPI00009", "OPENAPI00004"])
+async def test_warm_goes_on_when_nexon_answers(server, code):
+    """기록이 없거나 없어진 캐릭터가 이어져도 뒤의 사람은 받는다."""
+    server.fill(6)
+    server.nexon.fail |= {f"o{uid}": code for uid in range(1, 6)}
+    await _warm(server)
+    assert ("power", "o6") in data._values
+
+
+async def test_only_a_person_can_make_the_character_be_looked_up_again(
+    server, monkeypatch
+):
+    """닉네임으로 다시 찾으면 저장된 캐릭터가 바뀐다. 아무도 부르지 않은 미리 받기는 하지 않는다."""
+    looked_up = []
+
+    async def refresh_ocid(session_factory, nexon, target):
+        looked_up.append(target.ocid)
+
+    monkeypatch.setattr(registration, "refresh_ocid", refresh_ocid)
+    server.fill(3)
+    server.nexon.fail["o2"] = "OPENAPI00004"
+    await _warm(server)
+    assert looked_up == []
+    data._failed.clear()
+    await _show(server)
+    assert looked_up == ["o2"]
+
+
+async def test_warm_can_be_turned_off(server):
+    server.fill(2)
+    await _warm(server)
+    called = server.nexon.total
+    _age(24 * 60 + 1)
+    server.deps.config.compare_warm = False
+    await _warm(server)
+    assert server.nexon.total == called and data._values == {}
+    await _show(server)  # `/비교` 는 그 자리에서 받는다
+    assert server.nexon.total > called
 
 
 async def test_old_values_are_forgotten_after_a_day(server):

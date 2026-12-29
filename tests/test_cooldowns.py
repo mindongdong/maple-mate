@@ -107,6 +107,44 @@ def test_factories_create_independent_buckets():
     assert deco_a is not deco_b
 
 
+# ── 버튼의 쿨다운 ────────────────────────────────────────────────────
+
+
+def test_component_cooldown_is_once_per_user_by_default():
+    cooldown = cooldowns.ComponentCooldown(5.0)
+    assert cooldown.retry_after(_interaction()) is None
+    assert cooldown.retry_after(_interaction(at=2)) == pytest.approx(3)
+    assert cooldown.retry_after(_interaction(user_id=11, at=2)) is None
+    assert cooldown.retry_after(_interaction(guild_id=2, at=2)) is None
+    assert cooldown.retry_after(_interaction(at=5.1)) is None
+    cooldown.reset(_interaction(at=5.2))
+    assert cooldown.retry_after(_interaction(at=5.2)) is None
+
+
+def test_component_cooldown_counts_a_whole_server():
+    cooldown = cooldowns.ComponentCooldown(60.0, 3, cooldowns.per_guild)
+    for user_id in (1, 2, 3):
+        assert cooldown.retry_after(_interaction(user_id=user_id)) is None
+    assert cooldown.retry_after(_interaction(user_id=4, at=1)) == pytest.approx(59)
+    assert cooldown.retry_after(_interaction(guild_id=2, user_id=4, at=1)) is None
+
+
+def test_people_in_the_bot_dm_do_not_share_a_limit():
+    """봇 DM 에는 서버가 없다. 한 칸에 모으면 서로 모르는 사람끼리 막는다."""
+    cooldown = cooldowns.ComponentCooldown(60.0, 1, cooldowns.per_guild)
+    for user_id in (1, 2):
+        dm = _interaction(guild_id=None, user_id=user_id)
+        assert cooldown.retry_after(dm) is None
+
+
+def test_a_held_press_does_not_use_the_share_of_the_server():
+    mine = cooldowns.ComponentCooldown(5.0)
+    server = cooldowns.ComponentCooldown(60.0, 2, cooldowns.per_guild)
+    waits = [cooldowns.first_wait(_interaction(), mine, server) for _ in range(9)]
+    assert waits[0] is None and None not in waits[1:]
+    assert cooldowns.first_wait(_interaction(user_id=11), mine, server) is None
+
+
 # ── 트리 에러 핸들러: CommandOnCooldown → ephemeral 안내 ─────────────
 
 

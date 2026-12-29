@@ -13,7 +13,7 @@ from ..bot.solo_card import render_solo
 from ..character.motion import pose_image
 from ..news.rules import news_day
 from ..nexon.client import KST
-from . import data
+from . import data, limits
 from .cast import Place
 from .context import Context, Notice
 
@@ -72,6 +72,8 @@ async def invite(ctx: Context, values: list[str]) -> Notice | None:
     before = _invited.get(channel, date.min)
     if before >= today:
         return Notice(status.empty(texts.INVITE_ALREADY))
+    if (left := limits.post(interaction)) is not None:
+        raise limits.TooSoon(left)
     _invited[channel] = today  # 보내기 전에 적는다 — 여럿이 함께 눌러도 한 장이다
     view = discord.ui.View()
     # 클릭은 시작하기 흐름(#106)이 받는다.
