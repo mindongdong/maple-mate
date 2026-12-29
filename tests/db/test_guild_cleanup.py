@@ -285,6 +285,41 @@ def test_not_being_ready_removes_nothing(db):
     assert dump(db) == before
 
 
+def test_an_old_mark_does_not_shorten_the_wait(db):
+    """한 시간은 첫 확인부터 센다. 운영의 표시는 며칠 전에 적힌 것이다."""
+    next_day(db)
+    before = unmarked(dump(db))
+    for _ in range(3):  # 첫 확인은 적기만 하고, 바로 이은 확인은 지우지 않는다
+        run(db, restart)
+        assert unmarked(dump(db)) == before
+        assert marks(db)[G] == f"-{BOT}"
+    next_day(db)
+    run(db, restart)
+    assert unmarked(dump(db)) == unmarked(without(before, G))
+
+
+def test_leaving_again_after_an_invite_back_waits_again(db):
+    """신호로 지운 뒤 다시 초대된 서버도, 꺼진 동안 또 나가면 두 번 확인한다."""
+
+    async def back(bot):
+        await bot.start_in(G, STAY)
+        await bot.gateway_delete(G)
+        bot.invite(G)
+        await cleanup.joined(bot, bot.deps, G)
+        await news.enable_channel(bot.deps.session_factory, G, 7)
+
+    run(db, back)
+    assert marks(db)[G] == str(BOT)
+    next_day(db)
+    before = unmarked(dump(db))
+    for _ in range(2):
+        run(db, restart)
+        assert unmarked(dump(db)) == before
+    next_day(db)
+    run(db, restart)
+    assert unmarked(dump(db)) == unmarked(without(before, G))
+
+
 def test_an_immediate_invite_back_keeps_everything(db):
     before = dump(db)
 
