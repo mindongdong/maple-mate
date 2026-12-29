@@ -5,7 +5,7 @@
 
 - `/패널`(서버 관리 권한): 채널에 버튼 메시지를 게시한다. 버튼은 고정 custom_id 이고 클릭은
   봇의 `on_interaction` → `handle_component` 가 받는다(ADR-0026) — 봇이 재시작해도 동작한다.
-- 유저 우클릭 메뉴: `스펙 보기`·`나와 비교`·`아이템 보기`. 고른 유저가 곧 대상이다. `나와 비교` 는
+- 유저 우클릭 메뉴: `스펙 보기`·`나와 비교`. 고른 유저가 곧 대상이다. `나와 비교` 는
   `/비교` 의 둘이 선 카드를 연다(#114).
 """
 
@@ -20,7 +20,7 @@ from discord import app_commands
 
 from ..bot import cooldowns, emojis
 from ..bot.embeds import make_embed
-from ..character.commands import handle_item, handle_spec
+from ..character.commands import handle_spec
 from ..compare.commands import handle_versus
 from ..dependencies import Deps
 from ..history.commands import handle_starforce
@@ -31,10 +31,6 @@ from ..registration.commands import handle_character_list
 from ..scheduler.commands import handle_scheduler
 
 log = logging.getLogger(__name__)
-
-MENU_ITEM_SLOT = (
-    "무기"  # `아이템 보기` 첫 화면 — 다른 부위는 결과의 부위 선택으로 바꾼다
-)
 
 _PANEL_TEXT = (
     "버튼을 누르면 바로 조회해요. 명령어를 몰라도 됩니다.\n"
@@ -162,7 +158,7 @@ async def _close_loading(
 
 
 def setup(bot: discord.Client) -> None:
-    """`/패널` 과 유저 우클릭 메뉴 3종을 트리에 등록. bot.deps(Deps) 를 사용한다."""
+    """`/패널` 과 유저 우클릭 메뉴 2종을 트리에 등록. bot.deps(Deps) 를 사용한다."""
     deps: Deps = bot.deps  # type: ignore[attr-defined]
 
     @bot.tree.command(  # type: ignore[attr-defined]
@@ -191,10 +187,3 @@ def setup(bot: discord.Client) -> None:
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
     async def versus_menu(interaction: discord.Interaction, member: discord.Member):
         await handle_versus(deps, interaction, member)
-
-    @bot.tree.context_menu(name="아이템 보기")  # type: ignore[attr-defined]
-    @app_commands.allowed_installs(guilds=True, users=False)
-    @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
-    @cooldowns.spec_cooldown()
-    async def item_menu(interaction: discord.Interaction, member: discord.Member):
-        await handle_item(deps, interaction, MENU_ITEM_SLOT, [member])

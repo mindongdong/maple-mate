@@ -510,7 +510,7 @@ def _tree_command(name: str):
 
 async def test_rejection_runs_before_cooldown_and_keeps_token():
     # 리뷰 지적: 상한 거부가 10초 쿨다운을 소모하면 입력을 고쳐 재실행할 때 쿨다운에 걸린다.
-    for name, slot in (("스펙", "유저1"), ("아이템", "대상1"), ("유니온", "대상1")):
+    for name, slot in (("스펙", "유저1"), ("유니온", "대상1")):
         command = _tree_command(name)
         over = _Namespace(**{slot: _member_obj(), "닉네임": "a,b,c,d,e"})
         with pytest.raises(comparison.TooManyTargets):
@@ -769,5 +769,5 @@ async def test_autocomplete_queries_last_piece_and_is_wired(monkeypatch):
 
     bot = MapleMateBot(deps=object(), dev_guild_id=None)
     bot._register_commands()
-    for name in ("스펙", "아이템", "유니온"):
+    for name in ("스펙", "유니온"):
         assert bot.tree.get_command(name)._params["nicknames"].autocomplete

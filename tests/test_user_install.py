@@ -116,7 +116,6 @@ OPEN_COMMANDS = {
 GATED_COMMANDS = {"스케줄러알림", "공지알림", "썬데이알림"}
 CLOSED_COMMANDS = {
     "스펙",
-    "아이템",
     "유니온",
     "스타포스",
     "잠재",
@@ -146,7 +145,7 @@ def test_all_tree_commands_classified(bot):
 def test_user_menus_are_guild_only(bot):
     """유저 우클릭 메뉴(ADR-0028)는 서버 등록자 비교라 길드 설치·길드 컨텍스트 전용."""
     menus = bot.tree.get_commands(type=discord.AppCommandType.user)
-    assert {m.name for m in menus} == {"스펙 보기", "나와 비교", "아이템 보기"}
+    assert {m.name for m in menus} == {"스펙 보기", "나와 비교"}
     for menu in menus:
         assert menu.allowed_installs.user is False, menu.name
         assert menu.allowed_installs.guild is True, menu.name

@@ -131,7 +131,6 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     layout: 'doors',
     commands: [
       { name: '스펙', visibility: 'public' },
-      { name: '아이템', visibility: 'public' },
       { name: '유니온', visibility: 'public' },
       { name: '경험치', visibility: 'public' },
       { name: '내캐릭터', visibility: 'public' },
@@ -197,7 +196,6 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     layout: 'summary',
     commands: [
       { name: '스펙', visibility: 'public' },
-      { name: '아이템', visibility: 'public' },
       { name: '유니온', visibility: 'public' },
       { name: '경험치', visibility: 'public' },
       { name: '내캐릭터', visibility: 'public' },
