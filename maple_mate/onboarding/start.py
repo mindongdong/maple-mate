@@ -3,6 +3,7 @@
 본인만 보는 메시지 한 장이 단계마다 바뀐다: 키 안내 → 캐릭터와 참여 동의 → 비교. 단계는 저장하지 않고
 키와 참여에서 읽으므로(`stage_of`) 그만뒀다 와도, 봇이 재시작해도 이어진다. 누른 사람만 다루고,
 채널에 공개된 메시지에서 누르면 본인만 보는 새 메시지로 답한다. 동의는 보여 줄 캐릭터가 있을 때만 묻는다(#107).
+봇 DM 에서는 키 입력만 받는다. 참여할 서버가 없어 등록했다는 확인으로 끝난다(#109).
 """
 
 from __future__ import annotations
@@ -24,11 +25,13 @@ from ..news.service import join
 from ..registration import service
 from ..registration.auto_sync import sync_characters
 from ..registration.commands import render_list
+from ..registration.key_state import KeyState, key_state
 from ..registration.realm import realm_of
+from .key_notice import KEY_ID, again_button, dead_key, show_merge_notice
 
 log = logging.getLogger(__name__)
 
-OPEN_ID, KEY_ID = "mm:start:open", "mm:start:key"
+OPEN_ID = "mm:start:open"
 JOIN_ID, LATER_ID = "mm:start:join", "mm:start:later"
 SUBMIT_ID = "mm:start:submit"  # 입력창 제출
 _KEY_SITE = "https://openapi.nexon.com"
@@ -139,7 +142,7 @@ async def _show(interaction: discord.Interaction, screen: dict) -> None:
     else:
         view = {"view": screen["view"]} if screen["view"] else {}
         await interaction.response.send_message(
-            embed=screen["embed"], ephemeral=True, **view
+            embed=screen["embed"], ephemeral=interaction.guild_id is not None, **view
         )
 
 
@@ -151,7 +154,8 @@ async def _safely(interaction: discord.Interaction, step: Step) -> None:
         log.debug("시작하기 화면이 닫혔음", exc_info=True)
     except Exception:
         log.exception("시작하기를 잇지 못함")
-        screen = _screen(status.error(texts.BROKEN), [start_button(texts.RETRY)])
+        again = KEY_ID if interaction.guild_id is None else OPEN_ID
+        screen = _screen(status.error(texts.BROKEN), [_button(texts.RETRY, again)])
         with suppress(discord.HTTPException):
             await _show(interaction, screen)
 
@@ -178,6 +182,14 @@ async def stage_of(deps: Deps, interaction: discord.Interaction) -> Standing:
     )
 
 
+async def _ask_for_key(deps: Deps, interaction: discord.Interaction) -> None:
+    """쓸 수 있는 키가 없는 사람(`Standing.NO_KEY`)의 화면."""
+    state = await key_state(deps.session_factory, interaction.user.id)
+    invalid = state is KeyState.INVALID
+    screen = _screen(dead_key(), [again_button()]) if invalid else key_guide()
+    await _show(interaction, screen)
+
+
 async def _sync(deps: Deps, user_id: int) -> bool:
     """계정의 캐릭터를 가져온다. 목록을 못 받았으면 False."""
     return await sync_characters(
@@ -190,7 +202,7 @@ async def _sync(deps: Deps, user_id: int) -> bool:
 
 async def _open(deps: Deps, interaction: discord.Interaction) -> None:
     if await stage_of(deps, interaction) is Standing.NO_KEY:
-        await _show(interaction, key_guide())
+        await _ask_for_key(deps, interaction)
         return
     if await _too_soon(interaction, _OPEN_COOLDOWN, OPEN_ID):
         return
@@ -200,6 +212,7 @@ async def _open(deps: Deps, interaction: discord.Interaction) -> None:
     if not await service.get_characters(deps.session_factory, me):
         listed = await _sync(deps, me)  # 목록을 못 받았거나 캐릭터가 없던 사람
     await after_key(deps, interaction, listed=listed)
+    await show_merge_notice(deps, interaction)
 
 
 async def _ask_key(deps: Deps, interaction: discord.Interaction) -> None:
@@ -224,6 +237,7 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
     if await _too_soon(interaction, _SUBMIT_COOLDOWN, KEY_ID):
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
+    before = await key_state(deps.session_factory, interaction.user.id)
     result = await service.register_key(
         nexon=deps.nexon,
         cipher=deps.cipher,
@@ -233,11 +247,27 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
     )
     if result.ok:
         listed = await _sync(deps, interaction.user.id)
-        await after_key(deps, interaction, listed=listed)
+        if interaction.guild_id is None:
+            await _registered_in_dm(deps, interaction, before)
+        else:
+            await after_key(deps, interaction, listed=listed)
     elif result.error == service.KEY_REJECTED:
         await _show(interaction, key_rejected())
     else:
         await _show(interaction, key_unchecked())
+
+
+async def _registered_in_dm(
+    deps: Deps, interaction: discord.Interaction, before: KeyState
+) -> None:
+    """봇 DM 에서 키를 넣은 뒤. 안내 DM 은 그대로 두고 새 메시지로 답한다. #185 가 스케줄러 홈으로 바꾼다."""
+    from ..scheduler.commands import open_button  # 순환 import 회피
+
+    if await key_state(deps.session_factory, interaction.user.id) is KeyState.INVALID:
+        await _ask_for_key(deps, interaction)  # 목록을 받다가 죽은 키로 드러났다
+        return
+    text = texts.KEY_SAVED if before is KeyState.NONE else texts.KEY_BACK
+    await _show(interaction, _screen(make_embed(description=text), [open_button()]))
 
 
 async def after_key(
@@ -248,9 +278,12 @@ async def after_key(
     listed = 방금 캐릭터 목록을 받았는지. 저장된 캐릭터가 없을 때만 쓴다.
     """
     characters = await service.get_characters(deps.session_factory, interaction.user.id)
-    if not characters:
+    stage = await stage_of(deps, interaction)
+    if stage is Standing.NO_KEY:  # 목록을 받다가 죽은 키로 드러났거나 그 사이 지웠다
+        await _ask_for_key(deps, interaction)
+    elif not characters:
         await _show(interaction, no_characters() if listed else list_unavailable())
-    elif await stage_of(deps, interaction) is Standing.READY:
+    elif stage is Standing.READY:
         await after_join(deps, interaction)
     else:
         await _show(interaction, await consent(deps, characters))
@@ -258,7 +291,7 @@ async def after_key(
 
 async def _join(deps: Deps, interaction: discord.Interaction) -> None:
     if await stage_of(deps, interaction) is Standing.NO_KEY:  # 그 사이 키를 지웠다
-        await _show(interaction, key_guide())
+        await _ask_for_key(deps, interaction)
         return
     await _show(interaction, _screen(status.loading(texts.COMPARE_LOADING)))
     await join(deps.session_factory, interaction.guild_id, interaction.user.id)
@@ -305,8 +338,11 @@ async def handle_open(interaction: discord.Interaction) -> None:
 
 
 async def handle_component(interaction: discord.Interaction) -> None:
-    """시작하기의 버튼과 입력창 제출이면 처리한다(그 외는 무시). 봇이 있는 서버에서만 받는다."""
-    step = _STEPS.get((interaction.data or {}).get("custom_id", ""))
-    if step is None or interaction.guild_id is None or in_uninvited_guild(interaction):
+    """시작하기의 버튼과 입력창 제출이면 처리한다(그 외는 무시). 봇이 있는 서버와, 키 입력만 봇 DM 에서 받는다."""
+    custom_id = (interaction.data or {}).get("custom_id", "")
+    step = _STEPS.get(custom_id)
+    if step is None or in_uninvited_guild(interaction):
+        return
+    if interaction.guild_id is None and custom_id not in (KEY_ID, SUBMIT_ID):
         return
     await _safely(interaction, step)

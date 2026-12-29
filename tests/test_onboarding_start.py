@@ -20,6 +20,7 @@ from maple_mate.nexon.client import NexonClient
 from maple_mate.onboarding import start
 from maple_mate.registration import service
 from maple_mate.registration.auto_sync import pick_characters
+from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import CharacterInfo, KeyRegisterResult
 from maple_mate.security.crypto import KeyCipher
@@ -78,6 +79,9 @@ class Account:
         self.key_answer: tuple[int, str] | Exception | None = None
         self.list_fails = False
         self.joined: list[tuple[int, int]] = []
+        self.invalid = False  # 저장된 키가 무효로 표시됐는지
+        self.dies = False  # 목록을 받다가 죽은 키로 드러난다
+        self.merge_notices: list[list[str]] = []  # 통합 안내를 부른 때까지의 답
 
         async def answer(request: httpx.Request) -> httpx.Response:
             path = request.url.path
@@ -108,9 +112,21 @@ class Account:
             )
             if error is None:
                 server.has_key.add(kwargs["discord_user_id"])
+                self.invalid = False
             return KeyRegisterResult(ok=error is None, error=error)
 
+        async def key_state(session_factory, user_id):
+            if self.invalid:
+                return KeyState.INVALID
+            return KeyState.READY if user_id in server.has_key else KeyState.NONE
+
+        async def show_merge_notice(deps, interaction):
+            self.merge_notices.append(interaction.steps)
+
         async def sync_characters(*, discord_user_id, **kwargs):
+            if self.dies:
+                self.expire()
+                return False
             if self.list_fails:
                 return False
             account = service.to_account_characters(self.characters)
@@ -131,6 +147,12 @@ class Account:
         monkeypatch.setattr(service, "get_characters", get_characters)
         monkeypatch.setattr(start, "sync_characters", sync_characters)
         monkeypatch.setattr(start, "join", join)
+        monkeypatch.setattr(start, "key_state", key_state)
+        monkeypatch.setattr(start, "show_merge_notice", show_merge_notice)
+
+    def expire(self) -> None:
+        self.invalid = True
+        self.server.has_key.discard(ME)
 
 
 @pytest.fixture
@@ -159,6 +181,15 @@ def _dialog(server, key=KEY, **kwargs) -> Start:
 
 async def _submit(server, key=KEY, **kwargs) -> Start:
     click = _dialog(server, key, **kwargs)
+    await start.handle_component(click)
+    return click
+
+
+async def _in_dm(server, custom_id, key=KEY) -> Start:
+    """봇이 보낸 DM 의 버튼이나, 거기서 연 입력창의 제출."""
+    click = _dialog(server, key, ephemeral=False)
+    click.data["custom_id"] = custom_id
+    click.guild = click.guild_id = None
     await start.handle_component(click)
     return click
 
@@ -276,15 +307,15 @@ async def test_the_dialog_opens_before_any_lookup(server, account):
 
 async def test_nothing_happens_outside_a_server_with_the_bot(server, account):
     server.has_key.add(ME)
-    for custom_id in (start.OPEN_ID, start.JOIN_ID, start.SUBMIT_ID):
-        dm, uninvited = (_dialog(server) for _ in range(2))
-        dm.data["custom_id"] = uninvited.data["custom_id"] = custom_id
-        dm.guild = dm.guild_id = None
-        await start.handle_component(dm)
+    for custom_id in (start.OPEN_ID, start.JOIN_ID, start.LATER_ID):
+        assert (await _in_dm(server, custom_id)).log == []
+    for custom_id in (start.OPEN_ID, start.JOIN_ID, start.SUBMIT_ID, start.KEY_ID):
+        uninvited = _dialog(server)
+        uninvited.data["custom_id"] = custom_id
         uninvited.is_user_integration = lambda: True
         uninvited.is_guild_integration = lambda: False
         await start.handle_component(uninvited)
-        assert dm.log == uninvited.log == []
+        assert uninvited.log == uninvited.modals == []
     assert account.joined == [] and account.verified == 0
 
 
@@ -547,3 +578,98 @@ async def test_no_character_notice_fetches_again(server, account):
         assert custom_ids(click.result) == {"다시 시도": start.OPEN_ID}
         await _press(server, start.OPEN_ID)
     assert len(account.saved) == 10
+
+
+# ── 더는 동작하지 않는 키 (#109) ────────────────────────────────────────────
+
+_AGAIN = {"키 다시 등록": "mm:start:key"}
+_OPEN_SCHEDULER = {"스케줄러 열기": "mm:sch:open"}
+
+
+@pytest.mark.parametrize("custom_id", [start.OPEN_ID, start.JOIN_ID])
+@pytest.mark.parametrize("ephemeral", [True, False])
+async def test_a_dead_key_asks_for_a_new_one(server, account, custom_id, ephemeral):
+    account.expire()
+    click = await _press(server, custom_id, ephemeral=ephemeral)
+    assert _text(click.result) == texts.KEY_DEAD
+    assert custom_ids(click.result) == _AGAIN
+    assert click.steps == ["change" if ephemeral else "send"]
+    assert ephemeral or click.result["ephemeral"] is True
+    assert account.joined == [] and server.nexon.total == 0
+
+
+async def test_a_key_that_dies_while_loading_is_not_blamed_on_nexon(server, account):
+    account.dies = True
+    server.has_key.add(ME)
+    opened = await _press(server, start.OPEN_ID)
+    submitted = await _submit(server)
+    for click in (opened, submitted):
+        assert _text(click.result) == texts.KEY_DEAD
+        assert custom_ids(click.result) == _AGAIN
+
+
+async def test_a_new_key_brings_a_participant_back(server, account):
+    server.fill(2)
+    server.join(ME, 90_000_000)
+    account.expire()
+    shown = (await _submit(server)).result
+    assert custom_ids(shown)["전투력"] == "mm:compare:power:main"  # 다시 묻지 않는다
+
+
+async def test_the_merge_notice_follows_the_screen(server, account):
+    server.has_key.add(ME)
+    await _press(server, start.OPEN_ID)
+    assert account.merge_notices == [["change", "edit"]]
+    account.expire()
+    await _press(server, start.OPEN_ID)
+    assert len(account.merge_notices) == 1
+
+
+# ── 봇 DM 에서 키 넣기 (#109) ───────────────────────────────────────────────
+
+
+async def test_the_dialog_opens_in_the_bot_dm(server, account):
+    click = await _in_dm(server, start.KEY_ID)
+    assert isinstance(click.modals[0], start.KeyModal)
+
+
+@pytest.mark.parametrize("list_fails", [False, True])
+async def test_a_new_key_in_the_bot_dm(server, account, list_fails):
+    """참여를 묻지 않고, 안내 DM 을 바꾸지 않고 새 메시지로 답한다."""
+    account.expire()
+    account.list_fails = list_fails
+    click = await _in_dm(server, start.SUBMIT_ID)
+    assert click.steps == ["send", "edit"]
+    assert click.log[0][1]["ephemeral"] is False
+    assert _text(click.result) == texts.KEY_BACK
+    assert custom_ids(click.result) == _OPEN_SCHEDULER
+    assert ME in server.has_key and account.joined == []
+
+
+async def test_a_first_key_in_the_bot_dm_promises_nothing(server, account):
+    """안내 DM 을 받은 뒤 키를 지웠으면 돌아올 설정이 없다."""
+    click = await _in_dm(server, start.SUBMIT_ID)
+    assert _text(click.result) == texts.KEY_SAVED
+
+
+async def test_a_dead_key_again_in_the_bot_dm(server, account):
+    account.expire()
+    account.key_answer = (400, "OPENAPI00005")
+    rejected = await _in_dm(server, start.SUBMIT_ID)
+    assert _text(rejected.result) == REJECTED
+    assert custom_ids(rejected.result)["다시 입력"] == start.KEY_ID
+    account.key_answer, account.dies = None, True
+    start._SUBMIT_COOLDOWN._buckets.clear()
+    assert _text((await _in_dm(server, start.SUBMIT_ID)).result) == texts.KEY_DEAD
+
+
+async def test_a_failure_in_the_bot_dm_can_be_retried_there(
+    server, account, monkeypatch
+):
+    async def broken(**kwargs):
+        raise RuntimeError
+
+    monkeypatch.setattr(service, "register_key", broken)
+    click = await _in_dm(server, start.SUBMIT_ID)
+    assert _text(click.result) == texts.BROKEN
+    assert custom_ids(click.result) == {"다시 시도": start.KEY_ID}

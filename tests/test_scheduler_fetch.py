@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+from maple_mate.registration import key_state
 from maple_mate.scheduler import fetch
 
 ME = 10
@@ -94,7 +95,7 @@ async def test_characters_nexon_does_not_cover_are_not_failures(load, nexon, cod
     "answer",
     [
         error("OPENAPI00011"),
-        error("OPENAPI00005"),
+        error("OPENAPI00002"),
         NexonAPIError("TIMEOUT", None, error_class=ErrorClass.TIMEOUT),
         ValueError("200 인데 JSON 이 아님"),
         ["목록이 왔다"],
@@ -109,6 +110,30 @@ async def test_failures_are_kept_apart(load, nexon, answer, caplog):
     assert got.failed == ("나",)
     assert "스케줄러" in caplog.text
     assert "원문" not in caplog.text and "개인 키" not in caplog.text
+
+
+async def test_a_dead_key_is_not_used_for_the_rest(load, nexon, monkeypatch):
+    """같은 키로 나머지를 부르지 않는다. 받아 둔 것도 보여 주지 않는다 (#109)."""
+    died = []
+
+    async def mark_invalid(session_factory, user_id, api_key_encrypted):
+        died.append((user_id, api_key_encrypted))
+        return True
+
+    async def one_at_a_time(api_key, ocid):  # 진짜 클라이언트는 키마다 간격을 둔다
+        async with turn:
+            await asyncio.sleep(0.01)
+            return await answer(api_key, ocid)
+
+    turn, answer = asyncio.Lock(), nexon.scheduler_character_state
+    monkeypatch.setattr(nexon, "scheduler_character_state", one_at_a_time)
+    monkeypatch.setattr(key_state, "mark_invalid", mark_invalid)
+    load.saved = "암호문", [(f"o{i}", f"이름{i}") for i in range(5)]
+    nexon.answers["o1"] = error("OPENAPI00005")
+    got = await load()
+    assert [ocid for kind, ocid in nexon.calls if kind == "state"] == ["o0", "o1"]
+    assert died == [(ME, "암호문")]
+    assert got.characters == () and len(got.failed) == 5
 
 
 async def test_a_character_that_never_answers_is_given_up(load, nexon, monkeypatch):

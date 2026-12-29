@@ -661,9 +661,11 @@ class AccountSyncView(_ManagedView):
         lines = [self._header, ""] if self._header else []
         if note:
             lines += [note, ""]
+        count, limit = len(self.registered), service.MAX_CHARACTERS_PER_USER
         lines.append(
             f"계정 캐릭터 {len(self.account)}개 · 등록 "
-            f"{len(self.registered)}/{service.MAX_CHARACTERS_PER_USER}"
+            # 자동 저장은 상한을 넘을 수 있다
+            + (f"{count}/{limit}" if count <= limit else f"{count}개")
             + (f" · 닉·레벨 갱신 {self.updated}개" if self.updated else "")
         )
         if self.plan.candidates:

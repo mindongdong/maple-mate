@@ -22,7 +22,8 @@ from ..bot.names import safe_name
 from ..bot.scheduler_card import card_summary_line, render_scheduler_card
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..nexon.errors import NexonAPIError
+from ..nexon.errors import NexonAPIError, is_dead_key
+from ..registration.key_state import watch
 from . import service
 from .service import Homework
 
@@ -72,10 +73,13 @@ async def build_homeworks(
     homeworks: list[Homework] = []
     for ocid, _nickname in chars:
         try:
-            data = await deps.nexon.scheduler_character_state(
-                api_key, ocid
-            )  # 오늘=무지정
+            async with watch(deps.session_factory, user_id, key_encrypted):
+                data = await deps.nexon.scheduler_character_state(
+                    api_key, ocid
+                )  # 오늘=무지정
         except NexonAPIError as exc:
+            if is_dead_key(exc):  # 다른 캐릭터도 같은 키다
+                break
             log.warning(
                 "스케줄러 조회 실패 (user=%s ocid=%s): %s",
                 user_id,

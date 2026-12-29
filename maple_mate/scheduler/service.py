@@ -16,7 +16,10 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ..bot import texts
 from ..history.service import get_my_history_target
+from ..registration.key_state import KeyState, key_state
+from ..registration.models import UserProfile
 from ..registration.service import get_characters
 from . import category_filter
 from .category_filter import BUCKET_BOSS, BUCKET_DAILY, BUCKET_GUILD, BUCKET_WEEKLY
@@ -404,12 +407,16 @@ async def clear_subscription(
 async def subscriptions_at_hour(
     session_factory: async_sessionmaker[AsyncSession], hour: int
 ) -> list[Subscription]:
-    """그 시각(hour)에 켜져 있는 구독 전체(cron 디스패치 조회). 유저별 1행."""
+    """그 시각(hour)에 켜져 있는 구독 전체(cron 디스패치 조회). 유저별 1행. 키가 무효인 동안은 쉰다."""
+    resting = select(UserProfile.discord_user_id).where(
+        UserProfile.key_invalid_at.is_not(None)
+    )
     async with session_factory() as session:
         rows = await session.execute(
             select(UserSchedulerSubscription).where(
                 UserSchedulerSubscription.hour == hour,
                 UserSchedulerSubscription.enabled.is_(True),
+                UserSchedulerSubscription.discord_user_id.not_in(resting),
             )
         )
         return [_to_subscription(row) for row in rows.scalars()]
@@ -431,6 +438,8 @@ async def resolve_self_characters(
     if target is None:
         return None, [], "등록된 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
     if target.api_key_encrypted is None:
+        if await key_state(session_factory, discord_user_id) is KeyState.INVALID:
+            return None, [], texts.KEY_DEAD
         return (
             None,
             [],
