@@ -15,7 +15,8 @@
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행을 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
 | 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
-| DB 백업 | **백업 일정이 없다.** 백업은 1개뿐이고 2027-01-12에 만료된다 | #159 (2026-12-28 확인) |
+| DB | Railway 서비스 `maple-mate-db`. Postgres 18(`postgres-ssl:18`), 볼륨 500MB, 공개 주소 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-29 확인) |
+| DB 백업 | **레포는 준비됐고 Railway에서 아직 켜지 않았다.** 그때까지 백업은 1개뿐이고 2027-01-12에 만료된다. 켜면 매일 04:40(KST)에 예약 서비스가 `pg_dump`로 떠서 저장소에 올리고 최근 7개를 남긴다. 다음 예정 시각에서 1시간이 지나도 없으면 `/health`의 `jobs.db_backup`이 `late`다 | [DB 백업과 복구](db-backup.md), #159 |
 | Railway 접근 | 에이전트는 1.0.0까지 읽기만 한다. 재배포와 되돌리기도 하지 않는다. 도구와 범위는 [Railway 접근](#railway-접근)에 있다 | #136 (2026-12-29 소유자 결정) |
 | 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다. 샜을 때는 [비밀 교체 절차](secret-rotation.md)를 따른다 | [.env.example](../.env.example) |
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
@@ -31,7 +32,6 @@
 | --- | --- | --- |
 | 지금 운영에 배포된 커밋 | | #136 |
 | `NEXON_THROTTLE` 운영 값 | 넥슨 서비스 단계 앱 키라면 0.02여야 한다. 코드 기본값은 0.25다 (`PRODUCT.md`의 성능 예산, `.env.example`) | #152 |
-| 운영 DB의 위치와 버전 | 로컬과 CI는 Postgres 16이다 | #153, #159 |
 | Railway가 CI 통과를 기다리는지 | | #137 |
 | Vercel의 운영 브랜치와 도메인 | | #134 |
 | 문의용 비공개 레포를 만들었는지 | 이름 제안은 `maple-mate-cs`. 소유자가 만든다 | #148 |
