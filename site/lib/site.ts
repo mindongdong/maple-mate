@@ -17,6 +17,9 @@ export const USER_INSTALL_URL =
 
 export const GITHUB_URL = 'https://github.com/mindongdong/maple-mate'
 
+/** Nextra 의 `<Head>`에 넘기는 바탕색. tokens.css 의 `--bg-base`와 같다. */
+export const PAGE_BG = { light: '#FFFFFF', dark: '#0F172A' }
+
 export const SITE_NAME = '메이트'
 export const SITE_TAGLINE = '서버 친구들이 같이 쓰는 메이플 비서'
 export const SITE_DESCRIPTION =

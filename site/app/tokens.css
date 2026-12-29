@@ -68,6 +68,7 @@
   /* CTA 솔리드 버튼 (흰 텍스트 4.7:1 · 양 테마 고정 · 크기 무관 AA) */
   --cta:         #B85906;
   --cta-hover:   #A85206;
+  --cta-text:    #FFFFFF;
 
   /* 중립 — 쿨 슬레이트 */
   --bg-base:     #FFFFFF;

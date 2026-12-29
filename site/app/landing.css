@@ -7,6 +7,10 @@ article:has(.mm-landing) {
 article:has(.mm-landing) > div:last-child {
   display: none; /* Nextra 가 본문 아래에 두는 빈 칸 */
 }
+/* 글자색을 비우면 Nextra 본문의 옅은 회색을 물려받는다 */
+.mm-landing {
+  color: var(--tx-primary);
+}
 .mm-hero,
 .mm-begin {
   width: 100vw;

@@ -33,9 +33,10 @@ def _lines(title: str) -> list[str]:
         ("스타포스·잠재 조회 기록 | ", f"{HISTORY_CACHE_RETENTION_DAYS}일 뒤"),
         ("오류 기록(", f"{ERROR_DAYS}일 뒤"),
         ("메이트를 서버에서 내보내면", "그 서버의 채널 설정과 소식 참여 기록을 지워요"),
+        ("메이트를 서버에서 내보내면", f"늦어도 {_DAILY}"),
         (
             "메이트를 서버에서 내보내면",
-            f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}",
+            f"오프라인이었으면 다시 연결된 {_DAILY}",
         ),
     ],
 )

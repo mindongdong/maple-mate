@@ -27,12 +27,12 @@
 .mm-btn--main {
   border-color: var(--cta);
   background: var(--cta);
-  color: white;
+  color: var(--cta-text);
 }
 .mm-btn--main:hover {
   border-color: var(--cta-hover);
   background: var(--cta-hover);
-  color: white;
+  color: var(--cta-text);
 }
 
 /* ── 글 속의 이름 ── */

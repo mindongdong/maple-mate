@@ -110,13 +110,44 @@ def test_pictures_are_what_the_bot_draws(name):
 
 
 def test_colors_live_only_in_the_tokens():
-    color = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgb|hsl)a?\(")
+    color = re.compile(
+        r"#[0-9a-fA-F]{3,8}\b|\b(?:rgb|hsl)a?\(|:\s*(?:white|black)\b(?!-)"
+    )
     found = {
         path: color.findall(text)
         for path, text in TEXTS.items()
         if path.endswith((".css", ".tsx", ".mdx")) and path != "app/tokens.css"
     }
     assert {path: colors for path, colors in found.items() if colors} == {}
+
+
+def test_the_nextra_background_is_the_token():
+    """Nextra 의 `<Head>`는 CSS 변수를 받지 못해 바탕색을 한 번 더 적는다."""
+    light, dark = re.findall(r"--bg-base:\s*(#\w{6});", TEXTS["app/tokens.css"])
+    assert f"PAGE_BG = {{ light: '{light}', dark: '{dark}' }}" in SITE_TS
+    assert "backgroundColor={PAGE_BG}" in TEXTS["app/layout.tsx"]
+
+
+def test_the_page_width_beats_the_nextra_default():
+    """`<Head>`가 사이트 CSS 뒤에 `:root`로 90rem 을 넣는다. 더 센 선택자에 적어야 1120px 이 된다."""
+    width = {
+        (path, selector, value)
+        for path, text in TEXTS.items()
+        if path.endswith(".css")
+        for selector, body in re.findall(r"([^{}/;]+)\{([^{}]*)\}", text)
+        for value in re.findall(r"--nextra-content-width:\s*([^;]+);", body)
+    }
+    assert {(p, s.strip(), v) for p, s, v in width} == {
+        ("app/globals.css", "html:root", "1120px")
+    }
+
+
+def test_the_logo_on_every_page_is_a_small_file():
+    assert "/logo.png" in TEXTS["components/Mushroom.tsx"]
+    logo = SITE / "public/logo.png"
+    with Image.open(logo) as image:
+        assert image.size == (96, 96)
+    assert logo.stat().st_size < 20_000
 
 
 # ── 주소 ────────────────────────────────────────────────────────────────────

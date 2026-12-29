@@ -10,6 +10,7 @@ import './doc.css'
 import { MushroomMark } from '@/components/Mushroom'
 import {
   GITHUB_URL,
+  PAGE_BG,
   SITE_DESCRIPTION,
   SITE_NAME,
   SITE_TAGLINE,
@@ -76,6 +77,7 @@ export default async function RootLayout({
           saturation: { light: 82, dark: 50 },
           lightness: { light: 28, dark: 58 },
         }}
+        backgroundColor={PAGE_BG}
       />
       <body>
         <Layout

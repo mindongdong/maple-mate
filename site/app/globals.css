@@ -1,22 +1,11 @@
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
 @import './tokens.css';
 
-/* 머리, 메뉴, 목차, 바닥은 Nextra 의 것이다. 여기서는 색과 폭만 맞춘다. */
+/* 머리, 메뉴, 목차, 바닥은 Nextra 의 것이다. 여기서는 폭만 맞추고 색은 layout.tsx 의 Head 가 정한다. */
 
-:root {
+/* Head 가 이 파일 뒤에 :root 로 90rem 을 넣으므로 더 센 선택자로 적는다 */
+html:root {
   --nextra-content-width: 1120px;
-  --nextra-primary-hue: 184deg;
-  --nextra-primary-saturation: 82%;
-  --nextra-primary-lightness: 28%;
-}
-.dark {
-  --nextra-primary-hue: 180deg;
-  --nextra-primary-saturation: 50%;
-  --nextra-primary-lightness: 58%;
-}
-:root,
-.dark {
-  --x-color-nextra-bg: var(--bg-base);
 }
 
 /* 첫 화면의 띠가 100vw 라서 생기는 가로 스크롤을 막는다. clip 은 머리의 sticky 를 깨지 않는다. */
