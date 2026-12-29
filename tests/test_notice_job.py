@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from maple_mate.bot.embeds import DATA_SOURCE
@@ -50,7 +52,13 @@ def _deps(nexon):
 def patched(monkeypatch):
     """notice_service DB 함수·broadcast·error_log·DM 을 페이크로 교체하고 호출을 기록한다."""
     calls: list = []
-    state = {"channels": [(1, 100)], "last_ids": {}, "dm_users": [], "dmed": []}
+    state = {
+        "channels": [(1, 100)],
+        "last_ids": {},
+        "dm_users": [],
+        "dmed": [],
+        "dms": [],
+    }
 
     async def enabled_notice_channels(sf):
         calls.append("channels")
@@ -71,6 +79,7 @@ def patched(monkeypatch):
 
     async def send_dm(bot, user_id, **kwargs):
         state["dmed"].append(user_id)
+        state["dms"].append(kwargs)
         return True
 
     async def record(sf, **kwargs):
@@ -201,6 +210,34 @@ async def test_no_channels_no_subs_skips_nexon(patched):
     nexon = _Nexon(calls, notice_raw=_raw(1), update_raw=_raw(2))
     await scheduler.run_notice_job(bot=object(), deps=_deps(nexon))
     assert calls == ["channels"]  # 채널·구독자 0 → 넥슨 호출 안 함
+
+
+async def test_dm_ends_with_scheduler_buttons(patched):
+    """공지가 두 메시지로 나뉘면 마지막에만 붙는다(#180)."""
+    calls, state = patched
+    state["last_ids"] = {"notice": 100, "notice-update": 200}
+    state["dm_users"] = [10]
+    nexon = _Nexon(calls, notice_raw=_raw(*range(101, 113)), update_raw=_raw(200))
+    await scheduler.run_notice_job(bot=object(), deps=_deps(nexon))
+    first, last = state["dms"]
+    assert (len(first["embeds"]), len(last["embeds"])) == (10, 2)
+    assert "view" not in first
+    assert [(b.label, b.custom_id) for b in last["view"].children] == [
+        ("스케줄러 열기", "mm:sch:open"),
+        ("알림 설정", "mm:sch:open:alert"),
+    ]
+
+
+async def test_channel_notice_has_no_scheduler_buttons():
+    sent: list[dict] = []
+
+    async def send(**kwargs):
+        sent.append(kwargs)
+
+    bot = SimpleNamespace(get_channel=lambda channel_id: SimpleNamespace(send=send))
+    item = NoticeItem(notice_id=1, title="점검", url="https://x/1", date_text="오늘")
+    assert await scheduler.broadcast_notices(bot, [(1, 100)], [item]) == 1
+    assert [set(message) for message in sent] == [{"embeds"}]
 
 
 async def test_dm_failure_skips_to_next_user(patched, monkeypatch):

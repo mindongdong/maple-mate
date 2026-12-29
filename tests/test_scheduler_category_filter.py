@@ -1,4 +1,4 @@
-"""category_filter 단위테스트 — 묶음 매핑·parse/merge tri-state·CSV·가드 (ADR-0014, 작업지시서 #1·#5).
+"""category_filter 단위테스트 — 묶음 매핑·merge tri-state·CSV·가드 (ADR-0014, 작업지시서 #1·#5).
 
 순수 함수만 다룬다(DB·발송 없음). Choice 는 discord app_commands 로 만든다.
 """
@@ -34,24 +34,6 @@ def test_all_buckets_order_and_membership():
 def test_category_on_off_choice_values():
     assert [c.value for c in cf.CATEGORY_ON_OFF] == ["on", "off"]
     assert [c.name for c in cf.CATEGORY_ON_OFF] == ["켜기", "끄기"]
-
-
-# ── parse_ondemand: off 만 제외, None/on = 표시(무상태) ───────────────────────
-
-
-def test_parse_ondemand_off_only_excluded():
-    excluded = cf.parse_ondemand(None, None, _off(), None)
-    assert excluded == frozenset({cf.BUCKET_BOSS})
-
-
-def test_parse_ondemand_on_and_none_are_visible():
-    assert cf.parse_ondemand(_on(), None, None, None) == frozenset()
-    assert cf.parse_ondemand(None, None, None, None) == frozenset()
-
-
-def test_parse_ondemand_multiple_off():
-    excluded = cf.parse_ondemand(_off(), None, _off(), _off())
-    assert excluded == frozenset({cf.BUCKET_DAILY, cf.BUCKET_BOSS, cf.BUCKET_GUILD})
 
 
 # ── merge_excluded: tri-state (off 추가 / on 제거 / None 유지) ────────────────

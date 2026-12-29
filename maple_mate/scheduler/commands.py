@@ -1,6 +1,8 @@
-"""스케줄러 알리미 Discord 어댑터 (얇은 전달 계층, ADR-0017).
+"""스케줄러 명령과 버튼 `mm:sch:*` (ADR-0036), 옛 알림 명령(ADR-0017).
 
-- `/스케줄러 [카테고리]`: 본인 등록 캐릭터 전체 숙제(캐릭터당 ephemeral 메시지 1개, 온디맨드).
+- `/스케줄러`: 봇 DM 에서만 보인다. 화면은 `home.py` 가 만들고 일반 메시지로 보낸다.
+- `mm:sch:open[:<칸>]`: 새 메시지로 홈이나 설정을 연다. 서버에서 누르면 그 사람의 DM 으로 보낸다.
+- `mm:sch:home`: 누른 메시지를 홈으로 바꾼다.
 - `/스케줄러알림 켜기 [시각] [카테고리]` / `끄기`: per-user DM 구독 토글(결정 2·4).
   켜기는 키·캐릭터 없으면 구독 거부(fail fast, 결정 7a). 발송은 매시 정각 cron(broadcast).
   realm 모드 인자 없음 — 한 구독이 등록 캐릭터 전부(본+챌)를 받는다(ADR-0017).
@@ -8,53 +10,47 @@
 
 from __future__ import annotations
 
-import io
-from datetime import datetime
+import logging
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 
 import discord
 from discord import app_commands
 
-from ..bot import cooldowns
-from ..bot.embeds import defer, make_embed
+from ..bot import cooldowns, status, texts
+from ..bot.embeds import make_embed
 from ..bot.scope import GUILD_INSTALLS, OPEN_CONTEXTS
 from ..dependencies import Deps
-from ..nexon.client import KST
 from ..registration.prompt import with_register_prompt
-from . import service
-from .broadcast import build_card_payload, build_homeworks
+from . import home, service
 from .category_filter import (
     CATEGORY_ON_OFF,
     is_all_excluded,
     merge_excluded,
-    parse_ondemand,
     summarize,
 )
+from .home import HOME_ID, Screen, button
 from .service import DEFAULT_HOUR
 
-_TITLE_HOMEWORK = "스케줄러 숙제"
+log = logging.getLogger(__name__)
+
+OPEN_COMMAND = "스케줄러"
+OPEN_ID = "mm:sch:open"
+TABS = ("alert", "character", "key")  # 설정의 칸: 알림, 캐릭터, API 키
+
+_OPEN_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+
 _TITLE_REMINDER = "스케줄러 알림"
 
-_MSG_NO_HOMEWORK = (
-    "인게임 메이플 스케줄러에 등록된 숙제가 없어요."
-    " 게임에서 콘텐츠를 스케줄러에 등록하면 여기 떠요."
-)
 _MSG_BAD_HOUR = "시각은 **0~23** 사이 정수로 입력해 주세요."
-# 4묶음 전부 끄기 가드(ADR-0014 결정 5): 온디맨드는 빌드 전 안내, 알림은 저장 없이 거부.
-_MSG_ALL_OFF = "표시할 카테고리를 최소 하나는 켜주세요. (일일·주간·보스·길드)"
+# 4묶음 전부 끄기 가드(ADR-0014 결정 5): 저장 없이 거부.
 _MSG_ALL_OFF_REMINDER = (
     "표시할 카테고리를 최소 하나는 남겨야 알림을 켤 수 있어요. (저장하지 않았어요)"
 )
 
-# 카테고리 파라미터 rename/choices 공유(`/스케줄러`·`/스케줄러알림 켜기`). 키 = 파라미터명.
+# 카테고리 파라미터 rename/choices. 키 = 파라미터명.
 _CATEGORY_RENAME = {"daily": "일일", "weekly": "주간", "boss": "보스", "guild": "길드"}
 _CATEGORY_CHOICES = {name: CATEGORY_ON_OFF for name in _CATEGORY_RENAME}
-# describe 는 표면별로 의미가 다르다 — 온디맨드=기본 켜기, 알림=미지정 시 기존 유지.
-_ONDEMAND_DESCRIBE = {
-    "daily": "일일 숙제(일일 퀘스트·콘텐츠) 표시 — 기본 켜기",
-    "weekly": "주간 숙제(주간 퀘스트·콘텐츠) 표시 — 기본 켜기",
-    "boss": "보스 숙제(일간·주간·월간) 표시 — 기본 켜기",
-    "guild": "길드 콘텐츠 표시 — 기본 켜기",
-}
 _REMINDER_DESCRIBE = {
     "daily": "일일 숙제 표시 — 미지정 시 기존 설정 유지",
     "weekly": "주간 숙제 표시 — 미지정 시 기존 설정 유지",
@@ -63,47 +59,97 @@ _REMINDER_DESCRIBE = {
 }
 
 
-async def handle_scheduler(
-    deps: Deps,
+# ── 스케줄러 열기 ───────────────────────────────────────────────────────────
+
+
+def open_button(label: str = texts.SCHEDULER_OPEN) -> discord.ui.Button:
+    """스케줄러를 여는 버튼. 봇 DM 에서는 새 메시지로, 서버에서는 누른 사람의 DM 으로 연다."""
+    return button(label, OPEN_ID)
+
+
+def settings_button(tab: str, label: str) -> discord.ui.Button:
+    """설정의 한 칸(`TABS`)을 여는 버튼. 봇이 보내는 DM 에 단다."""
+    return button(label, f"{OPEN_ID}:{tab}")
+
+
+def _in_bot_dm(interaction: discord.Interaction) -> bool:
+    """둘만 보는 봇 DM 인지. 그룹 DM 도 `guild_id` 가 없지만 다른 사람이 함께 본다."""
+    return interaction.guild_id is None and not interaction.context.private_channel
+
+
+async def handle_open(interaction: discord.Interaction, tab: str | None = None) -> None:
+    """새 메시지로 홈이나 설정의 한 칸을 연다. 누른 메시지는 그대로 둔다."""
+    in_dm = _in_bot_dm(interaction)
+    if tab is None:  # 홈만 넥슨을 부른다
+        retry_after = _OPEN_COOLDOWN.retry_after(interaction)
+        if retry_after is not None:
+            wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(OPEN_ID)])
+            await interaction.response.send_message(**wait.send(), ephemeral=True)
+            return
+    await interaction.response.send_message(
+        embed=status.loading(texts.SCHEDULER_LOADING), ephemeral=not in_dm
+    )
+
+    async def draw(deps: Deps) -> Screen:
+        screen = home.settings() if tab else await home.home(deps, interaction.user.id)
+        return screen if in_dm else await _send_to_dm(interaction, screen)
+
+    # DM 에서 다시 시도하면 방금 만든 메시지를 고친다
+    await _fill(interaction, draw, HOME_ID if in_dm else OPEN_ID)
+
+
+async def _handle_home(interaction: discord.Interaction) -> None:
+    """누른 메시지를 홈으로 바꾼다."""
+    await interaction.response.defer()
+    await _fill(interaction, lambda deps: home.home(deps, interaction.user.id), HOME_ID)
+
+
+async def _send_to_dm(interaction: discord.Interaction, screen: Screen) -> Screen:
+    """누른 사람의 DM 으로 보내고, 서버에서 본인에게 답할 화면을 돌려준다."""
+    try:
+        message = await interaction.user.send(**screen.send())
+    except discord.Forbidden:
+        return Screen(status.error(texts.SCHEDULER_DM_FAILED), [_retry(OPEN_ID)])
+    url = f"https://discord.com/channels/@me/{message.channel.id}"
+    link = discord.ui.Button(label=texts.SCHEDULER_GO_TO_DM, url=url)
+    return Screen(status.empty(texts.SCHEDULER_SENT), [link])
+
+
+async def _fill(
     interaction: discord.Interaction,
-    excluded: frozenset[str] = frozenset(),
+    draw: Callable[[Deps], Awaitable[Screen]],
+    retry_id: str,
 ) -> None:
-    """`/스케줄러` 본체: defer → (all-off 가드) → build_homeworks → 캐릭터당 PNG 카드 1개씩 followup.
+    """첫 답의 자리를 화면으로 채운다. 실패하면 다시 누를 수 있는 안내로 끝낸다."""
+    try:
+        screen = await draw(interaction.client.deps)  # type: ignore[attr-defined]
+        await interaction.edit_original_response(**screen.edit())
+    except discord.NotFound:  # 그 사이 본인이 메시지를 지웠다
+        log.debug("스케줄러 화면이 지워졌음", exc_info=True)
+    except Exception:
+        log.exception("스케줄러를 열지 못함")
+        screen = Screen(status.error(texts.BROKEN), [_retry(retry_id)])
+        with suppress(discord.HTTPException):
+            await interaction.edit_original_response(**screen.edit())
 
-    등록 캐릭터 4개면 ephemeral 응답 4개(캐릭터당 메시지 1개). excluded(ADR-0014) 묶음은 가리고
-    필터 후 빈 캐릭터는 생략한다. 무상태 — excluded 는 이번 호출에만 적용(저장 안 함).
-    """
-    await defer(interaction, ephemeral=True)
-    if is_all_excluded(excluded):  # 4묶음 전부 끄기 → 빌드(페치) 전 안내
-        await interaction.followup.send(
-            embed=make_embed(_TITLE_HOMEWORK, _MSG_ALL_OFF), ephemeral=True
-        )
-        return
 
-    homeworks, error = await build_homeworks(deps, interaction.user.id)
-    if error is not None:  # 미등록·키없음·캐릭터 0 → 가드 메시지
-        await interaction.followup.send(
-            embed=make_embed(_TITLE_HOMEWORK, error),
-            ephemeral=True,
-            **with_register_prompt(error),
-        )
-        return
+def _retry(custom_id: str) -> discord.ui.Button:
+    return button(texts.RETRY, custom_id, primary=True)
 
-    non_empty = [hw for hw in homeworks if not service.is_empty_filtered(hw, excluded)]
-    if not non_empty:  # 전 캐릭터 (필터 후) 빈 숙제(또는 전부 4xx 스킵)
-        await interaction.followup.send(
-            embed=make_embed(_TITLE_HOMEWORK, _MSG_NO_HOMEWORK), ephemeral=True
-        )
-        return
 
-    now = datetime.now(KST)
-    for homework in non_empty:  # 캐릭터당 메시지 1개(온디맨드 ephemeral)
-        content, png = await build_card_payload(homework, now, excluded)
-        await interaction.followup.send(
-            content=content,
-            file=discord.File(io.BytesIO(png), filename="scheduler_card.png"),
-            ephemeral=True,
-        )
+async def handle_component(interaction: discord.Interaction) -> None:
+    """스케줄러 버튼이면 처리한다(그 외 컴포넌트는 무시)."""
+    custom_id = (interaction.data or {}).get("custom_id", "")
+    if custom_id == OPEN_ID:
+        await handle_open(interaction)
+    elif custom_id.startswith(f"{OPEN_ID}:"):
+        tab = custom_id.removeprefix(f"{OPEN_ID}:")
+        await handle_open(interaction, tab if tab in TABS else None)
+    elif custom_id == HOME_ID and _in_bot_dm(interaction):
+        await _handle_home(interaction)
+
+
+# ── /스케줄러알림 ───────────────────────────────────────────────────────────
 
 
 async def handle_reminder_on(
@@ -194,24 +240,13 @@ def setup(bot: discord.Client) -> None:
     deps: Deps = bot.deps  # type: ignore[attr-defined]
 
     @bot.tree.command(  # type: ignore[attr-defined]
-        name="스케줄러",
-        description="본인 등록 캐릭터 전체의 인게임 스케줄러 숙제 현황을 보여줍니다 (개인 키 필요).",
+        name=OPEN_COMMAND,
+        description="오늘 남은 것을 한 화면으로 봅니다",
     )
     @app_commands.allowed_installs(guilds=True, users=True)
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=False)
-    @app_commands.rename(**_CATEGORY_RENAME)
-    @app_commands.describe(**_ONDEMAND_DESCRIBE)
-    @app_commands.choices(**_CATEGORY_CHOICES)
-    @cooldowns.spec_cooldown()  # 개인 키 1콜 — 스펙류와 동일 10초
-    async def scheduler_command(
-        interaction: discord.Interaction,
-        daily: app_commands.Choice[str] | None = None,
-        weekly: app_commands.Choice[str] | None = None,
-        boss: app_commands.Choice[str] | None = None,
-        guild: app_commands.Choice[str] | None = None,
-    ) -> None:
-        excluded = parse_ondemand(daily, weekly, boss, guild)
-        await handle_scheduler(deps, interaction, excluded)
+    @app_commands.allowed_contexts(guilds=False, dms=True, private_channels=False)
+    async def scheduler_command(interaction: discord.Interaction) -> None:
+        await handle_open(interaction)
 
     # G0 미판정(작업지시서 §7): 유저 설치엔 숨김(users=False). 크론 DM 실검증 통과 시
     # allowed_installs 를 OPEN_INSTALLS 로 플립 한 줄이 후속이다.

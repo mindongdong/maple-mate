@@ -199,8 +199,8 @@ DM에 오지 않는 것: 즉시 카드와 일일 소식(채널에만), 경험치
 - **명령 등록:** `/스케줄러`는 길드 설치와 유저 설치를 모두 허용하고 컨텍스트는 봇 DM만 허용한다
   (`allowed_contexts(guilds=False, dms=True, private_channels=False)`). 서버만 공유한 사람의 봇 DM에 보이는지는 실제 디스코드에서
   확인한다. `DEV_GUILD_ID`로 길드에만 동기화하는 개발 모드에서는 길드 명령이 봇 DM에 나오지 않으므로, 이 명령은 개발 모드에서도
-  글로벌로 동기화한다.
-- **DM 판별:** `interaction.guild_id is None`이면 DM이다. `resolve_scope`와 `DM_WORKSPACE_ID`는 #105에서 없앤다.
+  글로벌로 동기화한다. 이 명령 하나만 등록하고 그 봇의 다른 글로벌 명령은 그대로 둔다.
+- **DM 판별:** `interaction.guild_id is None`이면 DM이다. 그룹 DM은 여럿이 보므로 스케줄러는 서버처럼 누른 사람의 봇 DM으로 보낸다. `resolve_scope`와 `DM_WORKSPACE_ID`는 #105에서 없앤다.
 - **고정 custom_id** (명령 체계 ADR-0034의 규칙을 따른다):
 
   | custom_id | 동작 |

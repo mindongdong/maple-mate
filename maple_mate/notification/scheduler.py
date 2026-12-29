@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..bot import emojis
+from ..bot import emojis, texts
 from ..bot.dm import send_dm
 from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
@@ -32,6 +32,8 @@ from ..leaderboard import service as leaderboard_service
 from ..news.rules import DAY_START_HOUR
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
+from ..scheduler.commands import open_button, settings_button
+from ..scheduler.home import VIEW_TIMEOUT
 from . import notice_service, service
 from .models import NoticeState
 from .notice_service import NoticeItem
@@ -116,6 +118,13 @@ async def _resolve_channel(
         return None
 
 
+def _dm_view() -> discord.ui.View:
+    view = discord.ui.View(timeout=VIEW_TIMEOUT)
+    view.add_item(open_button())
+    view.add_item(settings_button("alert", texts.SCHEDULER_ALERT_SETTINGS))
+    return view
+
+
 async def _dm_embeds(
     bot: discord.Client, user_ids: Sequence[int], embeds: Sequence[discord.Embed]
 ) -> int:
@@ -123,6 +132,7 @@ async def _dm_embeds(
 
     user_ids 는 dm_subscriber_users 가 이미 distinct(글로벌 콘텐츠 디듀프, 결정 6). DM 차단·실패는
     send_dm 이 앱로그만 남기고 False — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
+    마지막 메시지에 스케줄러로 가는 버튼을 단다(ADR-0036 결정 11).
     """
     if not embeds or not user_ids:
         return 0
@@ -134,7 +144,8 @@ async def _dm_embeds(
     for user_id in user_ids:
         delivered = False
         for batch in batches:
-            if await send_dm(bot, user_id, embeds=batch):
+            last = {"view": _dm_view()} if batch is batches[-1] else {}
+            if await send_dm(bot, user_id, embeds=batch, **last):
                 delivered = True
             else:
                 break

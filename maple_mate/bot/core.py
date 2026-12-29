@@ -17,6 +17,7 @@ from ..dependencies import Deps
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import prompt as register_prompt
+from ..scheduler.commands import OPEN_COMMAND
 from . import command_links, emojis, texts
 from .comparison import TooManyTargets
 from .cooldowns import cooldown_embed
@@ -91,9 +92,16 @@ class MapleMateBot(discord.Client):
         if self._dev_guild_id:
             guild = discord.Object(id=self._dev_guild_id)
             self.tree.copy_global_to(guild=guild)
+            # 길드 명령은 봇 DM 에 나오지 않아 봇 DM 의 명령만 글로벌로 올린다(ADR-0036).
+            # 글로벌 sync 는 목록을 통째로 바꿔 그 봇의 다른 명령을 지우므로 하나만 등록한다.
+            dm_command = self.tree.remove_command(OPEN_COMMAND, guild=guild)
             synced = await self.tree.sync(guild=guild)
+            data = await self.http.upsert_global_command(
+                self.application_id, dm_command.to_dict(self.tree)
+            )
+            synced.append(app_commands.AppCommand(data=data, state=self._connection))
             log.info(
-                "슬래시 커맨드 길드 동기화(dev guild=%s): %d개",
+                "슬래시 커맨드 길드 동기화(dev guild=%s, 봇 DM 명령 포함): %d개",
                 self._dev_guild_id,
                 len(synced),
             )
@@ -115,6 +123,7 @@ class MapleMateBot(discord.Client):
             from ..news.commands import handle_component as handle_news
             from ..onboarding.start import handle_component as handle_start
             from ..panel.commands import handle_component as handle_panel
+            from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.server import handle_component as handle_server
 
             await register_prompt.handle_component(interaction)
@@ -123,6 +132,7 @@ class MapleMateBot(discord.Client):
             await handle_compare(interaction)
             await handle_start(interaction)
             await handle_server(interaction)
+            await handle_scheduler(interaction)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """서버에 초대됐다. 켜질 때 이미 있던 서버나 장애에서 돌아온 서버에는 오지 않는다."""
@@ -162,7 +172,7 @@ class MapleMateBot(discord.Client):
         # /비틱은 효용 낮아 봇에서 숨김(ADR-0017 작업지시서 #1). bitik/ 코드·테스트는 보존 —
         # 부활 시 setup_bitik import + 호출 두 줄만 되돌리면 됨.
         setup_leaderboard(self)  # /경험치
-        setup_scheduler(self)  # /스케줄러 · /스케줄러알림 (per-user DM 구독)
+        setup_scheduler(self)  # /스케줄러 (봇 DM) · /스케줄러알림 (per-user DM 구독)
         setup_notification(self)  # /썬데이
         setup_news(self)  # /소식알림 · /소식설정
         setup_guide(self)  # /가이드 (봇 기능 안내 · /핑 흡수)
