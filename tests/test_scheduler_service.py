@@ -6,6 +6,8 @@ DB 함수(구독 토글·조회)·resolve_self 는 pg_insert/delete 통합 영�
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
     BUCKET_DAILY,
@@ -29,12 +31,15 @@ from maple_mate.scheduler.service import (
     by_category,
     difficulty_ko,
     field_counts,
+    home_rows,
     is_empty_filtered,
     parse_homework,
     strip_prefix,
     visible_remaining,
     weekly_boss_limit,
 )
+
+_NONE: frozenset[str] = frozenset()
 
 
 def _sample() -> dict:
@@ -213,7 +218,10 @@ def test_done_by_category():
     assert ContentItem("a", 1, 1).done is True  # binary max1
     assert ContentItem("에픽 : x", 5, 0).done is True  # binary max0, now>0 → 완료
     assert ContentItem("에픽 : x", 0, 0).done is False  # now=0 → 미완료
-    assert ContentItem("[길드] 수로", 9, 0).done is False  # 길드는 완료개념 없음
+    assert (
+        ContentItem("[길드] 수로", 0, 0).done is False
+    )  # 이번 주 점수가 없으면 남은 것
+    assert ContentItem("[길드] 수로", 1, 0).done is True
     assert ContentItem("a", 0, 1, type="quest", quest_state="2").done is True
     assert ContentItem("a", 0, 1, type="quest", quest_state="1").done is False
 
@@ -231,11 +239,11 @@ def test_in_progress_only_count_category():
     assert ContentItem("에픽 : x", 5, 0).in_progress is False  # 이진은 게이지 없음
 
 
-def test_remaining_total_excludes_guild_and_qs0():
+def test_remaining_total_counts_guild_but_not_qs0():
     done, total = parse_homework(_sample()).remaining_total
     # 집계: daily 몬파(F)·소멸(F)·리멘(T) + weekly 에르다(F)·에픽(T) = 5(완2) ; 보스 3(완1)
-    # 길드 지하수로·qs0 탈라하트 제외 → (3, 8)
-    assert (done, total) == (3, 8)
+    # + 길드 지하수로(F). qs0 탈라하트 제외 → (3, 9)
+    assert (done, total) == (3, 9)
 
 
 # ── 작은 순수 헬퍼 ────────────────────────────────────────────────────────────
@@ -306,35 +314,35 @@ def test_boss_counts():
 
 def test_visible_remaining_no_exclusion_matches_total():
     hw = parse_homework(_sample())
-    assert visible_remaining(hw, frozenset()) == hw.remaining_total == (3, 8)
+    assert visible_remaining(hw, frozenset()) == hw.remaining_total == (3, 9)
 
 
 def test_visible_remaining_excludes_boss():
-    # 보스 3(완1) 빠짐 → 콘텐츠 daily3(완1)+weekly2(완1) = 5(완2).
+    # 보스 3(완1) 빠짐 → 콘텐츠 daily3(완1)+weekly2(완1)+길드1 = 6(완2).
     assert visible_remaining(parse_homework(_sample()), frozenset({BUCKET_BOSS})) == (
-        2,
-        5,
-    )
-
-
-def test_visible_remaining_excludes_daily():
-    # 일일 3(완1 리멘) 빠짐 → weekly2(완1)+보스3(완1) = 5(완2).
-    assert visible_remaining(parse_homework(_sample()), frozenset({BUCKET_DAILY})) == (
-        2,
-        5,
-    )
-
-
-def test_visible_remaining_excludes_weekly():
-    # 주간 2(완1 에픽) 빠짐 → daily3(완1)+보스3(완1) = 6(완2).
-    assert visible_remaining(parse_homework(_sample()), frozenset({BUCKET_WEEKLY})) == (
         2,
         6,
     )
 
 
-def test_visible_remaining_guild_exclusion_is_noop():
-    # 길드는 원래 집계 비대상 → 제외해도 헤드라인 불변.
+def test_visible_remaining_excludes_daily():
+    # 일일 3(완1 리멘) 빠짐 → weekly2(완1)+보스3(완1)+길드1 = 6(완2).
+    assert visible_remaining(parse_homework(_sample()), frozenset({BUCKET_DAILY})) == (
+        2,
+        6,
+    )
+
+
+def test_visible_remaining_excludes_weekly():
+    # 주간 2(완1 에픽) 빠짐 → daily3(완1)+보스3(완1)+길드1 = 7(완2).
+    assert visible_remaining(parse_homework(_sample()), frozenset({BUCKET_WEEKLY})) == (
+        2,
+        7,
+    )
+
+
+def test_visible_remaining_excludes_guild():
+    # 주간 목록에 있어도 길드 묶음이다. 주간을 꺼도 남고 길드를 끄면 빠진다.
     hw = parse_homework(_sample())
     assert visible_remaining(hw, frozenset({BUCKET_GUILD})) == (3, 8)
 
@@ -369,3 +377,59 @@ def test_is_empty_filtered_guild_only_character_excluding_guild():
     )
     assert is_empty_filtered(hw, frozenset()) is False
     assert is_empty_filtered(hw, frozenset({BUCKET_GUILD})) is True
+
+
+# ── 홈의 줄 (#181) ───────────────────────────────────────────────────────────
+
+
+def _character(name: str, *, left=(0, 0, 0, 0), done=0) -> Homework:
+    """left = 일일, 주간, 보스, 길드의 남은 수. done = 끝낸 일일의 수."""
+    daily, weekly, boss, guild = left
+    return Homework(
+        name,
+        "스카니아",
+        285,
+        [ContentItem("일일", 0, 1)] * daily + [ContentItem("끝냄", 1, 1)] * done,
+        [ContentItem("주간", 0, 1)] * weekly
+        + [ContentItem("[길드] 수로", 0, 0)] * guild,
+        [BossItem("스우", "hard", False)] * boss,
+        0,
+        12,
+    )
+
+
+def test_home_row_counts_what_is_left_by_bucket():
+    [row] = home_rows([("o1", _character("핑크빈", left=(3, 2, 3, 0), done=9))], _NONE)
+    assert (row.ocid, row.name, row.count, row.done) == ("o1", "핑크빈", 8, 9)
+    assert row.left == ((BUCKET_DAILY, 3), (BUCKET_WEEKLY, 2), (BUCKET_BOSS, 3))
+
+
+def test_home_row_counts_guild_until_it_has_a_score():
+    [row] = home_rows([("o1", _character("핑크빈", left=(0, 0, 0, 1)))], _NONE)
+    assert (row.left, row.done) == (((BUCKET_GUILD, 1),), 0)
+    scored = replace(_character("핑크빈"), weekly=[ContentItem("[길드] 수로", 1, 0)])
+    [row] = home_rows([("o1", scored)], _NONE)
+    assert (row.left, row.done) == ((), 1)
+
+
+def test_home_rows_put_the_most_left_first():
+    """남은 수가 같으면 받은 순서(레벨이 높은 순)다."""
+    given = [
+        ("끝냄", _character("끝냄", done=5)),
+        ("둘", _character("둘", left=(1, 1, 0, 0))),
+        ("다섯", _character("다섯", left=(0, 0, 5, 0))),
+        ("또 둘", _character("또 둘", left=(0, 0, 2, 0))),
+    ]
+    assert [r.name for r in home_rows(given, _NONE)] == ["다섯", "둘", "또 둘", "끝냄"]
+
+
+def test_home_rows_drop_characters_without_anything():
+    unavailable_quest = ContentItem("탈라하트", 0, 0, type="quest", quest_state="0")
+    given = [
+        ("빈", _character("빈")),
+        ("못 하는 퀘스트만", replace(_character("x"), daily=[unavailable_quest])),
+        ("길드만", _character("길드만", left=(0, 0, 0, 1))),
+        ("보임", _character("보임", left=(1, 0, 0, 2), done=1)),
+    ]
+    [row] = home_rows(given, frozenset({BUCKET_GUILD}))
+    assert (row.name, row.count, row.done) == ("보임", 1, 1)

@@ -14,6 +14,7 @@ import argparse
 import io
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import discord
@@ -42,9 +43,12 @@ from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
+from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
+from maple_mate.scheduler.category_filter import ALL_BUCKETS
+from maple_mate.scheduler.service import HomeRow
 
 _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
@@ -295,6 +299,49 @@ def _hardest_items() -> bytes:
     return render_items(_MAIN_SLOTS, people)
 
 
+def _row(name: str, *left: int, done: int = 0) -> HomeRow:
+    """left = 일일, 주간, 보스, 길드의 남은 수."""
+    pairs = zip(ALL_BUCKETS, left, strict=False)
+    return HomeRow(name, name, tuple((b, n) for b, n in pairs if n), done)
+
+
+def _home(*rows: HomeRow) -> bytes:
+    """그림이 있는 직업만 다 끝낸 표정(E09)이 있다. 긴 이름은 그림 없이 그린다."""
+    looks, faces = ("archer", "warrior", "arc", "pirate"), {}
+    for i, row in enumerate(rows):
+        emotion = "E02" if row.count else "E09"
+        picture = _CHARACTERS / f"{looks[i % 4]}_A00_{emotion}.png"
+        faces[row.ocid] = None if row.name == LONG else picture.read_bytes()
+    return render_scheduler_home(rows, faces, date(2026, 12, 28))
+
+
+_THREE_LEFT = (
+    _row("핑크빈", 3, 2, 3, done=9),
+    _row("별사탕", 2, 1, 3, done=9),
+    _row("초록달팽이", done=11),
+)
+
+
+def _home_of(count: int) -> bytes:
+    """뒤의 1/4 은 다 끝냈다."""
+    rows = []
+    for i in range(count):
+        left = [max(n - i // 3, 0) for n in (6, 3, 8, 1)] if i < count * 3 // 4 else []
+        name = f"{_FRIENDS[i % 10][0]}{i // 10 or ''}"
+        rows.append(_row(name, *left, done=3 + i * 5 % 9))
+    return _home(*rows)
+
+
+def _hardest_home(*more: HomeRow) -> bytes:
+    """가장 긴 이름, 두 자리 수, 하나도 안 끝낸 캐릭터와 하나만 남은 캐릭터."""
+    return _home(
+        _row(LONG, 14, 12, 12, 3, done=8),
+        _row("가나다라마바", 10, 10, 12, 3),
+        _row("별사탕", 0, 0, 1, done=40),
+        *more,
+    )
+
+
 # 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
 # 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
@@ -376,6 +423,17 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "등록 완료": lambda: render_registered("단풍이", 285, "스카니아", _picture("mage")),
     "등록 완료, 긴 이름과 그림 없음": lambda: render_registered(
         LONG, 300, "챌린저스4", None
+    ),
+    "스케줄러 홈, 1명": lambda: _home(_THREE_LEFT[0]),
+    "스케줄러 홈, 3명": lambda: _home(*_THREE_LEFT),
+    "스케줄러 홈, 10명": lambda: _home_of(10),
+    "스케줄러 홈, 25명": lambda: _home_of(25),
+    "스케줄러 홈, 다 끝낸 날": lambda: _home(
+        _row("핑크빈", done=17), _row("별사탕", done=15), _row("초록달팽이", done=11)
+    ),
+    "스케줄러 홈, 긴 이름과 그림 없음": _hardest_home,
+    "스케줄러 홈, 한 줄에 둘 긴 이름": lambda: _hardest_home(
+        _row("다라마바사아", done=41), _row("주황버섯", 1, done=41)
     ),
     "빈 상태": lambda: status.empty("API 키를 한 번 등록하면 바로 비교할 수 있어요"),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
