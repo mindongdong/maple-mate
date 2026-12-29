@@ -43,6 +43,7 @@ from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
+from maple_mate.bot.scheduler_detail_card import Section, render_scheduler_detail
 from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.status import Missing, missing_lines
@@ -378,6 +379,31 @@ def _hardest_home(*more: HomeRow) -> bytes:
     )
 
 
+def _detail(row: HomeRow, info: str, *sections: Section, look="archer_A00_E02"):
+    face = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
+    return render_scheduler_detail(row, info, sections, face)
+
+
+def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
+    """일곱 제목에 남은 것 count 개."""
+    titles = {
+        "일일": "오늘까지",
+        "주간": "",
+        "일간 보스": "오늘까지",
+        "주간 보스": "수요일까지",
+        "월간 보스": "이달 말까지",
+        "보스": "",
+        "길드": "",
+    }
+    sections = [
+        Section(title, due, tuple((f"{name}{i or ''}", "익스트림") for i in range(n)))
+        for i, (title, due) in enumerate(titles.items())
+        if (n := count // 7 + (i < count % 7))
+    ]
+    row = _row(LONG, count, done=3)
+    return _detail(row, "Lv.300 · 챌린저스4", *sections, **kwargs)
+
+
 # 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
 # 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
@@ -487,6 +513,25 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "스케줄러 홈, 긴 이름과 그림 없음": _hardest_home,
     "스케줄러 홈, 한 줄에 둘 긴 이름": lambda: _hardest_home(
         _row("다라마바사아", done=41), _row("주황버섯", 1, done=41)
+    ),
+    "스케줄러 상세": lambda: _detail(
+        _THREE_LEFT[0],
+        "Lv.287 · 스카니아",
+        Section(
+            "일일",
+            "오늘까지",
+            (("유령선 EX", ""), ("스타포스 필드", ""), ("경험치 획득", "")),
+        ),
+        Section("주간", "", (("몬스터파크", "7/14"), ("에픽 던전", ""))),
+        Section("주간 보스", "수요일까지", (("루시드", "하드"), ("윌", "하드"))),
+        Section("월간 보스", "이달 말까지", (("검은 마법사", "하드"),)),
+    ),
+    "스케줄러 상세, 다 끝냄": lambda: _detail(
+        _THREE_LEFT[2], "Lv.285 · 스카니아", look="warrior_A00_E09"
+    ),
+    "스케줄러 상세, 40개": lambda: _hardest_detail(40),
+    "스케줄러 상세, 긴 이름과 그림 없음": lambda: _hardest_detail(
+        7, "최초의 대적자와 함께 오는 아주 긴 이름의 보스", look=None
     ),
     "빈 상태": lambda: status.empty("API 키를 한 번 등록하면 바로 비교할 수 있어요"),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),

@@ -79,11 +79,11 @@ def render_scheduler_home(
             line, column = divmod(i, 2)
             x, y = _S4 + column * (width + _S2), _TOP + line * (height + _S2)
             _half_row(c, row, image, x, y, width)
-    return _png(c.image)
+    return png(c.image)
 
 
-def _png(image: Image.Image) -> bytes:
-    """25명이면 그림이 커서 `Canvas.png` 로는 0.5초를 넘는다.
+def png(image: Image.Image) -> bytes:
+    """긴 카드(25명의 홈, 항목 40개의 상세)는 `Canvas.png` 로 0.5초를 넘는다.
 
     색은 반으로 줄인 그림에서 고르고, 토큰의 색은 달라지지 않게 먼저 넣는다.
     """

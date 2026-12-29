@@ -229,7 +229,7 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "다른 부위 고르기"
 COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
 
-# ── 스케줄러 (#180, #181) ───────────────────────────────────────────────────
+# ── 스케줄러 (#180, #181, #182) ─────────────────────────────────────────────
 
 SCHEDULER_OPEN = "스케줄러 열기"
 SCHEDULER_OPEN_IN_DM = "DM에서 스케줄러 열기"
@@ -244,6 +244,16 @@ SCHEDULER_ALERT_OFF = "알림이 꺼져 있어요"
 SCHEDULER_TURN_ON_ALERT = "알림 켜기"
 SCHEDULER_PICK = "캐릭터 골라서 자세히 보기"
 SCHEDULER_ALL = "전체 보기"
+SCHEDULER_DAILY = "일일"
+SCHEDULER_WEEKLY = "주간"
+SCHEDULER_BOSS_DAILY = "일간 보스"
+SCHEDULER_BOSS_WEEKLY = "주간 보스"
+SCHEDULER_BOSS_MONTHLY = "월간 보스"
+SCHEDULER_BOSS = "보스"
+SCHEDULER_GUILD = "길드"
+SCHEDULER_DUE_TODAY = "오늘까지"
+SCHEDULER_DUE_WEDNESDAY = "수요일까지"
+SCHEDULER_DUE_MONTH = "이달 말까지"
 SCHEDULER_REFRESH = "새로고침"
 SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
 SCHEDULER_EMPTY = (

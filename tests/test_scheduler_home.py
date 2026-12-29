@@ -13,7 +13,7 @@ from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.registration.prompt import KEY_BUTTON_ID
-from maple_mate.scheduler import commands, fetch, home
+from maple_mate.scheduler import commands, detail, fetch, home
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
     BUCKET_DAILY,
@@ -91,6 +91,7 @@ def mine(monkeypatch):
         state.subscription = Subscription(discord_user_id, hour, excluded)
 
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
+    monkeypatch.setattr(detail, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home.service, "resolve_self_characters", resolve)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
     monkeypatch.setattr(home.service, "set_subscription", set_subscription)
@@ -319,21 +320,6 @@ async def test_opening_again_uses_the_values_at_hand(mine, press):
     await press()
     opened = await press("mm:sch:open", at=1)
     assert opened.steps == ["send", "edit"] and _states(mine) == 3
-
-
-async def test_picking_a_character(mine, press):
-    screen = _changed(await press("mm:sch:char", value="bean"))
-    assert len(screen["attachments"]) == 1
-    assert _items(screen) == (None, [("전체 보기", "mm:sch:home")])
-
-
-@pytest.mark.parametrize("value", ["someone-else", "", "<@1>"])
-async def test_an_unknown_character_stays_home(mine, press, value):
-    await press()
-    before = list(mine.nexon.calls)
-    screen = _changed(await press("mm:sch:char", value=value))
-    assert len(_items(screen)[0]) == 3
-    assert mine.nexon.calls == before
 
 
 @pytest.mark.parametrize("custom_id", ["mm:me:home", "mm:me:alert"])
