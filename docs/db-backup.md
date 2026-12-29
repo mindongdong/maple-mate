@@ -38,7 +38,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    | 설정 | 값 |
    | --- | --- |
    | Source Repo | `mindongdong/maple-mate` |
-   | Branch | `renewal`의 검토한 커밋 하나에 고정한다. 그래야 `renewal`에 머지한 코드가 저절로 운영에서 돌지 않는다. 리뉴얼이 main에 나간 뒤 `main`으로 바꾼다 |
+   | Branch | `renewal`. 자동 배포를 끄고(Railway MCP로 연결할 때는 `commitSha`로 검토한 커밋에 고정한다) 바뀐 것을 검토한 뒤 손으로 배포한다. 켜 두면 `renewal`에 머지한 코드가 저절로 운영 DB를 상대로 돈다. 리뉴얼이 main에 나간 뒤 `main`으로 바꾼다 |
    | Root Directory | `/ops/backup` |
    | Watch Paths | `/ops/backup/**` |
    | Cron Schedule | `40 19 * * *` (UTC. 한국 시각 04:40) |
@@ -66,7 +66,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
 
 6. **설정 다시 보기:** 배포 뒤 `Settings`에서 Restart Policy가 `Never`이고 Healthcheck Path가 비어 있는지 다시 본다. `Never`가 아니면 한 번 실패할 때 여러 번 다시 돌아 옛 백업을 밀어낼 수 있다.
 7. **맥미니 CLI 준비:** `brew install railway`, `railway login`, 레포 폴더에서 `railway link`로 이 프로젝트와 운영 환경을 고른다.
-8. **첫 실행:** `railway cron run --service db-backup`을 실행하고 확인 질문에 `y`로 답한다. 이 명령은 실행을 예약만 하고 로그를 보여 주지 않는다. 다시 누르지 말고 몇 분 뒤 화면의 실행 기록에서 로그를 연다. 끝에 `백업 완료`와 파일 이름, 크기, SHA-256이 나온다. 보고 나면 `railway logout`을 한다.
+8. **첫 실행:** `railway cron run --service db-backup`을 실행하고 확인 질문에 `y`로 답한다. 이 명령은 실행을 예약만 하고 로그를 보여 주지 않는다. 다시 누르지 말고 몇 분 뒤 화면의 실행 기록에서 로그를 연다. 끝에 `백업 완료`와 파일 이름, 크기, SHA-256이 나온다. 1.0.0 전에는 그 위에 `읽기 전용이라 성공 시각은 DB에 적지 않았다`가 있어야 한다. 없으면 `PGOPTIONS`를 다시 본다. 보고 나면 `railway logout`을 한다.
 9. **다음 날:** 04:40 뒤의 실행이 하나 더 성공했는지 본다.
 
 ## 확인
