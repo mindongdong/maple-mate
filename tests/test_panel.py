@@ -20,7 +20,6 @@ from maple_mate.panel import commands as panel
 _BASE = 1_000_000.0  # 0 epoch 은 Cooldown 의 time.time() 폴백에 걸린다(test_cooldowns 와 동일)
 _HANDLERS = (
     "handle_spec",
-    "handle_item",
     "handle_leaderboard",
     "handle_starforce",
     "handle_potential",
@@ -233,17 +232,15 @@ async def test_user_menus_target_the_picked_member(bot, calls, monkeypatch):
 
     await _menu(bot, "스펙 보기").callback(me, picked)
     await _menu(bot, "나와 비교").callback(me, picked)
-    await _menu(bot, "아이템 보기").callback(me, picked)
 
     assert calls == [
         ("handle_spec", "DEPS", ([picked],)),
         ("handle_versus", "DEPS", (me, picked)),
-        ("handle_item", "DEPS", (panel.MENU_ITEM_SLOT, [picked])),
     ]
 
 
 def test_user_menus_carry_spec_cooldown(bot):
     # `나와 비교` 는 `/비교` 처럼 넥슨을 부를 때만 기다린다(compare/limits.py).
-    for name, count in (("스펙 보기", 1), ("나와 비교", 0), ("아이템 보기", 1)):
+    for name, count in (("스펙 보기", 1), ("나와 비교", 0)):
         checks = [c for c in _menu(bot, name).checks if "cooldown" in c.__qualname__]
         assert len(checks) == count, name

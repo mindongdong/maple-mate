@@ -40,6 +40,7 @@ class FakeNexon:
         self.level: dict[str, float] = {}  # ocid → 레벨 + 경험치
         self.power: dict[str, int] = {}
         self.fail: dict[str, str] = {}  # ocid → 넥슨 오류 코드
+        self.worn: dict[str, list[dict]] = {}  # ocid → 아이템 비교가 받을 장비
         self.latency = 0.0
         self.picture_latency = 0.0
         self.calls: Counter[str] = Counter()
@@ -102,7 +103,9 @@ class FakeNexon:
                 "access_flag": "true",
             },
             "character/stat": m.stat,
-            "character/item-equipment": m.equipment,
+            "character/item-equipment": (
+                {"item_equipment": self.worn[ocid]} if self.worn else m.equipment
+            ),
             "character/set-effect": m.set_effect,
             "character/hyper-stat": m.hyper_stat,
             "character/ability": m.ability,

@@ -1,6 +1,7 @@
 """모든 카드와 상태 화면을 파일로 뽑고 기준 이미지와 견준다 (#97, #98).
 
-이름과 수치는 지어낸 값이고 캐릭터 그림은 `site/scripts/characters/` 에 있는 것만 쓴다.
+이름과 수치는 지어낸 값이고 캐릭터 그림은 `site/scripts/characters/`, 장비 그림은
+`docs/mockups/item/icons/` 에 있는 것만 쓴다.
 
 실행(레포 루트):
     PYTHONPATH=. uv run python scripts/card_gallery.py            # .cards/ 에 원본과 gallery.png
@@ -36,6 +37,7 @@ from maple_mate.bot.character_card import (
     render_character_list,
     render_registered,
 )
+from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
@@ -47,6 +49,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
 BASELINES = _ROOT / "tests/cards"
 _CHARACTERS = _ROOT / "site/scripts/characters"
+_ICONS = _ROOT / "docs/mockups/item/icons"
 UPDATE = "의도한 변경이면 `PYTHONPATH=. uv run python scripts/card_gallery.py --update`"
 
 LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
@@ -195,6 +198,73 @@ def _hardest_page() -> bytes:
     return render_rank_page("전투력 전체 순위", 120, cells)
 
 
+_MAIN_SLOTS = ("무기", "보조무기", "엠블렘")
+
+
+def _gear(icon: str | None, star=0, potential=None, additional=None) -> Gear:
+    picture = (_ICONS / f"{icon}.png").read_bytes() if icon else None
+    return Gear(picture, star, potential, additional)
+
+
+def _wearer(place: int, *gears: Gear | None, mine: bool = False) -> Wearer:
+    name, *_, look, _ = _FRIENDS[place - 1]
+    return Wearer(name, _picture(look), gears, mine)
+
+
+def _items(*places: int, badge=None) -> bytes:
+    """무기·보조무기·엠블렘. 6위가 나다."""
+    legendary, unique, epic, rare = "레전드리", "유니크", "에픽", "레어"
+    worn = {
+        1: (
+            _gear("bow", 22, legendary, legendary),
+            _gear("quiver", 0, legendary, unique),
+            _gear("emblem_gold", 0, legendary, legendary),
+        ),
+        2: (
+            _gear("sword", 22, legendary, unique),
+            _gear("medal", 0, unique, epic),
+            _gear("emblem_gold", 0, legendary, unique),
+        ),
+        3: (
+            _gear("hammer", 21, unique, epic),
+            _gear("shield", 0, epic, rare),
+            _gear("emblem_silver", 0, unique, epic),
+        ),
+        6: (
+            _gear("staff", 17, epic, rare),
+            _gear("book", 0, unique),
+            _gear("emblem_silver", 0, rare),
+        ),
+    }
+    people = [_wearer(place, *worn[place], mine=place == 6) for place in places]
+    return render_items(_MAIN_SLOTS, people, badge=badge)
+
+
+def _one_slot() -> bytes:
+    """고른 부위 한 줄."""
+    people = [
+        _wearer(2, _gear("hat_warrior", 21, "레전드리", "에픽")),
+        _wearer(1, _gear("hat_archer", 22, "레전드리", "유니크")),
+        _wearer(3, _gear("hat_thief", 17, "유니크", "에픽")),
+        _wearer(6, _gear("hat_warrior", 0, "레어"), mine=True),
+    ]
+    return render_items(("모자",), people)
+
+
+def _hardest_items() -> bytes:
+    """끼지 않은 부위와 등급이 없는 장비도 섞는다."""
+    best = "레전드리", "레전드리"
+    people = [
+        Wearer(LONG, None, (_gear(None, 30, *best), _gear(None, 0, *best), None)),
+        Wearer("가나다라마바", None, (_gear("bow", 0, *best), None, None), True),
+        _wearer(
+            3, None, _gear("shield", 15, None, "에픽"), _gear("emblem_gold", 0, "에픽")
+        ),
+        _wearer(7, _gear("hammer"), _gear("medal"), _gear("emblem_silver")),
+    ]
+    return render_items(_MAIN_SLOTS, people)
+
+
 # 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
 # 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
@@ -252,6 +322,11 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], badge=STALE
     ),
     "전체 순위, 긴 이름과 그림 없음": _hardest_page,
+    "아이템, 한 명": lambda: _items(6),
+    "아이템, 두 명": lambda: _items(6, 1),
+    "아이템, 네 명": lambda: _items(2, 1, 3, 6, badge=CHALLENGERS),
+    "아이템, 다른 부위": _one_slot,
+    "아이템, 긴 이름과 그림 없음": _hardest_items,
     "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
     "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
     "소식, 긴 이름과 그림 없음": _hardest_news,

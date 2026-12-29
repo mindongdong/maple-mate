@@ -166,6 +166,9 @@ def _contrast(a: str, b: str) -> float:
             for background in tokens.COLOR
             if background in ("accent", "neutral") or background.startswith("grade-")
         ),
+        *(  # 아이템 표의 등급 글자
+            (grade, "bg") for grade in tokens.COLOR if grade.startswith("grade-")
+        ),
         ("name", "line"),  # 단상 숫자
         ("badge", "badge-bg"),
     ],

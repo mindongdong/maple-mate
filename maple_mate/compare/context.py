@@ -59,7 +59,7 @@ class Screen:
     cast: Sequence[Player]  # `아이템` 이 비교할 사람
     missing: Sequence[tuple[str, Missing]]
     as_of: datetime
-    buttons: Sequence[discord.ui.Button] = ()
+    buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴
     private: bool = False  # 연 사람이 눌러도 그 메시지를 바꾸지 않고 본인에게만 답한다
 
 

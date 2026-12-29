@@ -1,8 +1,7 @@
-"""`/스펙` · `/아이템` 디스코드 어댑터 (얇은 전달 계층). 로직은 service + 공유 머신.
+"""`/스펙` 디스코드 어댑터 (얇은 전달 계층). 로직은 service + 공유 머신.
 
 - `/스펙`: 1명=상세, 2~5명=비교 카드(ADR-0033). 무인자=본인 포함 랜덤 최대 5명(ADR-0008 개정).
 - 대상 = 유저 슬롯 + `닉네임`(쉼표 구분, 합쳐 최대 5명 — 미등록 캐릭터는 게스트 대상, ADR-0021).
-- `/아이템`: build 5 에서 추가.
 """
 
 from __future__ import annotations
@@ -705,62 +704,6 @@ def setup(bot: discord.Client) -> None:
         await handle_spec(
             deps,
             interaction,
-            members,
-            parse_mode(mode),
-            nicknames=comparison.parse_nicknames(nicknames),
-        )
-
-    @bot.tree.command(  # type: ignore[attr-defined]
-        name="아이템",
-        description="부위별 스타포스·잠재·옵션을 비교합니다 (미지정 시 본인 포함 랜덤 최대 10명).",
-    )
-    @app_commands.allowed_installs(guilds=True, users=False)
-    @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
-    @app_commands.rename(
-        part="부위",
-        member1="대상1",
-        member2="대상2",
-        member3="대상3",
-        member4="대상4",
-        member5="대상5",
-        nicknames="닉네임",
-        mode="모드",
-    )
-    @app_commands.describe(
-        part="조회할 장비 부위",
-        member1="비교 대상 (미지정 시 이 서버 참여자 중 본인 포함 랜덤 최대 10명)",
-        member2="추가 비교 대상",
-        member3="추가 비교 대상",
-        member4="추가 비교 대상",
-        member5="추가 비교 대상",
-        nicknames=comparison.NICKNAMES_DESCRIBE,
-        mode=MODE_DESCRIBE,
-    )
-    @app_commands.choices(
-        part=[app_commands.Choice(name=slot, value=slot) for slot in SLOT_CHOICES],
-        mode=MODE_CHOICES,
-    )
-    @app_commands.autocomplete(nicknames=comparison.nickname_autocomplete(deps))
-    @cooldowns.spec_cooldown()
-    @comparison.target_limit_check()  # 쿨다운보다 먼저 실행 — 거부가 쿨다운을 소모하지 않음
-    async def item_command(
-        interaction: discord.Interaction,
-        part: app_commands.Choice[str],
-        member1: discord.Member | None = None,
-        member2: discord.Member | None = None,
-        member3: discord.Member | None = None,
-        member4: discord.Member | None = None,
-        member5: discord.Member | None = None,
-        nicknames: str | None = None,
-        mode: app_commands.Choice[str] | None = None,
-    ) -> None:
-        members = [
-            m for m in (member1, member2, member3, member4, member5) if m is not None
-        ]
-        await handle_item(
-            deps,
-            interaction,
-            part.value,
             members,
             parse_mode(mode),
             nicknames=comparison.parse_nicknames(nicknames),

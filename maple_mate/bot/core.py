@@ -155,7 +155,7 @@ class MapleMateBot(discord.Client):
         setup_compare(self)  # /비교
         setup_registration(self)
         setup_union(self)
-        setup_character(self)  # /스펙 · /아이템
+        setup_character(self)  # /스펙
         setup_mychar(self)  # /내캐릭터 (본인 캐릭터끼리 비교 — 솔로 모드)
         setup_history(self)  # /스타포스
         setup_potential(self)  # /잠재
