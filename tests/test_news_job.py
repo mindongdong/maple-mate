@@ -774,8 +774,11 @@ async def test_old_join_button_opens_start_and_does_not_join(
 ):
     """새 참여는 강화·파괴 소식도 켠다. 그 말이 있는 동의 화면을 거쳐야 한다."""
 
-    async def nothing(*args, **kwargs):
-        return []
+    async def characters(*args):
+        return [start.service.CharacterInfo("o", "캐릭", 200, True)]
+
+    async def no_picture(*args):
+        return None
 
     async def edit(**kwargs):
         edits.append(kwargs)
@@ -783,13 +786,12 @@ async def test_old_join_button_opens_start_and_does_not_join(
     for name in ("is_member", "has_personal_key"):
         fake = getattr(commands if name == "has_personal_key" else service, name)
         monkeypatch.setattr(people, name, fake)
-    monkeypatch.setattr(start.service, "get_characters", nothing)
-    monkeypatch.setattr(start, "sync_characters", nothing)
+    monkeypatch.setattr(start.service, "get_characters", characters)
+    monkeypatch.setattr(start, "render_list", no_picture)
     start._OPEN_COOLDOWN._buckets.clear()
     edits: list[dict] = []
     message = _Message(ephemeral=not on_board)
     interaction = _interaction(commands.JOIN_ID, user_id=user_id, message=message)
-    interaction.client.deps.cipher = None
     interaction.edit_original_response = edit
     await commands.handle_component(interaction)
     assert store.members == [1, 2]

@@ -37,12 +37,22 @@ START_KEY_MODAL = "API 키 등록"
 START_KEY_LABEL = "넥슨 개인 API 키"
 START_KEY_SAFE = "키는 암호화해서 보관하고, 채널에 남지 않아요"
 START_KEY_REJECTED = "이 키로는 조회할 수 없어요"
+START_KEY_RECOPY = "키를 다시 복사해서 넣어 주세요"
+START_KEY_UNCHECKED = (
+    "지금은 넥슨에서 키를 확인할 수 없어요. 잠시 뒤에 다시 넣어 주세요"
+)
 START_KEY_AGAIN = "다시 입력"
+START_NO_LIST = "키는 저장했어요. 지금은 넥슨에서 기록을 불러올 수 없어요"
+START_NO_CHARACTER = "이 키의 계정에는 아직 메이플 캐릭터가 없어요"
+START_RELOAD = "다시 불러오기"
+START_OTHER_KEY = "다른 키 입력"
 START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"
 START_CONSENT = (
     "참여한 친구에게 내 캐릭터가 보이고, 나도 친구를 볼 수 있어요."
     " 강화 성공과 파괴도 올라가고, 내 설정에서 끌 수 있어요"
 )
+START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
+START_TOP_LEVELS = "레벨이 높은 캐릭터부터 가져왔어요"
 START_JOIN = "참여하기"
 START_LATER = "나중에"
 START_LATER_NOTICE = "키와 캐릭터는 저장했어요. 참여는 언제든 할 수 있어요"

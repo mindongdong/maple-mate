@@ -2,7 +2,7 @@
 
 본인만 보는 메시지 한 장이 단계마다 바뀐다: 키 안내 → 캐릭터와 참여 동의 → 비교. 단계는 저장하지 않고
 키와 참여에서 읽으므로(`stage_of`) 그만뒀다 와도, 봇이 재시작해도 이어진다. 누른 사람만 다루고,
-채널에 공개된 메시지에서 누르면 본인만 보는 새 메시지로 답한다.
+채널에 공개된 메시지에서 누르면 본인만 보는 새 메시지로 답한다. 동의는 보여 줄 캐릭터가 있을 때만 묻는다(#107).
 """
 
 from __future__ import annotations
@@ -17,18 +17,20 @@ import discord
 from ..bot import cooldowns, status, texts
 from ..bot.embeds import make_embed
 from ..bot.scope import in_uninvited_guild
-from ..compare import people
+from ..compare import ids, people
 from ..compare.people import Standing
 from ..dependencies import Deps
 from ..news.service import join
 from ..registration import service
 from ..registration.auto_sync import sync_characters
 from ..registration.commands import render_list
+from ..registration.realm import realm_of
 
 log = logging.getLogger(__name__)
 
 OPEN_ID, KEY_ID = "mm:start:open", "mm:start:key"
 JOIN_ID, LATER_ID = "mm:start:join", "mm:start:later"
+SUBMIT_ID = "mm:start:submit"  # 입력창 제출
 _KEY_SITE = "https://openapi.nexon.com"
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 _MODAL_TIMEOUT = 600.0
@@ -67,25 +69,56 @@ def _screen(
     return {"embed": embed, "attachments": files, "view": view}
 
 
+def _key_site() -> discord.ui.Button:
+    return discord.ui.Button(label=texts.START_KEY_SITE, url=_KEY_SITE)
+
+
 def key_guide() -> dict:
     return _screen(
         make_embed(texts.START_KEY_TITLE, texts.START_KEY_GUIDE),
+        [_button(texts.START_KEY_INPUT, KEY_ID), _key_site()],
+    )
+
+
+def key_rejected() -> dict:
+    """넥슨이 거절했거나 모양이 틀린 키."""
+    embed = status.error(texts.START_KEY_RECOPY)
+    embed.title = texts.START_KEY_REJECTED
+    return _screen(embed, [_button(texts.START_KEY_AGAIN, KEY_ID), _key_site()])
+
+
+def key_unchecked() -> dict:
+    """넥슨이 답하지 못해 키를 확인하지 못했다. 키는 저장되지 않았다."""
+    embed = status.error(texts.START_KEY_UNCHECKED)
+    return _screen(embed, [_button(texts.START_KEY_AGAIN, KEY_ID)])
+
+
+def no_characters() -> dict:
+    """키는 저장했고, 계정에 캐릭터가 없다."""
+    return _screen(
+        status.empty(texts.START_NO_CHARACTER),
         [
-            _button(texts.START_KEY_INPUT, KEY_ID),
-            discord.ui.Button(label=texts.START_KEY_SITE, url=_KEY_SITE),
+            _button(texts.START_RELOAD, OPEN_ID),
+            _button(texts.START_OTHER_KEY, KEY_ID, primary=False),
         ],
     )
 
 
-def _rejected() -> dict:
-    return _screen(
-        status.error(texts.START_KEY_REJECTED), [_button(texts.START_KEY_AGAIN, KEY_ID)]
-    )
+def list_unavailable() -> dict:
+    """키는 저장했는데 캐릭터 목록을 받지 못했다."""
+    return _screen(status.error(texts.START_NO_LIST), [start_button(texts.RETRY)])
 
 
 async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
+    lines = []
+    if len({realm_of(c.world) for c in characters}) > 1:
+        lines.append(texts.START_TWO_WORLDS)
+    if len(characters) >= service.MAX_CHARACTERS_PER_USER:
+        lines.append(texts.START_TOP_LEVELS)
     return _screen(
-        make_embed(texts.START_CONSENT_TITLE, texts.START_CONSENT),
+        make_embed(
+            texts.START_CONSENT_TITLE, texts.START_CONSENT, footer=" · ".join(lines)
+        ),
         [
             _button(texts.START_JOIN, JOIN_ID),
             _button(texts.START_LATER, LATER_ID, primary=False),
@@ -145,8 +178,9 @@ async def stage_of(deps: Deps, interaction: discord.Interaction) -> Standing:
     )
 
 
-async def _sync(deps: Deps, user_id: int) -> None:
-    await sync_characters(
+async def _sync(deps: Deps, user_id: int) -> bool:
+    """계정의 캐릭터를 가져온다. 목록을 못 받았으면 False."""
+    return await sync_characters(
         nexon=deps.nexon,
         cipher=deps.cipher,
         session_factory=deps.session_factory,
@@ -162,17 +196,31 @@ async def _open(deps: Deps, interaction: discord.Interaction) -> None:
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
     me = interaction.user.id
+    listed = True
     if not await service.get_characters(deps.session_factory, me):
-        await _sync(deps, me)  # 키만 저장되고 목록을 못 받았던 사람
-    await after_key(deps, interaction)
+        listed = await _sync(deps, me)  # 목록을 못 받았거나 캐릭터가 없던 사람
+    await after_key(deps, interaction, listed=listed)
 
 
 async def _ask_key(deps: Deps, interaction: discord.Interaction) -> None:
     # 입력창은 첫 답으로만 열 수 있다. 여기서 DB 나 넥슨을 기다리지 않는다.
-    await interaction.response.send_modal(KeyModal(timeout=_MODAL_TIMEOUT))
+    await interaction.response.send_modal(
+        KeyModal(timeout=_MODAL_TIMEOUT, custom_id=SUBMIT_ID)
+    )
 
 
-async def _submit(deps: Deps, interaction: discord.Interaction, api_key: str) -> None:
+def _typed_key(interaction: discord.Interaction) -> str:
+    """제출 데이터의 글상자 값. 없거나 글자열이 아니면 빈 글이고, 틀린 키로 다룬다."""
+    for label in interaction.data.get("components") or ():
+        value = (label.get("component") or {}).get("value")
+        if isinstance(value, str):
+            return value.strip()
+    return ""
+
+
+async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
+    # 비교가 실패했을 때의 `다시 시도`. 입력창 제출은 버튼으로 다시 누를 수 없다.
+    interaction.extras["retry"] = ids.compare_id("power", None)
     if await _too_soon(interaction, _SUBMIT_COOLDOWN, KEY_ID):
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
@@ -181,25 +229,31 @@ async def _submit(deps: Deps, interaction: discord.Interaction, api_key: str) ->
         cipher=deps.cipher,
         session_factory=deps.session_factory,
         discord_user_id=interaction.user.id,
-        api_key=api_key.strip(),
+        api_key=_typed_key(interaction),
     )
     if result.ok:
-        await _sync(deps, interaction.user.id)
-        await after_key(deps, interaction)
+        listed = await _sync(deps, interaction.user.id)
+        await after_key(deps, interaction, listed=listed)
     elif result.error == service.KEY_REJECTED:
-        await _show(interaction, _rejected())
-    else:  # 넥슨이 답하지 못했다. 키는 저장되지 않았다
-        embed = status.error(texts.BROKEN)
-        await _show(interaction, _screen(embed, [start_button(texts.RETRY)]))
+        await _show(interaction, key_rejected())
+    else:
+        await _show(interaction, key_unchecked())
 
 
-async def after_key(deps: Deps, interaction: discord.Interaction) -> None:
-    """키가 있는 사람의 다음 화면. `불러오는 중` 을 띄운 뒤에 부른다."""
-    if await stage_of(deps, interaction) is Standing.READY:
-        await after_join(deps, interaction)
-        return
+async def after_key(
+    deps: Deps, interaction: discord.Interaction, *, listed: bool
+) -> None:
+    """키가 있는 사람의 다음 화면. `불러오는 중` 을 띄운 뒤에 부른다.
+
+    listed = 방금 캐릭터 목록을 받았는지. 저장된 캐릭터가 없을 때만 쓴다.
+    """
     characters = await service.get_characters(deps.session_factory, interaction.user.id)
-    await _show(interaction, await consent(deps, characters))
+    if not characters:
+        await _show(interaction, no_characters() if listed else list_unavailable())
+    elif await stage_of(deps, interaction) is Standing.READY:
+        await after_join(deps, interaction)
+    else:
+        await _show(interaction, await consent(deps, characters))
 
 
 async def _join(deps: Deps, interaction: discord.Interaction) -> None:
@@ -227,19 +281,13 @@ async def _later(deps: Deps, interaction: discord.Interaction) -> None:
 
 
 class KeyModal(discord.ui.Modal, title=texts.START_KEY_MODAL):
+    """띄우기만 한다. 제출은 버튼처럼 `handle_component` 가 받아, 오래 열어 두었거나 봇이 재시작해도 이어진다."""
+
     api_key = discord.ui.Label(
         text=texts.START_KEY_LABEL,
         description=texts.START_KEY_SAFE,
         component=discord.ui.TextInput(placeholder=texts.KEY_PLACEHOLDER, min_length=1),
     )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        key = self.api_key.component.value
-
-        async def step(deps: Deps, interaction: discord.Interaction) -> None:
-            await _submit(deps, interaction, key)
-
-        await _safely(interaction, step)
 
 
 _STEPS: dict[str, Step] = {
@@ -247,6 +295,7 @@ _STEPS: dict[str, Step] = {
     KEY_ID: _ask_key,
     JOIN_ID: _join,
     LATER_ID: _later,
+    SUBMIT_ID: _submit,
 }
 
 
@@ -256,7 +305,7 @@ async def handle_open(interaction: discord.Interaction) -> None:
 
 
 async def handle_component(interaction: discord.Interaction) -> None:
-    """시작하기 버튼이면 처리한다(그 외 컴포넌트는 무시). 봇이 있는 서버에서만 받는다."""
+    """시작하기의 버튼과 입력창 제출이면 처리한다(그 외는 무시). 봇이 있는 서버에서만 받는다."""
     step = _STEPS.get((interaction.data or {}).get("custom_id", ""))
     if step is None or interaction.guild_id is None or in_uninvited_guild(interaction):
         return
