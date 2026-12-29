@@ -114,7 +114,7 @@ class MapleMateBot(discord.Client):
             self.scheduler = start_scheduler(self, self.deps)
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
-        """고정 custom_id 버튼 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 하는 버튼(ADR-0026)."""
+        """고정 custom_id 버튼·입력창 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 한다(ADR-0026)."""
         if interaction.type is discord.InteractionType.component:
             from ..compare.commands import handle_component as handle_compare
             from ..news.commands import handle_component as handle_news
@@ -130,6 +130,10 @@ class MapleMateBot(discord.Client):
             await handle_start(interaction)
             await handle_server(interaction)
             await handle_scheduler(interaction)
+        elif interaction.type is discord.InteractionType.modal_submit:
+            from ..onboarding.start import handle_component as handle_start
+
+            await handle_start(interaction)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """서버에 초대됐다. 켜질 때 이미 있던 서버나 장애에서 돌아온 서버에는 오지 않는다."""

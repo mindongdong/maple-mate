@@ -63,6 +63,7 @@ class Click:
     def __init__(self, sf, nexon, custom_id="", guild_id=GUILD, user_id=ME) -> None:
         self.shown: list[dict] = []
         self.data = {"custom_id": custom_id}
+        self.extras: dict = {}
         self.guild_id = guild_id
         self.user = SimpleNamespace(id=user_id)
         self.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True))
@@ -109,6 +110,14 @@ async def _register(sf, nexon, user_id=ME) -> None:
     assert result.ok
 
 
+async def _submit(sf, nexon) -> Click:
+    click = Click(sf, nexon, start.SUBMIT_ID)
+    box = {"type": 4, "value": "live_fake"}
+    click.data["components"] = [{"type": 18, "component": box}]
+    await start.handle_component(click)
+    return click
+
+
 def _characters(url: str) -> dict[str, tuple]:
     rows = fetch(
         url,
@@ -127,10 +136,7 @@ def test_one_key_then_only_consent_in_the_next_server(user_db):
             return click
 
         assert (await press(start.OPEN_ID, GUILD)).buttons == [start.KEY_ID]
-        modal = start.KeyModal(timeout=1)
-        modal.api_key.component._value = "live_fake"
-        submitted = Click(sf, nexon)
-        await modal.on_submit(submitted)
+        submitted = await _submit(sf, nexon)
         assert submitted.buttons == [start.JOIN_ID, start.LATER_ID]
         assert (nexon.verified, nexon.listed) == (1, 1)
         await press(start.JOIN_ID, GUILD)
@@ -151,6 +157,16 @@ def test_one_key_then_only_consent_in_the_next_server(user_db):
     assert members == [(GUILD, ME, True, True), (OTHER_GUILD, ME, True, True)]
     assert fetch(user_db, "SELECT count(*) FROM user_profile") == [(1,)]
     assert sorted(_characters(user_db)) == [f"o{i:02}" for i in range(2, 12)]
+
+
+def test_an_account_without_characters_only_keeps_the_key(user_db):
+    nexon = Nexon(count=0)
+    submitted = bot(user_db, lambda sf: _submit(sf, nexon))
+    assert submitted.buttons == [start.OPEN_ID, start.KEY_ID]
+    kept = "SELECT count(*) FROM user_profile WHERE api_key_encrypted IS NOT NULL"
+    assert fetch(user_db, kept) == [(1,)]
+    assert _characters(user_db) == {}
+    assert fetch(user_db, "SELECT count(*) FROM news_member") == [(0,)]
 
 
 def test_saved_characters_keep_their_marks(user_db):
