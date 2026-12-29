@@ -35,7 +35,8 @@ def report(conn: Connection, master_key: str | None) -> bool:
         raise AccountMergeError(
             f"DB의 리비전이 {LEGACY_REVISION}이 아니라 {revision}이다"
         )
-    merged = merge_accounts(read_legacy(conn), master_key)
+    legacy = read_legacy(conn)
+    merged = merge_accounts(legacy, master_key)
     counts = expected_counts(conn)
 
     print("이관 뒤의 건수")
@@ -54,12 +55,26 @@ def report(conn: Connection, master_key: str | None) -> bool:
     conflicts = sum(row["key_merge_notice"] for row in merged.user_profile)
     print(f"서버마다 키가 다른 유저: {conflicts}")
     print(f"참여 중이지만 키가 없는 유저: {len(merged.members_without_key)}")
+    # 키를 지웠거나 넣지 않은 서버에서도 다른 서버에 남은 키가 유저의 키가 된다. 그 서버의 참여가 남아 있으면
+    # 키로 보는 강화 운도 그 서버의 비교에 나온다
+    regained = {
+        (r.guild_id, r.discord_user_id)
+        for r in legacy.registrations
+        if r.api_key_encrypted is None and r.discord_user_id in merged.users_with_key
+    }
+    shown = regained & {(m.guild_id, m.discord_user_id) for m in legacy.members}
+    print(f"키가 없던 서버에 다른 서버의 키가 쓰이는 유저: {_users(regained)}")
+    print(f"그중 그 서버에 참여 중이라 강화 운도 비교에 나오는 유저: {_users(shown)}")
     print(f"복호화 실패: {len(merged.failures)}")
     for guild_id, user_id in merged.failures:
         print(f"- 서버 {guild_id}, 유저 {user_id}")
     if mismatched:
         print(f"병합 결과와 건수가 다른 테이블: {', '.join(mismatched)}")
     return not merged.failures and not mismatched
+
+
+def _users(places: set[tuple[int, int]]) -> int:
+    return len({user_id for _, user_id in places})
 
 
 async def main() -> bool:
