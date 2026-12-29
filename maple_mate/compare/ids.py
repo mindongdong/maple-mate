@@ -15,6 +15,7 @@ _WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
 _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
 
 _DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+_PAGE = re.compile(r"[0-9]{1,3}")
 _USERS = re.compile(r"[0-9a-z]{1,13}(\.[0-9a-z]{1,13}){0,3}")
 
 
@@ -26,6 +27,11 @@ def compare_id(field: str, world: Realm | None) -> str:
 def pair_id(field: str, world: Realm | None, user_ids: Iterable[int]) -> str:
     """`나와 비교` 카드. 두 사람을 담아 누가 눌러도 같은 두 사람이 나온다."""
     return f"mm:pair:{field}:{_WORLD_CODES[world]}:{pack_users(user_ids)}"
+
+
+def rank_id(field: str, world: Realm | None, page: int) -> str:
+    """page 0 은 누른 사람이 있는 쪽."""
+    return f"mm:rank:{field}:{_WORLD_CODES[world]}:{page}"
 
 
 def split(custom_id: str) -> tuple[str, list[str]] | None:
@@ -40,6 +46,14 @@ def read_spot(values: list[str]) -> tuple[str, Realm | None] | None:
         case [field, world] if field in _FIELDS and world in _WORLDS:
             return field, _WORLDS[world]
     return None
+
+
+def read_rank(values: list[str]) -> tuple[str, Realm | None, int] | None:
+    """[분야, 월드, 쪽] → 값."""
+    spot = read_spot(values[:2])
+    if spot is None or len(values) != 3 or not _PAGE.fullmatch(values[2]):
+        return None
+    return *spot, int(values[2])
 
 
 def pack_users(user_ids: Iterable[int]) -> str:

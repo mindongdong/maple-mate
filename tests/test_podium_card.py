@@ -91,6 +91,32 @@ def test_face_cells_sit_below_and_gather_in_the_middle(monkeypatch, count):
     assert ("나" in [value for value, *_ in drawn]) == (count > 1)
 
 
+@pytest.mark.parametrize(("count", "rows"), [(4, 2), (6, 2), (7, 3)])
+def test_more_cells_take_more_rows(monkeypatch, count, rows):
+    drawn = texts(monkeypatch)
+    cells = [RankCell(4 + i, f"칸{i}", "2억") for i in range(count)]
+    image = opened(_podium(*[_stand()] * 3, cells=cells))
+    assert image.height / 2 == 466 + rows * 80
+    at = {value: (x, y) for value, x, y, *_ in drawn}
+    rows_of = [{at[f"칸{i}"][1] for i in range(k, min(k + 3, count))} for k in (0, 3)]
+    assert [len(ys) for ys in rows_of] == [1, 1]
+    if count in (4, 7):  # 혼자 남은 칸은 가운데
+        assert at[f"칸{count - 1}"][0] == pytest.approx(at["칸1"][0])
+
+
+def test_cells_are_drawn_once_and_stay_still(monkeypatch):
+    drawn = texts(monkeypatch)
+    stands = [_stand(frames=[_frame(i) for i in range(4)])] * 3
+    cells = [RankCell(4 + i, f"칸{i}", "2억") for i in range(7)]
+    gif = Image.open(io.BytesIO(_podium(*stands, cells=cells, badge="챌린저스")))
+    assert [value for value, *_ in drawn].count("칸6") == 1
+    below = []
+    for i in range(4):
+        gif.seek(i)
+        below.append(gif.convert("RGB").crop((0, 900, *gif.size)).tobytes())
+    assert gif.n_frames == 4 and len(set(below)) == 1
+
+
 def test_badge_adds_a_row_and_moves_nothing_else():
     cells = [RankCell(5, "별사탕", "2억")]
     plain = opened(_podium(_stand(), _stand(), cells=cells))
