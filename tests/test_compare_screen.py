@@ -134,7 +134,7 @@ async def test_two_people_and_one_person(server, monkeypatch):
     server.targets[Realm.MAIN].pop()
     alone = await _run(server, 1)
     assert files(alone.result)[0].filename == "compare.png"
-    assert labels(alone.result) == []
+    assert labels(alone.result) == [texts.INVITE_BUTTON]
 
 
 # ── 볼 수 있는 사람 ─────────────────────────────────────────────────────────
@@ -245,7 +245,7 @@ async def test_my_private_message_changes_in_place(server):
         "mm:rank:power:main:1",
         "mm:pair:power:main:1.2",
         "mm:item:compare:power:main:1.2:weapon",
-        "mm:invite",
+        "mm:invite:1",
     ],
 )
 async def test_a_button_that_is_gone_opens_the_default_for_me(server, custom_id):
