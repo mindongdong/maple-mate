@@ -1,4 +1,4 @@
-"""run_sunday_job 오케스트레이션 단위테스트 — 가지치기 순서 + 발송→마킹 (작업지시서 Q3·Q4·#3).
+"""run_sunday_job 오케스트레이션 단위테스트 — 가지치기 순서 + 마킹→발송 (작업지시서 Q3·Q4·#3).
 
 모든 I/O(DB·넥슨·디스코드)를 페이크로 막고 제어흐름만 검증한다. 실 스케줄러/디스코드
 통합은 일회성 스크립트로 확인(작업지시서 Q8)하므로 여기선 다루지 않는다.
@@ -85,11 +85,11 @@ def patched(monkeypatch):
     return calls, state
 
 
-async def test_happy_path_broadcasts_then_marks(patched):
+async def test_happy_path_marks_then_broadcasts(patched):
     calls, _ = patched
     await scheduler.run_sunday_job(bot=object(), deps=_deps())
-    # 순서: 주차→채널→페치→발송→마킹.
-    assert calls == ["already_sent", "channels", "fetch", "broadcast", "mark"]
+    # 순서: 주차→채널→페치→마킹→발송. 보내다 멈춘 잡을 다시 돌려도 두 번 보내지 않는다(#157).
+    assert calls == ["already_sent", "channels", "fetch", "mark", "broadcast"]
 
 
 async def test_already_sent_skips_everything(patched):

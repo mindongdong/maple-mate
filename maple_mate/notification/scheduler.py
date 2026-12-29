@@ -2,7 +2,7 @@
 
 전달-무관 service 위에 Discord 발송과 스케줄을 얹는 얇은 어댑터. 봇이 스케줄러를 소유한다
 (`start_scheduler`/`shutdown`). 잡 본체(`run_sunday_job`)는 주차 dedup·채널 0개·매칭 0개를
-순서대로 가지치기한 뒤 발송→마킹한다. `broadcast_sunday`/`build_event_embeds` 는 미래의
+순서대로 가지치기한 뒤 마킹→발송한다. `broadcast_sunday`/`build_event_embeds` 는 미래의
 수동 썬데이 HTTP 엔드포인트(설계 §4, 현재 보류)가 재사용할 수 있도록 채널 목록을 받는다.
 """
 
@@ -74,6 +74,9 @@ EMBEDS_PER_MESSAGE = 10
 
 # 스케줄러 알리미: 매시 정각(분=0) 디스패치. 그 시(hour) per-user 구독을 조회해 DM(ADR-0012 결정 4).
 SCHEDULER_REMINDER_MINUTE = 0
+# 놓친 정시 알림은 30분까지만 따라잡는다. 받을 사람을 지금의 시(hour)로 찾으므로 그 시를 넘기면 안 되고,
+# 이미 받은 사람은 하루 한 번 표시(#183)로 빠진다.
+SCHEDULER_REMINDER_MISFIRE_GRACE = 30 * 60
 
 # 문의의 답(#161): 분류가 끝난 문의가 있는지 10분마다 본다.
 CS_ANSWERS_EVERY = timedelta(minutes=10)
@@ -85,6 +88,15 @@ NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
 JOB_KEY = "job:"
 # 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
 JOB_LATE_AFTER = timedelta(hours=1)
+# 놓친 잡 다시 돌리기(#157). 잡 정보가 메모리에만 있어 봇이 다시 뜨면 그사이의 예정이 사라진다.
+CATCH_UP_EVERY = timedelta(minutes=10)
+CATCH_UP_FIRST = timedelta(seconds=30)  # 봇이 뜨고 첫 확인까지
+CATCH_UP_TRIES = 3  # 같은 예정 시각을 다시 돌리는 횟수
+# `catch_up:<id>` 행의 last_identifier 에 "<예정 시각> <횟수>". 잡이 봇을 죽여도 횟수가 남는다.
+CATCH_UP_KEY = "catch_up:"
+_JUST_DUE = timedelta(minutes=1)  # 방금 시작했을 잡은 스케줄러에 맡긴다
+_running: set[str] = set()  # 이 봇에서 도는 중인 잡
+
 # 봇 밖에서 도는 잡. 끝나면 같은 자리에 시각을 남긴다(ops/backup/backup.sh, #159). 시각을 바꾸면
 # Railway 예약 서비스의 Cron Schedule 도 바꾼다.
 OUTSIDE_JOBS = {"db_backup": CronTrigger(hour=4, minute=40, timezone=KST_ZONE)}
@@ -219,7 +231,7 @@ async def manual_broadcast_sunday(
 
 
 async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
-    """정기 잡: 주차 체크→스킵 / 채널·구독자 0→스킵 / 매칭 0→스킵 / 채널 발송 + 개인 DM → 마킹.
+    """정기 잡: 주차 체크→스킵 / 채널·구독자 0→스킵 / 매칭 0→스킵 / 마킹 → 채널 발송 + 개인 DM.
 
     채널 발송과 병행해 개인 DM 구독자(kind=sunday)에게도 같은 이벤트를 DM 한다(ADR-0017).
     공지·썬데이는 글로벌 콘텐츠라 user distinct(dm_subscriber_users) 로 다중 길드 중복을 막고,
@@ -254,6 +266,9 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
         log.info("썬데이 잡 스킵: 매칭 이벤트 0건(마킹 안 함)")
         return
 
+    # 보내기 전에 표시한다. 보내다 멈춘 잡을 다시 돌려도(#157) 같은 알림이 두 번 나가지 않는다.
+    # 채널 부분 실패와도 무관하다(Q3③) — 같은 주 재시도 폭주 방지.
+    await service.mark_week_sent(session_factory, week_id)
     sent = await broadcast_sunday(bot, channels, events)
     dm_sent = (
         await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
@@ -268,8 +283,6 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
         dm_sent,
         len(dm_users),
     )
-    # 채널 부분 실패와 무관하게 마킹 강행(Q3③) — 같은 주 재시도 폭주 방지.
-    await service.mark_week_sent(session_factory, week_id)
 
 
 async def _fetch_admin_channel(
@@ -522,7 +535,11 @@ async def _run_once(
             log.info("잡 스킵: 다른 봇이 실행 중 (%s)", job_id)
             return
         started = datetime.now(KST)
-        await job(bot, deps)
+        _running.add(job_id)
+        try:
+            await job(bot, deps)
+        finally:
+            _running.discard(job_id)
         await mark_run(session, job_id, started)
         await session.commit()
 
@@ -546,6 +563,55 @@ async def last_runs(
             )
         )
         return {category.removeprefix(JOB_KEY): at for category, at in rows}
+
+
+def missed_jobs(
+    scheduler: AsyncIOScheduler, runs: dict[str, datetime], now: datetime
+) -> dict[str, datetime]:
+    """다시 돌릴 잡 id → 놓친 예정 시각. 유예(misfire_grace_time)를 따로 주지 않은 잡은 다음 차례를 기다린다."""
+    missed: dict[str, datetime] = {}
+    for job in scheduler.get_jobs():
+        grace = timedelta(seconds=job.misfire_grace_time)
+        due = job.trigger.get_next_fire_time(None, now - grace)
+        if due > now - _JUST_DUE or job.id in _running:
+            continue
+        if switches.is_off(switches.JOBS.get(job.id)):
+            continue
+        last = runs.get(job.id)
+        if last is None or last < due:
+            missed[job.id] = due
+    return missed
+
+
+async def run_catch_up_job(bot: discord.Client, deps: Deps) -> None:
+    """놓친 잡의 다음 실행을 지금으로 당긴다. 실행은 평소처럼 `_run_once` 가 한다."""
+    if bot.discord_state() != "ok":
+        return  # 보내지 못한 채 끝나면 돈 것으로 남는다
+    await switches.refresh(deps.session_factory)  # 뜰 때 읽지 못했을 수 있다
+    runs = await last_runs(deps.session_factory)
+    now = datetime.now(KST)
+    for job_id, due in missed_jobs(bot.scheduler, runs, now).items():
+        if await _take_try(deps.session_factory, job_id, due):
+            log.info("놓친 잡을 다시 돌림: %s (예정 %s)", job_id, due)
+            bot.scheduler.modify_job(job_id, next_run_time=now)
+
+
+async def _take_try(
+    session_factory: async_sessionmaker[AsyncSession], job_id: str, due: datetime
+) -> bool:
+    """이 예정 시각을 다시 돌리는 횟수를 먼저 센다. 다 썼으면 False."""
+    key, at = CATCH_UP_KEY + job_id, f"{due:%Y-%m-%dT%H:%M}"
+    async with session_factory() as session:
+        row = await session.get(NoticeState, key)
+        before, _, count = ((row and row.last_identifier) or "").partition(" ")
+        tries = int(count) if before == at else 0
+        if tries >= CATCH_UP_TRIES:
+            return False
+        await session.merge(
+            NoticeState(category=key, last_identifier=f"{at} {tries + 1}")
+        )
+        await session.commit()
+    return True
 
 
 def job_states(
@@ -630,7 +696,7 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         max_instances=1,
     )
     # 스케줄러 알리미: 매시 정각 1개 잡이 그 시(hour) per-user 구독을 조회해 DM 발송(ADR-0012
-    # 결정 4 — per-minute 디스패처 회피). 미발화 따라잡기 없음(놓친 시각의 숙제 알림은 stale).
+    # 결정 4 — per-minute 디스패처 회피).
     from ..scheduler.broadcast import run_scheduler_reminder_job
 
     scheduler.add_job(
@@ -639,6 +705,7 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         args=["scheduler_reminder", run_scheduler_reminder_job, bot, deps],
         id="scheduler_reminder",
         name="스케줄러 알리미",
+        misfire_grace_time=SCHEDULER_REMINDER_MISFIRE_GRACE,
         coalesce=True,
         max_instances=1,
     )
@@ -692,6 +759,18 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         args=["cs_answers", run_answers_job, bot, deps],
         id="cs_answers",
         name="문의의 답",
+        coalesce=True,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(CATCH_UP_EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["catch_up", run_catch_up_job, bot, deps],
+        id="catch_up",
+        name="놓친 잡 다시 돌리기",
+        next_run_time=datetime.now(KST) + CATCH_UP_FIRST,
         coalesce=True,
         max_instances=1,
     )

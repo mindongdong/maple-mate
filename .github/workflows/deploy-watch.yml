@@ -1,0 +1,77 @@
+name: Deploy watch
+
+# Railway가 새 배포가 떴다고 GitHub에 남기면 10분 지켜본다 (#157). 비밀을 쓰므로 PR과 푸시에서는 돌지 않는다
+on:
+  deployment_status:
+  workflow_dispatch:  # 시험. 지금 배포가 나쁘다면 무엇을 할지 장애 채널에 알리기만 한다
+
+permissions:
+  contents: read
+
+env:
+  OPS_ENVIRONMENT: adequate-eagerness / production  # Railway의 `프로젝트 / 환경`
+  OPS_SHA: ${{ github.event.deployment.sha }}
+
+jobs:
+  check:
+    # Vercel의 미리보기도 같은 이벤트로 온다
+    if: >-
+      github.repository == 'mindongdong/maple-mate' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.deployment_status.state == 'success' &&
+          github.event.deployment.environment == 'adequate-eagerness / production' &&
+          github.event.deployment.creator.login == 'railway-app[bot]'
+        )
+      )
+    # 더 새 배포가 뜨면 앞의 것은 그만 본다. Vercel의 이벤트가 끊지 않게 환경과 상태로 나눈다
+    concurrency:
+      group: deploy-watch-${{ github.event.deployment.environment }}-${{ github.event.deployment_status.state }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      previous: ${{ steps.check.outputs.previous }}
+    steps:
+      # 배포된 커밋이 아니라 main의 코드로 본다. 되돌릴 곳을 찾으려면 기록 전체가 필요하다
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      # Watch의 마지막 상태. 직전 배포가 정상이었는지 본다. 읽지 못하면 되돌리지 않는다
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: .watch
+          key: watch-latest  # 이 이름으로 저장하는 곳은 없다
+          restore-keys: watch-
+      - id: check
+        run: python3 -m ops.deploy_guard check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OPS_AUTO_RESTORE: ${{ vars.OPS_AUTO_RESTORE }}
+          OPS_HEALTH_URL: ${{ secrets.OPS_HEALTH_URL }}
+          OPS_DISCORD_WEBHOOK: ${{ secrets.OPS_DISCORD_WEBHOOK }}
+          OPS_TEST: ${{ github.event_name == 'workflow_dispatch' }}
+          OPS_WATCH_STATE: .watch/state.json
+
+  # main에 쓰는 권한은 되돌릴 때만 도는 이 잡에만 있다
+  restore:
+    needs: check
+    # 장애 채널에 올리지 못해 check가 실패로 끝나도 정한 대로 되돌린다
+    if: ${{ !cancelled() && needs.check.outputs.previous && vars.OPS_AUTO_RESTORE == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: python3 -m ops.deploy_guard restore
+        env:
+          OPS_PREVIOUS: ${{ needs.check.outputs.previous }}
+          OPS_DISCORD_WEBHOOK: ${{ secrets.OPS_DISCORD_WEBHOOK }}

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from maple_mate.error_log import watch as bot_watch
 from ops import watch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,6 +158,15 @@ def test_older_bot_without_the_new_fields_is_fine(world):
     assert world.posts == [] and world.printed == "정상\n"
 
 
+def test_words_are_the_same_as_the_bots():
+    """`ops` 는 `maple_mate` 를 가져오지 않아 같은 말을 따로 둔다. 한쪽만 바뀌면 여기서 걸린다."""
+    assert watch.NAMES.items() <= bot_watch.NAMES.items()
+    for item, words in watch.PROBLEMS.items():
+        for value in [*bot_watch._PROBLEMS[item], *words, "ok", "unknown", None, "?"]:
+            body = {item: value}
+            assert watch.readings(body)[item] == bot_watch.readings(body)[item], value
+
+
 def test_a_blink_inside_one_run_is_not_trouble(world):
     world.run((503, {}), (503, {}), (200, OK))
     assert world.posts == [] and world.asked == 3
@@ -224,6 +234,48 @@ def test_state_is_saved_only_when_it_changes(world):
     assert world.output.read_text() == "changed=true\n" * 2
 
 
+@pytest.fixture
+def restarts(world):
+    """한 번 돌 때마다 다시 켜기를 불렀는지."""
+
+    def run(*answers) -> list[bool]:
+        called = []
+        for answer in answers:
+            world.output.write_text("")
+            assert world.run(answer) == 0
+            called.append("restart=true" in world.output.read_text())
+        return called
+
+    return run
+
+
+GONE, ALIVE = (502, ""), (200, OK)
+
+
+def test_silent_bot_is_restarted_once_on_the_third_run(restarts):
+    assert restarts(*[GONE] * 6) == [False, False, True, False, False, False]
+
+
+def test_restart_needs_three_in_a_row_and_a_told_recovery_starts_over(restarts):
+    assert not any(restarts(GONE, GONE, ALIVE, GONE, GONE, ALIVE, ALIVE))
+    assert restarts(GONE, GONE, GONE, ALIVE, GONE, GONE, GONE)[3:] == [False] * 4
+    restarts(ALIVE, ALIVE)  # 복구를 알렸다
+    assert restarts(GONE, GONE, GONE) == [False, False, True]
+
+
+def test_answering_bot_is_never_restarted(restarts):
+    """DB나 디스코드가 끊긴 봇은 다시 켜도 낫지 않는다."""
+    assert not any(restarts(*[(200, DB_DOWN)] * 5))
+
+
+def test_restart_does_not_depend_on_the_channel(world):
+    world.hook_code = 404
+    for _ in range(3):
+        world.output.write_text("")
+        world.run(GONE)
+    assert "restart=true" in world.output.read_text()
+
+
 def test_broken_state_file_starts_over(world):
     world.state.parent.mkdir()
     world.state.write_text("{")
@@ -264,10 +316,19 @@ def test_secrets_are_out_of_reach_of_pull_requests():
 def test_token_is_read_only_and_actions_are_pinned():
     assert FLOW["permissions"] == {"contents": "read"} and "permissions" not in JOB
     uses = re.findall(r"uses: (.*)", TEXT)
-    assert len(uses) == 3
+    assert len(uses) == 4
     for line in uses:
         assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}  # v\d+\.\d+\.\d+", line), line
     assert JOB["steps"][0]["with"]["persist-credentials"] is False
+
+
+def test_only_the_restart_job_can_write_to_main():
+    restart = FLOW["jobs"]["restart"]
+    assert restart["permissions"] == {"contents": "write", "deployments": "read"}
+    assert "needs.watch.outputs.restart == 'true'" in restart["if"]
+    assert JOB["outputs"] == {"restart": "${{ steps.watch.outputs.restart }}"}
+    assert restart["steps"][0]["with"]["ref"] == "main"
+    assert "OPS_HEALTH_URL" not in json.dumps(restart)
 
 
 def test_state_survives_a_red_run_and_runs_do_not_overlap():
