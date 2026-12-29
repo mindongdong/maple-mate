@@ -18,6 +18,11 @@ RUN uv sync --frozen --no-dev
 # 2) 앱 소스 + alembic 설정/마이그레이션.
 COPY . .
 
+# root 가 아닌 사용자로 돈다. /app 은 root 소유라 봇이 자기 코드를 바꾸지 못한다.
+# 홈은 uv 캐시(~/.cache/uv)에 필요하다 — 없으면 uv run 이 뜨지 않는다.
+RUN useradd --create-home mate
+USER mate
+
 # 마이그레이션 적용 후 봇 기동(유료 preDeploy 회피, 단일 인스턴스라 동시성 충돌 없음).
 # DATABASE_URL(postgresql://)은 코드/alembic 이 asyncpg 로 정규화한다.
 CMD ["sh", "-c", "uv run --no-sync alembic upgrade head && uv run --no-sync python -m maple_mate"]

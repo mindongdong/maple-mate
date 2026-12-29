@@ -66,10 +66,12 @@ async def on_app_command_error(
 
 class MapleMateBot(discord.Client):
     def __init__(self, *, deps: Deps, dev_guild_id: int | None):
-        intents = discord.Intents.default()
-        # members 특권 인텐트(ADR-0015) — /스타포스·/잠재가 등록자의 서버 표시명을 get_member 로
-        # 안정 해석하기 위함. ⚠️ Discord 개발자 포털 Server Members Intent 토글 + 재배포 필수.
-        intents.members = True
+        # 쓰는 것만 요청한다(docs/STATE.md).
+        # guilds: 서버와 채널 캐시 — 소식을 올릴 곳을 찾고 서버에서 나간 것을 안다.
+        # members(특권, ADR-0015): 서버 별명과 서버를 떠났는지 — 소식의 guild.chunk,
+        # /스타포스·/잠재·카드의 get_member. ⚠️ 개발자 포털의 Server Members Intent 가
+        # 꺼져 있으면 디스코드가 연결을 끊어(4014) 봇이 뜨지 않는다.
+        intents = discord.Intents(guilds=True, members=True)
         # 비교 임베드의 유저 태그(@닉)는 '누가 어떤 캐릭 주인'인지 표시용 — 핑(알림)은 울리지
         # 않도록 전역 차단. (임베드 본문 멘션은 기본적으로 핑 안 하지만 명시적으로 무력화)
         super().__init__(

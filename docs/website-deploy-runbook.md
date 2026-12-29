@@ -24,7 +24,7 @@ Vercel 은 이 저장소의 **하위 디렉터리** `site/` 를 루트로 배포
    | 키 | 값(예) | 용도 |
    |---|---|---|
    | `NEXT_PUBLIC_SITE_URL` | `https://<확정도메인>` | OG·canonical URL 절대경로 |
-   | `NEXT_PUBLIC_INVITE_URL` | `https://discord.com/oauth2/authorize?client_id=<봇ID>&scope=bot%20applications.commands` | 히어로/시작하기 초대 CTA |
+   | `NEXT_PUBLIC_INVITE_URL` | `https://discord.com/oauth2/authorize?client_id=<봇ID>&scope=bot%20applications.commands&permissions=52224` | 히어로/시작하기 초대 CTA |
    두 값은 `site/lib/site.ts` 가 읽는다. 미설정 시 플레이스홀더로 폴백(빌드는 통과하나 초대 링크가 동작 안 함).
 5. Deploy.
 

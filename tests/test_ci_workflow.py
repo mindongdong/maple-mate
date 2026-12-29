@@ -103,3 +103,14 @@ def test_dependabot_covers_every_lock_file():
     covered = {(u["package-ecosystem"], u["directory"]) for u in config["updates"]}
     assert covered == {("uv", "/"), ("npm", "/site"), ("github-actions", "/")}
     assert all(u["schedule"]["interval"] == "weekly" for u in config["updates"])
+
+
+def test_image_check_runs_without_secrets():
+    runs = [step.get("run", "") for step in CI["jobs"]["migrations"]["steps"]]
+    assert "docker build -t maple-mate ." in runs
+    assert not re.search(r"\$\{\{[^}]*(secrets|github\.token)", TEXT)
+
+
+def test_container_does_not_run_as_root():
+    dockerfile = (GITHUB.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^USER (.+)$", dockerfile, re.M)[-1:] == ["mate"]
