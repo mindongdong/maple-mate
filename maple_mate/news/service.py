@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -21,6 +22,8 @@ from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each
 from .models import NewsMember, NewsPairState, NewsState
 from .rules import Entry, PairKey, PairState
+
+log = logging.getLogger(__name__)
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -305,35 +308,34 @@ async def save_state(
 # ── 넥슨 조회 ───────────────────────────────────────────────────────────────
 
 
-async def fetch_current(
-    deps: Deps, targets: Sequence[Target], cache: dict[str, dict] | None = None
-) -> dict[str, Current]:
+async def fetch_current(deps: Deps, targets: Sequence[Target]) -> dict[str, Current]:
     """참여 캐릭터의 현재 레벨·경험치·외형. 실패한 캐릭터는 결과에서 빠진다.
 
-    cache 를 넘기면 여러 서버에 등록된 같은 캐릭터를 한 번만 조회한다.
+    여러 서버에 있는 캐릭터도 한 번만 조회한다. 실패해도 다시 부르지 않는다.
     """
-    seen = {} if cache is None else cache
 
     async def fetch(ocid: str) -> tuple[str, dict]:
-        if ocid not in seen:
-            seen[ocid] = await deps.nexon.character_basic(ocid, fresh=True)
-        return ocid, seen[ocid]
+        return ocid, await deps.nexon.character_basic(ocid, fresh=True)
 
-    outcomes = await fetch_each(
-        targets=targets,
-        nexon=deps.nexon,
-        session_factory=deps.session_factory,
-        command="소식알림",
-        fetch=fetch,
-    )
     result: dict[str, Current] = {}
-    for outcome in outcomes:
-        if not outcome.ok:
+    for target in {t.ocid: t for t in targets}.values():
+        try:
+            [outcome] = await fetch_each(
+                targets=[target],
+                nexon=deps.nexon,
+                session_factory=deps.session_factory,
+                command="소식알림",
+                fetch=fetch,
+            )
+            if not outcome.ok:
+                continue
+            ocid, basic = outcome.data
+            entry = to_entry(basic)
+        except Exception:  # 한 캐릭터의 오류가 모든 서버의 소식을 막지 않는다
+            log.exception("소식 조회 실패 (user=%s)", target.discord_user_id)
             continue
-        ocid, basic = outcome.data
-        entry = to_entry(basic)
         # ocid 가 바뀐 캐릭터는 다음 확인에서 새 ocid 로 첫 확인을 한다.
-        if entry is not None and ocid == outcome.target.ocid:
+        if entry is not None and ocid == target.ocid:
             result[ocid] = Current(
                 entry=entry,
                 image_url=basic.get("character_image"),

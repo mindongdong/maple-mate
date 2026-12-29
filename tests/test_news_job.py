@@ -15,8 +15,10 @@ from maple_mate.news.messages import Message
 from maple_mate.news.rules import DAY_START_HOUR, Entry, PairState
 from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
+from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
 from maple_mate.onboarding import start
+from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
@@ -24,13 +26,16 @@ NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
 NAMES = {1: "동민", 2: "수찬", 3: "진혁"}
 
 
+_fetch_current = service.fetch_current  # _Store 가 가짜로 바꾸기 전의 것
+
+
 def _entry(progress: float) -> Entry:
     return Entry(int(progress), progress)
 
 
-def _guild(members=NAMES, chunked=True):
+def _guild(members=NAMES, chunked=True, id=9):
     return SimpleNamespace(
-        id=9,
+        id=id,
         chunked=chunked,
         get_member=lambda uid: (
             SimpleNamespace(display_name=members[uid]) if uid in members else None
@@ -90,7 +95,7 @@ class _Store:
             self.entries = {o: v for o, v in self.entries.items() if o in keep}
             self.pairs = {k: v for k, v in self.pairs.items() if set(k) <= keep}
 
-        async def fetch_current(deps, targets, cache=None):
+        async def fetch_current(deps, targets):
             self.fetched += len(targets)
             return {
                 t.ocid: Current(_entry(self.progress[t.ocid]), "https://img/x")
@@ -159,10 +164,11 @@ DEPS = SimpleNamespace(session_factory=object(), nexon=object())
 
 
 async def _check(guild=None, realm=Realm.MAIN, now=NOW):
-    fetched = await broadcast.fetch_realm(DEPS, guild or _guild(), realm, {})
-    if fetched is None:
+    plan = await broadcast.plan_realm(DEPS, guild or _guild(), realm)
+    if plan is None:
         return None
-    return await broadcast.check_realm(DEPS, 9, fetched, now, recovered=False)
+    check = broadcast.Check(now, await service.fetch_current(DEPS, plan.targets))
+    return await broadcast.check_realm(DEPS, 9, plan, check, recovered=False)
 
 
 # ── 확인 ────────────────────────────────────────────────────────────────────
@@ -348,8 +354,8 @@ async def test_job_skips_guild_until_members_are_loaded(store):
 async def test_job_sends_and_one_failure_does_not_stop_others(
     store, monkeypatch, error
 ):
-    async def check_realm(deps, guild_id, fetched, now, *, recovered):
-        if fetched.realm is Realm.MAIN:
+    async def check_realm(deps, guild_id, plan, check, *, recovered):
+        if plan.realm is Realm.MAIN:
             return Message(discord.Embed(title="본"))
         raise RuntimeError("boom")
 
@@ -433,6 +439,191 @@ async def test_one_failed_friend_does_not_delay_the_news(store, built):
     store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
     assert len(await _run_job(store)) == 1
     assert built[0][3] is False
+
+
+# ── 여러 서버 (#130) ────────────────────────────────────────────────────────
+
+
+class _Nexon:
+    """부른 (ocid, 날짜)를 적는다. progress 에 없는 캐릭터는 실패한다."""
+
+    def __init__(self) -> None:
+        self.progress = {"o1": 288.3, "o2": 288.4, "o3": 287.0}
+        self.week_ago: dict[str, float] = {}
+        self.calls: list[tuple[str, str | None]] = []
+
+    async def character_basic(self, ocid, date=None, *, fresh=False):
+        self.calls.append((ocid, date))
+        values = self.week_ago if date else self.progress
+        if ocid not in values:
+            raise NexonAPIError("x", "x", error_class=ErrorClass.NEXON_API)
+        level = int(values[ocid])
+        rate = f"{(values[ocid] - level) * 100:.2f}"
+        return {"character_level": level, "character_exp_rate": rate}
+
+
+class _Servers:
+    """소식 채널을 켠 서버 둘(9, 10). 참여와 직전 값은 서버마다 따로 있다."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.nexon = _Nexon()
+        self.names = {9: NAMES, 10: {1: "탱커", 2: "힐러", 3: "궁수"}}
+        self.joined = {9: [1, 2], 10: [1, 2]}
+        self.characters = {(uid, Realm.MAIN): f"o{uid}" for uid in NAMES}
+        before = {"o1": _entry(288.3), "o2": _entry(288.2)}  # o2 가 앞지른다
+        self.entries = {
+            (guild_id, realm): dict(before) if realm is Realm.MAIN else {}
+            for guild_id in (9, 10)
+            for realm in Realm
+        }
+        self.pairs: dict = {key: {} for key in self.entries}
+        self.dest = {9: _Dest(), 10: _Dest()}
+
+        async def participant_ids(sf, guild_id):
+            return self.joined[guild_id]
+
+        async def get_targets(sf, guild_id, user_ids=None, realm=None):
+            return [
+                Target(guild_id, uid, f"닉{uid}", self.characters[uid, realm])
+                for uid in user_ids
+                if (uid, realm) in self.characters
+            ]
+
+        async def prune(sf, guild_id, realm, ocids):
+            keep, kept = set(ocids), self.entries[guild_id, realm]
+            self.entries[guild_id, realm] = {o: kept[o] for o in kept if o in keep}
+
+        async def load_state(sf, guild_id, realm):
+            key = guild_id, realm
+            return dict(self.entries[key]), dict(self.pairs[key])
+
+        async def save_state(sf, guild_id, realm, entries, pairs):
+            self.entries[guild_id, realm].update(entries)
+            self.pairs[guild_id, realm].update(pairs)
+
+        async def enabled_channels(sf, guild_id=None):
+            return [(9, 9), (10, 10)]
+
+        async def record(*args, **kwargs):
+            """error_log 에 적지 않는다."""
+
+        for name, fake in list(locals().items()):
+            if callable(fake) and hasattr(service, name):
+                monkeypatch.setattr(service, name, fake)
+        monkeypatch.setattr(service, "fetch_current", _fetch_current)
+        monkeypatch.setattr(broadcast, "get_targets", get_targets)
+        monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
+        monkeypatch.setattr(registration.error_log, "record", record)
+
+    async def run(self) -> dict[int, int]:
+        """잡을 한 번 돌리고 서버마다 지금까지 온 메시지 수를 돌려준다."""
+        guilds = {id: _guild(names, id=id) for id, names in self.names.items()}
+        bot = SimpleNamespace(get_guild=guilds.get, get_channel=self.dest.get)
+        deps = SimpleNamespace(session_factory=object(), nexon=self.nexon)
+        await broadcast.run_news_job(bot, deps)
+        return {guild_id: len(dest.sent) for guild_id, dest in self.dest.items()}
+
+
+@pytest.fixture
+def servers(store, monkeypatch) -> _Servers:
+    return _Servers(monkeypatch)
+
+
+async def test_same_overtake_goes_to_every_server_with_its_own_names(servers, built):
+    assert await servers.run() == {9: 1, 10: 1}
+    assert [e.actor for events, *_ in built for e in events] == ["o2", "o2"]
+    assert [scene.names for _, scene, *_ in built] == [
+        {"o1": "동민", "o2": "수찬"},
+        {"o1": "탱커", "o2": "힐러"},
+    ]
+    assert servers.nexon.calls == [("o1", None), ("o2", None)]
+
+
+async def test_a_failed_character_is_not_asked_again_for_the_next_server(
+    servers, built
+):
+    del servers.nexon.progress["o1"]
+    assert await servers.run() == {9: 0, 10: 0}
+    assert servers.nexon.calls == [("o1", None), ("o2", None)]
+    for guild_id in (9, 10):  # 두 서버 모두 실패로 보고 직전 값을 둔다
+        assert servers.entries[guild_id, Realm.MAIN]["o1"].progress == 288.3
+
+
+async def test_only_servers_with_someone_to_compare_are_fetched(servers, built):
+    servers.joined[10] = [1]
+    assert await servers.run() == {9: 1, 10: 0}
+    assert servers.nexon.calls == [("o1", None), ("o2", None)]
+    servers.joined[9] = [2]
+    await servers.run()
+    assert len(servers.nexon.calls) == 2
+
+
+async def test_week_old_values_are_fetched_once_for_every_server(servers, built):
+    servers.nexon.week_ago = {"o1": 287.35}  # 실패한 o2 도 다시 부르지 않는다
+    servers.nexon.progress |= {"o1": 287.91, "o2": 287.12}
+    for guild_id in (9, 10):
+        key = guild_id, Realm.MAIN
+        servers.entries[key] = {"o1": _entry(287.90), "o2": _entry(287.0)}
+        servers.pairs[key] = {("o1", "o2"): PairState("o1", 1.7)}
+    assert await servers.run() == {9: 1, 10: 1}
+    assert sorted(ocid for ocid, day in servers.nexon.calls if day) == ["o1", "o2"]
+
+
+async def test_a_character_in_each_realm_is_fetched_once_each(servers, built):
+    servers.characters |= {(1, Realm.CHALLENGERS): "c1", (2, Realm.CHALLENGERS): "c2"}
+    servers.nexon.progress |= {"c1": 281.3, "c2": 281.2}
+    await servers.run()
+    assert sorted(servers.nexon.calls) == [(o, None) for o in ("c1", "c2", "o1", "o2")]
+
+
+async def test_a_friend_appears_only_where_they_joined(servers, built):
+    # 진혁(3)은 두 서버의 멤버지만 서버 9에만 참여했다. 두 서버 모두에서 맨 앞으로 나선다.
+    servers.joined[9] = [1, 2, 3]
+    servers.entries[9, Realm.MAIN]["o3"] = _entry(287.0)
+    servers.nexon.progress["o3"] = 288.9
+    assert await servers.run() == {9: 1, 10: 1}
+    (events, joined, *_), (other_events, other, *_) = built
+    assert "o3" in {e.actor for e in events} and "o3" in joined.roster
+    assert {e.actor for e in other_events} == {"o2"}
+    for shown in (other.names, other.current, other.roster):
+        assert set(shown) == {"o1", "o2"}
+    assert set(servers.entries[10, Realm.MAIN]) == {"o1", "o2"}
+
+
+@pytest.mark.parametrize("step", ["plan_realm", "check_realm", "send"])
+async def test_trouble_in_one_server_does_not_stop_the_next(
+    servers, built, monkeypatch, step
+):
+    if step == "send":
+        servers.dest[9].fail = _http(discord.Forbidden, 403)
+    else:
+        real = getattr(broadcast, step)
+
+        async def boom(deps, guild, *args, **kwargs):
+            if getattr(guild, "id", guild) == 9:
+                raise RuntimeError("boom")
+            return await real(deps, guild, *args, **kwargs)
+
+        monkeypatch.setattr(broadcast, step, boom)
+    assert await servers.run() == {9: 0, 10: 1}
+
+
+async def test_an_unexpected_error_costs_only_that_character(servers, built):
+    # 조회를 한 번에 모아 하므로, 한 명의 예상 밖 오류가 모든 서버의 소식을 막으면 안 된다.
+    servers.joined[9] = [3, 1, 2]
+    servers.nexon.progress["o3"] = float("nan")  # 조회가 ValueError 로 끝난다
+    assert await servers.run() == {9: 1, 10: 1}
+
+
+async def test_each_server_compares_with_its_own_last_values(servers, built):
+    servers.entries[10, Realm.MAIN] = {}  # 이제 막 소식을 켠 서버
+    assert await servers.run() == {9: 1, 10: 0}
+    servers.nexon.progress["o1"] = 288.6
+    servers.entries[9, Realm.MAIN]["o1"] = _entry(288.6)  # 서버 9는 이미 알고 있다
+    servers.pairs[9, Realm.MAIN] = {}
+    before = len(built)
+    await servers.run()
+    assert [scene.names["o1"] for _, scene, *_ in built[before:]] == ["탱커"]
 
 
 @pytest.mark.parametrize(
