@@ -17,7 +17,12 @@ from discord import app_commands
 
 from ..bot import comparison, cooldowns
 from ..bot.embeds import append_source, defer, make_embed
-from ..bot.scope import MSG_UNAVAILABLE, OPEN_CONTEXTS, OPEN_INSTALLS, resolve_scope
+from ..bot.scope import (
+    MSG_UNAVAILABLE,
+    OPEN_CONTEXTS,
+    OPEN_INSTALLS,
+    in_uninvited_guild,
+)
 from ..character import commands as character
 from ..character.equipment_slots import SLOT_CHOICES
 from ..dependencies import Deps
@@ -66,18 +71,16 @@ async def _resolve_my_targets(
 ) -> tuple[list[Target], str | None] | None:
     """내 캐릭터 Target 해석 + 상한 절단. None 이면 이미 에러 응답 완료.
 
-    0캐릭·불가 컨텍스트 에러는 본인에게만(ephemeral) — 공개 defer 뒤에는 ephemeral 전환이
+    0캐릭·봇이 없는 서버 에러는 본인에게만(ephemeral) — 공개 defer 뒤에는 ephemeral 전환이
     안 되므로 defer 전에 판정한다(단일 유저 SELECT 1회라 3초 창 안에 충분).
     """
-    scope = resolve_scope(interaction)
-    if scope is None:
+    if in_uninvited_guild(interaction):  # 답이 채널에 공개된다
         await interaction.response.send_message(
             embed=make_embed("내 캐릭터", MSG_UNAVAILABLE), ephemeral=True
         )
         return None
     targets = await reg.get_my_character_targets(
         deps.session_factory,
-        scope,
         interaction.user.id,
         ocids or None,
     )
@@ -185,16 +188,14 @@ async def handle_my_exp(
     무인자 = 등록 전체(상한 10 = Top10 파이프라인과 정합, 결정 4). realm 혼합 한 그래프
     (절대 레벨 그대로 — ADR-0011 원칙과 정합), 1캐릭 = 1라인 허용(서버 리더보드도 동일).
     백필은 멱등이라 스케줄러가 웜이면 넥슨 0콜, 콜드면 캐릭당 ≤8콜.
-    DM 워크스페이스(guild 0)는 크론 수집 대상이 아니라 이 멱등 백필이 데이터 원천(§3-3).
     """
-    scope = resolve_scope(interaction)
-    if scope is None:
+    if in_uninvited_guild(interaction):  # 답이 채널에 공개된다
         await interaction.response.send_message(
             embed=make_embed("내 캐릭터 경험치", MSG_UNAVAILABLE), ephemeral=True
         )
         return
     targets = await reg.get_my_character_targets(
-        deps.session_factory, scope, interaction.user.id
+        deps.session_factory, interaction.user.id
     )
     if not targets:
         await interaction.response.send_message(
@@ -205,11 +206,10 @@ async def handle_my_exp(
         return
     await defer(interaction)
 
-    await exp_service.backfill(deps, scope, targets)
+    await exp_service.backfill(deps, targets)
 
     payload = await leaderboard.build_targets_payload(
         deps,
-        scope,
         targets,
         labels={t.ocid: t.nickname for t in targets},
         title="내 캐릭터 경험치",
@@ -241,12 +241,7 @@ def setup(bot: discord.Client) -> None:
     async def _char_autocomplete(
         interaction: discord.Interaction, current: str
     ) -> list[app_commands.Choice[str]]:
-        scope = resolve_scope(interaction)
-        if scope is None:
-            return []
-        characters = await reg.get_characters(
-            deps.session_factory, scope, interaction.user.id
-        )
+        characters = await reg.get_characters(deps.session_factory, interaction.user.id)
         return character_choices(characters, current)
 
     @group.command(

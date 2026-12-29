@@ -69,6 +69,7 @@ async def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        hide_parameters=True,  # 이관이 실패해도 암호문과 닉네임을 로그에 남기지 않는다
     )
     async with connectable.connect() as connection:
         await connection.run_sync(_do_run_migrations)

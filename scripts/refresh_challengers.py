@@ -1,9 +1,9 @@
 """챌린저스 캐릭터 1회 갱신 — 시즌 종료로 일반 서버로 이전된 캐릭터의 world/level(·ocid) 재조회.
 
-대상 = character.world 가 `챌린저스` 로 시작하는 행(등록 시 스냅샷이 남은 것). 행마다:
+대상 = user_character.world 가 `챌린저스` 로 시작하는 행(등록 시 스냅샷이 남은 것). 행마다:
 1. character/basic(기존 ocid) 성공 → world·level 갱신.
 2. 기존 ocid 가 무효(INVALID_ID/INVALID_PARAM)면 닉네임 → ocid 재조회 → basic → ocid·world·level
-   갱신 + 그 ocid 참조(registration.representative_ocid, exp_snapshot.ocid) 이관.
+   갱신 + 그 ocid 참조(user_profile.representative_ocid, user_exp_snapshot.ocid) 이관.
    history_cache 는 개인 키 계정 식별자 키라(ADR-0024) ocid 변경과 무관해 손대지 않는다.
 3. 그 외 실패는 건드리지 않고 목록만 출력(해당 유저는 `/캐릭터등록` 재등록 필요).
 
@@ -26,11 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from maple_mate.config import load_config
 from maple_mate.database.core import make_engine, make_session_factory
-from maple_mate.leaderboard.models import ExpSnapshot
+from maple_mate.leaderboard.models import UserExpSnapshot
 from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
-from maple_mate.registration.models import Character, Registration
+from maple_mate.registration.models import UserCharacter
 from maple_mate.registration.realm import CHALLENGERS_PREFIX
+from maple_mate.registration.service import move_character
 
 # 기존 ocid 가 더는 유효하지 않다는 신호 — 이때만 닉네임 재조회로 넘어간다(장애·429 는 제외).
 _STALE_OCID = {ErrorClass.INVALID_ID, ErrorClass.INVALID_PARAM}
@@ -74,63 +75,34 @@ async def resolve(nexon: NexonClient, ocid: str, nickname: str) -> Refreshed:
     return found
 
 
-async def _apply(session: AsyncSession, row: Character, new: Refreshed) -> None:
+async def _apply(session: AsyncSession, row: UserCharacter, new: Refreshed) -> None:
     """한 캐릭터 행 갱신. ocid 가 바뀌면 PK 이관 + 참조 이관(충돌 시 기존 새 ocid 행 우선)."""
-    key = (
-        Character.guild_id == row.guild_id,
-        Character.discord_user_id == row.discord_user_id,
+    user_id = row.discord_user_id
+    if new.ocid != row.ocid:
+        await move_character(session, user_id, row.ocid, new.ocid)
+    await session.execute(
+        update(UserCharacter)
+        .where(UserCharacter.discord_user_id == user_id, UserCharacter.ocid == new.ocid)
+        .values(world=new.world, level=new.level)
     )
-    values = {"world": new.world, "level": new.level}
     if new.ocid == row.ocid:
-        await session.execute(
-            update(Character).where(*key, Character.ocid == row.ocid).values(**values)
-        )
         return
 
-    # 새 ocid 로 이미 재등록돼 있으면 옛 행만 지우고, 아니면 옛 행의 ocid 를 바꾼다.
-    already = await session.scalar(
-        select(Character.ocid).where(*key, Character.ocid == new.ocid)
-    )
-    if already is not None:
-        await session.execute(delete(Character).where(*key, Character.ocid == row.ocid))
-        await session.execute(
-            update(Character).where(*key, Character.ocid == new.ocid).values(**values)
-        )
-    else:
-        await session.execute(
-            update(Character)
-            .where(*key, Character.ocid == row.ocid)
-            .values(ocid=new.ocid, **values)
-        )
-
-    await session.execute(
-        update(Registration)
-        .where(
-            Registration.guild_id == row.guild_id,
-            Registration.discord_user_id == row.discord_user_id,
-            Registration.representative_ocid == row.ocid,
-        )
-        .values(representative_ocid=new.ocid)
-    )
-
-    # exp_snapshot PK = (guild, user, ocid, date): 새 ocid 행과 날짜가 겹치는 옛 행은 버리고 이관.
-    snap_key = (
-        ExpSnapshot.guild_id == row.guild_id,
-        ExpSnapshot.discord_user_id == row.discord_user_id,
-    )
-    taken = select(ExpSnapshot.snapshot_date).where(
-        *snap_key, ExpSnapshot.ocid == new.ocid
+    # user_exp_snapshot PK = (user, ocid, date): 새 ocid 행과 날짜가 겹치는 옛 행은 버리고 이관.
+    mine = UserExpSnapshot.discord_user_id == user_id
+    taken = select(UserExpSnapshot.snapshot_date).where(
+        mine, UserExpSnapshot.ocid == new.ocid
     )
     await session.execute(
-        delete(ExpSnapshot).where(
-            *snap_key,
-            ExpSnapshot.ocid == row.ocid,
-            ExpSnapshot.snapshot_date.in_(taken),
+        delete(UserExpSnapshot).where(
+            mine,
+            UserExpSnapshot.ocid == row.ocid,
+            UserExpSnapshot.snapshot_date.in_(taken),
         )
     )
     await session.execute(
-        update(ExpSnapshot)
-        .where(*snap_key, ExpSnapshot.ocid == row.ocid)
+        update(UserExpSnapshot)
+        .where(mine, UserExpSnapshot.ocid == row.ocid)
         .values(ocid=new.ocid)
     )
 
@@ -147,18 +119,15 @@ async def main(apply: bool) -> None:
             async with session_factory() as session:
                 rows = (
                     await session.scalars(
-                        select(Character).where(
-                            Character.world.startswith(CHALLENGERS_PREFIX)
+                        select(UserCharacter).where(
+                            UserCharacter.world.startswith(CHALLENGERS_PREFIX)
                         )
                     )
                 ).all()
             print(f"대상 {len(rows)}건 ({'반영' if apply else 'dry-run'})")
 
             for row in rows:
-                label = (
-                    f"guild={row.guild_id} user={row.discord_user_id}"
-                    f" {row.maple_nickname} ({row.world})"
-                )
+                label = f"user={row.discord_user_id} {row.maple_nickname} ({row.world})"
                 try:
                     new = await resolve(nexon, row.ocid, row.maple_nickname)
                 except NexonAPIError as exc:

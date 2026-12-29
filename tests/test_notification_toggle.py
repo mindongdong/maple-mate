@@ -61,11 +61,11 @@ def _patch_dm(monkeypatch, *, existed=True):
     sub: list = []
     unsub: list = []
 
-    async def subscribe_dm(sf, guild_id, user_id, kind):
-        sub.append((guild_id, user_id, kind))
+    async def subscribe_dm(sf, user_id, kind):
+        sub.append((user_id, kind))
 
-    async def unsubscribe_dm(sf, guild_id, user_id, kind):
-        unsub.append((guild_id, user_id, kind))
+    async def unsubscribe_dm(sf, user_id, kind):
+        unsub.append((user_id, kind))
         return existed
 
     monkeypatch.setattr(toggle.service, "subscribe_dm", subscribe_dm)
@@ -117,7 +117,7 @@ async def test_on_personal_target_subscribes(monkeypatch):
         _deps(), interaction, _spec(set_channel), enabled=True, target=_personal()
     )
     assert set_calls == []  # 채널 토글 안 함
-    assert sub == [(1, 10, "notice")]  # 본인 DM 구독
+    assert sub == [(10, "notice")]  # 본인 DM 구독
     [sent] = interaction.response.sent
     assert "개인 켜짐" in sent["embed"].description
 
@@ -134,7 +134,7 @@ async def test_off_default_clears_both(monkeypatch):
         _deps(), interaction, _spec(set_channel), enabled=False, target=None
     )
     assert set_calls == [{"guild_id": 1, "channel_id": 100, "enabled": False}]
-    assert unsub == [(1, 10, "notice")]
+    assert unsub == [(10, "notice")]
     [sent] = interaction.response.sent
     desc = sent["embed"].description
     assert "채널 꺼짐" in desc and "개인 꺼짐" in desc
@@ -150,7 +150,7 @@ async def test_off_personal_idempotent_when_not_subscribed(monkeypatch):
     await handle_toggle(
         _deps(), interaction, _spec(set_channel), enabled=False, target=_personal()
     )
-    assert unsub == [(1, 10, "notice")]
+    assert unsub == [(10, "notice")]
     [sent] = interaction.response.sent
     assert "켜져 있지 않았어요" in sent["embed"].description  # 멱등 안내
 
@@ -172,17 +172,19 @@ async def test_no_permission_user_passes(monkeypatch):
     assert "권한" not in (sent["embed"].title or "")
 
 
-async def test_guild_only_guard(monkeypatch):
-    set_calls: list = []
+async def test_personal_target_is_the_same_from_a_dm_and_a_guild(monkeypatch):
+    """구독은 유저에 하나다. 서버만 공유한 사람의 봇 DM 에서도 켠다."""
 
     async def set_channel(sf, **kwargs):
-        set_calls.append(kwargs)
+        raise AssertionError("채널 토글 호출 금지")
 
-    sub, unsub = _patch_dm(monkeypatch)
-    interaction = _interaction(guild_id=None)
-    await handle_toggle(
-        _deps(), interaction, _spec(set_channel), enabled=True, target=None
-    )
-    assert set_calls == [] and sub == [] and unsub == []
-    [sent] = interaction.response.sent
-    assert "서버" in sent["embed"].description
+    sub, _unsub = _patch_dm(monkeypatch)
+    for guild_id in (1, None):
+        await handle_toggle(
+            _deps(),
+            _interaction(guild_id=guild_id),
+            _spec(set_channel),
+            enabled=True,
+            target=_personal(),
+        )
+    assert sub == [(10, "notice")] * 2

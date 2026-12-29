@@ -17,7 +17,7 @@ from datetime import datetime
 import discord
 from discord import app_commands
 
-from ..bot import comparison, cooldowns, item_card, spec_card
+from ..bot import comparison, cooldowns, item_card, spec_card, texts
 from ..bot.comparison_tabs import (
     Builder,
     ComparisonTabsView,
@@ -235,7 +235,7 @@ def select_unspecified(
         targets, self_id, cap=cap
     )
     notes = [
-        f"등록자 {total}명 중 {len(targets)}명"
+        f"참여자 {total}명 중 {len(targets)}명"
         if short_note
         else comparison.fanout_note(total, cap=cap)
     ]
@@ -243,7 +243,7 @@ def select_unspecified(
         notes.append(
             "본인은 챌린저스 캐릭터가 없어 포함되지 않았어요."
             if realm is Realm.CHALLENGERS
-            else "본인은 미등록이라 포함되지 않았어요. `/캐릭터등록` 부터 해주세요!"
+            else texts.SELF_NOT_JOINED
         )
     return targets, notes
 
@@ -285,7 +285,7 @@ async def handle_spec(
             empty = (
                 CHALLENGERS_NO_REGISTRANTS
                 if realm is Realm.CHALLENGERS
-                else "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
+                else texts.NO_PARTICIPANTS
             )
             await interaction.followup.send(
                 embed=make_embed("스펙", empty), **with_register_prompt(empty)
@@ -489,7 +489,7 @@ async def handle_item(
             empty = (
                 CHALLENGERS_NO_REGISTRANTS
                 if realm is Realm.CHALLENGERS
-                else "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
+                else texts.NO_PARTICIPANTS
             )
             await interaction.followup.send(
                 embed=make_embed("아이템", empty), **with_register_prompt(empty)
@@ -651,7 +651,7 @@ async def send_with_tabs(
         resolve=resolve,
         reroll=reroll,
         can_reroll=len(registrants) > SPEC_UNSPECIFIED_CAP,
-        # 서버를 나간 등록자는 유저 선택 메뉴 기본값에 넣지 않는다(멤버 캐시 = members 인텐트).
+        # 서버를 나간 참여자는 유저 선택 메뉴 기본값에 넣지 않는다(멤버 캐시 = members 인텐트).
         is_member=lambda uid: guild is not None and guild.get_member(uid) is not None,
     )
     await view.send(interaction, message)
@@ -677,7 +677,7 @@ def setup(bot: discord.Client) -> None:
         mode="모드",
     )
     @app_commands.describe(
-        member1="조회할 유저 (1명이면 단일 상세 · 미지정 시 등록자 중 본인 포함 랜덤 최대 5명)",
+        member1="조회할 유저 (1명이면 단일 상세 · 미지정 시 참여자 중 본인 포함 랜덤 최대 5명)",
         member2="비교 대상",
         member3="비교 대상",
         member4="비교 대상",
@@ -728,7 +728,7 @@ def setup(bot: discord.Client) -> None:
     )
     @app_commands.describe(
         part="조회할 장비 부위",
-        member1="비교 대상 (미지정 시 이 서버 등록자 중 본인 포함 랜덤 최대 10명)",
+        member1="비교 대상 (미지정 시 이 서버 참여자 중 본인 포함 랜덤 최대 10명)",
         member2="추가 비교 대상",
         member3="추가 비교 대상",
         member4="추가 비교 대상",

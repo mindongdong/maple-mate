@@ -249,24 +249,15 @@ async def test_twenty_levels_from_nothing_within_the_median(nexon_speed):
 # ── DB 에서 읽는 곳 ─────────────────────────────────────────────────────────
 
 
-async def test_participants_joined_and_have_a_key(monkeypatch):
-    async def member_ids(session_factory, guild_id):
-        return [3, 1]
-
-    async def get_targets(session_factory, guild_id, user_ids, realm):
-        everyone = [
-            Target(guild_id, 1, "하나", "o1", "스카니아"),
-            Target(guild_id, 3, "셋", "o3", "스카니아"),
-            Target(guild_id, 4, "참여하지 않음", "o4", "스카니아"),
-        ]
+async def test_participants_by_world(monkeypatch):
+    async def get_targets(session_factory, guild_id, user_ids=None, realm=None):
         if realm is Realm.CHALLENGERS:
             return []
-        return [t for t in everyone if t.discord_user_id in user_ids]
+        return [Target(guild_id, 1, "하나", "o1", "스카니아")]
 
-    monkeypatch.setattr(people, "member_ids", member_ids)
     monkeypatch.setattr(people, "get_targets", get_targets)
     found = await people.participants(None, 1)
-    assert [t.nickname for t in found[Realm.MAIN]] == ["하나", "셋"]
+    assert [t.nickname for t in found[Realm.MAIN]] == ["하나"]
     assert found[Realm.CHALLENGERS] == []
 
 

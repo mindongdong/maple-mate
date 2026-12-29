@@ -1,23 +1,52 @@
-"""서버 소식 ORM — 참여 여부, 직전 확인 값, 두 사람 사이의 기억 (ADR-0031)."""
+"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억 (ADR-0031·0035)."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, Float, Integer, String, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
 
 
 class NewsMember(Base):
-    """소식 참여자. 행 존재 = 참여(참여를 누른 사람끼리만 비교한다)."""
+    """참여자. 행 존재 = 그 서버의 비교와 소식에 나오는 데 동의했다."""
 
     __tablename__ = "news_member"
 
     guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     discord_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # 강화 성공·파괴 소식에 나올지. 새로 참여하면 둘 다 켜져 있고, 참여를 취소하면 행과 함께 지워진다.
+    enhance_news: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    destroy_news: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+
+
+class GuildWelcome(Base):
+    """그 서버에서 환영한 기록. 참여를 취소해도 남아 다시 환영하지 않고, 키를 삭제하면 지워진다."""
+
+    __tablename__ = "guild_welcome"
+
+    guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    welcomed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 

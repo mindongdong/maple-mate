@@ -1,7 +1,8 @@
 """`/캐릭터목록` 관리 허브(ADR-0023) 단위테스트.
 
-서비스(삭제·대표 자동 복귀·키 삭제)는 가짜 세션으로 발행 SQL·반환값을, View 는 상태 전환·확인 단계·
-서비스 호출 인자·결과 문구를, 핸들러는 View 부착 조건을 검증한다(DB·디스코드 없이).
+서비스(빼기·대표 자동 복귀)는 가짜 세션으로 발행 SQL·반환값을, View 는 상태 전환·확인 단계·
+서비스 호출 인자·결과 문구를, 핸들러는 View 부착 조건을 검증한다(DB·디스코드 없이). 키 삭제는
+`tests/db/test_accounts.py` 가 실제 Postgres 로 본다.
 """
 
 from __future__ import annotations
@@ -11,14 +12,12 @@ from types import SimpleNamespace
 
 import discord
 import pytest
-from cryptography.fernet import Fernet
 
 from maple_mate.bot import command_links
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import commands as reg_commands
 from maple_mate.registration import prompt, service
 from maple_mate.registration.service import CharacterInfo
-from maple_mate.security.crypto import KeyCipher
 
 
 def _info(ocid: str, nick: str, level: int, rep: bool = False) -> CharacterInfo:
@@ -27,7 +26,7 @@ def _info(ocid: str, nick: str, level: int, rep: bool = False) -> CharacterInfo:
 
 def _char_row(ocid: str, nick: str):
     return SimpleNamespace(
-        guild_id=1, discord_user_id=10, ocid=ocid, maple_nickname=nick, level=200
+        discord_user_id=10, ocid=ocid, maple_nickname=nick, level=200
     )
 
 
@@ -76,41 +75,45 @@ def _sql(stmt) -> str:
     return str(stmt.compile())
 
 
-async def test_delete_characters_only_own_and_resets_rep_pointer():
+async def test_exclude_characters_only_own_and_resets_rep_pointer():
     session = _Session(chars=[_char_row("o1", "본캐"), _char_row("o2", "부캐")])
-    removed, unsubscribed = await service.delete_characters(
-        lambda: session, 1, 10, ["o2", "남의것"]
+    removed, unsubscribed = await service.exclude_characters(
+        lambda: session, 10, ["o2", "남의것"]
     )
 
     assert (removed, unsubscribed) == (["부캐"], False)  # 1개 남음 → 구독 유지
-    _, delete_stmt, update_stmt = session.statements
-    assert delete_stmt.is_delete and "character.ocid IN" in _sql(delete_stmt)
-    assert list(delete_stmt.compile().params.values())[-1] == ["o2"]  # 본인 것만
-    # 지운 캐릭터가 대표였으면 포인터를 NULL(자동)로 — 본인 등록 행 범위로만
+    _, exclude_stmt, update_stmt = session.statements
+    assert "user_character.ocid IN" in _sql(exclude_stmt)
+    params = exclude_stmt.compile().params  # 행은 남기고 표시만 한다
+    assert exclude_stmt.is_update and params["excluded"] is True
+    assert params["ocid_1"] == ["o2"]  # 본인 것만
+    # 뺀 캐릭터가 대표였으면 포인터를 NULL(자동)로 — 본인 행 범위로만
     assert update_stmt.is_update and "representative_ocid IN" in _sql(update_stmt)
     params = update_stmt.compile().params
-    assert params["guild_id_1"] == 1 and params["discord_user_id_1"] == 10
+    assert params["discord_user_id_1"] == 10
     assert params["representative_ocid_1"] == ["o2"]
     assert session.committed
 
 
-async def test_delete_all_characters_clears_scheduler_subscription():
+async def test_exclude_all_characters_turns_off_the_scheduler_alert():
     session = _Session(chars=[_char_row("o1", "본캐")], rowcount=1)
-    removed, unsubscribed = await service.delete_characters(
-        lambda: session, 1, 10, ["o1"]
+    removed, unsubscribed = await service.exclude_characters(
+        lambda: session, 10, ["o1"]
     )
     assert (removed, unsubscribed) == (["본캐"], True)
-    assert "scheduler_subscription" in _sql(session.statements[-1])
+    last = session.statements[-1]  # 시각과 묶음은 남는다
+    assert last.is_update and "user_scheduler_subscription" in _sql(last)
+    assert last.compile().params["enabled"] is False
 
 
-async def test_delete_characters_nothing_matching_is_noop():
+async def test_exclude_characters_nothing_matching_is_noop():
     session = _Session(chars=[_char_row("o1", "본캐")])
-    assert await service.delete_characters(lambda: session, 1, 10, ["x"]) == (
+    assert await service.exclude_characters(lambda: session, 10, ["x"]) == (
         [],
         False,
     )
     assert len(session.statements) == 1 and not session.committed  # 조회만
-    assert await service.delete_characters(lambda: _Session(), 1, 10, []) == (
+    assert await service.exclude_characters(lambda: _Session(), 10, []) == (
         [],
         False,
     )
@@ -118,48 +121,9 @@ async def test_delete_characters_nothing_matching_is_noop():
 
 async def test_reset_representative_sets_null():
     session = _Session()
-    await service.reset_representative(lambda: session, 1, 10)
+    await service.reset_representative(lambda: session, 10)
     [stmt] = session.statements
     assert stmt.is_update and stmt.compile().params["representative_ocid"] is None
-
-
-_CIPHER = KeyCipher(Fernet.generate_key())
-
-
-async def test_remove_key_clears_key_account_cache_and_subscription():
-    enc = _CIPHER.encrypt("my-key")
-    session = _Session(reg=SimpleNamespace(api_key_encrypted=enc), rowcount=1)
-    had_key, unsubscribed = await service.remove_personal_key(
-        lambda: session, _CIPHER, 1, 10
-    )
-    assert (had_key, unsubscribed) == (True, True)
-    cache_stmt, update_stmt, sub_stmt = session.statements
-    # 그 계정(키 식별자)의 이력 캐시만 삭제 — ADR-0024
-    assert cache_stmt.is_delete and "history_cache" in _sql(cache_stmt)
-    assert list(cache_stmt.compile().params.values()) == [_CIPHER.account_key("my-key")]
-    assert update_stmt.compile().params["api_key_encrypted"] is None
-    assert "scheduler_subscription" in _sql(sub_stmt)
-
-
-async def test_remove_key_undecryptable_skips_cache_purge():
-    other = KeyCipher(Fernet.generate_key()).encrypt("my-key")  # 다른 마스터 키
-    session = _Session(reg=SimpleNamespace(api_key_encrypted=other), rowcount=0)
-    assert await service.remove_personal_key(lambda: session, _CIPHER, 1, 10) == (
-        True,
-        False,
-    )
-    update_stmt, sub_stmt = session.statements  # 캐시 삭제 없이 키 삭제·구독 정리
-    assert update_stmt.is_update and sub_stmt.is_delete
-
-
-async def test_remove_key_without_key_still_clears_stale_subscription():
-    session = _Session(reg=SimpleNamespace(api_key_encrypted=None), rowcount=0)
-    assert await service.remove_personal_key(lambda: session, _CIPHER, 1, 10) == (
-        False,
-        False,
-    )
-    [delete_stmt] = session.statements  # 키 UPDATE·캐시 삭제 없음
-    assert delete_stmt.is_delete and "scheduler_subscription" in _sql(delete_stmt)
 
 
 # ── View ─────────────────────────────────────────────────────────────────────
@@ -223,17 +187,17 @@ class _Nexon:
 
 
 def _view(monkeypatch, characters, has_key=True, reload_to=None):
-    async def fake_get_characters(sf, scope, uid):
+    async def fake_get_characters(sf, uid):
         return reload_to if reload_to is not None else characters
 
-    async def fake_has_key(sf, scope, uid):
+    async def fake_has_key(sf, uid):
         return has_key
 
     monkeypatch.setattr(reg_commands.service, "get_characters", fake_get_characters)
     monkeypatch.setattr(reg_commands.service, "has_personal_key", fake_has_key)
     deps = SimpleNamespace(session_factory=object(), cipher=object(), nexon=_Nexon())
     return reg_commands.CharacterManageView(
-        deps, scope=1, user_id=10, characters=characters, has_key=has_key
+        deps, user_id=10, characters=characters, has_key=has_key
     )
 
 
@@ -358,11 +322,11 @@ async def test_delete_flow_select_confirm_and_result(monkeypatch):
     view = _view(monkeypatch, chars, reload_to=[_info("o2", "부캐", 250, True)])
     calls: list = []
 
-    async def fake_delete(sf, scope, uid, ocids):
-        calls.append((scope, uid, list(ocids)))
+    async def fake_exclude(sf, uid, ocids):
+        calls.append((uid, list(ocids)))
         return ["본캐"], False
 
-    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    monkeypatch.setattr(reg_commands.service, "exclude_characters", fake_exclude)
 
     await view._open_delete(_click())
     assert _select(view).max_values == 2
@@ -376,7 +340,7 @@ async def test_delete_flow_select_confirm_and_result(monkeypatch):
     # 먼저 전체 비활성으로 응답(3초 기한) → 작업 후 결과로 교체
     [first] = done.response.edits
     assert "embed" not in first and all(first["disabled_at_response"])
-    assert calls == [(1, 10, ["o1"])]
+    assert calls == [(10, ["o1"])]
     assert _labels(view) == [(label, False) for label in HUB]  # 허브 복귀
     note = _final_note(done)
     assert "본캐** 삭제했어요" in note and "자동 선택" in note
@@ -389,13 +353,13 @@ async def test_names_in_messages_are_escaped(monkeypatch):
     rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
     view = _view(monkeypatch, [_info("o1", rough, 280, rep=True)])
 
-    async def fake_delete(sf, scope, uid, ocids):
+    async def fake_exclude(sf, uid, ocids):
         return [rough], False
 
-    async def fake_set(sf, scope, uid, ocid):
+    async def fake_set(sf, uid, ocid):
         return rough
 
-    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    monkeypatch.setattr(reg_commands.service, "exclude_characters", fake_exclude)
     monkeypatch.setattr(reg_commands.service, "set_representative", fake_set)
 
     confirm = _click(["o1"])
@@ -421,10 +385,10 @@ async def test_names_in_messages_are_escaped(monkeypatch):
 async def test_delete_all_reports_unsubscribe(monkeypatch):
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)], reload_to=[])
 
-    async def fake_delete(sf, scope, uid, ocids):
+    async def fake_exclude(sf, uid, ocids):
         return ["본캐"], True
 
-    monkeypatch.setattr(reg_commands.service, "delete_characters", fake_delete)
+    monkeypatch.setattr(reg_commands.service, "exclude_characters", fake_exclude)
     await view._open_delete(_click())
     await view._picked_delete(_click(["o1"]))
     done = _click()
@@ -440,12 +404,12 @@ async def test_double_click_runs_action_once(monkeypatch):
     gate = asyncio.Event()
     calls: list = []
 
-    async def slow_delete(sf, scope, uid, ocids):
+    async def slow_exclude(sf, uid, ocids):
         calls.append(list(ocids))
         await gate.wait()
         return ["본캐"], False
 
-    monkeypatch.setattr(reg_commands.service, "delete_characters", slow_delete)
+    monkeypatch.setattr(reg_commands.service, "exclude_characters", slow_exclude)
     await view._open_delete(_click())
     await view._picked_delete(_click(["o1"]))
 
@@ -462,10 +426,10 @@ async def test_double_click_runs_action_once(monkeypatch):
 async def test_action_error_returns_to_hub_with_message(monkeypatch):
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
 
-    async def broken(sf, cipher, scope, uid):
+    async def broken(sf, cipher, uid):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(reg_commands.service, "remove_personal_key", broken)
+    monkeypatch.setattr(reg_commands.service, "delete_user", broken)
     await view._open_key(_click())
     done = _click()
     await view._confirm_key(done)
@@ -476,13 +440,13 @@ async def test_action_error_returns_to_hub_with_message(monkeypatch):
 async def test_reload_failure_after_commit_says_done(monkeypatch):
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)])
 
-    async def ok_remove(sf, cipher, scope, uid):
+    async def ok_remove(sf, cipher, uid):
         return True, False
 
-    async def broken_reload(sf, scope, uid):
+    async def broken_reload(sf, uid):
         raise RuntimeError("db blip")
 
-    monkeypatch.setattr(reg_commands.service, "remove_personal_key", ok_remove)
+    monkeypatch.setattr(reg_commands.service, "delete_user", ok_remove)
     await view._open_key(_click())
     monkeypatch.setattr(reg_commands.service, "get_characters", broken_reload)
     done = _click()
@@ -512,10 +476,10 @@ async def test_rep_auto_and_manual(monkeypatch):
     view = _view(monkeypatch, chars)
     seen: list = []
 
-    async def fake_reset(sf, scope, uid):
+    async def fake_reset(sf, uid):
         seen.append("reset")
 
-    async def fake_set(sf, scope, uid, ocid):
+    async def fake_set(sf, uid, ocid):
         seen.append(ocid)
         return "부캐"
 
@@ -535,27 +499,39 @@ async def test_rep_auto_and_manual(monkeypatch):
     assert "**부캐** 으로 지정" in _final_note(click)
 
 
-async def test_key_delete_confirms_then_reports_unsubscribe(monkeypatch):
+async def test_key_delete_warns_about_everything_then_deletes(monkeypatch):
     view = _view(monkeypatch, [_info("o1", "본캐", 280, True)], has_key=True)
     calls: list = []
 
-    async def fake_remove(sf, cipher, scope, uid):
+    async def fake_delete_user(sf, cipher, uid):
         assert cipher is view._deps.cipher  # 계정 캐시 삭제용 cipher 전달
-        calls.append((scope, uid))
-        return True, True
+        calls.append(uid)
+        return True
 
-    monkeypatch.setattr(reg_commands.service, "remove_personal_key", fake_remove)
+    monkeypatch.setattr(reg_commands.service, "delete_user", fake_delete_user)
 
-    await view._open_key(_click())
+    ask = _click()
+    await view._open_key(ask)
     assert calls == []
+    for lost in ("캐릭터", "조회 기록", "알림 설정", "모든 서버의 참여"):
+        assert lost in ask.response.edits[0]["content"]
     assert _labels(view) == [("키 삭제", False), ("취소", False)]
 
     done = _click()
     await view._confirm_key(done)
-    assert calls == [(1, 10)]
-    note = _final_note(done)
-    assert "개인 키와 이 계정의 스타포스·잠재 조회 기록을 삭제" in note
-    assert "구독도 해제" in note
+    assert calls == [10]
+    assert "모두 삭제했어요" in _final_note(done)
+
+
+async def test_menus_stay_within_the_discord_limit(monkeypatch):
+    """여러 서버의 등록을 합치면 캐릭터가 25개를 넘을 수 있다."""
+    chars = [_info(f"o{i}", f"캐{i}", 300 - i, i == 0) for i in range(30)]
+    view = _view(monkeypatch, chars)
+    await view._open_delete(_click())
+    assert [o.value for o in _select(view).options] == [c.ocid for c in chars[:25]]
+    assert _select(view).max_values == 25
+    await view._open_rep(_click())
+    assert len(_select(view).options) == 25  # '자동' 하나와 레벨 상위 24개
 
 
 async def test_timeout_uses_last_click_token(monkeypatch):
