@@ -77,6 +77,7 @@ async def test_every_job_is_locked_by_its_own_id():
             "news",
             "compare_warm",
             "account_sync",
+            "cs_answers",
         }
         for job in jobs:
             assert job.func is scheduler._run_once and job.args[0] == job.id

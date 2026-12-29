@@ -22,7 +22,7 @@ from .notification.models import NoticeState
 
 log = logging.getLogger(__name__)
 
-NAMES = ("compare", "scheduler", "start", "news", "notice", "sunday", "reminder")
+NAMES = ("compare", "scheduler", "start", "news", "notice", "sunday", "reminder", "cs")
 
 # 새 명령이나 화면은 여기나 ALWAYS_ON 에 적는다. 잊으면 tests/test_switches.py 가 실패한다.
 COMMANDS = {"비교": "compare", "나와 비교": "compare", "스케줄러": "scheduler"}
@@ -34,12 +34,14 @@ SCREENS = {  # custom_id `mm:<화면>:…` 의 화면
     "invite": "compare",
     "start": "start",
     "sch": "scheduler",
+    "cs": "cs",
 }
 JOBS = {
     "news": "news",
     "notice": "notice",
     "sunday": "sunday",
     "scheduler_reminder": "reminder",
+    "cs_answers": "cs",
 }
 # 키 삭제, 참여 취소, 알림 끄기가 여기 있다. 유저가 자기 데이터를 지우는 길은 막지 않는다.
 ALWAYS_ON = {"메이트 설정", "me", "server"}

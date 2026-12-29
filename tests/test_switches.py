@@ -16,6 +16,7 @@ from maple_mate import switches
 from maple_mate.bot import old_buttons, paused, texts, tokens
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import commands as compare
+from maple_mate.cs import intake
 from maple_mate.error_log.watch import readings
 from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler as jobs
@@ -305,6 +306,7 @@ def test_every_screen_has_a_switch_or_is_always_on():
         *(server_settings.HOME_ID, *server_settings._COOLDOWNS),
         *(home.HOME_ID, home.REFRESH_ID, home.CHARACTER_ID, home.ALERT_ID),
         scheduler.OPEN_ID,
+        *(intake.OPEN_ID, intake.SUBMIT_ID),
         *old_buttons.NEW_IDS.values(),
         *old_buttons.NEW_IDS_IN_DM.values(),
     }
@@ -332,6 +334,17 @@ async def test_paused_job_does_not_run_or_touch_the_db(turn_off, job_id):
 
     turn_off(switches.JOBS[job_id])
     await jobs._run_once(job_id, job, object(), SimpleNamespace(session_factory=None))
+
+
+async def test_cs_switch_stops_the_answer_job(turn_off):
+    """위 테스트는 표에 있는 잡만 본다. 표에서 빠지면 문의를 꺼도 답 DM 이 나간다."""
+
+    async def job(bot, deps):
+        raise AssertionError("꺼진 잡이 돌았다")
+
+    turn_off("cs")
+    deps = SimpleNamespace(session_factory=None)
+    await jobs._run_once("cs_answers", job, object(), deps)
 
 
 async def test_paused_job_is_off_not_late(turn_off):

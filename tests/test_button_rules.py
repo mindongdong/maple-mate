@@ -18,6 +18,7 @@ import maple_mate
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM, NEW_IDS_UNINVITED
 from maple_mate.compare import commands as compare
+from maple_mate.cs import intake
 from maple_mate.onboarding import start
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
@@ -108,6 +109,7 @@ def test_the_table_is_what_the_handlers_take():
     """이어 붙여 만드는 id 까지. 표에만 있거나 처리기에만 있는 버튼이 없다."""
     tabs = {f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS}
     simple = {*start._STEPS, me.HOME_ID, *me._STEPS, server.HOME_ID, *server._COOLDOWNS}
+    simple |= {intake.OPEN_ID, intake.SUBMIT_ID}
     others = {i for i in _IDS if i.startswith("mm:sch:")}
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}
@@ -138,7 +140,7 @@ def test_commands_are_in_the_table():
     assert {c.name for c in bot.tree.get_commands()} == {b.id for b in COMMANDS}
 
 
-def test_the_only_dialog_is_the_key():
+def test_the_dialogs_are_the_key_and_the_inquiry():
     """입력창을 더하면 제출을 `on_interaction` 이 받게 하고 표에 `submit` 줄을 넣는다."""
     for module in pkgutil.walk_packages(maple_mate.__path__, "maple_mate."):
         if not module.name.startswith(("maple_mate.alembic", "maple_mate.__main__")):
@@ -148,9 +150,9 @@ def test_the_only_dialog_is_the_key():
         for dialog in discord.ui.Modal.__subclasses__()
         if dialog.__module__.startswith("maple_mate.")
     }
-    assert ours == {start.KeyModal}
-    assert start.KeyModal.on_submit is discord.ui.Modal.on_submit
-    assert find(start.SUBMIT_ID) is not None
+    assert ours == {start.KeyModal, intake.InquiryModal}
+    assert {dialog.on_submit for dialog in ours} == {discord.ui.Modal.on_submit}
+    assert find(start.SUBMIT_ID) and find(intake.SUBMIT_ID)
 
 
 # ── 한 길로만 들어오는지 ────────────────────────────────────────────────────

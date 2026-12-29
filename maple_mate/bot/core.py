@@ -110,6 +110,7 @@ class MapleMateBot(discord.Client):
         """고정 custom_id 버튼·입력창 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 한다(ADR-0026)."""
         if interaction.type is discord.InteractionType.component:
             from ..compare.commands import handle_component as handle_compare
+            from ..cs.intake import handle_component as handle_cs
             from ..onboarding.start import handle_component as handle_start
             from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.me import handle_component as handle_me
@@ -124,13 +125,16 @@ class MapleMateBot(discord.Client):
             await handle_me(interaction)
             await handle_server(interaction)
             await handle_scheduler(interaction)
+            await handle_cs(interaction)
             await metrics.pressed(self.deps, interaction, pressed)
         elif interaction.type is discord.InteractionType.modal_submit:
+            from ..cs.intake import handle_component as handle_cs
             from ..onboarding.start import handle_component as handle_start
 
             if await paused.stop(interaction):
                 return
             await handle_start(interaction)
+            await handle_cs(interaction)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """서버에 초대됐다. 켜질 때 이미 있던 서버나 장애에서 돌아온 서버에는 오지 않는다."""
@@ -166,11 +170,13 @@ class MapleMateBot(discord.Client):
         setup_me(self)  # 유저 우클릭 `메이트 설정`
 
     async def on_ready(self) -> None:
+        from ..cs.intake import post_panel
         from ..guilds.cleanup import sync
 
         user = self.user
         log.info("봇 온라인: %s (id=%s)", user, getattr(user, "id", "?"))
         await sync(self, self.deps)  # 꺼져 있던 동안 나간 서버
+        await post_panel(self, self.deps)  # 문의 채널의 안내(#161)
 
     async def on_disconnect(self) -> None:
         # 다시 붙기에 실패할 때마다 또 온다. 처음 끊긴 때만 적는다.

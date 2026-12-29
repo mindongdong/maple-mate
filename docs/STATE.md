@@ -14,7 +14,7 @@
 | 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행, 오류 급증(`errors`), 장애 채널에 쓸 수 있는지(`ops_channel`)를 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 감시와 알림 | 운영 서버의 장애 채널 한 곳에 고장과 복구를 한 번씩 올린다. 봇이 1분마다 자기 상태를 보고 `ADMIN_CHANNEL_ID` 채널에 직접 올리고(2번 이어질 때, 10분에 ERROR 5건이면 급증), GitHub Actions의 `Watch`가 5분마다 밖에서 `/health`를 불러 응답 없음, `down`, `ops_channel`의 고장을 웹후크로 올린다. 배포 실패와 크래시는 Railway의 웹후크가 올린다. `Watch`는 Actions 비밀 `OPS_HEALTH_URL`과 `OPS_DISCORD_WEBHOOK`이 없으면 건너뛰고, 1.1.0이 main에 나간 뒤부터 돈다. 연결은 소유자가 1.1.0을 내보낼 때 한다 | [error_log/watch.py](../maple_mate/error_log/watch.py), [ops/watch.py](../ops/watch.py), [watch.yml](../.github/workflows/watch.yml), #155, #160 |
-| 기능 스위치 | 운영자가 `/ops/switches`로 기능 일곱 개를 배포 없이 끄고 켠다. 값은 `notice_state`에 있어 재시작해도 남고, 꺼진 이름은 `/health`의 `off`에 나온다. 쓰는 법은 [기능 스위치](#기능-스위치)에 있다. 1.1.0이 main에 나간 뒤부터 된다 | [switches.py](../maple_mate/switches.py), #156 |
+| 기능 스위치 | 운영자가 `/ops/switches`로 기능 여덟 개를 배포 없이 끄고 켠다. 값은 `notice_state`에 있어 재시작해도 남고, 꺼진 이름은 `/health`의 `off`에 나온다. 쓰는 법은 [기능 스위치](#기능-스위치)에 있다. 1.1.0이 main에 나간 뒤부터 된다 | [switches.py](../maple_mate/switches.py), #156 |
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
 | 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
 | DB | Railway 서비스 `maple-mate-db`. Postgres 18(`postgres-ssl:18`), 볼륨 500MB, 공개 주소 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-29 확인) |
@@ -24,7 +24,7 @@
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
 | 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
 | 사용 지표 | 날짜, 항목, 횟수만 센다. 유저와 서버의 ID는 저장하지 않고 밖으로 보내지 않는다. 운영자 토큰으로 `GET /usage?days=30`(1~365)을 부르면 날짜별 횟수, 기간의 합, 판단 지표 `follow_ratio`(남이 한 번이라도 이어 누른 비교 카드 ÷ 채널에 올라간 비교 카드)가 나온다 | #133 (2026-12-29 소유자 결정), [metrics/service.py](../maple_mate/metrics/service.py) |
-| 문의 글 | 비공개 레포에만 둔다. 공개 레포에는 [규칙](cs-privacy.md)대로 가린 버그와 제안의 내용만 옮긴다 | #148 (2026-12-29 소유자 결정) |
+| 문의 글 | 비공개 레포에만 둔다. 공개 레포에는 [규칙](cs-privacy.md)대로 가린 버그와 제안의 내용만 옮긴다. 받고 답하는 흐름은 [문의](#문의)에 있다 | #148 (2026-12-29 소유자 결정), #161 |
 | 사이트 | `site/` 폴더를 Vercel에 배포한다 | #134, [배포 런북](website-deploy-runbook.md) |
 
 ## 확인 필요
@@ -84,6 +84,7 @@
 | `notice` | 공지 알림 |
 | `sunday` | 썬데이 알림. 수동 썬데이 발송은 그대로다 |
 | `reminder` | 스케줄러 정시 알림 |
+| `cs` | 문의 받기와 문의의 답 DM. 채널의 `문의하기`는 남고 누르면 쉬는 안내가 나온다. 이미 받은 문의의 답은 다시 켠 뒤에 간다 |
 
 운영자 토큰(`OPERATOR_TOKEN`)으로만 보고 바꾼다. 토큰은 입력해도 화면에 나오지 않는다.
 
@@ -104,11 +105,43 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
     -d '{"feature": "news", "on": false, "note": "넥슨 업데이트 대응"}')
 ```
 
-- 스위치 일곱 개의 상태가 답으로 오면(200) 바로 적용된 것이다. 다른 답이거나 답이 없으면 **바뀌었는지 모른다.** 거의 바뀌지 않은 것이지만, 저장이 끝난 뒤 답만 늦으면 바뀌었을 수 있다. 1분 뒤에 위의 상태 보기로 확인하고, 그대로면 다시 보낸다. DB가 멈춰 있어도 10초 안에 답한다.
+- 스위치 여덟 개의 상태가 답으로 오면(200) 바로 적용된 것이다. 다른 답이거나 답이 없으면 **바뀌었는지 모른다.** 거의 바뀌지 않은 것이지만, 저장이 끝난 뒤 답만 늦으면 바뀌었을 수 있다. 1분 뒤에 위의 상태 보기로 확인하고, 그대로면 다시 보낸다. DB가 멈춰 있어도 10초 안에 답한다.
 - 이미 돌고 있던 잡은 끝까지 돈다.
 - `note`는 100자까지이고 유저에게 보이지 않는다.
 - 꺼진 동안의 공지와 순위 변화는 다시 켠 뒤 첫 확인에서 올라온다. 썬데이와 정시 알림은 그 시각이 지나면 보내지 않는다.
 - DB를 읽지 못하면 마지막으로 읽은 값을 쓴다. 뜬 뒤 한 번도 읽지 못했으면 모두 켜진 채로 돌고, 1분마다 다시 읽는다.
+
+## 문의
+
+아직 켜지 않았다. Railway 변수 `CS_GITHUB_TOKEN`, `CS_REPO`, `CS_CHANNEL_ID`가 모두 있어야 봇이 문의를 받고, 총괄 세션에 `CS_REPO`가 있어야 분류한다. 하나라도 없으면 그쪽은 아무것도 하지 않는다.
+
+```mermaid
+flowchart LR
+  U["문의하기<br/>입력창 1,000자"] --> B["봇: 키 모양을 지우고<br/>비공개 레포에 cs 이슈"]
+  B --> C["CS 세션<br/>종류와 답을 고른다"]
+  C --> F["ops/cs.py finish<br/>확인하고 라벨로 적는다"]
+  F --> D["봇: 정해진 답을 DM으로<br/>10분마다"]
+  F -->|버그| P["공개 이슈 from-cs"]
+```
+
+| 항목 | 값 |
+| --- | --- |
+| 라벨 | `cs`, 상태(`접수` → `답 대기` → `답함`이나 `전달 실패`), 종류 다섯, `답:<이름>`. 표는 [cs/table.py](../maple_mate/cs/table.py)에 있다 |
+| 답 | [texts.py](../maple_mate/bot/texts.py)의 `CS_ANSWERS`뿐이다. 세션이 쓴 글과 이슈의 댓글은 유저에게 가지 않는다 |
+| 한도 | 한 사람 하루 3건, 전체 하루 50건. 비공개 레포의 이슈로 센다 |
+| 열어 두는 이슈 | 답이 `later`인 것(운영자가 볼 문의)과 `전달 실패`. 나머지는 답이 나가면 닫힌다 |
+| 고장 | GitHub이 거절하면 유저에게 받지 못했다고 안내한다. 답을 읽지 못하는 일이 1시간 넘게 이어지면 장애 채널에 잡 `cs_answers`가 늦었다고 올라온다. 토큰이 만료돼도 같다 |
+
+### 분류하기
+
+총괄 세션이 2시간마다 최신 `epic/ops`(1.1.0이 나간 뒤에는 `main`)에서 한다. `CS_REPO`는 명령 앞에 붙이거나 환경 변수로 둔다.
+
+1. `python3 -m ops.cs next`가 번호를 준다. 한 번에 10건까지다. 없으면 끝낸다.
+2. 새 세션 하나에 폴더와 번호를 주고 [cs-triage](../.claude/skills/cs-triage/SKILL.md)를 읽고 따르게 한다. 그 세션은 결과 파일만 쓴다.
+3. 번호마다 `python3 -m ops.cs finish <번호> <폴더>/.loop/cs/<번호>.json`. `받지 않음`이면 이유를 그 세션에 돌려준다. 두 번째에도 거절되면 `그 밖`과 `later`로 끝낸다.
+4. 결과 파일을 지운다.
+
+버그로 생긴 `from-cs` 이슈에는 단계 라벨이 없어 루프가 집지 않는다. 총괄 세션이 읽고 마일스톤과 `stage:plan`을 붙인다. 장애 수정으로 main에 바로 보내는 길에는 태우지 않는다.
 
 ## 진행 중인 에픽
 

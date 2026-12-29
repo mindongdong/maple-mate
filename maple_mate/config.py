@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -28,6 +29,12 @@ _NEXON_THROTTLE_KEY = "NEXON_THROTTLE"
 DEFAULT_NEXON_THROTTLE = 0.25
 # `/비교` 의 값 미리 받기. 하루 1,000회인 개발 단계 앱 키에서는 0 으로 끈다(#142).
 _COMPARE_WARM_KEY = "COMPARE_WARM"
+# 문의 (#161). 셋이 모두 있어야 켜진다.
+_CS_KEYS = _CS_TOKEN_KEY, _CS_REPO_KEY, _CS_CHANNEL_KEY = (
+    "CS_GITHUB_TOKEN",
+    "CS_REPO",
+    "CS_CHANNEL_ID",
+)
 
 
 class ConfigError(RuntimeError):
@@ -47,6 +54,15 @@ class ConfigError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class Cs:
+    """문의를 받는 채널과 글을 두는 비공개 레포."""
+
+    token: str = field(repr=False)
+    repo: str  # "<계정>/<레포>"
+    channel_id: int
+
+
+@dataclass(frozen=True)
 class Config:
     # 비밀은 repr 에서 뺀다 — 객체가 로그나 오류에 찍혀도 값이 나오지 않는다.
     discord_bot_token: str = field(repr=False)
@@ -58,6 +74,7 @@ class Config:
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
+    cs: Cs | None = None  # 없으면 문의를 받지 않는다
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -110,6 +127,17 @@ class Config:
         if warm not in ("0", "1"):
             invalid.append(_COMPARE_WARM_KEY)
 
+        # 문의: 셋 중 하나라도 비면 끈다. 모두 있으면 모양을 본다.
+        cs = None
+        token, repo, channel = ((env.get(key) or "").strip() for key in _CS_KEYS)
+        if token and repo and channel:
+            if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, re.ASCII):
+                invalid.append(_CS_REPO_KEY)
+            elif not channel.isdecimal():
+                invalid.append(_CS_CHANNEL_KEY)
+            else:
+                cs = Cs(token, repo, int(channel))
+
         if missing or invalid:
             raise ConfigError(missing, invalid)
 
@@ -123,6 +151,7 @@ class Config:
             dev_guild_id=opt_ints["DEV_GUILD_ID"],
             nexon_throttle=nexon_throttle,
             compare_warm=warm == "1",
+            cs=cs,
         )
 
 

@@ -104,9 +104,9 @@ def outage(error: Exception) -> bool:
     )
 
 
-def gh(path: str, method: str = "GET", body: dict | None = None):
+def gh(path: str, method: str = "GET", body: dict | None = None, repo: str = REPO):
     """gh api 한 번. GET은 모든 페이지를 합치고, 쓰는 값은 JSON으로 표준 입력에 넣는다."""
-    args = ["gh", "api", f"repos/{REPO}/{path}", "--method", method]
+    args = ["gh", "api", f"repos/{repo}/{path}", "--method", method]
     args += ["--paginate", "--slurp"] if method == "GET" else ["--input", "-"]
     data = json.loads(call(args, None if method == "GET" else json.dumps(body or {})))
     if method != "GET":

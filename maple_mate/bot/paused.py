@@ -8,6 +8,7 @@ import discord
 
 from .. import switches
 from ..compare import ids
+from ..cs import intake
 from ..onboarding import start
 from ..scheduler.commands import OPEN_COMMAND, OPEN_ID, TABS
 from . import status, texts
@@ -58,6 +59,8 @@ def _again(interaction: discord.Interaction) -> str:
         return ids.retry_id(ids.compare_id("power", None))
     if custom_id == start.SUBMIT_ID:  # 입력창 제출은 버튼으로 다시 누를 수 없다
         return start.KEY_ID
+    if custom_id == intake.SUBMIT_ID:
+        return intake.OPEN_ID
     if ids.split(custom_id)[0] == "sch":  # 누른 메시지를 바꾸는 버튼이라 새로 연다
         return OPEN_ID
     return ids.retry_id(custom_id)

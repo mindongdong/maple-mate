@@ -199,6 +199,9 @@ BUTTONS = [
         SERVER,
         public="친구를 부르는 글이라 채널에 올린다. 채널마다 하루 한 번(#113)",
     ),
+    # 문의(#161). 비공개 저장소에 새 글로만 남고 DB 는 바뀌지 않는다. 받는 길은 `test_cs_intake.py` 가 본다
+    Button("mm:cs:open", ANYONE, BOTH),
+    Button("mm:cs:submit", ANYONE, BOTH, values=("typed",)),
 ]
 
 COMMANDS = [
