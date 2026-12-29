@@ -17,7 +17,7 @@ HERE, GONE, DOWN = 1, 2, 3
 
 @pytest.fixture
 def db(monkeypatch):
-    """marks = 이 봇이 있다고 적은 서버, forgotten = 지운 서버."""
+    """marks = 이 봇이 있다고 적은 서버, forgotten = (지우기로 넘긴 서버, 퇴장 신호)."""
     state = SimpleNamespace(marks=set(), forgotten=[])
 
     async def mark(sf, bot_id, guild_ids):
@@ -28,11 +28,11 @@ def db(monkeypatch):
         assert (sf, bot_id) == ("DB", BOT)
         return set(state.marks)
 
-    async def forget(sf, bot_id, guild_id, *, still_gone):
+    async def forget(sf, bot_id, guild_id, *, signalled, still_gone):
         assert (sf, bot_id) == ("DB", BOT)
         assert still_gone()
-        state.forgotten.append(guild_id)
-        return 1
+        state.forgotten.append((guild_id, signalled))
+        return 1 if signalled else None
 
     for function in (mark, marked, forget):
         monkeypatch.setattr(service, function.__name__, function)
@@ -48,7 +48,7 @@ async def test_a_confirmed_leave_forgets_that_guild(db, answer):
     await bot.start_in(HERE, GONE)
     bot.answer = answer
     await bot.gateway_delete(GONE)
-    assert (bot.asked, db.forgotten) == ([GONE], [GONE])
+    assert (bot.asked, db.forgotten) == ([GONE], [(GONE, True)])
 
 
 @pytest.mark.parametrize("answer", NOT_GONE.values(), ids=NOT_GONE)
@@ -86,7 +86,7 @@ async def test_sync_forgets_only_marked_guilds_that_are_really_gone(db):
     bot = make_bot("DB")
     await bot.start_in(HERE, down=(DOWN,))
     await bot.on_ready()
-    assert (bot.asked, db.forgotten) == ([GONE], [GONE])
+    assert (bot.asked, db.forgotten) == ([GONE], [(GONE, False)])
 
 
 async def test_sync_marks_every_guild_even_during_an_outage(db):
@@ -118,7 +118,7 @@ async def test_one_unclear_guild_does_not_stop_the_others(db, monkeypatch):
     bot = make_bot("DB")
     await bot.start_in(HERE)
     await cleanup.sync(bot, bot.deps)
-    assert sorted(db.forgotten) == [GONE, 5]
+    assert sorted(db.forgotten) == [(GONE, False), (5, False)]
 
 
 async def test_an_invite_marks_the_guild_and_is_welcomed(db, monkeypatch):

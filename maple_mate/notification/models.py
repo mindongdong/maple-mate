@@ -50,7 +50,7 @@ class NoticeState(Base):
     # category 예: "notice", "notice-update"(공지 카테고리별 마지막 식별자), "sunday"(마지막 발송 주차),
     # "news:daily"(일일 소식을 마지막으로 판정한 날짜), "job:news"(잡의 마지막 실행 — updated_at, #154),
     # "key_merge_notice"(키 통합 안내 DM 을 한 바퀴 돌렸다, #109)
-    # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, #149)
+    # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, 없는 것을 확인했으면 앞에 `-`, #149)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_identifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

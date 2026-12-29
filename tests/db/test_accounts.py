@@ -305,6 +305,8 @@ def seed_everything(url: str, user: int) -> None:
     )
     best = {"ocid": f"a{user}", "kind": "level", "value": 280}
     insert(url, "news_best", [best])
+    seen = {"discord_user_id": user, "kind": "starforce", "seen_at": T0}
+    insert(url, "news_enhance_mark", [seen])
     line = {"ocid": f"a{user}", "realm": "본서버", "kind": "level", "detail": "{}"}
     pending = sa.text(
         "INSERT INTO news_pending (guild_id, realm, ocid, kind, detail)"

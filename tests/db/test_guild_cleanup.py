@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 import sqlalchemy as sa
@@ -64,6 +64,13 @@ def seed(url: str) -> None:
         "user_scheduler_subscription": [{"discord_user_id": USER, "hour": 21}],
         "user_exp_snapshot": [{"discord_user_id": USER, **realm, **exp}],
         "news_best": [{"ocid": "a", "kind": "level", "value": 280}],
+        "news_enhance_mark": [
+            {
+                "discord_user_id": USER,
+                "kind": "starforce",
+                "seen_at": datetime(2026, 12, 1, tzinfo=UTC),
+            }
+        ],
         "notice_state": [{"category": "job:news"}, {"category": "sunday"}],
     }
     for table, values in rows.items():
@@ -103,6 +110,12 @@ def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
     }
 
 
+def unmarked(rows: dict[str, list[str]]) -> dict[str, list[str]]:
+    """서버 표시만 뺀 것. 표시는 `marks`로 따로 본다."""
+    kept = [r for r in rows["notice_state"] if not r.startswith("(guild:")]
+    return {**rows, "notice_state": kept}
+
+
 def marks(url: str) -> dict[int, str]:
     rows = fetch(
         url,
@@ -110,6 +123,21 @@ def marks(url: str) -> dict[int, str]:
         " WHERE category LIKE 'guild:%'",
     )
     return {int(category.removeprefix("guild:")): bots for category, bots in rows}
+
+
+def next_day(url: str) -> None:
+    """서버 표시를 하루 전에 적은 것으로 바꾼다."""
+    sql = (
+        "UPDATE notice_state SET updated_at = updated_at - interval '1 day'"
+        " WHERE category LIKE 'guild:%'"
+    )
+    on_db(url, lambda conn: conn.exec_driver_sql(sql))
+
+
+async def restart(bot: Bot) -> None:
+    """꺼져 있던 동안 `G`에서 나간 봇이 켜진다."""
+    await bot.start_in(STAY)
+    await bot.on_ready()
 
 
 def run(url: str, work: Callable[[Bot], Awaitable[None]], bot_id: int = BOT) -> Bot:
@@ -164,9 +192,10 @@ def test_leaving_removes_only_that_guilds_settings_and_participation(db):
 
     assert run(db, work).asked == [G]
     after = dump(db)
-    assert after == without(before, G)
+    assert unmarked(after) == unmarked(without(before, G))
     for table in FORGOTTEN:
         assert len(after[table]) == 1, table
+    assert len(after["news_enhance_mark"]) == 1  # 유저 단위라 남는다
 
 
 def test_the_mark_goes_when_nothing_is_left(db):
@@ -176,18 +205,17 @@ def test_the_mark_goes_when_nothing_is_left(db):
         await bot.start_in(G, STAY)
         await bot.gateway_delete(G)
 
-    async def next_day(bot):
-        await bot.start_in(STAY)
-        await cleanup.sync(bot, bot.deps)
-
     run(db, leave)
+    run(db, leave)  # 같은 신호를 두 번 받아도 표시는 남는다
+    assert marks(db) == {G: f"-{BOT}", STAY: str(BOT)}
     late = {"guild_id": G, "realm": "본서버", "ocid": "a", "level": 1, "progress": 1.0}
     insert(db, "news_state", [late])
-    run(db, next_day)
+    next_day(db)
+    run(db, restart)
     assert fetch(db, "SELECT guild_id FROM news_state") == [(STAY,)]
-    run(db, next_day)
+    run(db, restart)
     assert marks(db) == {STAY: str(BOT)}
-    assert run(db, next_day).asked == []
+    assert run(db, restart).asked == []
 
 
 def test_a_failure_midway_removes_nothing(db):
@@ -281,7 +309,11 @@ def test_an_invite_back_during_the_delete_rolls_it_back(db):
     before = dump(db)
 
     async def work(sf):
-        assert await service.forget(sf, BOT, G, still_gone=lambda: False) == 0
+        for signalled in (True, False):
+            deleted = await service.forget(
+                sf, BOT, G, signalled=signalled, still_gone=lambda: False
+            )
+            assert deleted == 0
 
     with_db(db, work)
     assert dump(db) == before
@@ -310,15 +342,40 @@ def test_what_is_set_up_after_the_invite_back_stays(db):
 # ── 꺼져 있던 동안의 퇴장 ───────────────────────────────────────────────────
 
 
-def test_a_leave_while_the_bot_was_off_is_found_at_the_next_start(db):
+def test_a_leave_while_the_bot_was_off_needs_two_checks(db):
     before = dump(db)
 
-    async def work(bot):
+    for _ in range(3):  # 곧바로 다시 켜져도 한 번으로 친다
+        assert run(db, restart).asked == [G]
+        assert unmarked(dump(db)) == unmarked(before)
+        assert marks(db) == {G: f"-{BOT}", STAY: str(BOT)}
+
+    next_day(db)
+    assert run(db, restart).asked == [G]
+    assert unmarked(dump(db)) == unmarked(without(before, G))
+
+
+@pytest.mark.parametrize("answer", NOT_GONE.values(), ids=NOT_GONE)
+def test_an_unclear_check_in_between_starts_over(db, answer):
+    before = dump(db)
+
+    async def unclear(bot):
         await bot.start_in(STAY)
+        bot.answer = answer
         await bot.on_ready()
 
-    assert run(db, work).asked == [G]
-    assert dump(db) == without(before, G)
+    async def back(bot):
+        await bot.start_in(G, STAY)
+        await bot.on_ready()
+
+    for between in (unclear, back):
+        run(db, restart)
+        next_day(db)
+        run(db, between)
+        assert marks(db) == {G: str(BOT), STAY: str(BOT)}
+    next_day(db)
+    run(db, restart)
+    assert unmarked(dump(db)) == unmarked(before)
 
 
 def test_guilds_without_a_mark_are_left_alone(user_db):
@@ -378,6 +435,9 @@ def test_a_guild_the_other_bot_is_still_in_is_kept(user_db, first):
     before = dump(user_db)
 
     run(user_db, leave, OTHER_BOT)
+    run(user_db, off, OTHER_BOT)
+    assert {*marks(user_db)[STAY].split()} == {str(BOT), f"-{OTHER_BOT}"}
+    next_day(user_db)
     run(user_db, off, OTHER_BOT)
     assert marks(user_db) == {G: str(BOT), STAY: str(BOT)}
     after = dump(user_db)

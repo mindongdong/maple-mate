@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from maple_mate.error_log.summary import RETENTION_DAYS as ERROR_DAYS
+from maple_mate.guilds.service import CONFIRM_GAP
 from maple_mate.history.service import HISTORY_CACHE_RETENTION_DAYS
 from maple_mate.leaderboard.service import RETENTION_DAYS as EXP_DAYS
 from maple_mate.notification.scheduler import OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE
 
+_DAILY = f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}까지"
 _PAGE = Path(__file__).parents[1] / "site/content/privacy.mdx"
 
 
@@ -31,8 +34,14 @@ def _item(title: str) -> str:
         ("남는 데이터", f"조회 캐시 {HISTORY_CACHE_RETENTION_DAYS}일"),
         ("오류 기록", f"{ERROR_DAYS}일 뒤"),
         ("봇 내보내기", "그 서버의 채널 설정과 소식 참여 기록을 지워요"),
-        ("봇 내보내기", f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}"),
+        ("봇 내보내기", f"늦어도 {_DAILY}"),
+        ("봇 내보내기", f"봇이 오프라인이었으면 다시 연결된 {_DAILY}"),
     ],
 )
 def test_the_page_tells_the_real_retention(title, text):
     assert text in _item(title)
+
+
+def test_the_second_check_fits_in_a_day():
+    """켜질 때의 첫 확인과 다음 날의 확인 사이가 이보다 짧으면 지우는 날이 하루 밀린다."""
+    assert CONFIRM_GAP < timedelta(hours=OPS_SUMMARY_HOUR)
