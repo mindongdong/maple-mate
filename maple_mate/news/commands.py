@@ -100,7 +100,7 @@ async def _status(deps: Deps, interaction: discord.Interaction) -> dict:
     """누른 사람의 참여 상태와 버튼(본인만 보는 메시지의 내용)."""
     me = deps.session_factory, interaction.guild_id, interaction.user.id
     joined = await service.is_member(*me)
-    has_key = await has_personal_key(*me)
+    has_key = await has_personal_key(deps.session_factory, interaction.user.id)
     lines = [_NOT_JOINED if not joined else _JOINED if has_key else _KEY_MISSING]
     if notice := await _pick_channel_notice(deps, interaction):
         lines.append(notice)
@@ -147,7 +147,7 @@ class JoinModal(KeyModal, title="소식 참여 · API 키 등록"):
         await super().on_submit(interaction)
         deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
         me = deps.session_factory, interaction.guild_id, interaction.user.id
-        if not await has_personal_key(*me):
+        if not await has_personal_key(deps.session_factory, interaction.user.id):
             return
         await service.join(*me)
         await interaction.followup.send(
@@ -158,7 +158,7 @@ class JoinModal(KeyModal, title="소식 참여 · API 키 등록"):
 
 async def handle_join(deps: Deps, interaction: discord.Interaction) -> None:
     me = deps.session_factory, interaction.guild_id, interaction.user.id
-    if not await has_personal_key(*me):
+    if not await has_personal_key(deps.session_factory, interaction.user.id):
         await interaction.response.send_modal(JoinModal(timeout=_MODAL_TIMEOUT))
         return
     await service.join(*me)

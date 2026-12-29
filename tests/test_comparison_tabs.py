@@ -360,19 +360,16 @@ def union_commands_member():
 
 async def test_guard_failure_has_no_view(monkeypatch):
     async def fake_mixed(sf, nexon, guild_id, members, nicknames, realm=None, **kw):
-        return [], []  # 등록자 0명
+        return [], []  # 참여자 0명
 
     monkeypatch.setattr(comparison, "resolve_mixed_targets", fake_mixed)
     interaction = _command_interaction()
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     await char_commands.handle_item(deps, interaction, "무기", [])
     [sent] = interaction.followup.sent
-    # 탭 뷰는 없고, 등록자 0명 안내에는 등록 버튼만 붙는다(ADR-0026).
+    # 탭 뷰는 없고, 참여자 0명 안내에는 키 등록 버튼만 붙는다(ADR-0026).
     assert not isinstance(sent["view"], ComparisonTabsView)
-    assert [c.label for c in sent["view"].children] == [
-        "닉네임으로 등록",
-        "API 키로 한 번에",
-    ]
+    assert [c.label for c in sent["view"].children] == ["API 키 등록"]
 
 
 async def test_tab_builders_route_to_domain_builders(monkeypatch):
@@ -499,7 +496,7 @@ async def test_spec_handler_attaches_view_with_selected_targets(monkeypatch):
     assert view.current == "spec"
     assert view._targets == captured["targets"] and len(view._targets) == 5
     assert captured["guild"] is interaction.guild  # 이름 아래 서버 별명에 쓴다
-    assert view._notes[0] == "등록자 7명 중 5명"  # 탭 전환에도 같은 안내 재사용
+    assert view._notes[0] == "참여자 7명 중 5명"  # 탭 전환에도 같은 안내 재사용
 
 
 async def test_item_handler_attaches_view_with_slot(monkeypatch):
@@ -724,14 +721,14 @@ async def test_reroll_uses_current_tab_and_replaces_notes():
 
     async def reroll(tab):
         seen.append(tab)
-        return [_target(5), _target(6)], [], ["등록자 12명 중 랜덤 10명"]
+        return [_target(5), _target(6)], [], ["참여자 12명 중 랜덤 10명"]
 
     view, rec = _view(current="union", reroll=reroll)
     await view._on_reroll(_click())
     assert seen == ["union"]
     [(targets, missing, notes, _slot)] = rec.calls
     assert [t.ocid for t in targets] == ["o5", "o6"] and missing == []
-    assert notes == ["등록자 12명 중 랜덤 10명"]
+    assert notes == ["참여자 12명 중 랜덤 10명"]
 
 
 @pytest.mark.parametrize(("registered", "shown"), [(5, False), (6, True)])
@@ -846,7 +843,7 @@ async def test_retargeters_follow_origin_command_rules(monkeypatch):
     assert calls[-1] == (["m"], ["n"], Realm.CHALLENGERS, "아이템")
     targets, _missing, notes = await reroll("spec")
     assert len(targets) == 5 and 1 in [t.discord_user_id for t in targets]
-    assert notes[0] == "등록자 12명 중 5명"
+    assert notes[0] == "참여자 12명 중 5명"
     targets, _missing, _notes = await reroll("item")
     assert len(targets) == 10
 

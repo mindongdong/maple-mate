@@ -16,7 +16,7 @@ from discord import app_commands
 
 from ..bot import cooldowns
 from ..bot.embeds import defer, make_embed
-from ..bot.scope import GUILD_INSTALLS, MSG_UNAVAILABLE, OPEN_CONTEXTS, resolve_scope
+from ..bot.scope import GUILD_INSTALLS, OPEN_CONTEXTS
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..registration.prompt import with_register_prompt
@@ -74,19 +74,13 @@ async def handle_scheduler(
     필터 후 빈 캐릭터는 생략한다. 무상태 — excluded 는 이번 호출에만 적용(저장 안 함).
     """
     await defer(interaction, ephemeral=True)
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.followup.send(
-            embed=make_embed(_TITLE_HOMEWORK, MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
     if is_all_excluded(excluded):  # 4묶음 전부 끄기 → 빌드(페치) 전 안내
         await interaction.followup.send(
             embed=make_embed(_TITLE_HOMEWORK, _MSG_ALL_OFF), ephemeral=True
         )
         return
 
-    homeworks, error = await build_homeworks(deps, scope, interaction.user.id)
+    homeworks, error = await build_homeworks(deps, interaction.user.id)
     if error is not None:  # 미등록·키없음·캐릭터 0 → 가드 메시지
         await interaction.followup.send(
             embed=make_embed(_TITLE_HOMEWORK, error),
@@ -126,12 +120,6 @@ async def handle_reminder_on(
     카테고리 파라미터는 미지정=기존 유지(병합), 켜기/끄기=델타(ADR-0014 결정 2). 시각만 바꿔도
     꺼둔 묶음이 유지된다. 병합 결과가 4묶음 전부 끄기면 저장하지 않고 거부한다(결정 5).
     """
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.response.send_message(
-            embed=make_embed(_TITLE_REMINDER, MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
     if not 0 <= hour <= 23:
         await interaction.response.send_message(
             embed=make_embed(_TITLE_REMINDER, _MSG_BAD_HOUR), ephemeral=True
@@ -140,7 +128,7 @@ async def handle_reminder_on(
 
     # fail fast: 키·캐릭터가 없으면 구독 자체를 거부한다(결정 7a — 죽은 구독 예방).
     _key, _chars, error = await service.resolve_self_characters(
-        deps.session_factory, scope, interaction.user.id
+        deps.session_factory, interaction.user.id
     )
     if error is not None:
         await interaction.response.send_message(
@@ -151,9 +139,7 @@ async def handle_reminder_on(
         return
 
     # 기존 제외집합 로드 → tri-state 병합 → all-off 거부(저장 안 함) → upsert.
-    existing = await service.get_subscription(
-        deps.session_factory, scope, interaction.user.id
-    )
+    existing = await service.get_subscription(deps.session_factory, interaction.user.id)
     base = existing.excluded if existing is not None else frozenset()
     excluded = merge_excluded(base, daily=daily, weekly=weekly, boss=boss, guild=guild)
     if is_all_excluded(excluded):
@@ -164,7 +150,6 @@ async def handle_reminder_on(
 
     await service.set_subscription(
         deps.session_factory,
-        guild_id=scope,
         discord_user_id=interaction.user.id,
         hour=hour,
         excluded=excluded,
@@ -180,17 +165,10 @@ async def handle_reminder_on(
 
 
 async def handle_reminder_off(deps: Deps, interaction: discord.Interaction) -> None:
-    """`/스케줄러알림 끄기` 본체: 구독 delete. 켜진 적 없으면 안내 분기."""
-    scope = resolve_scope(interaction)
-    if scope is None:
-        await interaction.response.send_message(
-            embed=make_embed(_TITLE_REMINDER, MSG_UNAVAILABLE), ephemeral=True
-        )
-        return
+    """`/스케줄러알림 끄기` 본체: 구독 끄기. 켜져 있지 않으면 안내 분기."""
 
     existed = await service.clear_subscription(
         deps.session_factory,
-        guild_id=scope,
         discord_user_id=interaction.user.id,
     )
     if existed:
@@ -236,7 +214,7 @@ def setup(bot: discord.Client) -> None:
         await handle_scheduler(deps, interaction, excluded)
 
     # G0 미판정(작업지시서 §7): 유저 설치엔 숨김(users=False). 크론 DM 실검증 통과 시
-    # allowed_installs 를 OPEN_INSTALLS 로 플립 한 줄이 후속 — scope 배선은 이미 완료.
+    # allowed_installs 를 OPEN_INSTALLS 로 플립 한 줄이 후속이다.
     group = app_commands.Group(
         name="스케줄러알림",
         description="매일 정해진 시각에 스케줄러 숙제를 DM으로 받는 구독을 켜거나 끕니다.",

@@ -1,7 +1,7 @@
 """경험치 리더보드 산출물 빌더 + 매일 기록 잡 (작업지시서 빌드 단위 #5).
 
 `build_payload` 는 `/경험치` 명령의 산출물 빌더(기간 — 기본 30일 — 레벨 추이 그래프 PNG).
-`run_exp_snapshot_job` 은 매일 10시에 서버별 멱등 백필 → D-1 적재만 한다. 정기 발송은 없다
+`run_exp_snapshot_job` 은 매일 10시에 캐릭터별 멱등 백필 → D-1 적재만 한다. 정기 발송은 없다
 (ADR-0034, #129). prune 는 09:00 운영 잡에 편승.
 """
 
@@ -71,7 +71,7 @@ _POSE = ("A00", "E02")
 def _build_embed(
     now_date: date, title: str, *, note: str | None = None
 ) -> discord.Embed:
-    """그래프 임베드. note = 대상 지정 시 '미등록/데이터 없음' 안내."""
+    """그래프 임베드. note = 대상 지정 시 '참여 안 함/데이터 없음' 안내."""
     embed = discord.Embed(
         title=title, description=note, color=discord.Color.from_rgb(255, 140, 0)
     )
@@ -96,7 +96,6 @@ async def _face(
 
 async def build_targets_payload(
     deps: Deps,
-    guild_id: int,
     targets: Sequence[Target],
     *,
     labels: dict[str, str],
@@ -121,14 +120,14 @@ async def build_targets_payload(
     긴 기간이 캐릭터 수 × 기간 콜로 번지지 않는다(작업지시서 D6·D7).
 
     requested_users(대상 지정 실행에서만 넘김) = 지정된 서로 다른 유저 수. 표시된 유저 수와
-    비교해 빠진 인원을 임베드 상단에 '미등록/데이터 없음' 한 줄로 안내한다(무인자 = None → 안내 없음).
+    비교해 빠진 인원을 임베드 상단에 '참여 안 함/데이터 없음' 한 줄로 안내한다(무인자 = None → 안내 없음).
     """
     now = datetime.now(KST)
     today = now.date()
 
     # 기준일 = 가장 최근 스냅샷 일자(≤ D-1). 스냅샷 0건(신규 길드 + 넥슨 미준비)이면 표시 불가.
     ref_date = await service.latest_snapshot_date(
-        deps.session_factory, guild_id, list(labels), service.yesterday_kst(now), realm
+        deps.session_factory, list(labels), service.yesterday_kst(now), realm
     )
     if ref_date is None:
         return None
@@ -140,7 +139,7 @@ async def build_targets_payload(
         return [s for s in snaps if (s.discord_user_id, s.ocid) in pairs]
 
     today_snaps = _mine(
-        await service.snapshots_on(deps.session_factory, guild_id, ref_date, realm)
+        await service.snapshots_on(deps.session_factory, list(labels), ref_date, realm)
     )
 
     # rows = 기준일 스냅샷 보유 캐릭터의 단일 출처(순위·미준비 제외) — 게이트 + 그래프 순위의 베이스.
@@ -160,14 +159,14 @@ async def build_targets_payload(
     top_ocids = {r.ocid for r in top_rows}
     dates = service.sample_dates(ref_date, period_days)
     await service.backfill(
-        deps, guild_id, [t for t in targets if t.ocid in top_ocids], dates=dates
+        deps, [t for t in targets if t.ocid in top_ocids], dates=dates
     )
 
     # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 얼굴 순위와 같은 '현재'.
     # 표시 이름은 겹칠 수 있어 캐릭터(ocid)를 키로 쓴다.
     keys = {row.ocid: row.ocid for row in top_rows}
     series = await service.history_progress(
-        deps.session_factory, guild_id, keys, dates, realm=realm
+        deps.session_factory, keys, dates, realm=realm
     )
     series = service.append_live_point(series, keys, live, today)
     faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
@@ -191,14 +190,14 @@ async def build_targets_payload(
     graph_png = await asyncio.to_thread(
         leaderboard_image.render_progress_graph, entries
     )
-    # 대상 지정 시: 표시된 유저 수와 요청 수를 비교해 빠진 인원(미등록·데이터 없음)을 한 줄 안내.
+    # 대상 지정 시: 표시된 유저 수와 요청 수를 비교해 빠진 인원(참여 안 함·데이터 없음)을 한 줄 안내.
     note: str | None = None
     if requested_users is not None:
         by_ocid = {t.ocid: t.discord_user_id for t in targets}
         displayed_users = {by_ocid[r.ocid] for r in display_rows if r.ocid in by_ocid}
         dropped = requested_users - len(displayed_users)
         if dropped > 0:
-            note = f"{dropped}명은 미등록/데이터 없음이라 제외했어요."
+            note = f"{dropped}명은 참여하지 않았거나 데이터가 없어 제외했어요."
 
     return LeaderboardPayload(
         graph_png=graph_png,
@@ -222,7 +221,6 @@ async def build_payload(
     targets = await get_targets(deps.session_factory, guild_id, realm=realm)
     return await build_targets_payload(
         deps,
-        guild_id,
         targets,
         labels={t.ocid: t.nickname for t in targets},
         title=_embed_title(realm),
@@ -241,7 +239,7 @@ async def build_specified_payload(
 ) -> LeaderboardPayload | None:
     """대상 지정 `/경험치` payload — 지정 유저들의 **대표 캐릭터만** 그래프(정렬 (레벨, exp%) 유지).
 
-    무인자 리더보드(`build_payload`)와 달리 Top-10 상한이 무의미(≤5명)하다. 미등록·데이터 없는 지정 유저는 빼고 표시하고 빠진 인원을 임베드에 안내한다. 전원 불가면
+    무인자 리더보드(`build_payload`)와 달리 Top-10 상한이 무의미(≤5명)하다. 참여하지 않았거나 데이터 없는 지정 유저는 빼고 표시하고 빠진 인원을 임베드에 안내한다. 전원 불가면
     None(호출자가 안내). 온디맨드 백필(ensure_guild_data)은 호출자가 무인자와 동일하게 선행한다.
     """
     targets = await get_targets(
@@ -251,7 +249,6 @@ async def build_specified_payload(
         return None
     return await build_targets_payload(
         deps,
-        guild_id,
         targets,
         labels={t.ocid: t.nickname for t in targets},
         title=_embed_title(realm),
@@ -262,30 +259,23 @@ async def build_specified_payload(
     )
 
 
-async def refresh_guild(
-    deps: Deps,
-    guild_id: int,
-    targets: Sequence[Target],
-    ref_date: date,
-) -> int:
-    """길드 1개의 빈 과거일 백필 → D-1 적재 공통 블록. 스킵 카운트 반환.
+async def refresh(deps: Deps, targets: Sequence[Target], ref_date: date) -> int:
+    """빈 과거일 백필 → D-1 적재 공통 블록. 스킵 카운트 반환.
 
     `backfill` 은 멱등(이미 있는 날만 건너뜀)이라 매 실행 호출한다 — 봇 미가동일이나 뒤늦게
-    추가된 realm(챌린저스)의 공백이 매 잡마다 자가복구된다(정상 상태 넥슨 0콜). 이어 D-1 을
+    추가된 캐릭터의 공백이 매 잡마다 자가복구된다(정상 상태 넥슨 0콜). 이어 D-1 을
     무조건 재적재해 어제 마감값을 신선화한다.
     """
-    await service.backfill(
-        deps, guild_id, targets
-    )  # 빈 과거일 채움(멱등 — 정상 상태 0콜)
-    return await service.fetch_and_store(deps, guild_id, targets, ref_date.isoformat())
+    await service.backfill(deps, targets)  # 빈 과거일 채움(멱등 — 정상 상태 0콜)
+    return await service.fetch_and_store(deps, targets, ref_date.isoformat())
 
 
 async def ensure_guild_data(
     deps: Deps, guild_id: int, realm: Realm = Realm.MAIN
 ) -> None:
-    """`/경험치` 온디맨드: 그 realm **등록 전 캐릭터**의 빈 과거일 백필(그래프 이력 공백 메움).
+    """`/경험치` 온디맨드: 참여자의 그 realm **전 캐릭터**의 빈 과거일 백필(그래프 이력 공백 메움).
 
-    수집 대상 = 등록 전 캐릭터(ADR-0018 결정 5 — `/내캐릭터 경험치`의 캐릭별 추이 재료).
+    수집 대상 = 저장된 전 캐릭터(ADR-0018 결정 5 — `/내캐릭터 경험치`의 캐릭별 추이 재료).
     표시 레벨은 build_payload 가 character/basic(무지정=최신)으로 **라이브** 조회하므로 명령 시점
     '현재 갱신'은 그쪽이 담당한다 — 여기선 `backfill`(멱등)로 순위용 최근 8일 공백(봇 미가동일·
     뒤늦게 등록된 캐릭터)만 채운다(정상 상태 넥슨 0콜). 긴 기간 그래프 이력은 표시 대상만
@@ -293,26 +283,22 @@ async def ensure_guild_data(
     """
     targets = await get_all_character_targets(deps.session_factory, guild_id, realm)
     if targets:
-        await service.backfill(deps, guild_id, targets)
+        await service.backfill(deps, targets)
 
 
 async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
-    """매일 10시 잡: 봇이 있는 서버마다 등록 캐릭터 전부의 경험치를 기록한다. 발송은 없다.
+    """매일 10시 잡: 저장된 캐릭터 전부의 경험치를 기록한다. 발송은 없다.
 
-    기록은 `/경험치` 그래프와 소식의 `며칠 만에 바뀐 순위`(news.service.days_led)가 읽는다.
+    여러 서버에 참여한 유저도 한 번만 조회한다. 기록은 `/경험치` 그래프와 소식의 `며칠 만에 바뀐 순위`
+    (news.service.days_led)가 읽는다. 수집 = realm 무관 전 캐릭터(ADR-0018 결정 5).
     """
     ref_date = service.yesterday_kst(datetime.now(KST))
-    guilds = collected = missed = 0
-    for guild in bot.guilds:
+    collected = missed = 0
+    for target in await get_all_character_targets(deps.session_factory):
         try:
-            # 수집 = 등록 전 캐릭터(realm 무관 — 각 캐릭터가 자기 realm 으로 저장됨, ADR-0018 결정 5).
-            targets = await get_all_character_targets(deps.session_factory, guild.id)
-            if not targets:
-                continue
-            missed += await refresh_guild(deps, guild.id, targets, ref_date)
-        except Exception:  # 한 서버의 오류가 다음 서버의 기록을 막지 않는다
-            log.exception("경험치 기록 실패 (guild=%s)", guild.id)
+            missed += await refresh(deps, [target], ref_date)
+        except Exception:  # 한 캐릭터의 오류가 다음 캐릭터의 기록을 막지 않는다
+            log.exception("경험치 기록 실패 (user=%s)", target.discord_user_id)
             continue
-        guilds += 1
-        collected += len(targets)
-    log.info("경험치 기록: 서버 %d · 캐릭터 %d (미준비 %d)", guilds, collected, missed)
+        collected += 1
+    log.info("경험치 기록: 캐릭터 %d (미준비 %d)", collected, missed)

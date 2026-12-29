@@ -49,7 +49,10 @@ unset OLD
 
    ```sql
    BEGIN;
-   UPDATE registration SET api_key_encrypted = NULL, updated_at = now()
+   UPDATE user_profile SET api_key_encrypted = NULL, key_registered_at = NULL,
+          key_invalid_at = NULL, key_merge_notice = false
+    WHERE api_key_encrypted IS NOT NULL;
+   UPDATE registration SET api_key_encrypted = NULL
     WHERE api_key_encrypted IS NOT NULL;
    DELETE FROM history_cache;
    COMMIT;
@@ -60,7 +63,7 @@ unset OLD
 
 캐릭터, 대표, 소식 참여, 알림 설정은 남고 키를 다시 등록하면 이어진다. 교체 전 백업으로 되돌리면 2번을 다시 실행한다.
 
-SQL은 지금 테이블 기준이다. 계정 모델이 바뀌면(#105) 새 테이블에 맞춘다.
+`registration`은 [이관](account-model-migration-plan.md#보관과-삭제) 뒤 보관 중인 옛 테이블이다. 지운 뒤에는 그 줄을 뺀다.
 
 ## 유저 한 명의 개인 키
 

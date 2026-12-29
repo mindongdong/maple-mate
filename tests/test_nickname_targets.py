@@ -74,14 +74,14 @@ def _char(uid: int, ocid: str, nickname: str, level: int | None = None):
 
 def test_match_nicknames_case_insensitive_and_non_representative():
     chars = [_char(10, "o-main", "본캐", 280), _char(10, "o-sub", "Bucae", 220)]
-    matched = service._match_nicknames(chars, ["bucae"])
+    matched = service._match_nicknames(chars, ["bucae"], 1)
     assert matched["bucae"].ocid == "o-sub"  # 대표 아닌 캐릭도 그대로
     assert matched["bucae"].discord_user_id == 10  # 소유자 태그용 uid
 
 
 def test_match_nicknames_duplicate_picks_lowest_user_then_ocid():
     chars = [_char(30, "o3", "같은닉"), _char(20, "o2", "같은닉")]
-    assert service._match_nicknames(chars, ["같은닉"])["같은닉"].ocid == "o2"
+    assert service._match_nicknames(chars, ["같은닉"], 1)["같은닉"].ocid == "o2"
 
 
 # ── resolve_guest_target ─────────────────────────────────────────────────────
@@ -175,8 +175,9 @@ def test_find_guild_characters_query_scopes_guild_and_lowercases():
     )
     stmt = captured["stmt"]
     sql = str(stmt.compile())
-    assert "character.guild_id =" in sql
-    assert "lower(character.maple_nickname) IN" in sql
+    # 그 서버의 참여자가 빼지 않은 캐릭터만
+    assert "news_member.guild_id =" in sql and "excluded IS false" in sql
+    assert "lower(user_character.maple_nickname) IN" in sql
     assert list(stmt.compile().params.values()) == [7, ["hero", "아델"]]
 
 
@@ -560,7 +561,7 @@ async def test_spec_unspecified_selects_five_with_self(monkeypatch):
 
     uids = [t.discord_user_id for t in captured["targets"]]
     assert len(uids) == 5 and uids[0] == 1  # 본인 맨 앞 포함
-    assert captured["footer"].startswith("등록자 7명 중 5명 · ")
+    assert captured["footer"].startswith("참여자 7명 중 5명 · ")
     assert "\n" not in captured["footer"]
 
 
@@ -744,8 +745,9 @@ def test_search_guild_nicknames_filters_in_sql():
     names = asyncio.run(service.search_guild_nicknames(lambda: _Session(), 7, "도_적"))
     assert names == ["도적동민"]
     sql = str(captured["stmt"].compile())
-    assert "character.guild_id =" in sql and "LIMIT" in sql
-    assert "lower(character.maple_nickname) LIKE" in sql
+    assert "news_member.guild_id =" in sql and "LIMIT" in sql
+    assert "excluded IS false" in sql
+    assert "lower(user_character.maple_nickname) LIKE" in sql
     params = list(captured["stmt"].compile().params.values())
     assert 7 in params and "도/_적" in params  # LIKE 와일드카드는 이스케이프
 

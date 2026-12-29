@@ -1,8 +1,7 @@
-"""유저 설치(DM 워크스페이스) 단위테스트 — resolve_scope 분기 + 데코레이터 배선 + DM 스코프 전달 (ADR-0019).
+"""유저 설치와 봇 DM 단위테스트 — 봇이 없는 서버 판별 + 데코레이터 배선 + DM 동작 (ADR-0019·0035).
 
-resolve_scope 4분기(길드/봇DM/유저설치-타서버/양통합)와, 봇 트리 전 명령의 allowed_installs·
-allowed_contexts 분류(개방/미개방 — G0 게이트로 알림 3종은 미개방 유지, §7), 개방 핸들러가
-DM 에서 guild_id 자리에 센티널 0 을 전달하는 배선을 검증한다. DB·넥슨은 monkeypatch.
+봇 트리 전 명령의 allowed_installs·allowed_contexts 분류(개방/미개방 — G0 게이트로 알림 3종은
+미개방 유지, §7)와, DM 이 서버와 같은 유저 데이터를 쓰는 배선을 검증한다. DB·넥슨은 monkeypatch.
 가짜 Interaction 은 test_mychar_commands 의 _Response/_Followup 패턴 + 통합 판별 스텁.
 """
 
@@ -14,7 +13,7 @@ import discord
 import pytest
 
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.bot.scope import DM_WORKSPACE_ID, resolve_scope
+from maple_mate.bot.scope import in_uninvited_guild
 from maple_mate.notification import toggle
 from maple_mate.notification.target import TARGET_CHANNEL
 from maple_mate.notification.toggle import AlertSpec, handle_toggle
@@ -81,46 +80,25 @@ def _deps() -> SimpleNamespace:
     return SimpleNamespace(session_factory=object(), nexon=nexon, cipher=object())
 
 
-# ── resolve_scope 4분기 (§3-1) ───────────────────────────────────────────────
+# ── 봇이 없는 서버 판별 ──────────────────────────────────────────────────────
 
 
-def test_scope_guild_install_in_guild_returns_guild_id():
-    scope = resolve_scope(_interaction(guild_id=123))
-    assert scope == 123
+@pytest.mark.parametrize(
+    ("where", "uninvited"),
+    [
+        ({"guild_id": 1}, False),
+        ({"guild_id": 1, "user_install": True, "guild_install": True}, False),
+        ({"guild_id": 1, "user_install": True, "guild_install": False}, True),
+        ({"guild_id": None, "user_install": True}, False),
+        ({"guild_id": None, "user_install": False}, False),  # 서버만 공유한 사람의 DM
+    ],
+)
+def test_uninvited_guild(where, uninvited):
+    assert in_uninvited_guild(_interaction(**where)) is uninvited
 
 
-def test_scope_user_install_bot_dm_returns_workspace():
-    scope = resolve_scope(_interaction(guild_id=None, user_install=True))
-    assert scope == DM_WORKSPACE_ID
-
-
-def test_scope_user_install_in_foreign_guild_rejected():
-    # 봇 미초대 서버에서 유저 설치로 호출 — guild_id 는 있지만 길드 통합이 아님(결정 4).
-    scope = resolve_scope(
-        _interaction(guild_id=456, user_install=True, guild_install=False)
-    )
-    assert scope is None
-
-
-def test_scope_both_integrations_in_guild_returns_guild_id():
-    # 봇 초대 서버 + 유저 설치 동시 — 길드 통합이 우선(길드 경로 회귀 0).
-    scope = resolve_scope(
-        _interaction(guild_id=789, user_install=True, guild_install=True)
-    )
-    assert scope == 789
-
-
-def test_scope_guild_only_bot_dm_still_rejected():
-    # 서버 공유 유저의 봇 DM(유저 설치 아님) — 기존 거부 동작 유지(결정 1: 별개 데이터 혼란 방지).
-    assert resolve_scope(_interaction(guild_id=None, user_install=False)) is None
-
-
-def test_scope_fake_without_integration_methods_treated_as_guild_install():
-    # 판별 메서드 없는 가짜(기존 테스트 SimpleNamespace) — 길드 설치로 간주(레거시 경로 보존).
-    legacy = SimpleNamespace(guild_id=1)
-    assert resolve_scope(legacy) == 1
-    legacy_dm = SimpleNamespace(guild_id=None)
-    assert resolve_scope(legacy_dm) is None
+def test_fake_without_integration_methods_is_a_guild_install():
+    assert in_uninvited_guild(SimpleNamespace(guild_id=1)) is False
 
 
 # ── 데코레이터 배선 분류 (§3-2 — 기본값 드리프트 방지) ───────────────────────
@@ -145,6 +123,7 @@ CLOSED_COMMANDS = {
     "경험치",
     "소식알림",
     "소식설정",
+    "비교",
     "패널",
 }
 
@@ -203,78 +182,62 @@ def test_closed_commands_guild_only(bot):
         assert cmd.allowed_contexts.private_channel is False, name
 
 
-# ── 개방 핸들러의 DM 스코프 전달 (guild_id 자리에 센티널 0) ──────────────────
+# ── 봇 DM 은 서버와 같은 유저 데이터를 쓴다 ─────────────────────────────────
+
+# 유저 설치를 한 사람과 서버만 공유한 사람(ADR-0036 결정 3)
+_DMS = [
+    pytest.param({"guild_id": None, "user_install": True}, id="유저 설치"),
+    pytest.param({"guild_id": None, "user_install": False}, id="서버만 공유"),
+]
 
 
-async def test_register_in_dm_uses_workspace_scope(monkeypatch):
+@pytest.mark.parametrize("where", _DMS)
+async def test_register_in_dm_is_for_the_user(monkeypatch, where):
     captured: dict = {}
 
-    async def fake_register(
-        *, nexon, session_factory, guild_id, discord_user_id, nickname
-    ):
-        captured.update(guild_id=guild_id, discord_user_id=discord_user_id)
+    async def fake_register(*, nexon, session_factory, discord_user_id, nickname):
+        captured["register"] = discord_user_id
         return SimpleNamespace(ok=True, nickname=nickname, level=280, ocid="o1")
 
-    async def fake_has_key(session_factory, guild_id, discord_user_id):
-        captured["key_guild_id"] = guild_id
+    async def fake_has_key(session_factory, discord_user_id):
+        captured["key"] = discord_user_id
         return True
 
     monkeypatch.setattr(reg_service, "register_character", fake_register)
     monkeypatch.setattr(reg_service, "has_personal_key", fake_has_key)
-    interaction = _interaction(guild_id=None, user_install=True)
+    interaction = _interaction(**where)
 
     await reg_commands.handle_character_register(_deps(), interaction, "닉네임")
 
-    assert captured["guild_id"] == DM_WORKSPACE_ID
-    assert captured["key_guild_id"] == DM_WORKSPACE_ID
+    assert captured == {"register": 10, "key": 10}
     [sent] = interaction.followup.sent
     assert sent["file"].filename == "registered.png" and sent["ephemeral"]
 
 
-async def test_register_in_foreign_guild_rejected(monkeypatch):
-    called = {"register": False}
+@pytest.mark.parametrize("where", _DMS)
+async def test_scheduler_in_dm_is_for_the_user(monkeypatch, where):
+    captured: list = []
 
-    async def fake_register(**kwargs):
-        called["register"] = True
-
-    monkeypatch.setattr(reg_service, "register_character", fake_register)
-    interaction = _interaction(guild_id=456, user_install=True, guild_install=False)
-
-    await reg_commands.handle_character_register(_deps(), interaction, "닉")
-
-    assert called["register"] is False
-    [sent] = interaction.followup.sent
-    assert sent["ephemeral"] is True
-    assert "서버 채널 또는 봇 DM" in sent["embed"].description
-
-
-async def test_scheduler_in_dm_uses_workspace_scope(monkeypatch):
-    captured: dict = {}
-
-    async def fake_build(deps, guild_id, user_id):
-        captured.update(guild_id=guild_id, user_id=user_id)
+    async def fake_build(deps, user_id):
+        captured.append(user_id)
         return [], "개인 키 미등록이라 스케줄러를 볼 수 없어요."
 
     monkeypatch.setattr(sched_commands, "build_homeworks", fake_build)
-    interaction = _interaction(guild_id=None, user_install=True)
-
-    await sched_commands.handle_scheduler(_deps(), interaction)
-
-    assert captured["guild_id"] == DM_WORKSPACE_ID
+    await sched_commands.handle_scheduler(_deps(), _interaction(**where))
+    assert captured == [10]
 
 
-async def test_reminder_on_in_dm_subscribes_workspace_scope(monkeypatch):
+async def test_reminder_on_in_dm_subscribes_the_user(monkeypatch):
     captured: dict = {}
 
-    async def fake_resolve(session_factory, guild_id, user_id):
-        captured["resolve_guild_id"] = guild_id
+    async def fake_resolve(session_factory, user_id):
         return "key", [("o1", "닉")], None
 
-    async def fake_get(session_factory, guild_id, user_id):
+    async def fake_get(session_factory, user_id):
         return None
 
-    async def fake_set(session_factory, *, guild_id, discord_user_id, hour, excluded):
-        captured.update(guild_id=guild_id, hour=hour)
+    async def fake_set(session_factory, **kwargs):
+        captured.update(kwargs)
 
     monkeypatch.setattr(sched_service, "resolve_self_characters", fake_resolve)
     monkeypatch.setattr(sched_service, "get_subscription", fake_get)
@@ -283,9 +246,7 @@ async def test_reminder_on_in_dm_subscribes_workspace_scope(monkeypatch):
 
     await sched_commands.handle_reminder_on(_deps(), interaction, 21)
 
-    assert captured["resolve_guild_id"] == DM_WORKSPACE_ID
-    assert captured["guild_id"] == DM_WORKSPACE_ID
-    assert captured["hour"] == 21
+    assert captured == {"discord_user_id": 10, "hour": 21, "excluded": frozenset()}
 
 
 # ── 알림 토글의 DM 배선 (§3-2 — 채널 대상 거부, 기본값은 개인으로) ───────────
@@ -310,11 +271,11 @@ def _channel_choice() -> SimpleNamespace:
 def _patch_dm_subs(monkeypatch) -> dict:
     captured: dict = {"sub": [], "unsub": []}
 
-    async def fake_sub(session_factory, guild_id, user_id, kind):
-        captured["sub"].append(guild_id)
+    async def fake_sub(session_factory, user_id, kind):
+        captured["sub"].append(user_id)
 
-    async def fake_unsub(session_factory, guild_id, user_id, kind):
-        captured["unsub"].append(guild_id)
+    async def fake_unsub(session_factory, user_id, kind):
+        captured["unsub"].append(user_id)
         return True
 
     monkeypatch.setattr(toggle.service, "subscribe_dm", fake_sub)
@@ -345,7 +306,7 @@ async def test_toggle_dm_explicit_channel_target_rejected(monkeypatch):
 
 
 async def test_toggle_dm_default_on_routes_to_personal(monkeypatch):
-    # DM 엔 공용 채널이 없다 — 대상 미지정 켜기는 개인 구독으로 라우팅(guild 0 채널행 생성 금지).
+    # DM 엔 공용 채널이 없다 — 대상 미지정 켜기는 개인 구독으로 라우팅(채널행 생성 금지).
     set_calls: list = []
 
     async def set_channel(sf, **kwargs):
@@ -359,7 +320,7 @@ async def test_toggle_dm_default_on_routes_to_personal(monkeypatch):
     )
 
     assert set_calls == []
-    assert subs["sub"] == [DM_WORKSPACE_ID]
+    assert subs["sub"] == [10]
     [sent] = interaction.response.sent
     assert "개인 켬" in sent["embed"].description
 
@@ -378,7 +339,7 @@ async def test_toggle_dm_default_off_clears_personal_only(monkeypatch):
     )
 
     assert set_calls == []
-    assert subs["unsub"] == [DM_WORKSPACE_ID]
+    assert subs["unsub"] == [10]
 
 
 async def test_toggle_guild_path_unchanged(monkeypatch):

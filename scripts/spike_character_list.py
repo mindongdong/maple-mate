@@ -16,7 +16,7 @@ PR3b(키 기반 계정 동기화·가져오기)는 이 API 하나에 기대지�
   uv run python -m scripts.spike_character_list
   #    또는 NEXON_PERSONAL_KEY 환경변수로 전달
   # B. 운영 셸 — 봇에 이미 등록한 본인 키를 복호화해서 사용(DB·FERNET 필요)
-  uv run --no-sync python -m scripts.spike_character_list --from-db <guild_id> <discord_user_id>
+  uv run --no-sync python -m scripts.spike_character_list --from-db <discord_user_id>
 
 옵션: --sample N  ①·③ 교차 확인할 캐릭터 수(레벨 상위, 기본 5)
 """
@@ -68,21 +68,21 @@ def _flatten(payload: dict) -> list[dict]:
     return chars
 
 
-async def _key_from_db(guild_id: int, user_id: int) -> str:
+async def _key_from_db(user_id: int) -> str:
     from maple_mate.database.core import make_engine, make_session_factory
-    from maple_mate.registration.models import Registration
+    from maple_mate.registration.models import UserProfile
     from maple_mate.security.crypto import KeyCipher
 
     config = load_config()
     engine = make_engine(config.database_url)
     try:
         async with make_session_factory(engine)() as session:
-            reg = await session.get(Registration, (guild_id, user_id))
+            profile = await session.get(UserProfile, user_id)
     finally:
         await engine.dispose()
-    if reg is None or reg.api_key_encrypted is None:
-        sys.exit("해당 (guild_id, discord_user_id) 에 등록된 개인 키가 없어요.")
-    return KeyCipher(config.fernet_master_key).decrypt(reg.api_key_encrypted)
+    if profile is None or profile.api_key_encrypted is None:
+        sys.exit("그 유저가 등록한 개인 키가 없어요.")
+    return KeyCipher(config.fernet_master_key).decrypt(profile.api_key_encrypted)
 
 
 def _personal_key_from_input() -> str:
@@ -102,7 +102,7 @@ async def main(argv: list[str]) -> None:
         sample = int(argv[argv.index("--sample") + 1])
     if "--from-db" in argv:
         i = argv.index("--from-db")
-        personal_key = await _key_from_db(int(argv[i + 1]), int(argv[i + 2]))
+        personal_key = await _key_from_db(int(argv[i + 1]))
     else:
         personal_key = _personal_key_from_input()
 

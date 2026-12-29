@@ -121,6 +121,12 @@ def test_image_check_runs_without_secrets():
     assert not re.search(r"\$\{\{[^}]*(secrets|github\.token)", TEXT)
 
 
+def test_database_tests_run_in_ci():
+    # 기본 실행에서 빠지므로, 이 줄이 없어지면 아무도 돌리지 않는다
+    runs = [step.get("run", "") for step in CI["jobs"]["migrations"]["steps"]]
+    assert 'TEST_DATABASE_URL="$DATABASE_URL" uv run pytest -m db' in runs
+
+
 def test_container_does_not_run_as_root():
     dockerfile = (GITHUB.parent / "Dockerfile").read_text(encoding="utf-8")
     assert re.findall(r"^USER (.+)$", dockerfile, re.M)[-1:] == ["mate"]

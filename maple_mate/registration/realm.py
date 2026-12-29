@@ -1,6 +1,6 @@
 """realm(본서버/챌린저스) 판정 — 순수 술어 + 모드 enum (ADR-0009).
 
-realm 신호 = `Character.world` 접두 `챌린저스`. NULL/빈값 = 본서버(레거시). `챌린저스N` 은
+realm 신호 = `UserCharacter.world` 접두 `챌린저스`. NULL/빈값 = 본서버(레거시). `챌린저스N` 은
 전부 한 realm 으로 본다. discord/sqlalchemy 비의존 — 어디서든 import 가능(순환 회피).
 
 핵심 불변식: 본서버 비교·리더보드에 챌린저스 캐릭터가 절대 섞이지 않는다(위반=버그).
@@ -61,8 +61,8 @@ def realm_title(base: str, realm: Realm) -> str:
 
 CHALLENGERS_NO_TARGET = "챌린저스 캐릭터를 등록하지 않았어요. `/캐릭터등록` 으로 챌린저스 캐릭터를 추가해 주세요."
 CHALLENGERS_NO_REGISTRANTS = (
-    "이 서버에 챌린저스 캐릭터 등록자가 없어요."
-    " 챌린저스 캐릭터를 `/캐릭터등록` 하면 챌린저스 모드로 같이 보여요."
+    "이 서버의 참여자 중 챌린저스 캐릭터가 있는 사람이 없어요."
+    " 챌린저스 캐릭터를 `/캐릭터등록` 하고 `/소식설정`에서 참여하면 같이 보여요."
 )
 
 
