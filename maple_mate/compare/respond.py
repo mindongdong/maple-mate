@@ -139,8 +139,8 @@ def _broken(interaction: discord.Interaction) -> Notice:
 
 
 def _retry(interaction: discord.Interaction) -> discord.ui.Button:
-    """누른 버튼을 다시 누르는 것과 같다. 명령이나 입력창이었으면 첫 화면을 연다."""
-    pressed = interaction.data.get("custom_id", "")
+    """누른 버튼을 다시 누르는 것과 같다. 화면이 `retry` 를 남겼으면 그 버튼을, 명령이나 입력창이었으면 첫 화면을 연다."""
+    pressed = interaction.extras.get("retry") or interaction.data.get("custom_id", "")
     if ids.split(pressed) is None:
         pressed = ids.compare_id("power", None)
     return _button(texts.RETRY, pressed, primary=True)

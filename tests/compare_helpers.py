@@ -12,7 +12,7 @@ import discord
 import httpx
 import pytest
 
-from maple_mate.compare import data, limits, people
+from maple_mate.compare import data, limits, people, solo
 from maple_mate.nexon.client import NexonClient
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
@@ -21,6 +21,7 @@ from .card_helpers import PICTURE
 from .test_combat_power import _GUILD, _item, _materials, _with_power
 
 GUILD_ID = 1
+CHANNEL_ID = 500
 IMAGE_HOST = "open.api.nexon.com"
 _ERRORS = {
     "OPENAPI00001": 500,
@@ -39,6 +40,7 @@ class FakeNexon:
         self.level: dict[str, float] = {}  # ocid → 레벨 + 경험치
         self.power: dict[str, int] = {}
         self.fail: dict[str, str] = {}  # ocid → 넥슨 오류 코드
+        self.worn: dict[str, list[dict]] = {}  # ocid → 아이템 비교가 받을 장비
         self.latency = 0.0
         self.picture_latency = 0.0
         self.calls: Counter[str] = Counter()
@@ -101,7 +103,9 @@ class FakeNexon:
                 "access_flag": "true",
             },
             "character/stat": m.stat,
-            "character/item-equipment": m.equipment,
+            "character/item-equipment": (
+                {"item_equipment": self.worn[ocid]} if self.worn else m.equipment
+            ),
             "character/set-effect": m.set_effect,
             "character/hyper-stat": m.hyper_stat,
             "character/ability": m.ability,
@@ -166,6 +170,7 @@ async def server(monkeypatch):
     data._failed.clear()
     limits._cooldowns.clear()
     limits._busy.clear()
+    solo._invited.clear()
 
     async def participants(session_factory, guild_id):
         return {world: list(targets) for world, targets in server.targets.items()}
@@ -206,11 +211,16 @@ class Click:
         ephemeral: bool = False,
         message_id: int = 77,
         at: float = 0.0,
+        channel_id: int = CHANNEL_ID,
     ) -> None:
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
-        self.user = SimpleNamespace(id=user_id)
+        self.channel_id = channel_id
+        self.extras: dict = {}
+        self.user = SimpleNamespace(
+            id=user_id, display_name=server.members.get(user_id, f"별명{user_id}")
+        )
         self.client = SimpleNamespace(deps=server.deps)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
         self.data = {"custom_id": custom_id} if custom_id else {"name": "비교"}

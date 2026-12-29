@@ -26,10 +26,10 @@ async def _compare(ctx: Context, values: list[str]) -> Screen | None:
     if spot is None:
         return None
     key, world = spot
-    field = FIELDS[key] if FIELDS[key].READY else FIELDS["power"]
-    ctx = replace(
-        ctx, field=field.KEY, world=world if ctx.people.get(world) else ctx.world
-    )
+    ctx = replace(ctx, world=world if ctx.people.get(world) else ctx.world)
+    ready = FIELDS[key].READY and not solo.alone(ctx)
+    field = FIELDS[key] if ready else FIELDS["power"]
+    ctx = replace(ctx, field=field.KEY)
     screen = await field.build(ctx)
     return replace(screen, buttons=respond.buttons(ctx, screen))
 
@@ -74,6 +74,17 @@ async def handle_compare(deps: Deps, interaction: discord.Interaction) -> None:
 async def fill_compare(deps: Deps, interaction: discord.Interaction) -> None:
     """본인만 보는 `불러오는 중` 자리에 첫 화면을 채운다 — 참여한 직후."""
     await respond.fill(interaction, partial(_open, deps, interaction, _compare, _FIRST))
+
+
+async def handle_versus(
+    deps: Deps, interaction: discord.Interaction, member: discord.Member
+) -> None:
+    """우클릭 `나와 비교`."""
+
+    async def meet(ctx: Context, values: list[str]) -> Screen | Notice:
+        return await pair.meet(ctx, member)
+
+    await respond.post(interaction, partial(_open, deps, interaction, meet, []))
 
 
 async def handle_component(interaction: discord.Interaction) -> None:

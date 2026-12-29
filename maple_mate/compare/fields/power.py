@@ -23,9 +23,12 @@ WORLDS = True
 async def build(ctx: Context) -> Screen:
     loaded = await data.load(ctx, KEY, SPEC_PER)
     places = cast.rank({p: power.value for p, power in loaded.values.items()})
-    stands, cells = cast.podium(places), cast.below(places, ctx.me)
-    if len(places) == 1:
-        [only] = places
+    if ctx.only:
+        stands, cells = cast.pair(places, ctx.only), []
+    else:
+        stands, cells = cast.podium(places), cast.below(places, ctx.me)
+    if len(stands) == 1:
+        [only] = stands
         power = loaded.values[only.player]
         detail = level_label(power.entry) if power.entry else ""
         text = format_eok(only.value)

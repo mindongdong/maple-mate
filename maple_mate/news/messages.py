@@ -9,7 +9,7 @@ import asyncio
 import io
 import logging
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,22 +17,27 @@ import discord
 
 from ..bot import texts
 from ..bot.canvas import load_character
+from ..bot.daily_card import MAX_STARS, Star, render_daily
 from ..bot.embeds import BRAND_COLOR, append_source, format_footer
 from ..bot.names import safe_name
 from ..bot.news_card import Gap, RaceCard, Runner, render_race_card
-from ..character.motion import character_gif, pose_image
+from ..character.motion import pose_image
+from ..character.service import format_eok
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
-from .rules import Entry, Event, Kind, level_place, ranking
+from .daily import Feat
+from .rules import Entry, Event, Kind, ranking
 from .service import Current
 
 log = logging.getLogger(__name__)
 
 MAX_EVENTS = 5  # 한 메시지에 담는 소식 수. 넘치면 '외 N건'
+_MAX_DAILY_LINES = 5  # 일일 소식의 카드를 못 그렸을 때 글로 적는 사람 수
 _EMBED_TITLE_LIMIT = 256
 
 # 장면별 (동작, 표정) — 작업지시서 §5. 앞선 쪽, 뒤처진 쪽.
 _WINNER_JUMP = ("A06", "E09")
+_STAND_CHEER = ("A00", "E09")
 _POSES: dict[Kind, tuple[tuple[str, str], tuple[str, str]]] = {
     Kind.OVERTAKE: (_WINNER_JUMP, ("A04", "E03")),
     Kind.RECLAIM: (_WINNER_JUMP, ("A07", "E03")),
@@ -44,7 +49,6 @@ _POSE_ABOVE, _POSE_ME, _POSE_BELOW = ("A02.1", "E01"), ("A00", "E02"), ("A02.1",
 _LABELS = {
     Kind.OVERTAKE: "역전",
     Kind.RECLAIM: "다시 역전",
-    Kind.LEVEL_UP: "레벨업",
     Kind.APPROACH: "추격",
     Kind.WIDEN: "벌리기",
 }
@@ -68,7 +72,11 @@ _DAY_WORDS = {
     6: "엿새",
     7: "일주일",
 }
-_ORDINALS = {2: "두 번째", 3: "세 번째", 4: "네 번째", 5: "다섯 번째"}
+_FEATS: dict[str, Callable[[int], str]] = {
+    "level": lambda value: f"Lv.{value}",
+    "power": lambda value: f"전투력 {format_eok(value)}",
+    "union": lambda value: f"유니온 {value:,}",
+}
 
 
 @dataclass(frozen=True)
@@ -121,40 +129,14 @@ def level_label(entry: Entry) -> str:
 
 def headline(event: Event, names: Mapping[str, str]) -> str:
     actor = names[event.actor]
-    if event.kind is Kind.LEVEL_UP:
-        return texts.NEWS_LEVEL_UP.format(actor=actor, level=event.level)
     if event.kind is Kind.RECLAIM:
         return texts.NEWS_RECLAIM.format(actor=actor, days=day_word(event.days))
     others = " · ".join(names[o] for o in event.others)
     return _HEADLINES[event.kind].format(actor=actor, others=others)
 
 
-def _level_up_text(event: Event, scene: Scene) -> str:
-    place = level_place(scene.roster.values(), event.level)
-    if place == 1:
-        lines = [texts.NEWS_LEVEL_UP_FIRST]
-    else:
-        ordinal = _ORDINALS.get(place, f"{place}번째")
-        lines = [texts.NEWS_LEVEL_UP_PLACE.format(ordinal=ordinal)]
-    behind = [
-        o for o in ranking(scene.roster) if scene.roster[o].progress < event.level
-    ]
-    if behind:
-        name = safe_name(scene.names[behind[0]])
-        gap = format_gap(event.level - scene.roster[behind[0]].progress)
-        text = (
-            texts.NEWS_LEVEL_UP_NEXT
-            if gap.endswith("레벨")
-            else texts.NEWS_LEVEL_UP_NEXT_SOON
-        )
-        lines.append(text.format(name=name, gap=gap))
-    return "\n".join(lines)
-
-
 def _body(event: Event, scene: Scene) -> str:
     """맨 앞 소식 아래에 덧붙이는 말."""
-    if event.kind is Kind.LEVEL_UP:
-        return _level_up_text(event, scene)
     other = safe_name(scene.names[event.others[0]])
     cheer = random.choice(_CHEERS[event.kind]).format(other=other)
     return f"{scene.forecast}. {cheer}" if scene.forecast else cheer
@@ -198,9 +180,9 @@ async def _runners(
     ]
 
 
-async def _render(card: RaceCard) -> bytes | None:
+async def _render(draw: Callable[..., bytes], *args, **kwargs) -> bytes | None:
     try:
-        return await asyncio.to_thread(render_race_card, card)
+        return await asyncio.to_thread(draw, *args, **kwargs)
     except Exception:  # 그림 때문에 소식을 버리지 않는다
         log.warning("소식 카드 렌더 실패 — 글로 보냄", exc_info=True)
         return None
@@ -228,21 +210,22 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
         gap = gap_label(event.gap)
         caption = texts.NEWS_CAPTION_BEFORE.format(gap=gap_label(event.previous_gap))
     return await _render(
-        RaceCard(runners, [Gap(gap, True)], caption=caption, badge=_badge(scene.realm))
+        render_race_card,
+        RaceCard(runners, [Gap(gap, True)], caption=caption, badge=_badge(scene.realm)),
     )
 
 
-def _file_name(realm: Realm, ext: str) -> str:
+def _file_name(realm: Realm) -> str:
     """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
-    return f"news-{realm.name.lower()}.{ext}"
+    return f"news-{realm.name.lower()}.png"
 
 
-def _embed(title: str, description: str, scene: Scene) -> discord.Embed:
-    title = realm_title(title, scene.realm)
+def _embed(title: str, description: str, realm: Realm, now: datetime) -> discord.Embed:
+    title = realm_title(title, realm)
     if len(title) > _EMBED_TITLE_LIMIT:
         title = title[: _EMBED_TITLE_LIMIT - 1] + "…"
     embed = discord.Embed(title=title, description=description, color=BRAND_COLOR)
-    embed.set_footer(text=append_source(format_footer(scene.now, scene.now)))
+    embed.set_footer(text=append_source(format_footer(now, now)))
     return embed
 
 
@@ -274,24 +257,15 @@ async def build_message(
     if len(events) > MAX_EVENTS:
         lines.append(f"외 {len(events) - MAX_EVENTS}건")
 
-    if top.kind is Kind.LEVEL_UP:
-        embed = _embed(title, "\n".join(lines), scene)
-        gif = await character_gif(nexon, scene.current[top.actor].image_url)
-        if gif is None:
-            return Message(embed)
-        name = _file_name(scene.realm, "gif")
-        embed.set_thumbnail(url=f"attachment://{name}")
-        return Message(embed, ((name, gif),))
-
     card = await _event_card(nexon, top, scene)
     if card is None:  # 그림 없이도 두 사람의 수치는 보여 준다
         pair = (top.actor, top.others[0])
         lines.insert(
             1, " · ".join(f"{escaped[o]} {level_label(scene.roster[o])}" for o in pair)
         )
-        return Message(_embed(title, "\n".join(lines), scene))
-    embed = _embed(title, "\n".join(lines), scene)
-    name = _file_name(scene.realm, "png")
+        return Message(_embed(title, "\n".join(lines), scene.realm, scene.now))
+    embed = _embed(title, "\n".join(lines), scene.realm, scene.now)
+    name = _file_name(scene.realm)
     embed.set_image(url=f"attachment://{name}")
     return Message(embed, ((name, card),))
 
@@ -338,6 +312,7 @@ async def build_position(
     ]
     card = (
         await _render(
+            render_race_card,
             RaceCard(
                 runners,
                 # 바로 위와의 격차만 강조한다. 둘뿐이면 격차가 하나다.
@@ -346,7 +321,7 @@ async def build_position(
                     for i, g in enumerate(gaps)
                 ],
                 badge=_badge(scene.realm),
-            )
+            ),
         )
         if runners
         else None
@@ -355,8 +330,85 @@ async def build_position(
         lines += [
             f"{safe_name(scene.names[o])} {_detail(o, scene)}" for o in reversed(cast)
         ]
-        return Message(_embed(title, "\n".join(lines), scene))
-    embed = _embed(title, "\n".join(lines), scene)
-    name = _file_name(scene.realm, "png")
+        return Message(_embed(title, "\n".join(lines), scene.realm, scene.now))
+    embed = _embed(title, "\n".join(lines), scene.realm, scene.now)
+    name = _file_name(scene.realm)
     embed.set_image(url=f"attachment://{name}")
     return Message(embed, ((name, card),))
+
+
+# ── 일일 소식 (#126) ────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Person:
+    """일일 소식의 주인공 한 명. feats 는 싣는 순서대로(`daily.arrange`)."""
+
+    name: str  # 서버 별명
+    nickname: str  # 별명을 카드에 그릴 수 없을 때 대신 쓴다
+    image_url: str | None
+    feats: Sequence[Feat]
+
+    @property
+    def labels(self) -> list[str]:
+        return [_FEATS[feat.kind](feat.value) for feat in self.feats]
+
+
+async def _daily_card(
+    nexon: NexonClient, realm: Realm, people: Sequence[Person]
+) -> bytes | None:
+    pose = _WINNER_JUMP if len(people) == 1 else _STAND_CHEER
+    images = await asyncio.gather(
+        *(pose_image(nexon, person.image_url, *pose) for person in people)
+    )
+    stars = [
+        Star(person.name, person.labels, image, person.nickname)
+        for person, image in zip(people, images, strict=True)
+    ]
+    return await _render(render_daily, stars, badge=_badge(realm))
+
+
+async def build_daily(
+    nexon: NexonClient,
+    realm: Realm,
+    people: Sequence[Person],
+    now: datetime,
+    *,
+    place: int | None = None,
+) -> Message:
+    """새 기록을 세운 사람들 → 메시지 1개. place = 한 명이 한 가지를 이뤘을 때 친구 중 몇 번째인지."""
+    names = [safe_name(person.name) for person in people]
+    top, rest = people[0], len(people) - MAX_STARS
+    if len(people) > 1:
+        first = texts.DAILY_MANY.format(count=len(people))
+    elif len(top.feats) > 1:
+        first = texts.DAILY_ONE_MANY.format(name=names[0], count=len(top.feats))
+    else:
+        first = texts.DAILY_ONE.format(name=names[0], feat=top.labels[0])
+
+    second = random.choice(texts.DAILY_CHEERS)
+    if place is not None and place <= len(texts.DAILY_PLACES):
+        second = texts.DAILY_PLACES[place - 1]
+    elif rest > 0:
+        text = texts.DAILY_MORE if rest > 1 else texts.DAILY_ONE_MORE
+        second = text.format(name=names[MAX_STARS], count=rest - 1)
+
+    card = await _daily_card(nexon, realm, people[:MAX_STARS])
+    lines = [first, second]
+    if card is None and len(people) > 1:
+        lines = [first]
+        for name, person in list(zip(names, people, strict=True))[:_MAX_DAILY_LINES]:
+            feats = " · ".join(person.labels)
+            lines.append(texts.DAILY_LINE.format(name=name, feats=feats))
+        if len(people) > _MAX_DAILY_LINES:
+            count = len(people) - _MAX_DAILY_LINES
+            lines.append(texts.DAILY_REST.format(count=count))
+    elif card is None and len(top.feats) > 1:
+        lines.insert(1, " · ".join(top.labels))
+
+    embed = _embed(texts.DAILY_TITLE, "\n".join(lines), realm, now)
+    if card is None:
+        return Message(embed)
+    file = _file_name(realm)
+    embed.set_image(url=f"attachment://{file}")
+    return Message(embed, ((file, card),))

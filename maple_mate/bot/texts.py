@@ -47,6 +47,26 @@ START_JOIN = "참여하기"
 START_LATER = "나중에"
 START_LATER_NOTICE = "키와 캐릭터는 저장했어요. 참여는 언제든 할 수 있어요"
 
+# ── 환영 메시지 (#110) ──────────────────────────────────────────────────────
+
+WELCOME_TITLE = "안녕하세요, 메이트예요"
+WELCOME = "친구들의 메이플 소식을 챙겨 드릴게요. 궁금할 때는 `/비교`로 불러 주세요"
+WELCOME_NEWS_CHANNEL = "지금은 {channel}에 소식을 올리고 있어요"
+WELCOME_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
+WELCOME_SCHEDULER = "DM에서 스케줄러 열기"
+WELCOME_GUIDE = "사용법"
+
+# ── 서버 설정 (#110) ────────────────────────────────────────────────────────
+
+SERVER_NEWS_PICK = "소식을 올릴 채널 고르기"
+SERVER_NEWS_SAVED = "이제 {channel}에 소식을 올려요"
+SERVER_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 사람만 바꿀 수 있어요"
+SERVER_WRONG_CHANNEL = "이 채널에는 소식을 올릴 수 없어요. 글 채널을 골라 주세요"
+SERVER_NEED_PERMISSIONS = (
+    "{channel}에서 메이트에게 권한이 더 필요해요: {missing}\n"
+    "권한을 추가한 뒤 다시 골라 주세요"
+)
+
 # ── 참여하지 않은 서버. `/키등록` 이 있으면 키 등록 버튼이 붙는다 ────────────
 
 NOT_JOINED = (
@@ -73,13 +93,36 @@ COMPARE_TIED = "동률"
 
 # ── /비교: 한 명과 친구 초대 (#113) ─────────────────────────────────────────
 
+SOLO_CAPTION = "친구가 참여하면 여기에서 함께 비교해요"
+INVITE_BUTTON = "친구 초대하기"
+INVITE_START = "시작하기"
+INVITE = f"{{who}} 님이 함께 비교할 친구를 기다려요. {COMPARE_NO_KEY}"
+INVITE_POSTED = "이 채널에 초대 글을 올렸어요"
+INVITE_ALREADY = "오늘은 이 채널에 이미 초대 글을 올렸어요"
+
 # ── /비교: 나와 비교 (#114) ─────────────────────────────────────────────────
 
+PAIR_NOT_JOINED = "아직 참여하지 않은 친구예요"
+PAIR_BOT = "봇과는 비교할 수 없어요"
+PAIR_SELF = "나와 비교할 친구를 골라 주세요"
+PAIR_NO_SHARED_WORLD = "{who} 님과 같은 월드의 캐릭터가 없어 비교할 수 없어요"
+PAIR_GONE = "지금은 이 카드의 친구와 비교할 수 없어요"
+
 # ── /비교: 전체 순위 (#115) ─────────────────────────────────────────────────
+
+COMPARE_RANK = "전체 순위"
+COMPARE_RANK_TITLE = "{field} 전체 순위"
+COMPARE_RANK_PREVIOUS = "이전"
+COMPARE_RANK_NEXT = "다음"
+COMPARE_RANK_BACK = "돌아가기"
 
 # ── /비교: 강화 운 (#117) ───────────────────────────────────────────────────
 
 # ── /비교: 아이템 (#118) ────────────────────────────────────────────────────
+
+COMPARE_ITEM = "아이템"
+COMPARE_ITEM_PICK = "다른 부위 고르기"
+COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
 
 # ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
 
@@ -95,7 +138,6 @@ NEWS_OVERTAKE = "{actor} 님이 {others} 님의 경험치를 앞질렀어요"
 NEWS_RECLAIM = "{actor} 님이 {days} 만에 자리를 되찾았어요"
 NEWS_APPROACH = "{actor} 님이 {others} 님을 바짝 따라붙었어요"
 NEWS_WIDEN = "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요"
-NEWS_LEVEL_UP = "{actor} 님 {level} 달성!"
 NEWS_OVERNIGHT = "밤사이 소식 {count}건"
 NEWS_RECOVERED = "그동안의 소식 {count}건"
 NEWS_POSITION = "{name} 님은 지금 경험치 {place}위"
@@ -123,10 +165,6 @@ NEWS_WIDEN_CHEERS = (
     "{other} 님, 천천히 따라가 봐요",
 )
 NEWS_FORECAST = "이 속도면 {days}쯤 뒤에 역전이에요"
-NEWS_LEVEL_UP_FIRST = "함께하는 친구 중 가장 먼저 도착했어요"
-NEWS_LEVEL_UP_PLACE = "함께하는 친구 중 {ordinal}예요"
-NEWS_LEVEL_UP_NEXT = "다음은 {name} 님, {gap} 남았어요"
-NEWS_LEVEL_UP_NEXT_SOON = "다음은 {name} 님, 곧 도착해요"
 NEWS_WEEKLY = "최근 7일 동안 {gains} 올랐어요"
 
 # ── 소식 카드의 한 줄 설명 ──────────────────────────────────────────────────
@@ -134,3 +172,25 @@ NEWS_WEEKLY = "최근 7일 동안 {gains} 올랐어요"
 NEWS_CAPTION_LED = "{days}일 만에 바뀐 순위"
 NEWS_CAPTION_PLACE = "이제 {place}위"
 NEWS_CAPTION_BEFORE = "전에는 {gap}"
+
+# ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
+
+DAILY_TITLE = "오늘의 소식"
+DAILY_ONE = "{name} 님 {feat} 달성!"
+DAILY_ONE_MANY = "{name} 님이 새 기록을 {count}개나 세웠어요"
+DAILY_MANY = "친구 {count}명이 새 기록을 세웠어요"
+DAILY_PLACES = (
+    "함께하는 친구 중 가장 먼저 도착했어요",
+    "함께하는 친구 중 두 번째예요",
+    "함께하는 친구 중 세 번째예요",
+)
+DAILY_ONE_MORE = "{name} 님도 해냈어요"
+DAILY_MORE = "{name} 님 외 {count}명도 해냈어요"
+DAILY_CHEERS = (
+    "함께 축하해 주세요!",
+    "다음 기록도 응원할게요",
+    "오늘도 멋진 하루였어요",
+)
+# 카드를 못 그렸을 때의 한 줄
+DAILY_LINE = "{name} 님 {feats}"
+DAILY_REST = "외 {count}명"

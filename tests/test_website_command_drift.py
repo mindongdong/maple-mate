@@ -37,7 +37,6 @@ _TUTORIAL_CMD_RE = re.compile(
 # 공개/비공개 정본 매핑 (작업지시서 §3.1 — 봇 코드 ephemeral 실태 기준).
 _EXPECTED_VISIBILITY = {
     "스펙": "public",
-    "아이템": "public",
     "유니온": "public",
     "스타포스": "public",
     "잠재": "public",

@@ -1,6 +1,7 @@
 """모든 카드와 상태 화면을 파일로 뽑고 기준 이미지와 견준다 (#97, #98).
 
-이름과 수치는 지어낸 값이고 캐릭터 그림은 `site/scripts/characters/` 에 있는 것만 쓴다.
+이름과 수치는 지어낸 값이고 캐릭터 그림은 `site/scripts/characters/`, 장비 그림은
+`docs/mockups/item/icons/` 에 있는 것만 쓴다.
 
 실행(레포 루트):
     PYTHONPATH=. uv run python scripts/card_gallery.py            # .cards/ 에 원본과 gallery.png
@@ -12,6 +13,7 @@ from __future__ import annotations
 import argparse
 import io
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import discord
@@ -35,6 +37,8 @@ from maple_mate.bot.character_card import (
     render_character_list,
     render_registered,
 )
+from maple_mate.bot.daily_card import MAX_STARS, Star, render_daily
+from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
@@ -46,6 +50,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
 BASELINES = _ROOT / "tests/cards"
 _CHARACTERS = _ROOT / "site/scripts/characters"
+_ICONS = _ROOT / "docs/mockups/item/icons"
 UPDATE = "의도한 변경이면 `PYTHONPATH=. uv run python scripts/card_gallery.py --update`"
 
 LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
@@ -122,6 +127,35 @@ def _news(behind: int, ahead: int, gap: str, caption: str, badge=None) -> bytes:
     return render_race_card(RaceCard(runners, [Gap(gap, True)], caption, badge))
 
 
+def _stars(*feats: str) -> list[Star]:
+    """일일 소식의 주인공. feats 는 한 사람이 한 일을 ` · ` 로 이은 것이다."""
+    people = zip(_FRIENDS, feats, strict=False)
+    return [
+        Star(owner or name, done.split(" · "), _picture(look))
+        for (name, owner, *_, look, _), done in people
+    ]
+
+
+_THREE_FEATS = "Lv.280 · 전투력 5억 · 유니온 9,000"
+_DAILY = (
+    "Lv.288",
+    "Lv.286 · 전투력 5억",
+    _THREE_FEATS,
+    "Lv.270",
+    "Lv.260 · 유니온 8,000",
+    "전투력 3억",
+    "유니온 10,000",
+    "유니온 9,000",
+    "유니온 8,000",
+    "유니온 8,000",
+)
+
+
+def _hardest_daily(count: int) -> bytes:
+    feats = ("Lv.300", "전투력 10억", "유니온 12,000")
+    return render_daily([Star(LONG * 3, feats, None)] * count, badge=CHALLENGERS)
+
+
 def _characters(count: int) -> bytes:
     """본서버 먼저. 본서버와 챌린저스에 대표가 하나씩 있다."""
     mains = 2 if count == 3 else 8
@@ -159,12 +193,106 @@ def _hardest_characters() -> bytes:
     return render_character_list([CharacterTile(LONG, 300, True, True)] * 10, 10)
 
 
+def _first_page(me: int) -> bytes:
+    """전체 순위의 첫 쪽 — 1~3위는 시상대, 4위부터 칸."""
+    cells = [_cell(i, mine=i == me) for i in range(4, 11)]
+    return _podium(*(_stand(i, mine=i == me) for i in (2, 1, 3)), cells=cells)
+
+
+def _first_level_page() -> bytes:
+    """단상 높이는 순위로 정한다(`compare/rank.py`). 공동 2위는 높이가 같다."""
+    tie = {"value": "Lv.288 (33%)", "rank": 2, "tied": True}
+    stands = [
+        replace(_stand(2, **tie), ratio=0.65),
+        replace(_stand(1, value="Lv.289 (12%)"), ratio=1),
+        replace(_stand(3, **tie), ratio=0.65),
+    ]
+    cells = [
+        _cell(i, value=f"Lv.{291 - i} ({i * 9}%)", mine=i == 10) for i in range(4, 11)
+    ]
+    return _podium(*stands, cells=cells, badge=CHALLENGERS)
+
+
+def _hardest_first_page() -> bytes:
+    """공동 1위가 시상대 자리보다 많다."""
+    cells = [RankCell(1, LONG, BIG, None, True, True, True)] * 2
+    cells += [RankCell(6, LONG, BIG, None, True)] * 5
+    return _hardest_podium(1, 1, 1, cells=cells)
+
+
 def _hardest_page() -> bytes:
     cells = [
         RankCell(r, LONG, BIG, None, True, r == 1, r == 100)
         for r in (1, 1, 98, 99, 100)
     ]
     return render_rank_page("전투력 전체 순위", 120, cells)
+
+
+_MAIN_SLOTS = ("무기", "보조무기", "엠블렘")
+
+
+def _gear(icon: str | None, star=0, potential=None, additional=None) -> Gear:
+    picture = (_ICONS / f"{icon}.png").read_bytes() if icon else None
+    return Gear(picture, star, potential, additional)
+
+
+def _wearer(place: int, *gears: Gear | None, mine: bool = False) -> Wearer:
+    name, *_, look, _ = _FRIENDS[place - 1]
+    return Wearer(name, _picture(look), gears, mine)
+
+
+def _items(*places: int, badge=None) -> bytes:
+    """무기·보조무기·엠블렘. 6위가 나다."""
+    legendary, unique, epic, rare = "레전드리", "유니크", "에픽", "레어"
+    worn = {
+        1: (
+            _gear("bow", 22, legendary, legendary),
+            _gear("quiver", 0, legendary, unique),
+            _gear("emblem_gold", 0, legendary, legendary),
+        ),
+        2: (
+            _gear("sword", 22, legendary, unique),
+            _gear("medal", 0, unique, epic),
+            _gear("emblem_gold", 0, legendary, unique),
+        ),
+        3: (
+            _gear("hammer", 21, unique, epic),
+            _gear("shield", 0, epic, rare),
+            _gear("emblem_silver", 0, unique, epic),
+        ),
+        6: (
+            _gear("staff", 17, epic, rare),
+            _gear("book", 0, unique),
+            _gear("emblem_silver", 0, rare),
+        ),
+    }
+    people = [_wearer(place, *worn[place], mine=place == 6) for place in places]
+    return render_items(_MAIN_SLOTS, people, badge=badge)
+
+
+def _one_slot() -> bytes:
+    """고른 부위 한 줄."""
+    people = [
+        _wearer(2, _gear("hat_warrior", 21, "레전드리", "에픽")),
+        _wearer(1, _gear("hat_archer", 22, "레전드리", "유니크")),
+        _wearer(3, _gear("hat_thief", 17, "유니크", "에픽")),
+        _wearer(6, _gear("hat_warrior", 0, "레어"), mine=True),
+    ]
+    return render_items(("모자",), people)
+
+
+def _hardest_items() -> bytes:
+    """끼지 않은 부위와 등급이 없는 장비도 섞는다."""
+    best = "레전드리", "레전드리"
+    people = [
+        Wearer(LONG, None, (_gear(None, 30, *best), _gear(None, 0, *best), None)),
+        Wearer("가나다라마바", None, (_gear("bow", 0, *best), None, None), True),
+        _wearer(
+            3, None, _gear("shield", 15, None, "에픽"), _gear("emblem_gold", 0, "에픽")
+        ),
+        _wearer(7, _gear("hammer"), _gear("medal"), _gear("emblem_silver")),
+    ]
+    return render_items(_MAIN_SLOTS, people)
 
 
 # 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
@@ -214,6 +342,9 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "레벨, 1위 없음": lambda: _level(7, 6, 5, me=6),
     "레벨, 나 없음": lambda: _level(3, 2, 1, badge=CHALLENGERS),
     "레벨, 긴 이름과 그림 없음": _hardest_level,
+    "전체 순위, 첫 쪽": lambda: _first_page(6),
+    "전체 순위, 레벨 첫 쪽": _first_level_page,
+    "전체 순위, 첫 쪽 긴 이름과 그림 없음": _hardest_first_page,
     "전체 순위, 10명": lambda: render_rank_page(
         "전투력 전체 순위", 10, [_cell(i, mine=i == 6) for i in range(1, 11)]
     ),
@@ -221,9 +352,24 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], badge=STALE
     ),
     "전체 순위, 긴 이름과 그림 없음": _hardest_page,
+    "아이템, 한 명": lambda: _items(6),
+    "아이템, 두 명": lambda: _items(6, 1),
+    "아이템, 네 명": lambda: _items(2, 1, 3, 6, badge=CHALLENGERS),
+    "아이템, 다른 부위": _one_slot,
+    "아이템, 긴 이름과 그림 없음": _hardest_items,
     "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
     "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
     "소식, 긴 이름과 그림 없음": _hardest_news,
+    "일일 소식, 한 명": lambda: render_daily(_stars("Lv.288")),
+    "일일 소식, 한 명이 여러 건": lambda: render_daily(_stars(_THREE_FEATS)),
+    "일일 소식, 두 명": lambda: render_daily(
+        _stars("Lv.281", "Lv.280"), badge=CHALLENGERS
+    ),
+    "일일 소식, 세 명": lambda: render_daily(_stars(*_DAILY[:3])),
+    "일일 소식, 10명": lambda: render_daily(_stars(*_DAILY)),
+    "일일 소식, 한 명 긴 이름과 그림 없음": lambda: _hardest_daily(1),
+    "일일 소식, 세 명 긴 이름과 그림 없음": lambda: _hardest_daily(3),
+    "일일 소식, 10명 긴 이름과 그림 없음": lambda: _hardest_daily(MAX_STARS),
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),
     "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,

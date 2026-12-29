@@ -20,7 +20,6 @@ from maple_mate.panel import commands as panel
 _BASE = 1_000_000.0  # 0 epoch 은 Cooldown 의 time.time() 폴백에 걸린다(test_cooldowns 와 동일)
 _HANDLERS = (
     "handle_spec",
-    "handle_item",
     "handle_leaderboard",
     "handle_starforce",
     "handle_potential",
@@ -223,24 +222,25 @@ def _menu(bot: MapleMateBot, name: str):
     return menu
 
 
-async def test_user_menus_target_the_picked_member(bot, calls):
+async def test_user_menus_target_the_picked_member(bot, calls, monkeypatch):
+    async def versus(deps, interaction, member) -> None:
+        calls.append(("handle_versus", deps, (interaction, member)))
+
+    monkeypatch.setattr(panel, "handle_versus", versus)
     picked = SimpleNamespace(id=20, display_name="진혁")
     me = _interaction()
 
     await _menu(bot, "스펙 보기").callback(me, picked)
     await _menu(bot, "나와 비교").callback(me, picked)
-    await _menu(bot, "나와 비교").callback(me, me.user)  # 나 자신 = 중복 없이 1명
-    await _menu(bot, "아이템 보기").callback(me, picked)
 
     assert calls == [
         ("handle_spec", "DEPS", ([picked],)),
-        ("handle_spec", "DEPS", ([me.user, picked],)),
-        ("handle_spec", "DEPS", ([me.user],)),
-        ("handle_item", "DEPS", (panel.MENU_ITEM_SLOT, [picked])),
+        ("handle_versus", "DEPS", (me, picked)),
     ]
 
 
 def test_user_menus_carry_spec_cooldown(bot):
-    for name in ("스펙 보기", "나와 비교", "아이템 보기"):
+    # `나와 비교` 는 `/비교` 처럼 넥슨을 부를 때만 기다린다(compare/limits.py).
+    for name, count in (("스펙 보기", 1), ("나와 비교", 0)):
         checks = [c for c in _menu(bot, name).checks if "cooldown" in c.__qualname__]
-        assert len(checks) == 1, name
+        assert len(checks) == count, name

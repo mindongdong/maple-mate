@@ -1,4 +1,4 @@
-"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억 (ADR-0031·0035)."""
+"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식 (ADR-0031·0035)."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from sqlalchemy import (
     Date,
     DateTime,
     Float,
+    Index,
     Integer,
     String,
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
@@ -76,3 +78,44 @@ class NewsPairState(Base):
     anchor: Mapped[float | None] = mapped_column(Float, nullable=True)  # NULL=이웃 아님
     last_sent: Mapped[date | None] = mapped_column(Date, nullable=True)
     flipped_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class NewsBest(Base):
+    """캐릭터의 지금까지 최고값(일일 소식, #126). 행이 없으면 첫 확인이라 알리지 않는다. 서버와 상관없다."""
+
+    __tablename__ = "news_best"
+
+    ocid: Mapped[str] = mapped_column(String(128), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `daily.KINDS`
+    value: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class NewsPending(Base):
+    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. 레벨·전투력·유니온의 detail 은 `{"value": 값}` 이다."""
+
+    __tablename__ = "news_pending"
+    __table_args__ = (Index("ix_news_pending_guild_id_realm", "guild_id", "realm"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    realm: Mapped[str] = mapped_column(String(16), nullable=False)
+    ocid: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class NewsCardDay(Base):
+    """서버가 그날 받은 즉시 카드 수. 하루 상한(#128)이 쓴다."""
+
+    __tablename__ = "news_card_day"
+
+    guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    realm: Mapped[str] = mapped_column(String(16), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # `rules.news_day`
+    cards: Mapped[int] = mapped_column(Integer, nullable=False)

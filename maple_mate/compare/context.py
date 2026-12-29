@@ -30,6 +30,7 @@ class Context:
     people: Mapping[Realm, Sequence[Player]]
     world: Realm
     field: str = "power"
+    only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
 
     @property
     def me(self) -> int:
@@ -39,6 +40,10 @@ class Context:
     def players(self) -> Sequence[Player]:
         """이 월드의 참여자."""
         return self.people[self.world]
+
+    def shows(self, player: Player) -> bool:
+        """카드에 설 수 있는 사람인지."""
+        return not self.only or player.discord_user_id in self.only
 
     @property
     def badge(self) -> str | None:
@@ -54,7 +59,7 @@ class Screen:
     cast: Sequence[Player]  # `아이템` 이 비교할 사람
     missing: Sequence[tuple[str, Missing]]
     as_of: datetime
-    buttons: Sequence[discord.ui.Button] = ()
+    buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴
     private: bool = False  # 연 사람이 눌러도 그 메시지를 바꾸지 않고 본인에게만 답한다
 
 
