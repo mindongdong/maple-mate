@@ -32,8 +32,9 @@ def _png(width: int = 60) -> bytes:
 
 
 class _Nexon:
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, image: bytes | None = None) -> None:
         self.fail = fail
+        self.image = image or _png()
         self.urls: list[str] = []
 
     async def fetch_image(self, url, **_):
@@ -42,7 +43,7 @@ class _Nexon:
             raise NexonAPIError(
                 "IMAGE_FETCH", "x", http_status=None, error_class=ErrorClass.TIMEOUT
             )
-        return _png()
+        return self.image
 
 
 def _scene(realm=Realm.MAIN, **kwargs) -> Scene:
@@ -64,7 +65,7 @@ OVERTAKE = Event(Kind.OVERTAKE, "b", ("a",), gap=0.04)
 
 
 @pytest.fixture(autouse=True)
-def first_tail(monkeypatch):
+def first_cheer(monkeypatch):
     monkeypatch.setattr(messages.random, "choice", lambda options: options[0])
 
 
@@ -74,7 +75,7 @@ async def test_overtake_card_and_text():
         nexon, [OVERTAKE], _scene(caption="67일 만에 바뀐 1위"), overnight=False
     )
     assert message.embed.title == "수찬 님이 동민 님의 경험치를 앞질렀어요"
-    assert message.embed.description == "동민 님, 분발하세요!"
+    assert message.embed.description == "동민 님, 다시 따라잡을 수 있어요!"
     assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
     assert message.embed.image.url == "attachment://news-main.png"
     assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 840)
@@ -83,14 +84,45 @@ async def test_overtake_card_and_text():
     assert "action=A06&emotion=E09&wmotion=W04" in nexon.urls[1]
 
 
-async def test_image_failure_falls_back_to_text():
-    message = await build_message(
-        _Nexon(fail=True), [OVERTAKE], _scene(), overnight=False
-    )
+def test_three_cheers_take_turns_for_each_kind():
+    kinds = {Kind.OVERTAKE, Kind.RECLAIM, Kind.APPROACH, Kind.WIDEN}
+    assert messages._CHEERS.keys() == kinds
+    assert all(len(set(cheers)) == 3 for cheers in messages._CHEERS.values())
+
+
+async def test_only_time_and_source_are_under_the_news():
+    level_up = Event(Kind.LEVEL_UP, "a", level=288)
+    results = [
+        await build_message(_Nexon(), [event], _scene(), overnight=False)
+        for event in (OVERTAKE, level_up)
+    ]
+    results.append(await build_position(_Nexon(), "a", _scene(), {}))
+    for message in results:
+        assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
+        assert message.embed.fields == []
+
+
+async def test_image_failure_falls_back_to_text(caplog):
+    with caplog.at_level("WARNING"):
+        message = await build_message(
+            _Nexon(fail=True), [OVERTAKE], _scene(), overnight=False
+        )
+    # 글로만 나간 까닭을 남긴다. 유저 이름과 그림 주소는 적지 않는다.
+    [record] = caplog.records
+    assert "글로 보냄" in record.message
+    assert not any(word in record.message for word in ("동민", "수찬", "https"))
     assert message.files == () and message.embed.image.url is None
     assert message.embed.description == (
-        "동민 님, 분발하세요!\n수찬 Lv.288 (34%) · 동민 Lv.288 (30%)"
+        "동민 님, 다시 따라잡을 수 있어요!\n수찬 Lv.288 (34%) · 동민 Lv.288 (30%)"
     )
+
+
+async def test_broken_image_falls_back_to_text():
+    nexon = _Nexon(image=b"broken")
+    message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
+    assert message.files == () and "수찬 Lv.288 (34%)" in message.embed.description
+    position = await build_position(nexon, "a", _scene(), {})
+    assert position.files == () and "동민 Lv.288 (30%)" in position.embed.description
 
 
 async def test_only_first_event_is_a_card_and_rest_are_lines():
@@ -159,9 +191,40 @@ async def test_level_up_text(monkeypatch):
     message = await build_message(_Nexon(), [event], _scene(), overnight=False)
     assert message.embed.title == "동민 님 288 달성!"
     assert message.embed.description == (
-        "함께하는 친구 중 두 번째예요.\n다음은 진혁 님, 1레벨 남았어요."
+        "함께하는 친구 중 두 번째예요\n다음은 진혁 님, 1레벨 남았어요"
     )
     assert message.embed.thumbnail.url == "attachment://news-main.gif"
+
+
+async def test_level_up_text_for_the_first_and_a_close_friend():
+    close = {**_scene().roster, "b": Entry(287, 287.999), "c": Entry(286, 286.0)}
+    event = Event(Kind.LEVEL_UP, "a", level=288)
+    message = await build_message(
+        _Nexon(fail=True), [event], replace(_scene(), roster=close), overnight=False
+    )
+    assert message.embed.description == (
+        "함께하는 친구 중 가장 먼저 도착했어요\n다음은 수찬 님, 곧 도착해요"
+    )
+
+
+@pytest.mark.parametrize(
+    ("event", "title"),
+    [
+        (
+            Event(Kind.OVERTAKE, "a", ("b", "c")),
+            "동민 님이 수찬 · 진혁 님의 경험치를 앞질렀어요",
+        ),
+        (
+            Event(Kind.RECLAIM, "a", ("b",), days=3),
+            "동민 님이 사흘 만에 자리를 되찾았어요",
+        ),
+        (Event(Kind.APPROACH, "a", ("b",)), "동민 님이 수찬 님을 바짝 따라붙었어요"),
+        (Event(Kind.WIDEN, "a", ("b",)), "동민 님이 수찬 님과 경험치 차이를 벌렸어요"),
+        (Event(Kind.LEVEL_UP, "a", level=288), "동민 님 288 달성!"),
+    ],
+)
+def test_headlines(event, title):
+    assert messages.headline(event, NAMES) == title
 
 
 async def test_forecast_and_previous_gap_on_approach():
@@ -169,12 +232,12 @@ async def test_forecast_and_previous_gap_on_approach():
     message = await build_message(
         _Nexon(),
         [event],
-        _scene(forecast="이 속도면 10일쯤 뒤에 역전이에요."),
+        _scene(forecast="이 속도면 10일쯤 뒤에 역전이에요"),
         overnight=False,
     )
     assert message.embed.title == "동민 님이 수찬 님을 바짝 따라붙었어요"
     assert message.embed.description == (
-        "이 속도면 10일쯤 뒤에 역전이에요. 수찬 님, 뒤를 조심하세요!"
+        "이 속도면 10일쯤 뒤에 역전이에요. 수찬 님, 여기까지 앞서 온 것도 멋져요"
     )
 
 
@@ -184,6 +247,17 @@ async def test_names_cannot_inject_markdown_into_lines():
     events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
     message = await build_message(_Nexon(), events, scene, overnight=False)
     assert r"\*\*굵게\*\* 님" in message.embed.description
+
+
+async def test_braces_in_names_are_just_letters():
+    names = {**NAMES, "a": "{other}", "b": "{0}", "c": "{"}
+    scene = replace(_scene(), names=names)
+    events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
+    message = await build_message(_Nexon(), events, scene, overnight=False)
+    assert message.embed.title == "{0} 님이 {other} 님의 경험치를 앞질렀어요"
+    assert message.embed.description.startswith("{other} 님, 다시")
+    position = await build_position(_Nexon(), "a", scene, {"a": 0.28, "b": 0.84})
+    assert "{0} 님은 0.84레벨" in position.embed.description
 
 
 async def test_top_line_escapes_names_too():
@@ -211,7 +285,7 @@ async def test_position_card():
     message = await build_position(_Nexon(), "a", _scene(), {"a": 0.28, "b": 0.84})
     assert message.embed.title == "동민 님은 지금 경험치 2위"
     assert message.embed.description == (
-        "최근 7일 동안 수찬 님은 0.84레벨, 동민 님은 0.28레벨 올랐어요."
+        "최근 7일 동안 수찬 님은 0.84레벨, 동민 님은 0.28레벨 올랐어요"
     )
     assert len(message.files) == 1
 

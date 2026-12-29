@@ -72,7 +72,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 기준 문서
 
-- 서비스·기획 방향은 [PRODUCT.md](PRODUCT.md), 기술 결정은 [docs/adr/](docs/adr/), 용어는 [CONTEXT.md](CONTEXT.md)를 따른다.
+- 서비스·기획 방향은 [PRODUCT.md](PRODUCT.md), 화면의 색·크기·부품·말투는 [DESIGN.md](DESIGN.md), 기술 결정은 [docs/adr/](docs/adr/), 용어는 [CONTEXT.md](CONTEXT.md)를 따른다.
 - 이슈와 `PRODUCT.md`가 다르면 `PRODUCT.md`가 맞다.
 - `PRODUCT.md`에 답이 없는 방향은 추측하지 않는다. 이슈에 질문을 댓글로 남기고 `blocked` 라벨을 붙인다. 소유자가 자리에 없을 때는 위 지침의 "ask"도 이 방법으로 한다.
 
@@ -85,6 +85,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | 린트 | `uv run ruff check .`, `uv run ruff format --check .` | |
 | 마이그레이션 확인 | `uv run alembic upgrade head`, `uv run alembic check` | `DATABASE_URL`이 가리키는 DB에 적용된다. 로컬 DB는 `docker compose up -d db`(호스트 포트 5433) |
 | 카드 렌더 | `uv run python site/scripts/render_demo_shots.py` | `site/public/shots/`를 덮어쓴다. 렌더 코드를 바꾸지 않았다면 달라진 이미지는 되돌린다 |
+| 카드 갤러리 | `PYTHONPATH=. uv run python scripts/card_gallery.py` | 모든 카드의 원본을 `.cards/`에 뽑는다. 카드를 일부러 바꿨으면 `--update`로 기준 이미지(`tests/cards/`)도 바꾼다. 리눅스에서만 한다 |
 | 사이트 확인 | `npm ci`, `npm run check:drift`, `npm run build` | `site/`에서 실행한다 |
 
 ## 금지 사항
