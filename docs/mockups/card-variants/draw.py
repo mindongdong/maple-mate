@@ -371,16 +371,16 @@ SECOND = [
     )
 ]
 HARD = [
-    Person(LONG, BIG, "archer", 1, tied=True),
-    Person("가나다라마바", BIG, "mage", 1, tied=True, me=True),
-    Person("주황버섯", "3억 2400만", None, 3),
-    Person("슬라임", "3억 380만", "pirate", 4),
-    Person("별사탕", "2억 9100만", "arc", 5),
-    Person("예티", "2억 4100만", "warrior", 6),
-    Person("루팡", "2억 1000만", "thief", 7),
-    Person("와일드보어", "1억 5200만", None, 8, tied=True),
-    Person("초록달팽이", "1억 5200만", "archer", 8, tied=True),
-    Person(LONG, "9870만", "mage", 10, tied=True),
+    Person(LONG, BIG, "archer", 11, tied=True),
+    Person("가나다라마바", BIG, "mage", 11, tied=True, me=True),
+    Person("주황버섯", "3억 2400만", None, 13),
+    Person("슬라임", "3억 380만", "pirate", 14),
+    Person("별사탕", "2억 9100만", "arc", 15),
+    Person("예티", "2억 4100만", "warrior", 16),
+    Person("루팡", "2억 1000만", "thief", 17),
+    Person("와일드보어", "1억 5200만", None, 18, tied=True),
+    Person("초록달팽이", "1억 5200만", "archer", 18, tied=True),
+    Person(LONG, "9870만", "mage", 20, tied=True),
 ]
 ME = TEN[5]
 
@@ -458,13 +458,13 @@ def rank_sheet() -> None:
             [
                 (
                     "10명",
-                    "한 쪽에 다 나온다",
-                    rank_page("전투력 전체 순위", 10, TEN),
+                    "첫 쪽은 시상대, 4위부터 작은 칸",
+                    podium(*TOP3, cells=TEN[3:]),
                     [["돌아가기"]],
                 ),
                 (
                     "20명, 내가 14위",
-                    "내가 있는 쪽부터 열린다",
+                    "내가 있는 쪽부터 열린다. 둘째 쪽부터 목록",
                     rank_page("전투력 전체 순위", 20, SECOND),
                     [["이전", "돌아가기"]],
                 ),
@@ -483,8 +483,8 @@ def rank_sheet() -> None:
                 (
                     "공동 순위, 긴 이름, 큰 숫자, 그림 없음",
                     "",
-                    rank_page("전투력 전체 순위", 14, HARD),
-                    [["다음", "돌아가기"]],
+                    rank_page("전투력 전체 순위", 24, HARD),
+                    [["이전", "다음", "돌아가기"]],
                 ),
             ],
         ],
@@ -625,12 +625,20 @@ def phone_sheet() -> None:
             [],
         ),
         (
-            "전체 순위",
+            "전체 순위의 첫 쪽",
+            "",
+            message(
+                360, card=podium(*TOP3, cells=TEN[3:]), buttons=[["다음", "돌아가기"]]
+            ),
+            [],
+        ),
+        (
+            "전체 순위의 둘째 쪽",
             "",
             message(
                 360,
-                card=rank_page("전투력 전체 순위", 14, HARD),
-                buttons=[["다음", "돌아가기"]],
+                card=rank_page("전투력 전체 순위", 24, HARD),
+                buttons=[["이전", "다음", "돌아가기"]],
             ),
             [],
         ),
@@ -645,7 +653,7 @@ def podium_page_sheet() -> None:
             [
                 (
                     "목록으로 시작",
-                    "지금 기준 문서의 규칙",
+                    "고르지 않은 배치",
                     rank_page("전투력 전체 순위", 10, TEN),
                     [],
                 )
@@ -653,7 +661,7 @@ def podium_page_sheet() -> None:
             [
                 (
                     "시상대로 시작",
-                    "1~3위는 시상대, 4위부터 작은 칸. 둘째 쪽부터는 목록",
+                    "정한 배치. 1~3위는 시상대, 4위부터 작은 칸. 둘째 쪽부터는 목록",
                     podium(*TOP3, cells=TEN[3:]),
                     [],
                 )
