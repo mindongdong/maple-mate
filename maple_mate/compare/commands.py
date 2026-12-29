@@ -9,6 +9,7 @@ from functools import partial
 import discord
 from discord import app_commands
 
+from ..bot.old_buttons import OLD
 from ..dependencies import Deps
 from ..onboarding.key_notice import show_merge_notice
 from ..registration.realm import Realm
@@ -52,11 +53,13 @@ async def _open(
     ctx = Context(deps, interaction, people, _my_world(people, interaction.user.id))
     if notice := await gate.check(ctx):
         return notice
+    gone = OLD in interaction.extras
     result = await route(ctx, values)
-    if result is not None:
-        return result
-    # 없어진 버튼 — 첫 화면을 본인에게만 연다.
-    return replace(await _compare(ctx, _FIRST), private=True)
+    if result is None:
+        gone, result = True, await _compare(ctx, _FIRST)
+    if gone and isinstance(result, Screen):  # 없어진 버튼은 본인에게만 연다
+        return replace(result, private=True)
+    return result
 
 
 def _my_world(people, me: int) -> Realm:

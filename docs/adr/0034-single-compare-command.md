@@ -183,6 +183,20 @@ flowchart LR
   때 오류도 채널에 보인다. 성공한 결과만 채널에 새 메시지로 올리고 불러오는 중은 지운다.
 - **없어진 버튼도 답한다.** 이미 채널에 남은 패널, 소식, 등록 안내의 버튼(`mm:panel:*`, `mm:news:*`, 등록 버튼)은 가장 가까운 새
   화면을 본인에게만 연다. 옛 비교 결과의 버튼은 custom_id가 고정이 아니라 지금처럼 동작하지 않는다.
+  표는 `bot/old_buttons.py`에 있고, 클릭의 custom_id를 새 것으로 바꿔 새 화면이 그대로 받게 한다. 옛 명령의 코드를 지워도 표는 남긴다.
+
+  | 옛 버튼 | custom_id | 여는 화면 |
+  | --- | --- | --- |
+  | 패널 `내 스펙`, `랜덤 비교` | `mm:panel:my-spec`, `mm:panel:random` | `/비교`의 전투력 |
+  | 패널 `경험치` | `mm:panel:exp` | `/비교`의 레벨 |
+  | 패널 `스타포스`, `잠재` | `mm:panel:starforce`, `mm:panel:potential` | `/비교`의 강화 운 |
+  | 패널 `내 숙제` | `mm:panel:homework` | 내 설정의 알림. `DM에서 스케줄러 열기`가 있는 칸이다 |
+  | 패널 `내 캐릭터 관리` | `mm:panel:manage` | 내 설정의 캐릭터 |
+  | 예전 소식 `내 위치` | `mm:news:position:main`, `mm:news:position:challengers` | `/비교`의 레벨, 그 월드 |
+  | 예전 소식 `소식 참여` | `mm:news:join` | 시작하기 |
+  | 예전 소식 `참여 취소` | `mm:news:leave` | 내 설정의 참여. 바로 취소하지 않는다 |
+  | 예전 소식 `소식 설정` | `mm:news:board` | 내 설정 |
+  | 등록 안내 | `mm:register:nickname`, `mm:register:key` | 시작하기. 봇 DM에서는 키 입력창 |
 
 ## 바뀌는 이전 결정
 

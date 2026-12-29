@@ -125,9 +125,11 @@ async def test_button_clicks_open_matching_modal():
 
 
 async def test_bot_routes_component_clicks_without_any_view():
-    """뷰가 만료됐거나 봇이 재시작해 뷰가 없어도 클릭이 입력창으로 이어진다."""
+    """뷰가 없어도 클릭이 입력창으로 이어진다. 봇이 있는 곳에서는 새 화면이 받는다(test_old_buttons)."""
     bot = MapleMateBot(deps=object(), dev_guild_id=None)
     interaction = _interaction()
+    interaction.is_user_integration = lambda: True
+    interaction.is_guild_integration = lambda: False
     interaction.type = discord.InteractionType.component
     interaction.data = {"custom_id": prompt.KEY_BUTTON_ID, "component_type": 2}
     await bot.on_interaction(interaction)

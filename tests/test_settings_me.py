@@ -131,6 +131,7 @@ class Press:
         self.log: list[tuple[str, dict]] = []
         self.type = discord.InteractionType.component
         self.data = {"custom_id": custom_id, "values": list(values)}
+        self.extras: dict = {}
         self.guild_id = guild_id
         self.guild = guild_id and SimpleNamespace(
             id=guild_id, get_channel=lambda _: None
