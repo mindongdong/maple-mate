@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import discord
@@ -159,6 +160,33 @@ def _hardest_characters() -> bytes:
     return render_character_list([CharacterTile(LONG, 300, True, True)] * 10, 10)
 
 
+def _first_page(me: int) -> bytes:
+    """전체 순위의 첫 쪽 — 1~3위는 시상대, 4위부터 칸."""
+    cells = [_cell(i, mine=i == me) for i in range(4, 11)]
+    return _podium(*(_stand(i, mine=i == me) for i in (2, 1, 3)), cells=cells)
+
+
+def _first_level_page() -> bytes:
+    """단상 높이는 순위로 정한다(`compare/rank.py`). 공동 2위는 높이가 같다."""
+    tie = {"value": "Lv.288 (33%)", "rank": 2, "tied": True}
+    stands = [
+        replace(_stand(2, **tie), ratio=0.65),
+        replace(_stand(1, value="Lv.289 (12%)"), ratio=1),
+        replace(_stand(3, **tie), ratio=0.65),
+    ]
+    cells = [
+        _cell(i, value=f"Lv.{291 - i} ({i * 9}%)", mine=i == 10) for i in range(4, 11)
+    ]
+    return _podium(*stands, cells=cells, badge=CHALLENGERS)
+
+
+def _hardest_first_page() -> bytes:
+    """공동 1위가 시상대 자리보다 많다."""
+    cells = [RankCell(1, LONG, BIG, None, True, True, True)] * 2
+    cells += [RankCell(6, LONG, BIG, None, True)] * 5
+    return _hardest_podium(1, 1, 1, cells=cells)
+
+
 def _hardest_page() -> bytes:
     cells = [
         RankCell(r, LONG, BIG, None, True, r == 1, r == 100)
@@ -214,6 +242,9 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "레벨, 1위 없음": lambda: _level(7, 6, 5, me=6),
     "레벨, 나 없음": lambda: _level(3, 2, 1, badge=CHALLENGERS),
     "레벨, 긴 이름과 그림 없음": _hardest_level,
+    "전체 순위, 첫 쪽": lambda: _first_page(6),
+    "전체 순위, 레벨 첫 쪽": _first_level_page,
+    "전체 순위, 첫 쪽 긴 이름과 그림 없음": _hardest_first_page,
     "전체 순위, 10명": lambda: render_rank_page(
         "전투력 전체 순위", 10, [_cell(i, mine=i == 6) for i in range(1, 11)]
     ),
