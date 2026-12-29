@@ -38,7 +38,9 @@ SLOT_CHOICES: tuple[str, ...] = (
     "기계 심장",
 )
 
-# 스타포스 강화가 구조적으로 가능한 슬롯(allowlist). 그 외(엠블렘·훈장·뱃지·포켓·기계심장)는
+RING_SLOTS: tuple[str, ...] = ("반지1", "반지2", "반지3", "반지4")
+
+# 스타포스 강화가 구조적으로 가능한 슬롯(allowlist). 그 외(엠블렘·훈장·뱃지·포켓)는
 # starforce='0' 이어도 '0성'이 아니라 '불가 부위' → 스타포스 항목을 숨긴다.
 # 특수 반지(시드링 등)는 반지 슬롯이라 여기 포함되지만 special_ring_level>0 으로 동적 제외.
 STARFORCE_CAPABLE_SLOTS: frozenset[str] = frozenset(
@@ -58,10 +60,8 @@ STARFORCE_CAPABLE_SLOTS: frozenset[str] = frozenset(
         "보조무기",
         "펜던트",
         "펜던트2",
-        "반지1",
-        "반지2",
-        "반지3",
-        "반지4",
+        *RING_SLOTS,
+        "기계 심장",
     }
 )
 

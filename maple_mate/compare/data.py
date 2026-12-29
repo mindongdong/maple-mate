@@ -395,8 +395,18 @@ async def _worn(deps: Deps, ocid: str) -> Worn:
         equipment = await nexon.character_item_equipment(ocid)
     finally:
         nexon.forget(ocid)  # 응답이 한 명에 약 0.7MB
+    job = equipment.get("character_class")
+    # 제로의 추옵은 태도도 대검의 기본 공격력으로 정해진다.
+    sub = next(
+        (
+            raw
+            for raw in equipment.get("item_equipment") or []
+            if raw.get("item_equipment_part") == "대검"
+        ),
+        None,
+    )
     return {
-        slot: parse_item(raw, slot)
+        slot: parse_item(raw, slot, job, sub)
         for slot in SLOT_CHOICES
         if (raw := find_slot_item(equipment, slot)) is not None
     }
