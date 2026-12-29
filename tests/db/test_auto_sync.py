@@ -1,23 +1,26 @@
-"""캐릭터 자동 갱신을 실제 Postgres 에서 — 넣기와 고치기, 지우지 않기, 하루 한 번 도는 잡 (#109)."""
+"""캐릭터 자동 갱신을 실제 Postgres 에서 — 넣기와 고치기, 두 번 이어서 빠진 것 지우기, 하루 한 번 도는 잡 (#108 #109)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import Counter
+from datetime import date
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from maple_mate.nexon.client import NexonClient
-from maple_mate.registration import service
+from maple_mate.registration import auto_sync, service
 from maple_mate.registration.auto_sync import (
     MAX_SAVED_CHARACTERS,
     run_account_sync_job,
     sync_characters,
 )
+from maple_mate.registration.models import UserCharacter, UserProfile
 
-from .helpers import bot, fetch, on_db
+from .helpers import alembic, bot, fetch, insert, on_db
 from .test_accounts import CIPHER, FRIEND, ME, T0, add_characters, add_profile
 
 pytestmark = pytest.mark.db
@@ -74,12 +77,22 @@ class Nexon:
 
 
 def sync(url: str, nexon: Nexon, user: int = ME) -> bool:
-    return bot(url, lambda sf: _sync(sf, nexon, user))
+    """매일 갱신이 한 사람에게 하는 일."""
+    return bot(url, lambda sf: _sync(sf, nexon, user, daily=True))
 
 
-async def _sync(sf, nexon: Nexon, user: int = ME) -> bool:
+def register(url: str, nexon: Nexon) -> bool:
+    """키를 등록한 직후의 갱신."""
+    return bot(url, lambda sf: _sync(sf, nexon))
+
+
+async def _sync(sf, nexon: Nexon, user: int = ME, **kwargs) -> bool:
     return await sync_characters(
-        nexon=nexon.client(), cipher=CIPHER, session_factory=sf, discord_user_id=user
+        nexon=nexon.client(),
+        cipher=CIPHER,
+        session_factory=sf,
+        discord_user_id=user,
+        **kwargs,
     )
 
 
@@ -104,10 +117,31 @@ def ocids(*numbers: int) -> set[str]:
     return {f"a{i:02}" for i in numbers}
 
 
+def missed(url: str, user: int = ME) -> dict[str, int]:
+    """순위에서 한 번 빠진 캐릭터 → 그날(2027년 1월의 날짜)."""
+    rows = fetch(
+        url,
+        "SELECT ocid, missed_on FROM user_character"
+        f" WHERE discord_user_id = {user} AND missed_on IS NOT NULL",
+    )
+    return {ocid: day.day for ocid, day in rows}
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """`day(3)` = 2027-01-03 로 옮긴다. 1일에서 시작한다."""
+
+    def go(number: int) -> None:
+        monkeypatch.setattr(auto_sync, "_today", lambda: date(2027, 1, number))
+
+    go(1)
+    return go
+
+
 # ── 넣기와 고치기 ───────────────────────────────────────────────────────
 
 
-def test_a_new_character_is_added_and_nobody_leaves(user_db):
+def test_a_new_character_is_added(user_db):
     add_profile(user_db, ME)
     nexon = Nexon(u101=account(12))
     assert sync(user_db, nexon)
@@ -168,12 +202,172 @@ def test_the_best_challengers_character_is_added_outside_the_top_ten(user_db):
     assert after["c2"][-1] is True and after["c1"][-1] is False
 
 
-# ── 지우지 않기 ──────────────────────────────────────────────────────────────
+# ── 두 번 이어서 빠진 캐릭터 지우기 (#108) ───────────────────────────────────
 
 
-@pytest.mark.parametrize("other_account", [False, True])
-def test_no_row_is_ever_deleted(user_db, other_account):
-    """순위에서 밀리거나 계정에 없는 캐릭터의 행을 지우지 않는다. 언제 지울지는 소유자의 답을 기다린다(#108)."""
+@pytest.mark.parametrize("deleted_in_game", [False, True])
+def test_a_character_leaves_after_missing_two_days_in_a_row(
+    user_db, day, deleted_in_game
+):
+    """11위로 밀렸거나 계정에서 없어졌다. 잡이 하루에 여러 번 돌아도 한 번으로 센다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(12))
+    sync(user_db, nexon)
+    assert missed(user_db) == {}
+    if deleted_in_game:
+        del nexon.accounts[ME][2]
+    else:
+        nexon.accounts[ME].append(character("a12", 212))
+    now = ocids(1, *range(3, 12)) if deleted_in_game else ocids(*range(3, 13))
+    day(2)
+    for _ in range(3):
+        assert sync(user_db, nexon)
+        assert saved(user_db).keys() == now | {"a02"}
+        assert missed(user_db) == {"a02": 2}
+    day(3)
+    assert sync(user_db, nexon)
+    assert saved(user_db).keys() == now and missed(user_db) == {}
+
+
+def test_only_the_daily_job_counts(user_db, day):
+    """23:59 와 00:01 의 키 등록, 저녁의 키 등록과 다음 날 08:20 의 잡이 두 번으로 세지지 않는다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    register(user_db, nexon)
+    nexon.accounts[ME] = account(4)[1:]
+    for number in (1, 2):
+        day(number)
+        assert register(user_db, nexon)
+        assert saved(user_db).keys() == ocids(0, 1, 2, 3) and missed(user_db) == {}
+    day(3)
+    run_job(user_db, nexon)
+    for number in (3, 4):  # 세던 것이 있어도 지우지 않는다
+        day(number)
+        register(user_db, nexon)
+        assert saved(user_db).keys() == ocids(0, 1, 2, 3)
+        assert missed(user_db) == {"a00": 3}
+    run_job(user_db, nexon)
+    assert saved(user_db).keys() == ocids(1, 2, 3)
+
+
+def test_coming_back_at_a_key_registration_starts_the_count_over(user_db, day):
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    register(user_db, nexon)
+    nexon.accounts[ME] = account(3)[1:]
+    day(2)
+    run_job(user_db, nexon)
+    assert missed(user_db) == {"a00": 2}
+    nexon.accounts[ME] = account(3)
+    register(user_db, nexon)
+    assert missed(user_db) == {}
+
+
+def test_coming_back_starts_the_count_over(user_db, day):
+    add_profile(user_db, ME)
+    listed, without = account(3), account(3)[1:]
+    nexon = Nexon(u101=listed)
+    for number, answer in enumerate([listed, without, listed, without], start=1):
+        day(number)
+        nexon.accounts[ME] = answer
+        sync(user_db, nexon)
+        assert missed(user_db) == ({"a00": number} if answer is without else {})
+        assert saved(user_db).keys() == ocids(0, 1, 2)
+    day(5)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == ocids(1, 2)
+
+
+NO_LEVEL = character("x", 0)
+NO_WORLD = character("x", 210, "")
+BROKEN = {
+    "빈 목록": [],
+    "빈 계정 목록": {"account_list": []},
+    "점검": "OPENAPI00010",
+    "오류": "OPENAPI00001",
+    "이름 없는 항목": [*account(3)[1:], {"ocid": "x"}],
+    "레벨 0": [*account(3)[1:], NO_LEVEL],
+    "월드 없음": [*account(3)[1:], NO_WORLD],
+    "낮은 레벨이 먼저 온 중복": [character("a02", 1), *account(3)[1:]],
+    "낮은 레벨이 나중에 온 중복": [*account(3)[1:], character("a02", 1)],
+    "레벨 0이 나중에 온 중복": [*account(3)[1:], character("a02", 0)],
+    "깨진 계정": {
+        "account_list": [{"character_list": account(3)[1:]}, {"character_list": None}]
+    },
+}
+
+
+@pytest.mark.parametrize("answer", BROKEN.values(), ids=BROKEN)
+def test_a_broken_list_is_not_counted(user_db, day, answer):
+    """깨진 목록만 며칠 이어져도 남고, 온전한 목록 사이에 끼어도 세던 것이 그대로다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    sync(user_db, nexon)
+    nexon.accounts[ME] = answer
+    for number in (2, 3, 4):
+        day(number)
+        sync(user_db, nexon)
+    assert ocids(0, 1, 2) <= saved(user_db).keys() and missed(user_db) == {}
+    nexon.accounts[ME] = account(3)[1:]
+    day(5)
+    sync(user_db, nexon)
+    assert missed(user_db)["a00"] == 5
+    nexon.accounts[ME] = answer
+    day(6)
+    sync(user_db, nexon)
+    assert "a00" in saved(user_db) and missed(user_db)["a00"] == 5
+    nexon.accounts[ME] = account(3)[1:]
+    day(7)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() - {"x"} == ocids(1, 2)
+
+
+def test_a_top_character_listed_twice_with_a_low_level_stays(user_db, day):
+    """낮은 레벨이 먼저 오면 순위 밖으로 보인다. 며칠 이어져도 지우지 않는다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(12))
+    sync(user_db, nexon)
+    nexon.accounts[ME] = [character("a11", 1), *account(12)]
+    for number in (2, 3, 4):
+        day(number)
+        assert sync(user_db, nexon)
+    assert "a11" in saved(user_db) and missed(user_db) == {}
+
+
+def test_the_same_item_twice_is_still_a_whole_list(user_db, day):
+    add_profile(user_db, ME)
+    sync(user_db, Nexon(u101=account(3)))
+    day(2)
+    sync(user_db, Nexon(u101=account(3)[1:] * 2))
+    assert missed(user_db) == {"a00": 2}
+
+
+@pytest.mark.parametrize("partial", ["월드 하나", "계정 하나", "빈 계정 하나"])
+def test_a_partial_list_that_looks_fine_erases_nothing(user_db, day, partial):
+    """모양이 멀쩡해 한 번 빠진 것으로 세지만, 다음 날 제대로 오면 잃은 것이 없다."""
+    add_profile(user_db, ME)
+    main = {"character_list": account(3)}
+    other = {"character_list": [character("b1", 260, "루나")]}
+    nexon = Nexon(u101={"account_list": [main, other]})
+    sync(user_db, nexon)
+    before = saved(user_db)
+    short = {
+        "월드 하나": [main, {"character_list": [character("b2", 250)]}],
+        "계정 하나": [main],
+        "빈 계정 하나": [main, {"character_list": []}],
+    }[partial]
+    for number in range(2, 8):
+        day(number)
+        answer = short if number % 2 == 0 else [main, other]
+        nexon.accounts[ME] = {"account_list": answer}
+        assert sync(user_db, nexon)
+        assert before.items() <= saved(user_db).items()
+    assert "b1" not in missed(user_db)
+
+
+@pytest.mark.parametrize("in_account", [True, False])
+def test_what_i_chose_never_leaves(user_db, day, in_account):
+    """직접 등록한 것(pinned), 고른 대표, 뺀 것(excluded)은 순위 밖이거나 계정에 없어도 남는다."""
     add_profile(user_db, ME, representative_ocid="rep")
     add_characters(user_db, ME, "pin", pinned=True)
     add_characters(user_db, ME, "out", excluded=True)
@@ -181,42 +375,254 @@ def test_no_row_is_ever_deleted(user_db, other_account):
     add_profile(user_db, FRIEND)
     add_characters(user_db, FRIEND, "auto")
     before, friend = saved(user_db), saved(user_db, FRIEND)
-    on_db(user_db, _refuse_deletes)
-    ranked_out = [character(ocid, 100) for ocid in before]
-    nexon = Nexon(u101=account(12) + ([] if other_account else ranked_out), u102=[])
-    run_job(user_db, nexon)
+    mine = [character(ocid, 100) for ocid in before]
+    best = character("c1", 150, "챌린저스")
+    nexon = Nexon(u101=[*account(12), best, *(mine if in_account else [])], u102=[])
+    for number in range(1, 5):
+        day(number)
+        run_job(user_db, nexon)
+        assert missed(user_db) == ({"auto": 1} if number == 1 else {})
     after = saved(user_db)
-    assert after.keys() == ocids(*range(2, 12)) | before.keys()
-    for ocid, (*old, pinned, excluded) in before.items():
-        values = old if other_account else [f"이름{ocid}", 100, "스카니아"]
-        assert after[ocid] == (*values, pinned, excluded)
-    nexon.accounts[ME] = [character("b1", 250)]  # 하나만 남은 계정
-    run_job(user_db, nexon)
-    assert saved(user_db) == after | {"b1": ("이름b1", 250, "스카니아", False, False)}
+    assert after.keys() == ocids(*range(2, 12)) | {"c1", "pin", "out", "rep"}
+    for ocid in ("pin", "out", "rep"):
+        values = (f"이름{ocid}", 100, "스카니아") if in_account else before[ocid][:3]
+        assert after[ocid] == (*values, ocid == "pin", ocid == "out")
     assert saved(user_db, FRIEND) == friend
     rep = f"SELECT representative_ocid FROM user_profile WHERE discord_user_id = {ME}"
     assert fetch(user_db, rep) == [("rep",)]
 
 
-def _refuse_deletes(conn) -> None:
-    """지웠다가 다시 넣는 것도 잡는다."""
-    conn.exec_driver_sql(
-        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS"
-        " $$ BEGIN RAISE EXCEPTION 'deleted'; END $$"
-    )
-    conn.exec_driver_sql(
-        "CREATE TRIGGER refuse BEFORE DELETE OR TRUNCATE ON user_character"
-        " EXECUTE FUNCTION refuse()"
-    )
+def test_an_excluded_character_stays_excluded_when_it_returns(user_db, day):
+    """행을 지우면 다시 순위에 들 때 새 캐릭터로 들어와 보인다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    sync(user_db, nexon)
+    nexon.accounts[ME] = account(3)[1:]
+    day(2)
+    sync(user_db, nexon)
+    bot(user_db, lambda sf: service.exclude_characters(sf, ME, ["a00"]))
+    for number in (3, 4, 5):
+        day(number)
+        sync(user_db, nexon)
+    nexon.accounts[ME] = account(3)
+    day(6)
+    sync(user_db, nexon)
+    assert saved(user_db)["a00"][-1] is True and missed(user_db) == {}
 
 
-def test_rows_stop_growing(user_db):
-    """날마다 다른 캐릭터가 상위에 올라도 끝이 있다. 이미 있는 것은 끝에서도 고친다."""
+def test_putting_a_character_back_starts_a_new_count(user_db, day):
+    """어제 한 번 빠진 캐릭터를 오늘 뺐다가 바로 다시 넣었다. 그대로 둔 것은 세던 대로다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(4))
+    sync(user_db, nexon)
+    nexon.accounts[ME] = account(4)[2:]
+    day(2)
+    sync(user_db, nexon)
+    menu = sorted(ocids(0, 1, 2, 3))
+    for chosen in (menu[1:], menu):
+        assert bot(
+            user_db, lambda sf, c=chosen: service.show_characters(sf, ME, menu, c)
+        )
+    assert missed(user_db) == {"a01": 2}
+    day(3)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == ocids(0, 2, 3) and missed(user_db) == {"a00": 3}
+
+
+def test_changing_the_representative_starts_a_new_count(user_db, day):
+    add_profile(user_db, ME, representative_ocid="a00")
+    add_characters(user_db, ME, "a00")
+    nexon = Nexon(u101=account(12))
+    for number in (1, 2, 3):
+        day(number)
+        sync(user_db, nexon)
+    bot(user_db, lambda sf: service.reset_representative(sf, ME))
+    day(4)
+    sync(user_db, nexon)
+    assert missed(user_db) == {"a00": 4}
+    day(5)
+    sync(user_db, nexon)
+    assert "a00" not in saved(user_db)
+
+
+def test_the_best_challengers_character_follows_the_level(user_db, day):
+    add_profile(user_db, ME)
+    first, second = character("c1", 150, "챌린저스"), character("c2", 160, "챌린저스2")
+    nexon = Nexon(u101=[*account(12), first, second])
+    top = ocids(*range(2, 12))
+    sync(user_db, nexon)
+    first["character_level"] = 170  # 다른 챌린저스가 앞질렀다
+    day(2)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == top | {"c1", "c2"}
+    day(3)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == top | {"c1"}
+
+
+def test_a_key_of_another_account_replaces_the_automatic_ones(user_db, day):
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "pin", pinned=True)
+    nexon = Nexon(u101=account(2))
+    register(user_db, nexon)
+    nexon.accounts[ME] = [character("b1", 250)]
+    register(user_db, nexon)  # 같은 날 키를 바꿨다
+    day(2)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == ocids(0, 1) | {"pin", "b1"}
+    day(3)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == {"pin", "b1"}
+
+
+def test_the_last_visible_character_stays(user_db, day):
+    """계정의 캐릭터를 모두 뺐으면 저장할 것이 없다. 보이던 캐릭터까지 지우지 않는다."""
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "a00", "a01", excluded=True)
+    add_characters(user_db, ME, "old")
+    for number in (1, 2, 3):
+        day(number)
+        assert sync(user_db, Nexon(u101=account(2)))
+    assert "old" in saved(user_db) and missed(user_db) == {}
+
+
+def test_records_of_a_character_that_left(user_db, day):
+    """경험치 기록은 남아 다시 들면 이어진다. 강화 소식의 표시는 유저의 것이라 그대로다."""
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
+        add_characters(user_db, user, "gone")
+    record = {"discord_user_id": ME, "ocid": "gone", "character_level": 200}
+    record |= {"snapshot_date": T0.date(), "fetched_at": T0, "realm": "본서버"}
+    insert(user_db, "user_exp_snapshot", [record])
+    mark = {"discord_user_id": ME, "kind": "starforce", "seen_at": T0}
+    insert(user_db, "news_enhance_mark", [mark])
+    for number in (1, 2):
+        day(number)
+        sync(user_db, Nexon(u101=account(1)))
+    assert saved(user_db).keys() == ocids(0)
+    assert saved(user_db, FRIEND).keys() == {"gone"}
+    for table in ("user_exp_snapshot", "news_enhance_mark"):
+        assert fetch(user_db, f"SELECT count(*) FROM {table}") == [(1,)]
+
+
+def test_a_key_replaced_meanwhile_is_not_judged_by_the_old_list(user_db, day):
+    """옛 키의 목록으로 새 계정의 캐릭터를 빠진 것으로 세거나 지우면 안 된다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(2))
+
+    async def go(sf):
+        async def replace_key():
+            async with sf() as session:
+                profile = await session.get(UserProfile, ME)
+                profile.api_key_encrypted = CIPHER.encrypt(f"new-{ME}")
+                session.add(
+                    UserCharacter(
+                        discord_user_id=ME, ocid="new", maple_nickname="새계정"
+                    )
+                )
+                await session.commit()
+
+        nexon.before_answer = replace_key
+        return await _sync(sf, nexon, daily=True)
+
+    assert bot(user_db, go) is False
+    assert saved(user_db).keys() == {"new"} and missed(user_db) == {}
+
+
+def test_a_representative_i_pick_meanwhile_stays(user_db, day):
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    sync(user_db, nexon)
+    nexon.accounts[ME] = account(3)[1:]
+    day(2)
+    sync(user_db, nexon)
+
+    async def go(sf):
+        async def pick():
+            assert await service.set_representative(sf, ME, "a00")
+
+        nexon.before_answer = pick
+        return await _sync(sf, nexon, daily=True)
+
+    day(3)
+    assert bot(user_db, go)
+    assert "a00" in saved(user_db) and missed(user_db) == {}
+
+
+def test_a_character_that_is_leaving_cannot_be_picked(user_db):
+    """지우는 중에 고르면 없는 캐릭터를 대표로 가리키지 않는다."""
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "gone", "stay")
+
+    async def go(sf):
+        async with sf() as session:
+            await session.get(UserProfile, ME, with_for_update=True)
+            await session.delete(await session.get(UserCharacter, (ME, "gone")))
+            await session.flush()
+            picking = asyncio.create_task(service.set_representative(sf, ME, "gone"))
+            await asyncio.sleep(0.3)
+            await session.commit()
+        return await picking
+
+    assert bot(user_db, go) is None
+    assert fetch(user_db, "SELECT representative_ocid FROM user_profile") == [(None,)]
+
+
+def test_the_revision_only_adds_one_empty_column(user_db):
+    def move(*args: str) -> None:
+        run = alembic(user_db, *args)
+        assert run.returncode == 0, run.stderr
+
+    columns = (
+        "SELECT table_name, column_name, is_nullable FROM information_schema.columns"
+        " WHERE table_schema = 'public'"
+    )
+    add_characters(user_db, ME, "a", "b", pinned=True)
+    kept, after = saved(user_db), set(fetch(user_db, columns))
+    move("downgrade", "f7c2a5d9e483")
+    before = set(fetch(user_db, columns))
+    assert after - before == {("user_character", "missed_on", "YES")}
+    assert before < after and saved(user_db) == kept
+    move("upgrade", "head")
+    assert set(fetch(user_db, columns)) == after
+    assert saved(user_db) == kept and missed(user_db) == {}
+    move("check")
+
+
+# ── 한 사람의 상한 ───────────────────────────────────────────────────────────
+
+
+def test_someone_with_registered_characters_keeps_them_all(user_db, day):
+    """서버별 등록에서 옮긴 유저의 첫 갱신. 자리가 없으면 넣지 않고, 있던 것은 며칠이 지나도 그대로다."""
+    add_profile(user_db, ME)
+    pins = {f"p{i:02}" for i in range(MAX_SAVED_CHARACTERS - 3)}
+    add_characters(user_db, ME, *pins, pinned=True)
+    for number in (1, 2, 3):
+        day(number)
+        sync(user_db, Nexon(u101=account(12)))
+        assert saved(user_db).keys() == pins | ocids(9, 10, 11)
+        assert missed(user_db) == {}
+
+
+def test_a_character_that_left_makes_room(user_db, day):
+    add_profile(user_db, ME)
+    pins = {f"p{i:02}" for i in range(MAX_SAVED_CHARACTERS - 1)}
+    add_characters(user_db, ME, *pins, pinned=True)
+    add_characters(user_db, ME, "auto")
+    sync(user_db, Nexon(u101=account(1)))
+    assert saved(user_db).keys() == pins | {"auto"}
+    day(2)
+    sync(user_db, Nexon(u101=account(1)))
+    assert saved(user_db).keys() == pins | {"a00"}
+
+
+def test_rows_stop_growing(user_db, day):
+    """하루에 키를 여러 번 바꿔도 끝이 있다. 이미 있는 것은 끝에서도 고친다."""
     add_profile(user_db, ME)
     add_characters(user_db, ME, "out", excluded=True)  # 뺀 것은 세지 않는다
     nexon = Nexon()
-    for day in range(4):
-        nexon.accounts[ME] = [character(f"d{day}-{i}", 200 + i) for i in range(11)]
+    for turn in range(4):
+        nexon.accounts[ME] = [character(f"d{turn}-{i}", 200 + i) for i in range(11)]
         assert sync(user_db, nexon)
     names = saved(user_db).keys()
     assert len(names) == MAX_SAVED_CHARACTERS + 1 == 26
@@ -227,6 +633,9 @@ def test_rows_stop_growing(user_db):
     assert sync(user_db, nexon)
     after = saved(user_db)
     assert after.keys() == names and after["d0-10"][1] == 290
+    day(2)
+    assert sync(user_db, nexon)
+    assert saved(user_db).keys() == {"out", "d0-10", "new"}
 
 
 # ── 아무것도 바꾸지 않는 경우 ────────────────────────────────────────────────
@@ -328,7 +737,7 @@ def test_a_character_i_take_out_meanwhile_stays_out(user_db):
             await service.exclude_characters(sf, ME, ["a11"])
 
         nexon.before_answer = take_out
-        return await _sync(sf, nexon)
+        return await _sync(sf, nexon, daily=True)
 
     assert bot(user_db, go)
     after = saved(user_db)

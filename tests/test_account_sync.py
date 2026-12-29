@@ -5,6 +5,7 @@ DB·넥슨은 모두 가짜. 저장된 캐릭터와 맞추는 일은 `tests/db/t
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -91,7 +92,7 @@ def test_to_account_characters_parses():
         ]
     )
     assert rows == [
-        _acc("o1", "본캐", 285),
+        replace(_acc("o1", "본캐", 285), mixed_level=True),
         AccountCharacter(
             ocid="o3", nickname="레벨이상", world=None, job=None, level=None
         ),
