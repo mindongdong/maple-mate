@@ -14,10 +14,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
-from ..leaderboard.models import ExpSnapshot
+from ..leaderboard.models import UserExpSnapshot
 from ..nexon.errors import NexonAPIError
 from ..notification.models import ChannelSettings
-from ..registration.models import Registration
 from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each
 from .models import NewsMember, NewsPairState, NewsState
@@ -50,29 +49,10 @@ def to_entry(basic: Mapping) -> Entry | None:
 # ── 참여자 ──────────────────────────────────────────────────────────────────
 
 
-async def member_ids(session_factory: SessionFactory, guild_id: int) -> list[int]:
-    """소식에 나오는 유저(참여를 누른 순서). 그 서버에 키를 등록한 참여자만이다."""
-    async with session_factory() as session:
-        rows = await session.execute(
-            select(NewsMember.discord_user_id)
-            .join(
-                Registration,
-                (Registration.guild_id == NewsMember.guild_id)
-                & (Registration.discord_user_id == NewsMember.discord_user_id),
-            )
-            .where(
-                NewsMember.guild_id == guild_id,
-                Registration.api_key_encrypted.is_not(None),
-            )
-            .order_by(NewsMember.created_at, NewsMember.discord_user_id)
-        )
-        return list(rows.scalars())
-
-
 async def is_member(
     session_factory: SessionFactory, guild_id: int, user_id: int
 ) -> bool:
-    """참여를 눌렀는지. 키를 지워도 참여는 남아, 키를 다시 등록하면 돌아온다."""
+    """참여를 눌렀는지. 키가 무효가 돼도 참여는 남아, 키를 다시 등록하면 돌아온다."""
     async with session_factory() as session:
         return await session.get(NewsMember, (guild_id, user_id)) is not None
 
@@ -374,7 +354,6 @@ async def progress_on(deps: Deps, ocid: str, day: date) -> float | None:
 
 async def days_led(
     session_factory: SessionFactory,
-    guild_id: int,
     loser: str,
     winner: str,
     today: date,
@@ -384,14 +363,13 @@ async def days_led(
         rows = (
             await session.execute(
                 select(
-                    ExpSnapshot.snapshot_date,
-                    ExpSnapshot.ocid,
-                    ExpSnapshot.character_level,
-                    ExpSnapshot.exp_rate,
+                    UserExpSnapshot.snapshot_date,
+                    UserExpSnapshot.ocid,
+                    UserExpSnapshot.character_level,
+                    UserExpSnapshot.exp_rate,
                 ).where(
-                    ExpSnapshot.guild_id == guild_id,
-                    ExpSnapshot.ocid.in_([loser, winner]),
-                    ExpSnapshot.snapshot_date >= today - timedelta(days=90),
+                    UserExpSnapshot.ocid.in_([loser, winner]),
+                    UserExpSnapshot.snapshot_date >= today - timedelta(days=90),
                 )
             )
         ).all()
