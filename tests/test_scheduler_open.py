@@ -153,7 +153,9 @@ def mine(monkeypatch):
         assert user_id == ME
         if state.tab_fails:
             raise RuntimeError("boom")
-        return home.Screen(discord.Embed(title=tab), [home.button("칸", tab)])
+        return home.Screen(
+            discord.Embed(title=tab), [discord.ui.Button(label="칸", custom_id=tab)]
+        )
 
     monkeypatch.setattr(settings, "open_tab", open_tab)
     return state

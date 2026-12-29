@@ -6,6 +6,7 @@ import asyncio
 import io
 import time
 import traceback
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -360,6 +361,33 @@ async def test_personal_keys_have_independent_buckets():
         )
         elapsed = time.monotonic() - t0
     assert elapsed < 0.15  # 같은 버킷에 직렬화됐다면 ≥0.4s(0.2×2)
+
+
+async def test_keys_that_are_not_used_anymore_are_forgotten(monkeypatch):
+    """입력창에 넣은 키마다 하나씩 생긴다. 틀린 키도 마찬가지다(#141)."""
+    now = 1_000.0
+    monkeypatch.setattr(client_mod, "time", SimpleNamespace(monotonic=lambda: now))
+    async with _client(_bucket_probe_handler({}), personal_throttle=0.001) as client:
+        for i in range(50):
+            await client.verify_personal_key(f"typed{i}")
+        assert len(client._buckets) == 50  # 방금 쓴 키의 간격은 지킨다
+        now += client_mod.BUCKET_IDLE + 1
+        await client.verify_personal_key("typed0")
+        await client.verify_personal_key("new")
+        assert client._buckets.keys() == {"typed0", "new"}
+
+
+async def test_a_waiting_key_is_not_forgotten(monkeypatch):
+    """오래 줄을 선 키를 버리면 같은 키가 두 줄로 나간다."""
+    now = 1_000.0
+    monkeypatch.setattr(client_mod, "time", SimpleNamespace(monotonic=lambda: now))
+    async with _client(_bucket_probe_handler({})) as client:
+        await client.verify_personal_key("busy")
+        bucket = client._buckets["busy"]
+        async with bucket.lock:
+            now += client_mod.BUCKET_IDLE + 1
+            await client.verify_personal_key("new")
+        assert client._buckets["busy"] is bucket
 
 
 # ── 최신 스펙 30분 캐시 (스케일 튜닝 3-2, D5) ─────────────────────────

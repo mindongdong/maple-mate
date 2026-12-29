@@ -303,6 +303,7 @@ async def server(monkeypatch):
     server = Server(nexon)
     data._values.clear()
     data._failed.clear()
+    data._locks.clear()  # 앞 테스트의 이벤트 루프에 묶인 잠금이 남는다
     forget_limits()
     limits._busy.clear()
     solo._invited.clear()

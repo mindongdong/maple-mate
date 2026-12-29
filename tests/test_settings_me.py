@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.compare import limits
 from maple_mate.news import service as news
 from maple_mate.notification import service as notification
 from maple_mate.registration import commands as registration
@@ -19,6 +21,8 @@ from maple_mate.registration.key_state import KeyInfo, KeyState
 from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import service as scheduler
 from maple_mate.settings import me
+
+from .compare_helpers import forget_limits
 
 ME, FRIEND, GUILD_ID = 9, 7, 1
 NO_KEY, DEAD_KEY = KeyInfo(KeyState.NONE), KeyInfo(KeyState.INVALID)
@@ -155,6 +159,7 @@ class Press:
         )
         link = SimpleNamespace(custom_id=None)
         self.message = custom_id and SimpleNamespace(
+            id=77,
             flags=SimpleNamespace(ephemeral=ephemeral),
             components=[SimpleNamespace(children=[menu, link])],
         )
@@ -200,9 +205,15 @@ class Press:
 
 @pytest.fixture
 def mine(monkeypatch) -> Mine:
-    for cooldown in (me._PICTURE_COOLDOWN, me._LEVEL_COOLDOWN, me._POWER_COOLDOWN):
+    for cooldown in (
+        me._PICTURE_COOLDOWN,
+        me._LEVEL_COOLDOWN,
+        me._POWER_COOLDOWN,
+        me.RESUME_COOLDOWN,
+    ):
         cooldown._buckets.clear()
     me._looks.clear()
+    forget_limits()
     return Mine(monkeypatch)
 
 
@@ -456,6 +467,79 @@ async def test_my_characters_open_in_a_new_private_message(
     assert soon.buttons == {"다시 시도": custom_id}
     await press(mine, custom_id, at=11)
     assert opened == [custom_id, custom_id]
+
+
+async def test_pressing_again_while_it_is_being_made_does_not_ask_twice(
+    mine, monkeypatch
+):
+    """전투력은 넥슨을 수십 번 불러 간격(10초)보다 오래 걸릴 수 있다."""
+    opened, done = [], asyncio.Event()
+
+    async def handler(deps, interaction, *args):
+        opened.append(interaction.user.id)
+        if len(opened) == 1:
+            await done.wait()
+
+    monkeypatch.setattr(me, "handle_my_spec", handler)
+    monkeypatch.setattr(me, "handle_my_exp", handler)
+    first = asyncio.create_task(press(mine, me.POWER_ID))
+    await asyncio.sleep(0)
+    again = await press(mine, me.POWER_ID, at=11)
+    assert opened == [ME] and again.log == [("defer", {})]
+    await press(mine, me.LEVEL_ID)  # 다른 버튼은 막지 않는다
+    assert opened == [ME, ME]
+    done.set()
+    await first
+    await press(mine, me.POWER_ID, at=22)
+    assert opened == [ME, ME, ME]
+
+
+_ASKS_NEXON = [
+    me.CHARACTER_ID,
+    me.REPRESENTATIVE_ID,
+    me.SHOW_ID,
+    me.LEVEL_ID,
+    me.POWER_ID,
+]
+
+
+@pytest.mark.parametrize("custom_id", _ASKS_NEXON)
+@pytest.mark.parametrize("who", ["나", "서버"])
+async def test_buttons_that_ask_nexon_share_the_limit_of_the_comparison(
+    mine, monkeypatch, custom_id, who
+):
+    """`/비교` 와 한 몫이다(#142). 넘치면 넥슨을 부르지도, 고른 것을 저장하지도 않는다."""
+    opened = []
+
+    async def handler(deps, interaction, *args):
+        opened.append(interaction.guild_id)
+        await interaction.response.send_message()
+
+    monkeypatch.setattr(me, "handle_my_exp", handler)
+    monkeypatch.setattr(me, "handle_my_spec", handler)
+    many = [ME] * 10 if who == "나" else [100 + i // 10 for i in range(60)]
+    for user_id in many:
+        limits.act(Press(user_id=user_id))
+
+    held = await press(mine, custom_id, "o1")
+    assert "잠시 뒤에 다시 눌러 주세요" in held.text
+    assert held.log[0][0] in ("send", "change") and len(held.log) == 1
+    assert (mine.calls, mine.pictures, opened) == ([], 0, [])
+
+    for kwargs in ({"guild_id": 2}, {"at": 61}):  # 다른 서버, 1분 뒤
+        await press(mine, custom_id, "o1", **kwargs)
+        assert mine.pictures or opened
+        me._looks.clear()
+        mine.pictures = 0
+        opened.clear()
+
+
+async def test_buttons_that_do_not_ask_nexon_are_not_held(mine):
+    for _ in range(10):
+        limits.act(Press())
+    for custom_id in [me.HOME_ID, *me._STEPS]:
+        if custom_id not in _ASKS_NEXON:
+            assert "잠시 뒤에" not in (await press(mine, custom_id)).text
 
 
 # ── 알림 ────────────────────────────────────────────────────────────────────
