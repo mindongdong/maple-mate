@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import io
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
-from maple_mate.compare import commands, data, rank
+from maple_mate.compare import commands, data, people, rank
 from maple_mate.compare.fields import luck, power
 from maple_mate.history.luck import Summary
 from maple_mate.registration.realm import Realm
 
 from .card_helpers import texts as drawn_texts
 from .compare_helpers import (
+    GUILD_ID,
     Click,
     attempt,
     custom_ids,
@@ -347,6 +350,59 @@ async def test_a_slow_picture_does_not_hold_the_card(server, lucky, cards, monke
 
 
 # ── 누구의 기록을 읽는지 ────────────────────────────────────────────────────
+
+
+async def test_the_same_character_shows_each_ones_own_luck(server, cards):
+    """예전에 직접 고른 캐릭터는 소유를 확인하지 않아 두 사람의 대표가 같을 수 있다."""
+    server.fill(4)
+    main = server.targets[Realm.MAIN]
+    main[2] = replace(main[2], ocid="o1")  # 기록이 있다
+    main[3] = replace(main[3], ocid="o1")  # 기록이 없다
+    failed = attempt(15, 15, result="실패(유지)")
+    server.strengthen(1, attempt(15, 16))
+    server.strengthen(3, *[failed] * 9, attempt(15, 16))
+    for at in (0, 60):  # 처음과, 받아 둔 값으로 다시
+        click = await _press(server, 1, at=at)
+        stands, _, _ = cards[-1]
+        values = {s.name: (s.rank, s.value) for s in stands}
+        assert values.keys() == {"캐릭1", "캐릭3"}
+        assert values["캐릭1"][0] == 1 and values["캐릭3"][0] == 2
+        assert values["캐릭1"][1] != values["캐릭3"][1]
+        assert (
+            click.result["embed"].description
+            == "별명2 님 외 1명은 이 기간에 강화 기록이 없어요"
+        )
+    assert sorted(server.asked) == [1, 2, 3, 4]
+
+
+async def test_my_luck_stays_out_of_a_server_i_did_not_join(server, cards, monkeypatch):
+    """값을 두는 곳은 서버를 가리지 않는다. 대표가 같은 사람이 다른 서버에 있어도 내 값이 나오지 않는다."""
+    server.fill(4)
+    main = server.targets[Realm.MAIN]
+    main[2] = replace(main[2], ocid="o1")
+    joined = {GUILD_ID: main[:2], 2: main[2:]}  # 1, 2번과 3, 4번
+
+    async def participants(session_factory, guild_id):
+        return {Realm.MAIN: joined[guild_id], CHAL: []}
+
+    monkeypatch.setattr(people, "participants", participants)
+    for uid in (1, 2, 4):
+        server.strengthen(uid, attempt(15, 16))
+    await _press(server, 1)
+    [(stands, _, _)] = cards
+    assert {s.name for s in stands} == {"캐릭1", "캐릭2"}
+
+    click = Click(server, 4, LUCK, opened_by=4)
+    click.guild, click.guild_id = SimpleNamespace(**vars(server.guild) | {"id": 2}), 2
+    seen = drawn_texts(monkeypatch)
+    await commands.handle_component(click)
+    assert len(cards) == 1  # 기록이 있는 사람이 하나라 시상대가 아니다
+    words = " ".join(value for value, *_ in seen)
+    assert "캐릭4" in words
+    assert not [name for name in ("캐릭1", "캐릭2", "캐릭3") if name in words]
+    assert (
+        click.result["embed"].description == "별명3 님은 이 기간에 강화 기록이 없어요"
+    )
 
 
 @pytest.mark.parametrize("custom_id", [LUCK, "mm:pair:luck:-:1.2", "mm:rank:luck:-:1"])

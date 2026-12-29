@@ -89,6 +89,49 @@ async def test_two_clicks_share_one_lookup(server):
     assert one == two and len(server.nexon.history) == 21
 
 
+async def test_one_account_is_read_once_for_two_characters(server):
+    """서버마다 대표가 달라도 같은 사람의 값이다. 겹쳐 물어도 한 번만 읽는다."""
+    server.fill(1)
+    server.strengthen(1, attempt(15, 16))
+    mine = Player(**vars(server.targets[Realm.MAIN][0]), owner="별명")
+    other = replace(mine, ocid="o1c", guild_id=2)
+    one, two = await asyncio.gather(
+        *(data.refresh(server.deps, player, "luck") for player in (mine, other))
+    )
+    assert one == two and len(server.nexon.history) == 21
+
+
+async def test_no_record_is_an_answer_for_fifteen_minutes(server):
+    """실패처럼 30초 뒤에 다시 묻지 않는다. 묻는지는 참여자를 읽은 수로 본다."""
+    server.fill(1)
+    assert (await _ask(server)).value is Missing.NO_HISTORY
+    _age(14)
+    assert (await _ask(server)).value is Missing.NO_HISTORY
+    assert server.asked == [1]
+    _age(2)
+    await _ask(server)
+    assert server.asked == [1, 1]
+
+
+async def test_the_same_character_does_not_share_the_account(server):
+    """대표 캐릭터가 같아도 개인 키로 읽은 값은 사람마다 다르다. 겹쳐 물어도 같다."""
+    server.fill(4)
+    for index in (1, 2, 3):
+        server.targets[Realm.MAIN][index] = replace(
+            server.targets[Realm.MAIN][index], ocid="o1"
+        )
+    server.strengthen(1, attempt(15, 16))
+    server.strengthen(2, *[attempt(15, 15, result="실패(유지)")] * 9, attempt(15, 16))
+    server.nexon.fail[personal_key(4)] = "OPENAPI00005"
+    everyone = (1, 2, 3, 4)
+    for _ in range(2):  # 두 번째는 받아 둔 값이다
+        got = await asyncio.gather(*(_ask(server, uid) for uid in everyone))
+        one, two, three, four = (g.value for g in got)
+        assert one.value > 80 and two.value < 20
+        assert (three, four) == (Missing.NO_HISTORY, Missing.UNAVAILABLE)
+        assert sorted(server.asked) == [1, 2, 3, 4]
+
+
 # ── 값 ──────────────────────────────────────────────────────────────────────
 
 
@@ -189,6 +232,25 @@ async def test_slow_people_are_left_out(server, monkeypatch):
     calls = len(server.nexon.history)
     await asyncio.sleep(0.1)
     assert len(server.nexon.history) == calls  # 뒤에서 계속 부르지 않는다
+
+
+@pytest.mark.parametrize(("seconds", "arrives"), [(7.5, True), (8.5, False)])
+async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives):
+    """기다리지 않고 이벤트 루프의 시계를 seconds 초 앞으로 돌린다."""
+    server.fill(1)
+    loop, passed = asyncio.get_running_loop(), 0.0
+    clock = loop.time
+    monkeypatch.setattr(loop, "time", lambda: clock() + passed)
+
+    async def summarize(deps, target, now):
+        nonlocal passed
+        passed = seconds
+        await asyncio.sleep(0.01)
+        return luck.Summary(8, 0)
+
+    monkeypatch.setattr(data, "summarize", summarize)
+    value = (await _ask(server)).value
+    assert value == (data.Luck(92, 0) if arrives else Missing.UNAVAILABLE)
 
 
 async def test_people_who_quit_are_not_read(server):

@@ -95,11 +95,19 @@ class Loaded:
     as_of: datetime  # 가장 오래된 값의 시각
 
 
-# (분야, ocid) → 값. 실패가 마지막 값을 지우지 않게 따로 둔다.
-_values: dict[tuple[str, str], Got] = {}
-_failed: dict[tuple[str, str], Got] = {}
-# 같은 캐릭터를 둘이 함께 받지 않는다 — 호출이 두 배가 되고, 한쪽이 재료 응답을 버린다.
-_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+# (분야, `_whose`) → 값. 실패가 마지막 값을 지우지 않게 따로 둔다.
+_values: dict[tuple[str, str | int], Got] = {}
+_failed: dict[tuple[str, str | int], Got] = {}
+# 같은 것을 둘이 함께 받지 않는다 — 호출이 두 배가 되고, 한쪽이 재료 응답을 버린다.
+_locks: WeakValueDictionary[str | int, asyncio.Lock] = WeakValueDictionary()
+
+
+def _whose(kind: str, player: Player) -> str | int:
+    """누구의 값인지. 강화 운은 개인 키로 읽은 그 유저의 것이고, 나머지는 공개된 캐릭터의 것이다.
+
+    대표 캐릭터가 같은 두 유저가 있을 수 있어, 강화 운을 ocid 로 찾으면 남의 값이 나온다.
+    """
+    return player.discord_user_id if kind == "luck" else player.ocid
 
 
 async def participants(
@@ -121,7 +129,7 @@ async def participants(
 
 async def load(ctx: Context, kind: str, per: float) -> Loaded:
     """이 월드 참여자들의 값. 넥슨에 물어야 할 때만 유저별 간격 per 를 센다."""
-    known = {p: _known(kind, p.ocid) for p in ctx.players}
+    known = {p: _known(kind, p) for p in ctx.players}
     stale = [p for p, got in known.items() if got is None]
     if stale:
         limits.spend(ctx.interaction, kind, per)
@@ -159,16 +167,16 @@ async def refresh(
     deps: Deps, player: Player, kind: str, *, max_age: timedelta | None = None
 ) -> Got:
     """한 사람의 값을 받는다. 기다리는 사이 다른 조회가 받아 두었으면 그 값을 쓴다."""
-    key = kind, player.ocid
-    lock = _locks.setdefault(player.ocid, asyncio.Lock())
+    whose = _whose(kind, player)
+    lock = _locks.setdefault(whose, asyncio.Lock())
     async with lock:
-        if known := _known(kind, player.ocid, max_age):
+        if known := _known(kind, player, max_age):
             return known
         value = await _fetch(deps, player, kind)
         got = Got(value, datetime.now(KST))
         # 강화 기록이 없는 것은 실패가 아니라 답이다.
         failed = isinstance(value, Missing) and value is not Missing.NO_HISTORY
-        (_failed if failed else _values)[key] = got
+        (_failed if failed else _values)[kind, whose] = got
         # 전투력을 받으면 레벨도 함께 온다.
         if isinstance(value, Power) and value.entry:
             level = Level(value.entry, value.image_url)
@@ -191,12 +199,12 @@ async def picture[T](waiting: Awaitable[T], instead: T) -> T:
         return instead
 
 
-def _known(kind: str, ocid: str, max_age: timedelta | None = None) -> Got | None:
+def _known(kind: str, player: Player, max_age: timedelta | None = None) -> Got | None:
     now = datetime.now(KST)
     fresh = max_age or _FRESH.get(kind, FRESH)
     failed_for = _FAILED_FOR.get(kind, FAILED_FOR)
     for store, limit in ((_values, fresh), (_failed, failed_for)):
-        got = store.get((kind, ocid))
+        got = store.get((kind, _whose(kind, player)))
         if got and now - got.at < limit:
             return got
     return None
