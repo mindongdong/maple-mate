@@ -125,10 +125,14 @@ def mine(monkeypatch):
 
 @pytest.fixture
 def press(bot, mine):
-    async def run(custom_id="mm:sch:home", *, value=None, **kwargs) -> Press:
+    async def run(
+        custom_id="mm:sch:home", *, value=None, values=None, **kwargs
+    ) -> Press:
         clicked = Press(custom_id, **kwargs)
         if value is not None:
-            clicked.data["values"] = [value]
+            values = [value]
+        if values is not None:
+            clicked.data["values"] = values
         clicked.client.deps = SimpleNamespace(
             session_factory=None,
             nexon=mine.nexon,

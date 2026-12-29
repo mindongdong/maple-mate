@@ -20,6 +20,9 @@ HISTORY_PER = 30.0  # 강화 운 — 처음 조회 1건이 개인 키 수십 콜
 SPEC_PER = 10.0  # 넥슨에서 스펙을 새로 받는 화면
 SETTINGS_PER = 5.0  # 시작하기, 설정, 스케줄러 열기
 
+# 간격 하나가 기억하는 사람 수. 넘으면 다 지난 것을 지운다.
+BUCKETS_KEPT = 1000
+
 
 def _per_user(interaction: discord.Interaction) -> Hashable:
     return (interaction.guild_id, interaction.user.id)
@@ -57,10 +60,16 @@ class ComponentCooldown:
 
     def retry_after(self, interaction: discord.Interaction) -> float | None:
         """지금 실행해도 되면 None(이번 실행을 기록), 아니면 남은 초."""
-        bucket = self._buckets.setdefault(
-            self._key(interaction), app_commands.Cooldown(self._rate, self._per)
-        )
-        return bucket.update_rate_limit(interaction.created_at.timestamp())
+        key, now = self._key(interaction), interaction.created_at.timestamp()
+        if key not in self._buckets:
+            if len(self._buckets) >= BUCKETS_KEPT:
+                self._buckets = {
+                    k: b
+                    for k, b in self._buckets.items()
+                    if b.get_tokens(now) < self._rate
+                }
+            self._buckets[key] = app_commands.Cooldown(self._rate, self._per)
+        return self._buckets[key].update_rate_limit(now)
 
     def reset(self, interaction: discord.Interaction) -> None:
         """방금 기록한 실행을 되돌린다 — 실제 작업 없이 거부로 끝난 경우."""

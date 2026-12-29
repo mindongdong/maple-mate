@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 
 from ..bot.old_buttons import OLD
+from ..bot.scope import in_uninvited_guild
 from ..dependencies import Deps
 from ..metrics import service as metrics
 from ..onboarding.key_notice import show_merge_notice
@@ -105,7 +106,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
         [],
     )
     route = _ROUTES.get(screen)
-    if route is None or interaction.guild is None:
+    if route is None or interaction.guild is None or in_uninvited_guild(interaction):
         return
     deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
     await respond.click(interaction, partial(_open, deps, interaction, route, values))

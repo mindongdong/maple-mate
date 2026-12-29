@@ -310,6 +310,12 @@ async def test_only_my_characters_open(full, press, value, refresh):
     assert sorted(asked) == ["bean", "snail", "star"]
 
 
+@pytest.mark.parametrize("values", [None, [], ["bean", "star"]])
+async def test_a_menu_without_one_choice_goes_home(full, press, values):
+    screen = _changed(await press("mm:sch:char", values=values))
+    assert "오늘의 스케줄러" in _words(full) and _picked(screen) == []
+
+
 @pytest.mark.parametrize("custom_id", ["mm:sch:char", "mm:sch:char:bean"])
 async def test_a_removed_character_does_not_open(full, press, custom_id):
     await press("mm:sch:char", value="bean")

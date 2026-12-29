@@ -195,7 +195,8 @@ async def handle_component(interaction: discord.Interaction) -> None:
             interaction, custom_id, lambda deps: home.home(deps, me, fresh=True)
         )
     elif custom_id == CHARACTER_ID:
-        [ocid] = data["values"]
+        values = data.get("values") or []
+        ocid = values[0] if len(values) == 1 else ""  # 없는 캐릭터는 홈으로 간다
         await _change(interaction, lambda deps: detail.detail(deps, me, ocid))
     elif custom_id.startswith(f"{CHARACTER_ID}:"):
         ocid = custom_id.removeprefix(f"{CHARACTER_ID}:")

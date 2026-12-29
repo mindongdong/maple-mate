@@ -60,6 +60,16 @@ def test_component_cooldown_counts_a_whole_server():
     assert cooldown.retry_after(_interaction(guild_id=2, user_id=4, at=1)) is None
 
 
+def test_finished_waits_do_not_pile_up(monkeypatch):
+    monkeypatch.setattr(cooldowns, "BUCKETS_KEPT", 3)
+    cooldown = cooldowns.ComponentCooldown(5.0)
+    for user_id in range(3):
+        cooldown.retry_after(_interaction(user_id=user_id, at=user_id * 2))
+    assert cooldown.retry_after(_interaction(user_id=9, at=6)) is None
+    assert {user_id for _, user_id in cooldown._buckets} == {1, 2, 9}  # 0 은 지났다
+    assert cooldown.retry_after(_interaction(user_id=1, at=6)) == pytest.approx(1)
+
+
 def test_people_in_the_bot_dm_do_not_share_a_limit():
     """봇 DM 에는 서버가 없다. 한 칸에 모으면 서로 모르는 사람끼리 막는다."""
     cooldown = cooldowns.ComponentCooldown(60.0, 1, cooldowns.per_guild)

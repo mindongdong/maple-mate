@@ -201,6 +201,15 @@ async def test_other_buttons_are_left_alone(saved, custom_id):
     assert not clicked.log and not saved
 
 
+async def test_a_server_without_the_bot_is_left_alone(saved):
+    """유저 설치로 부른 서버도 `interaction.guild` 가 있다."""
+    clicked = Pick(make_guild(Channel(100)), "100")
+    clicked.is_user_integration = lambda: True
+    clicked.is_guild_integration = lambda: False
+    await server.handle_component(clicked)
+    assert not clicked.log and not saved
+
+
 # ── 간격과 오류 ─────────────────────────────────────────────────────────────
 
 

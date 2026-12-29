@@ -210,6 +210,31 @@ async def test_pressing_again_or_coming_back_is_quiet(server, news):
     assert len(news.sent) == 1
 
 
+async def test_deleting_the_key_does_not_bring_another_welcome_that_day(server, news):
+    """키를 지우면 환영한 기록도 지워진다. 되풀이해도 채널에는 하루 한 번만 올라간다."""
+    server.fill(3)
+    for _ in range(3):
+        await news.join()
+        _leave(server, ME)
+        news.welcomed.clear()
+    server.has_key.add(30)
+    await news.join(30, "하늘")
+    assert [title for title, *_ in news.lines] == [
+        "민지 님이 참여했어요",
+        "하늘 님이 참여했어요",
+    ]
+
+
+async def test_the_first_pair_goes_up_even_for_someone_back_the_same_day(server, news):
+    """첫 비교 카드는 서버에 한 번뿐이다. 그날 다시 온 사람이라고 버리면 영영 올라가지 않는다."""
+    await news.join()
+    _leave(server, ME)
+    news.welcomed.clear()
+    server.fill(1)
+    await news.join()
+    assert [body for _, body, _ in news.lines] == [LINE, PAIR]
+
+
 async def test_a_new_key_of_a_member_is_quiet(server, news):
     server.fill(2)
     server.join(ME, 90_000_000)

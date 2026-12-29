@@ -504,6 +504,16 @@ async def test_clicks_do_not_overlap(server):
     assert again.steps == ["defer", "edit"]
 
 
+async def test_a_server_without_the_bot_is_left_alone(server):
+    """유저 설치로 부른 서버도 `interaction.guild` 가 있다."""
+    server.fill(3)
+    click = Click(server, 1, "mm:compare:power:main", opened_by=1)
+    click.is_user_integration = lambda: True
+    click.is_guild_integration = lambda: False
+    await commands.handle_component(click)
+    assert click.steps == [] and server.nexon.total == 0
+
+
 # ── 뒤 이슈가 쓰는 값 ───────────────────────────────────────────────────────
 
 

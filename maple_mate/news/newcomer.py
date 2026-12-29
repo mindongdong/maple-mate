@@ -12,7 +12,7 @@ from datetime import datetime
 
 import discord
 
-from ..bot import texts
+from ..bot import cooldowns, texts
 from ..bot.embeds import append_source, format_footer, make_embed
 from ..bot.names import safe_name
 from ..compare import data, ids
@@ -28,6 +28,8 @@ from .messages import Message
 log = logging.getLogger(__name__)
 
 _FILE = "first-pair.gif"
+# 키를 삭제하면 환영한 기록도 지워진다. 지우고 다시 참여하기를 되풀이해도 채널에는 하루 한 번만 올린다.
+_ONCE_A_DAY = cooldowns.ComponentCooldown(86400.0)
 
 
 async def greet(deps: Deps, interaction: discord.Interaction) -> None:
@@ -43,6 +45,7 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
     # 먼저 적는다. 발송이 실패해도, 채널을 나중에 골라도 다시 알리지 않는다.
     if not await service.welcome(sf, guild_id, interaction.user.id):
         return
+    again = _ONCE_A_DAY.retry_after(interaction) is not None
     channels = await service.enabled_channels(sf, guild_id)
     if not channels:
         return
@@ -51,6 +54,10 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
     except Exception:  # 카드 때문에 환영을 버리지 않는다
         log.warning("첫 비교 카드를 그리지 못함 (guild=%s)", guild_id, exc_info=True)
         pair = None
+    if (
+        again and pair is None
+    ):  # 첫 비교 카드는 서버에 한 번뿐이라 그날 다시 온 사람이어도 올린다
+        return
 
     title = texts.NEWCOMER.format(name=safe_name(interaction.user.display_name))
     if pair is None:
