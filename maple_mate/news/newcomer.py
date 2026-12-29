@@ -12,6 +12,7 @@ from datetime import datetime
 
 import discord
 
+from .. import switches
 from ..bot import cooldowns, texts
 from ..bot.embeds import append_source, format_footer, make_embed
 from ..bot.names import safe_name
@@ -47,7 +48,7 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
         return
     again = _ONCE_A_DAY.retry_after(interaction) is not None
     channels = await service.enabled_channels(sf, guild_id)
-    if not channels:
+    if not channels or switches.is_off("news"):
         return
     try:
         pair = await _first_pair(deps, interaction)
@@ -77,6 +78,8 @@ async def _first_pair(
     deps: Deps, interaction: discord.Interaction
 ) -> tuple[Realm, Screen] | None:
     """참여자가 둘뿐인 서버의 첫 비교 카드. 이미 올렸거나 둘의 값이 다 있지 않으면 None."""
+    if switches.is_off("compare"):
+        return None
     people = await data.participants(deps, interaction.guild)
     users = {p.discord_user_id for players in people.values() for p in players}
     world = next((world for world in Realm if len(people[world]) == 2), None)

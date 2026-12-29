@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import discord
 import pytest
 
+from maple_mate import switches
 from maple_mate.news import newcomer
 from maple_mate.onboarding import start
 from maple_mate.registration import realm
@@ -52,6 +53,12 @@ def forget_presses():
     shared = start._OPENS_IN_GUILD, start._SUBMITS_IN_GUILD, newcomer._ONCE_A_DAY
     for cooldown in (*shared, *scheduler._OPEN_COOLDOWNS.values()):
         cooldown._buckets.clear()
+
+
+@pytest.fixture(autouse=True)
+def all_switches_on():
+    """기능 스위치는 메모리에 남는다. 테스트마다 모두 켠 채로 시작한다."""
+    switches._off = {}
 
 
 @pytest.fixture

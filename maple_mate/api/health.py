@@ -14,6 +14,7 @@ import logging
 import time
 from datetime import datetime
 
+from .. import switches
 from ..dependencies import Deps
 from ..error_log.watch import ErrorCounter
 from ..nexon.client import KST
@@ -82,6 +83,7 @@ class Health:
             "jobs": jobs,
             "errors": errors,
             "ops_channel": ops_channel,
+            "off": sorted(switches.state()),
         }
 
     def _ops_channel(self, bot) -> str:

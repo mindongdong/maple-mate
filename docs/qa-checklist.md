@@ -155,6 +155,7 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 없어진 옛 버튼 (패널, 예전 소식) | 테스트 서버에 예전 메시지가 남아 있으면 누른다 | `tests/test_old_buttons.py` |
 | 너무 자주 누름 | 18번의 버튼을 1초에 여러 번 | `tests/test_compare_limits.py` |
 | 봇 내부 오류 | 만들 수 없다 | `tests/test_compare_screen.py` |
+| 운영자가 끈 기능 | 1.1.0부터. [기능 스위치](STATE.md#기능-스위치)로 `compare`를 끄고 `/비교` | `tests/test_switches.py` |
 | 소식 채널 삭제·권한 없음 | 24·25번 | `tests/test_news_exceptions.py`, `tests/db/test_send_stops.py` |
 | DM 차단 | 26번 | `tests/test_dm_block.py`, `tests/db/test_send_stops.py` |
 | 넥슨 장애·점검, 오늘 받은 값 있음 | 만들 수 없다. 순회하는 날이 넥슨 점검이면 본다 | `tests/test_scheduler_exceptions.py` |

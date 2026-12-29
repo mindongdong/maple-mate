@@ -13,6 +13,7 @@ import sys
 
 import uvicorn
 
+from . import switches
 from .api.core import create_app
 from .bot.core import MapleMateBot
 from .config import Config, ConfigError, load_config
@@ -47,6 +48,7 @@ def build_deps(config: Config) -> tuple[Deps, object]:
 
 async def serve(config: Config) -> None:
     deps, engine = build_deps(config)
+    await switches.refresh(deps.session_factory)  # 꺼 둔 기능이 잠깐 켜지지 않게 먼저
     bot = MapleMateBot(deps=deps, dev_guild_id=config.dev_guild_id)
     app = create_app(deps)
     app.state.bot = bot  # 수동 썬데이 HTTP 핸들러가 broadcast 에 쓸 봇 레퍼런스(#1)
@@ -66,15 +68,18 @@ async def serve(config: Config) -> None:
         bot.start(config.discord_bot_token), name="discord-bot"
     )
     watch_task = asyncio.create_task(watch.run(bot, health), name="watch")
+    switch_task = asyncio.create_task(
+        switches.run(deps.session_factory), name="switches"
+    )
     tasks = {server_task, bot_task}
     try:
         # 둘 중 하나라도 끝나거나 실패하면 전체를 종료(한쪽만 살아남는 상태 방지).
         done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
     finally:
         server.should_exit = True  # uvicorn graceful stop 신호
-        for task in (*tasks, watch_task):
+        for task in (*tasks, watch_task, switch_task):
             task.cancel()
-        await asyncio.gather(*tasks, watch_task, return_exceptions=True)
+        await asyncio.gather(*tasks, watch_task, switch_task, return_exceptions=True)
         await deps.nexon.aclose()
         if not bot.is_closed():
             await bot.close()
