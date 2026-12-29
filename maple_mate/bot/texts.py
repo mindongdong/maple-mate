@@ -123,6 +123,11 @@ ME_CHARACTER = "캐릭터"
 ME_CHARACTER_SUMMARY = "대표 {name}, 모두 {count}개"
 ME_CHARACTER_NONE = "없음"
 ME_CHARACTER_NOTE = "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
+# 봇 DM 의 설정에서 (#184)
+ME_CHARACTER_COUNT = "{count}개"
+ME_CHARACTER_NOTE_DM = (
+    "뺀 캐릭터는 스케줄러와 알림에서 빠지고, 서버의 비교와 소식에서도 빠져요"
+)
 ME_CHARACTER_NO_KEY = "API 키를 한 번 등록하면 캐릭터를 자동으로 가져와요"
 ME_CHARACTER_EMPTY = "아직 불러온 캐릭터가 없어요"
 ME_REPRESENTATIVE = "대표 캐릭터 바꾸기"
@@ -137,6 +142,7 @@ ME_ALERT = "알림"
 ME_ALERT_TITLE = "DM으로 받을 알림"
 ME_ALERT_GUIDE = "누르면 켜지고 꺼져요"
 ME_ALERTS = {"sch": "스케줄러", "sunday": "썬데이", "notice": "공지"}
+ME_ALERT_DAILY = "{name} 매일 {time}"  # 봇 DM 의 설정에서 (#184)
 ME_ALERT_HOUR = "스케줄러 시각"
 ME_ALERT_SHOW = "스케줄러에 보여 줄 내용"
 ME_ALERT_SHOW_NOTE = (

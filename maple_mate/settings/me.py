@@ -1,14 +1,17 @@
-"""내 설정 `mm:me:*` — 캐릭터, 알림, 참여, API 키 (ADR-0034 결정 11·13, #111).
+"""내 설정 `mm:me:*` — 캐릭터, 알림, 참여, API 키 (ADR-0034 결정 11·13, #111). 봇 DM 에서는 스케줄러의 설정.
 
 본인만 보는 메시지 한 장이 칸마다 바뀐다. 누른 사람만 다루므로 남의 소식이나 환영 메시지의 버튼을 누르거나
 남을 우클릭해도 내 설정이 열린다. 켜고 끄는 버튼은 "이 값으로 바꾼다" 를 담아 두 번 눌러도 결과가 같다.
 칸을 만드는 함수(`home`, `characters`, `alerts`, `joining`, `key`)는 메시지를 바꾸는 인자를 돌려준다.
+봇 DM 에서는(in_dm) 누른 메시지를 바꾸고 참여, 서버 설정, 대표 바꾸기, 내 캐릭터 레벨·전투력이 없다. 저장하는 값은
+서버와 같다(ADR-0036 결정 12·13·15, #184).
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 
@@ -18,8 +21,9 @@ from discord import app_commands
 from ..bot import cooldowns, status, texts
 from ..bot.embeds import make_embed
 from ..bot.names import safe_name
-from ..bot.scope import in_uninvited_guild
+from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..dependencies import Deps
+from ..guide.commands import TUTORIAL_URL
 from ..mychar.commands import handle_my_exp, handle_my_spec
 from ..news import service as news
 from ..nexon.client import KST
@@ -57,7 +61,10 @@ from ..scheduler.category_filter import (
     is_all_excluded,
 )
 from ..scheduler.commands import open_button
+from ..scheduler.home import HOME_ID as SCHEDULER_ID
+from ..scheduler.home import Screen, no_key
 from .server import HOME_ID as SERVER_ID
+from .server import PREFIX as SERVER_PREFIX
 
 PREFIX = "mm:me:"
 HOME_ID = SETTINGS_ID
@@ -68,6 +75,8 @@ REPRESENTATIVE_ID, SHOW_ID = "mm:me:char:rep", "mm:me:char:show"
 LEVEL_ID, POWER_ID = "mm:me:char:level", "mm:me:char:power"
 LEAVE_ID = "mm:me:join:leave"
 DELETE_ID, DELETE_YES_ID = "mm:me:key:delete", "mm:me:key:delete:yes"
+# 봇 DM 에 없는 것의 앞부분
+_NOT_IN_DM = (JOIN_ID, REPRESENTATIVE_ID, LEVEL_ID, POWER_ID)
 
 _AUTO = "auto"  # `대표 캐릭터 바꾸기` 의 자동. 넥슨의 ocid 와 겹치지 않는다
 _MENU_LIMIT = 25  # 디스코드 선택 메뉴의 항목 상한
@@ -126,11 +135,12 @@ _KEY_STATES = {
 }
 
 
-def _needs_key(state: KeyState, text: str, back: str = HOME_ID) -> dict:
+def _needs_key(state: KeyState, text: str, back: str = HOME_ID, *, in_dm: bool) -> dict:
     """쓸 수 있는 키가 없어 열 수 없는 칸. text = 키를 등록한 적이 없는 사람에게 하는 말."""
     if state is KeyState.INVALID:
         return _screen(dead_key(), [again_button(), _back(back)])
-    return _screen(status.empty(text), [start_button(), _back(back)])
+    start = _button(texts.ME_KEY_REGISTER, KEY_ID) if in_dm else start_button()
+    return _screen(status.empty(text), [start, _back(back)])
 
 
 # ── 내 설정 ─────────────────────────────────────────────────────────────────
@@ -191,6 +201,41 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
     return _screen(make_embed(texts.ME, text), buttons)
 
 
+async def dm_home(deps: Deps, user_id: int) -> dict:
+    """봇 DM 의 `설정`."""
+    sf = deps.session_factory
+    count = len(await service.get_characters(sf, user_id))
+    on = await _alerts_on(deps, user_id)
+    names = dict(texts.ME_ALERTS)
+    if on["sch"]:
+        saved = await scheduler.get_subscription(sf, user_id)
+        names["sch"] = texts.ME_ALERT_DAILY.format(
+            name=names["sch"], time=_clock(saved.hour)
+        )
+    alerts_on = [name for kind, name in names.items() if on[kind]]
+    character = texts.ME_CHARACTER_COUNT.format(count=count)
+    text = _rows(
+        (texts.ME_ALERT, ", ".join(alerts_on) or texts.ME_OFF),
+        (texts.ME_CHARACTER, character if count else texts.ME_CHARACTER_NONE),
+        (texts.ME_KEY, _KEY_STATES[await key_state(sf, user_id)]),
+    )
+    buttons = [
+        _grey(texts.ME_ALERT, ALERT_ID),
+        _grey(texts.ME_CHARACTER, CHARACTER_ID),
+        _grey(texts.ME_KEY, API_KEY_ID),
+        _grey(texts.SCHEDULER_BACK, SCHEDULER_ID),
+    ]
+    if await notification.dm_stopped(sf, user_id):
+        text = f"{text}\n\n{texts.ALERT_STOPPED}"
+        again = resume_button()
+        again.row = 1
+        buttons.append(again)
+    buttons.append(
+        discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL, row=1)
+    )
+    return _screen(make_embed(texts.SCHEDULER_SETTINGS, text), buttons)
+
+
 # ── 캐릭터 ──────────────────────────────────────────────────────────────────
 
 
@@ -238,19 +283,19 @@ def _my_looks(user_id: int) -> dict:
     return _looks.setdefault(user_id, (now, {}))[1]
 
 
-async def characters(deps: Deps, user_id: int) -> dict:
+async def characters(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     """`불러오는 중` 을 띄운 뒤에 부른다. 그림이 없는 캐릭터만 넥슨에서 받는다."""
     sf = deps.session_factory
     everyone = await service.get_characters(sf, user_id, with_excluded=True)
     if not everyone:
         state = await key_state(sf, user_id)
         if state is not KeyState.READY:
-            return _needs_key(state, texts.ME_CHARACTER_NO_KEY)
+            return _needs_key(state, texts.ME_CHARACTER_NO_KEY, in_dm=in_dm)
         again = start_button(texts.START_RELOAD)
         return _screen(status.empty(texts.ME_CHARACTER_EMPTY), [again, _back()])
     mine = [c for c in everyone if not c.excluded]
     items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
-    if mine:
+    if mine and not in_dm:
         items = [
             _representative_menu(mine),
             _show_menu(everyone),
@@ -258,8 +303,9 @@ async def characters(deps: Deps, user_id: int) -> dict:
             _grey(texts.ME_POWER, POWER_ID),
             _back(),
         ]
+    note = texts.ME_CHARACTER_NOTE_DM if in_dm else texts.ME_CHARACTER_NOTE
     return _screen(
-        make_embed(description=texts.ME_CHARACTER_NOTE),
+        make_embed(description=note),
         items,
         await render_list(deps, mine, _my_looks(user_id)),
     )
@@ -267,6 +313,11 @@ async def characters(deps: Deps, user_id: int) -> dict:
 
 async def _loading(interaction: discord.Interaction) -> None:
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
+
+
+async def _show_characters(deps: Deps, interaction: discord.Interaction) -> None:
+    in_dm = in_bot_dm(interaction)
+    await _show(interaction, await characters(deps, interaction.user.id, in_dm=in_dm))
 
 
 async def _open_characters(deps: Deps, interaction: discord.Interaction) -> None:
@@ -277,7 +328,7 @@ async def _open_characters(deps: Deps, interaction: discord.Interaction) -> None
     ):
         return
     await _loading(interaction)
-    await _show(interaction, await characters(deps, me))
+    await _show_characters(deps, interaction)
 
 
 async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> None:
@@ -288,7 +339,7 @@ async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> 
         await service.reset_representative(deps.session_factory, me)
     elif len(values) == 1:  # 보이는 내 캐릭터가 아니면 바뀌지 않는다
         await service.set_representative(deps.session_factory, me, values[0])
-    await _show(interaction, await characters(deps, me))
+    await _show_characters(deps, interaction)
 
 
 async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
@@ -305,7 +356,7 @@ async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     await _loading(interaction)
     await service.show_characters(deps.session_factory, me, offered, chosen)
     fetch.forget(me)
-    await _show(interaction, await characters(deps, me))
+    await _show_characters(deps, interaction)
 
 
 async def _compare_mine(
@@ -366,7 +417,7 @@ def _clock(hour: int) -> str:
     return f"{hour:02}:00"
 
 
-async def alerts(deps: Deps, user_id: int) -> dict:
+async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     on = await _alerts_on(deps, user_id)
     saved = await scheduler.get_subscription(deps.session_factory, user_id)
     hour = saved.hour if saved else scheduler.DEFAULT_HOUR
@@ -376,7 +427,8 @@ async def alerts(deps: Deps, user_id: int) -> dict:
         for kind, label in texts.ME_ALERTS.items()
     ]
     menus = [_hour_menu(hour), _bucket_menu(excluded)]
-    links = [open_button(texts.SCHEDULER_OPEN_IN_DM), _back()]
+    links = [] if in_dm else [open_button(texts.SCHEDULER_OPEN_IN_DM)]
+    links.append(_back())
     guide = texts.ME_ALERT_GUIDE
     if await notification.dm_stopped(deps.session_factory, user_id):
         links.insert(0, resume_button())
@@ -392,7 +444,8 @@ async def alerts(deps: Deps, user_id: int) -> dict:
 
 
 async def _open_alerts(deps: Deps, interaction: discord.Interaction) -> None:
-    await _show(interaction, await alerts(deps, interaction.user.id))
+    in_dm = in_bot_dm(interaction)
+    await _show(interaction, await alerts(deps, interaction.user.id, in_dm=in_dm))
 
 
 async def _set_scheduler(
@@ -402,7 +455,9 @@ async def _set_scheduler(
     if on:
         state = await key_state(sf, me)
         if state is not KeyState.READY:
-            screen = _needs_key(state, texts.ME_ALERT_NEEDS_KEY, ALERT_ID)
+            in_dm = in_bot_dm(interaction)
+            text = texts.ME_ALERT_NEEDS_KEY
+            screen = _needs_key(state, text, ALERT_ID, in_dm=in_dm)
             await _show(interaction, screen)
             return
         await scheduler.turn_on(sf, me)
@@ -509,11 +564,11 @@ def _day(at: datetime) -> str:
     return day if at.year == datetime.now(KST).year else f"{at.year}년 {day}"
 
 
-async def key(deps: Deps, user_id: int) -> dict:
+async def key(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     info = await key_info(deps.session_factory, user_id)
     rows = [(texts.ME_KEY_STATE, _KEY_STATES[info.state])]
     if info.state is KeyState.NONE:
-        items = [_button(texts.ME_KEY_REGISTER, OPEN_ID)]
+        items = [_button(texts.ME_KEY_REGISTER, KEY_ID if in_dm else OPEN_ID)]
         # 닉네임만 등록했던 유저도 저장된 것을 스스로 지울 수 있다
         if await service.has_saved_data(deps.session_factory, user_id):
             items.append(_red(texts.ME_DATA_DELETE, DELETE_ID))
@@ -528,7 +583,8 @@ async def key(deps: Deps, user_id: int) -> dict:
 
 
 async def _open_key(deps: Deps, interaction: discord.Interaction) -> None:
-    await _show(interaction, await key(deps, interaction.user.id))
+    in_dm = in_bot_dm(interaction)
+    await _show(interaction, await key(deps, interaction.user.id, in_dm=in_dm))
 
 
 async def _ask_delete(deps: Deps, interaction: discord.Interaction) -> None:
@@ -548,14 +604,21 @@ async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
     await service.delete_user(deps.session_factory, deps.cipher, me)
     fetch.forget(me)
     _looks.pop(me, None)
-    await _show(interaction, _screen(status.empty(texts.ME_DELETED), [start_button()]))
+    screen = _screen(status.empty(texts.ME_DELETED), [start_button()])
+    if in_bot_dm(interaction):  # 스케줄러의 시작 화면으로 돌아간다
+        screen = replace(await no_key(deps, me), content=texts.ME_DELETED).edit()
+    await _show(interaction, screen)
 
 
 # ── 버튼과 메뉴 받기 ────────────────────────────────────────────────────────
 
 
 async def _open_home(deps: Deps, interaction: discord.Interaction) -> None:
-    await _show(interaction, await home(deps, interaction))
+    if in_bot_dm(interaction):
+        screen = await dm_home(deps, interaction.user.id)
+    else:
+        screen = await home(deps, interaction)
+    await _show(interaction, screen)
     await show_merge_notice(deps, interaction)
 
 
@@ -595,15 +658,35 @@ async def handle_home(interaction: discord.Interaction) -> None:
 
 
 async def handle_component(interaction: discord.Interaction) -> None:
-    """내 설정의 버튼과 메뉴면 처리한다(그 외는 무시). 표에 없는 값은 첫 화면을 연다. 봇 DM 은 #184 가 받는다."""
+    """내 설정의 버튼과 메뉴면 처리한다(그 외는 무시). 표에 없는 값은 첫 화면을 연다. 그룹 DM 에서는 받지 않는다."""
     custom_id = (interaction.data or {}).get("custom_id", "")
-    if (
-        not custom_id.startswith(PREFIX)
-        or interaction.guild_id is None
-        or in_uninvited_guild(interaction)
-    ):
+    if interaction.guild_id is None:
+        await _handle_in_dm(interaction, custom_id)
+        return
+    if not custom_id.startswith(PREFIX) or in_uninvited_guild(interaction):
         return
     await _safely(interaction, _STEPS.get(custom_id, _open_home), HOME_ID)
+
+
+async def _handle_in_dm(interaction: discord.Interaction, custom_id: str) -> None:
+    """스케줄러의 설정. 누른 메시지를 바꾼다. 서버에만 있는 것은 바꾸지 않고 첫 화면을 연다."""
+    if not in_bot_dm(interaction) or not custom_id.startswith((PREFIX, SERVER_PREFIX)):
+        return
+    if custom_id == RESUME_ID:  # 스케줄러가 받아 홈으로 바꾼다
+        return
+    step = _STEPS.get(custom_id, _open_home)
+    if custom_id.startswith(_NOT_IN_DM):
+        step = _open_home
+    await interaction.response.defer()  # 뒤의 화면이 모두 누른 메시지를 바꾼다
+    await _safely(interaction, step, HOME_ID)
+
+
+async def open_tab(deps: Deps, user_id: int, tab: str) -> Screen:
+    """봇 DM 에 새 메시지로 여는 설정의 한 칸(`scheduler.commands.TABS`)."""
+    draw = {"alert": alerts, "character": characters, "key": key}[tab]
+    screen = await draw(deps, user_id, in_dm=True)
+    picture = next((file.fp.read() for file in screen["attachments"]), None)
+    return Screen(screen["embed"], screen["view"].children, picture)
 
 
 def setup(bot: discord.Client) -> None:

@@ -14,6 +14,7 @@ from maple_mate.nexon.client import KST
 from maple_mate.registration.key_state import KeyState
 from maple_mate.scheduler import commands, fetch, home
 from maple_mate.scheduler.service import ContentItem, Homework, Subscription
+from maple_mate.settings import me as settings
 
 ME = 10
 DM_CHANNEL = 777
@@ -115,6 +116,7 @@ def mine(monkeypatch):
             _homework("초록달팽이", 0, done=11),
         ],
         built=[],
+        tab_fails=False,
     )
 
     async def has_personal_key(session_factory, user_id):
@@ -146,6 +148,14 @@ def mine(monkeypatch):
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(home.fetch, "load", load)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
+
+    async def open_tab(deps, user_id, tab):  # 칸의 내용은 test_settings_dm 이 본다
+        assert user_id == ME
+        if state.tab_fails:
+            raise RuntimeError("boom")
+        return home.Screen(discord.Embed(title=tab), [home.button("칸", tab)])
+
+    monkeypatch.setattr(settings, "open_tab", open_tab)
     return state
 
 
@@ -223,9 +233,18 @@ async def test_open_settings_in_dm(bot, mine, tab):
     await bot.on_interaction(press)
     assert press.steps == ["send", "edit"]
     screen = press.last("edit")
-    assert screen["embed"].title == "설정"
-    assert _buttons(screen) == [("스케줄러로", "mm:sch:home")]
+    assert (screen["embed"].title, _buttons(screen)) == (tab, [("칸", tab)])
     assert mine.built == []
+
+
+@pytest.mark.parametrize("where", [{"guild_id": 1}, {"group_dm": True}])
+async def test_open_settings_elsewhere_goes_to_my_dm(bot, mine, where):
+    press = Press("mm:sch:open:alert", **where)
+    await bot.on_interaction(press)
+    assert press.steps == ["send", "dm", "edit"]
+    assert press.last("send")["ephemeral"] is True
+    assert press.last("dm")["embed"].title == "alert"
+    assert press.last("edit")["embed"].description == texts.SCHEDULER_SENT
 
 
 @pytest.mark.parametrize("custom_id", ["mm:sch:open:", "mm:sch:open:<@1>"])
@@ -381,6 +400,23 @@ async def test_failure_ends_with_a_retry(bot, mine, custom_id, guild_id, retry):
     screen = press.last("edit")
     assert screen["embed"].description == "잠깐 문제가 생겼어요"
     assert _buttons(screen) == [("다시 시도", retry)]
+
+
+@pytest.mark.parametrize(
+    ("guild_id", "retry"), [(None, "mm:me:home"), (1, "mm:sch:open:key")]
+)
+async def test_a_failed_tab_leads_back_to_the_settings(bot, mine, guild_id, retry):
+    mine.tab_fails = True
+    press = Press("mm:sch:open:key", guild_id=guild_id)
+    await bot.on_interaction(press)
+    assert _buttons(press.last("edit")) == [("다시 시도", retry)]
+
+
+async def test_a_blocked_dm_can_be_tried_again_for_the_same_tab(bot, mine):
+    blocked = _http_error(discord.Forbidden, 403)
+    press = Press("mm:sch:open:key", guild_id=1, blocked=blocked)
+    await bot.on_interaction(press)
+    assert _buttons(press.last("edit")) == [("다시 시도", "mm:sch:open:key")]
 
 
 # ── 명령 동기화 ─────────────────────────────────────────────────────────────
