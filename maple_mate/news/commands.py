@@ -17,7 +17,7 @@ from ..bot.embeds import defer, make_embed
 from ..bot.scope import GUILD_CONTEXTS, GUILD_INSTALLS
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..registration.prompt import KeyModal
+from ..onboarding import start
 from ..registration.realm import Realm
 from ..registration.service import has_personal_key
 from . import broadcast, service
@@ -31,7 +31,6 @@ _POSITION_IDS = {
     Realm.MAIN: f"{_POSITION_PREFIX}main",
     Realm.CHALLENGERS: f"{_POSITION_PREFIX}challengers",
 }
-_MODAL_TIMEOUT = 600.0
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 
 _TITLE = "서버 소식"
@@ -140,29 +139,10 @@ async def _show_change(deps: Deps, interaction: discord.Interaction) -> None:
     await _remove_old_board(interaction.message)
 
 
-class JoinModal(KeyModal, title="소식 참여 · API 키 등록"):
-    """키가 없는 사람이 참여를 누르면 뜨는 입력창. 키가 등록되면 참여까지 이어서 한다."""
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        await super().on_submit(interaction)
-        deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
-        me = deps.session_factory, interaction.guild_id, interaction.user.id
-        if not await has_personal_key(deps.session_factory, interaction.user.id):
-            return
-        await service.join(*me)
-        await interaction.followup.send(
-            **await _status(deps, interaction), ephemeral=True
-        )
-        await _remove_old_board(interaction.message)
-
-
-async def handle_join(deps: Deps, interaction: discord.Interaction) -> None:
-    me = deps.session_factory, interaction.guild_id, interaction.user.id
-    if not await has_personal_key(deps.session_factory, interaction.user.id):
-        await interaction.response.send_modal(JoinModal(timeout=_MODAL_TIMEOUT))
-        return
-    await service.join(*me)
-    await _show_change(deps, interaction)
+async def handle_join(interaction: discord.Interaction) -> None:
+    """옛 `소식 참여`. 참여는 시작하기의 동의 화면에서만 한다."""
+    await start.handle_open(interaction)
+    await _remove_old_board(interaction.message)
 
 
 async def handle_leave(deps: Deps, interaction: discord.Interaction) -> None:
@@ -251,7 +231,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
                 embed=make_embed(_TITLE, notice), ephemeral=True
             )
     elif custom_id == JOIN_ID:
-        await handle_join(deps, interaction)
+        await handle_join(interaction)
     elif custom_id == LEAVE_ID:
         await handle_leave(deps, interaction)
     elif custom_id == BOARD_ID:

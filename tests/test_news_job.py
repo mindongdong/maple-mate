@@ -9,12 +9,14 @@ import discord
 import httpx
 import pytest
 
+from maple_mate.compare import people
 from maple_mate.news import broadcast, commands, service
 from maple_mate.news.messages import Message
 from maple_mate.news.rules import DAY_START_HOUR, Entry, PairState
 from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler
+from maple_mate.onboarding import start
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
@@ -553,15 +555,39 @@ async def _click(custom_id, **kwargs):
     return interaction
 
 
-async def test_join_from_an_old_board_answers_privately_and_removes_it(store):
-    interaction = await _click(commands.JOIN_ID, user_id=3)
-    assert store.members == [1, 2, 3]
-    [sent] = interaction.response.sent
-    assert sent["ephemeral"] is True
-    text, ids = _shown(sent)
-    assert "참여하고 있어요" in text and ids == [commands.LEAVE_ID]
-    assert not any(name in text for name in NAMES.values())  # 명단은 보이지 않는다
-    assert interaction.message.deleted
+@pytest.mark.parametrize(
+    ("user_id", "button"), [(3, "mm:start:join"), (99, "mm:start:key")]
+)
+@pytest.mark.parametrize("on_board", [True, False])
+async def test_old_join_button_opens_start_and_does_not_join(
+    store, monkeypatch, user_id, button, on_board
+):
+    """새 참여는 강화·파괴 소식도 켠다. 그 말이 있는 동의 화면을 거쳐야 한다."""
+
+    async def nothing(*args, **kwargs):
+        return []
+
+    async def edit(**kwargs):
+        edits.append(kwargs)
+
+    for name in ("is_member", "has_personal_key"):
+        fake = getattr(commands if name == "has_personal_key" else service, name)
+        monkeypatch.setattr(people, name, fake)
+    monkeypatch.setattr(start.service, "get_characters", nothing)
+    monkeypatch.setattr(start, "sync_characters", nothing)
+    start._OPEN_COOLDOWN._buckets.clear()
+    edits: list[dict] = []
+    message = _Message(ephemeral=not on_board)
+    interaction = _interaction(commands.JOIN_ID, user_id=user_id, message=message)
+    interaction.client.deps.cipher = None
+    interaction.edit_original_response = edit
+    await commands.handle_component(interaction)
+    assert store.members == [1, 2]
+    answers = interaction.response.sent if on_board else interaction.response.edited
+    assert len(answers) == 1 and (not on_board or answers[0]["ephemeral"] is True)
+    shown = (answers + edits)[-1]
+    assert button in [b.custom_id for b in shown["view"].children]
+    assert message.deleted is on_board  # 옛 현황판에는 명단이 있다
 
 
 async def test_leave_from_an_old_board_answers_privately_and_removes_it(store):
@@ -577,32 +603,6 @@ async def test_my_status_message_is_changed_in_place(store):
     interaction = await _click(commands.LEAVE_ID, message=message)
     assert interaction.response.sent == [] and not message.deleted
     assert _shown(interaction.response.edited[0])[1] == [commands.JOIN_ID]
-
-
-async def test_join_without_a_key_goes_through_the_key_dialog(store, monkeypatch):
-    interaction = await _click(commands.JOIN_ID, user_id=99)
-    [modal] = interaction.response.modals
-    assert isinstance(modal, commands.JoinModal) and 99 not in store.members
-
-    async def rejected(self, interaction):
-        await interaction.response.defer(ephemeral=True)
-
-    async def accepted(self, interaction):
-        await interaction.response.defer(ephemeral=True)
-        store.keys.add(99)
-
-    monkeypatch.setattr(commands.KeyModal, "on_submit", rejected)
-    failed = _interaction(user_id=99)
-    await modal.on_submit(failed)
-    assert 99 not in store.members and failed.followups == []
-    assert not failed.message.deleted
-
-    monkeypatch.setattr(commands.KeyModal, "on_submit", accepted)
-    done = _interaction(user_id=99)
-    await modal.on_submit(done)
-    assert 99 in store.members and done.message.deleted
-    [sent] = done.followups
-    assert sent["ephemeral"] is True and "참여하고 있어요" in _shown(sent)[0]
 
 
 async def test_settings_show_only_my_status(store):
