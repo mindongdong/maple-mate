@@ -40,12 +40,21 @@ from ..registration import service
 from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_info, key_state
 from ..scheduler import service as scheduler
+from ..scheduler.category_filter import (
+    BUCKET_BOSS,
+    BUCKET_DAILY,
+    BUCKET_GUILD,
+    BUCKET_WEEKLY,
+    is_all_excluded,
+)
+from ..scheduler.commands import open_button
 from .server import HOME_ID as SERVER_ID
 
 PREFIX = "mm:me:"
 HOME_ID = SETTINGS_ID
 CHARACTER_ID, ALERT_ID = "mm:me:char", "mm:me:alert"
 JOIN_ID, API_KEY_ID = "mm:me:join", "mm:me:key"
+HOUR_ID, BUCKET_ID = "mm:me:alert:hour", "mm:me:alert:show"
 REPRESENTATIVE_ID, SHOW_ID = "mm:me:char:rep", "mm:me:char:show"
 LEVEL_ID, POWER_ID = "mm:me:char:level", "mm:me:char:power"
 LEAVE_ID = "mm:me:join:leave"
@@ -54,6 +63,13 @@ DELETE_ID, DELETE_YES_ID = "mm:me:key:delete", "mm:me:key:delete:yes"
 _AUTO = "auto"  # `대표 캐릭터 바꾸기` 의 자동. 넥슨의 ocid 와 겹치지 않는다
 _MENU_LIMIT = 25  # 디스코드 선택 메뉴의 항목 상한
 _LOOKS_FOR = 300.0
+_HOURS = {str(hour): hour for hour in range(24)}  # 메뉴의 값 → 시각
+_BUCKETS = {  # 메뉴의 값 → 묶음
+    "daily": BUCKET_DAILY,
+    "weekly": BUCKET_WEEKLY,
+    "boss": BUCKET_BOSS,
+    "guild": BUCKET_GUILD,
+}
 
 _PICTURE_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
 _LEVEL_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
@@ -304,16 +320,54 @@ async def _my_power(deps: Deps, interaction: discord.Interaction) -> None:
 # ── 알림 ────────────────────────────────────────────────────────────────────
 
 
+def _hour_menu(picked: int) -> discord.ui.Select:
+    options = [
+        discord.SelectOption(label=_clock(hour), value=value, default=hour == picked)
+        for value, hour in _HOURS.items()
+    ]
+    return discord.ui.Select(
+        custom_id=HOUR_ID, placeholder=texts.ME_ALERT_HOUR, options=options, row=1
+    )
+
+
+def _bucket_menu(excluded: frozenset[str]) -> discord.ui.Select:
+    options = [
+        discord.SelectOption(label=name, value=value, default=name not in excluded)
+        for value, name in _BUCKETS.items()
+    ]
+    return discord.ui.Select(
+        custom_id=BUCKET_ID,
+        placeholder=texts.ME_ALERT_SHOW,
+        min_values=1,
+        max_values=len(options),
+        options=options,
+        row=2,
+    )
+
+
+def _clock(hour: int) -> str:
+    return f"{hour:02}:00"
+
+
 async def alerts(deps: Deps, user_id: int) -> dict:
     on = await _alerts_on(deps, user_id)
+    saved = await scheduler.get_subscription(deps.session_factory, user_id)
+    hour = saved.hour if saved else scheduler.DEFAULT_HOUR
+    excluded = saved.excluded if saved else frozenset()
     switches = [
         _switch(label, f"{ALERT_ID}:{kind}", on[kind])
         for kind, label in texts.ME_ALERTS.items()
     ]
-    back = _back()
-    back.row = 1
-    embed = make_embed(texts.ME_ALERT_TITLE, texts.ME_ALERT_GUIDE)
-    return _screen(embed, [*switches, back])
+    menus = [_hour_menu(hour), _bucket_menu(excluded)]
+    links = [open_button(texts.SCHEDULER_OPEN_IN_DM), _back()]
+    for link in links:
+        link.row = 3
+    # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
+    shown = ", ".join(name for name in _BUCKETS.values() if name not in excluded)
+    picked = _rows((texts.ME_ALERT_HOUR, _clock(hour)), (texts.ME_ALERT_SHOW, shown))
+    text = f"{texts.ME_ALERT_GUIDE}\n\n{picked}\n{texts.ME_ALERT_SHOW_NOTE}"
+    embed = make_embed(texts.ME_ALERT_TITLE, text)
+    return _screen(embed, [*switches, *menus, *links])
 
 
 async def _open_alerts(deps: Deps, interaction: discord.Interaction) -> None:
@@ -333,6 +387,26 @@ async def _set_scheduler(
         await scheduler.turn_on(sf, me)
     else:
         await scheduler.clear_subscription(sf, discord_user_id=me)
+    await _open_alerts(deps, interaction)
+
+
+async def _pick_hour(deps: Deps, interaction: discord.Interaction) -> None:
+    values = interaction.data.get("values") or []
+    if len(values) == 1 and values[0] in _HOURS:
+        hour = _HOURS[values[0]]
+        await scheduler.set_hour(deps.session_factory, interaction.user.id, hour)
+    await _open_alerts(deps, interaction)
+
+
+async def _pick_buckets(deps: Deps, interaction: discord.Interaction) -> None:
+    """고르지 않은 묶음을 숨긴다. 모르는 값이 섞였거나 하나도 남지 않으면 바꾸지 않는다."""
+    values = interaction.data.get("values") or []
+    chosen = {_BUCKETS.get(value) for value in values}
+    excluded = frozenset(_BUCKETS.values()) - chosen
+    known = None not in chosen and len(chosen) == len(values)
+    if known and not is_all_excluded(excluded):
+        me = interaction.user.id
+        await scheduler.set_excluded(deps.session_factory, me, excluded)
     await _open_alerts(deps, interaction)
 
 
@@ -457,6 +531,8 @@ _STEPS: dict[str, Step] = {
     LEVEL_ID: partial(_compare_mine, _LEVEL_COOLDOWN, LEVEL_ID, _my_level),
     POWER_ID: partial(_compare_mine, _POWER_COOLDOWN, POWER_ID, _my_power),
     ALERT_ID: _open_alerts,
+    HOUR_ID: _pick_hour,
+    BUCKET_ID: _pick_buckets,
     JOIN_ID: _open_joining,
     LEAVE_ID: _leave,
     API_KEY_ID: _open_key,

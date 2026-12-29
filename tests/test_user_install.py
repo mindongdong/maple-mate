@@ -19,8 +19,6 @@ from maple_mate.notification.target import TARGET_CHANNEL
 from maple_mate.notification.toggle import AlertSpec, handle_toggle
 from maple_mate.registration import commands as reg_commands
 from maple_mate.registration import service as reg_service
-from maple_mate.scheduler import commands as sched_commands
-from maple_mate.scheduler import service as sched_service
 
 # ── 가짜 상호작용 (test_mychar_commands 패턴 + 통합 판별 스텁) ────────────────
 
@@ -113,7 +111,7 @@ OPEN_COMMANDS = {
     "내캐릭터",
 }
 DM_COMMANDS = {"스케줄러"}  # 봇 DM 에서만 보인다(ADR-0036). 배선은 test_scheduler_open
-GATED_COMMANDS = {"스케줄러알림", "공지알림", "썬데이알림"}
+GATED_COMMANDS = {"공지알림", "썬데이알림"}
 CLOSED_COMMANDS = {
     "스펙",
     "유니온",
@@ -209,28 +207,6 @@ async def test_register_in_dm_is_for_the_user(monkeypatch, where):
     assert captured == {"register": 10, "key": 10}
     [sent] = interaction.followup.sent
     assert sent["file"].filename == "registered.png" and sent["ephemeral"]
-
-
-async def test_reminder_on_in_dm_subscribes_the_user(monkeypatch):
-    captured: dict = {}
-
-    async def fake_resolve(session_factory, user_id):
-        return "key", [("o1", "닉")], None
-
-    async def fake_get(session_factory, user_id):
-        return None
-
-    async def fake_set(session_factory, **kwargs):
-        captured.update(kwargs)
-
-    monkeypatch.setattr(sched_service, "resolve_self_characters", fake_resolve)
-    monkeypatch.setattr(sched_service, "get_subscription", fake_get)
-    monkeypatch.setattr(sched_service, "set_subscription", fake_set)
-    interaction = _interaction(guild_id=None, user_install=True)
-
-    await sched_commands.handle_reminder_on(_deps(), interaction, 21)
-
-    assert captured == {"discord_user_id": 10, "hour": 21, "excluded": frozenset()}
 
 
 # ── 알림 토글의 DM 배선 (§3-2 — 채널 대상 거부, 기본값은 개인으로) ───────────
