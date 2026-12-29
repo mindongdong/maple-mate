@@ -2,7 +2,7 @@
 
 운영 환경과 진행 중인 에픽의 기준 문서다. 규칙은 [CLAUDE.md](../CLAUDE.md), 이슈별 진행은 GitHub 이슈에 있다. 값이 바뀌면 바꾸는 PR에서 같이 고친다.
 
-마지막 확인: 2026-12-28
+마지막 확인: 2026-12-29
 
 ## 운영 환경
 
@@ -11,14 +11,14 @@
 | 봇 배포 | Railway. main에 병합하면 바로 운영에 배포된다 | #178 |
 | 빌드 | `Dockerfile`. 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
 | 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
-| 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이라, 소유자의 main 병합이 곧 승인이다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
+| 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행을 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
 | 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
 | DB 백업 | **백업 일정이 없다.** 백업은 1개뿐이고 2027-01-12에 만료된다 | #159 (2026-12-28 확인) |
 | Railway 접근 | 권한은 계정 단위이고 프로젝트 토큰은 쓸 수 없다. 커넥터로 상태, 배포 목록, 로그, 웹훅, 백업 일정을 다룰 수 있고 롤백 도구는 없다. 에이전트는 1.0.0까지 읽기만 한다. 재배포도 하지 않는다 | #136 (2026-12-28 확인, 범위는 2026-12-29 소유자 결정) |
 | 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다. 샜을 때는 [비밀 교체 절차](secret-rotation.md)를 따른다 | [.env.example](../.env.example) |
-| 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸려면 소유자 승인이 필요하다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
+| 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
 | 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
 | 사이트 | `site/` 폴더를 Vercel에 배포한다 | #134, [배포 런북](website-deploy-runbook.md) |
 
@@ -41,7 +41,7 @@
 | 에픽 | 마일스톤 | 브랜치 | main 병합 | 버전 |
 | --- | --- | --- | --- | --- |
 | 리뉴얼 | 기반, 온보딩, 비교와 화면, 스케줄러, 소식, 사이트와 지표, Railway, 보안, 배포 | `renewal` | 2027-01-10 | 1.0.0 |
-| 무인 운영 | 무인 운영, 넥슨 업데이트 대응 | `epic/ops` (`renewal`에서 딴다. 아직 없다) | 2027-01-13 | 1.1.0 |
+| 무인 운영 | 무인 운영, 넥슨 업데이트 대응 | `epic/ops` (2026-12-29에 `renewal`에서 땄다) | 2027-01-13 | 1.1.0 |
 | 이후의 에픽 | 에픽마다 새 마일스톤 | `epic/<이름>` | 에픽이 끝날 때 | 1.2.0부터 |
 
 테스트 봇이 따라갈 브랜치는 `renewal`이다. 자동 배포는 아직 없다 (#101).
@@ -62,6 +62,8 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 ## 에이전트 루프
 
 이슈의 `stage:` 라벨을 보고 `plan` → `design` → `dev` → `review` → 머지를 돌린다. 판단과 GitHub 쓰기는 [ops/agent_loop.py](../ops/agent_loop.py), 단계의 일은 [.claude/skills/](../.claude/skills/)의 `stage-*`가 한다. `blocked`를 붙이면 멈추고, 떼면 그 단계부터 이어진다.
+
+스크립트의 자동 머지 판단은 [승인 규칙](../CLAUDE.md#승인)이 바뀌기 전 그대로다. "사람 승인: 머지 전에" 이슈, 마이그레이션, 키·암호화, 봇 권한, `.github/`·`.claude/`·`ops/` 변경은 `승인 대기`로 멈추고, 총괄 세션이 검토와 CI를 확인하고 직접 머지한다.
 
 지금은 클라우드의 총괄 세션이 돌린다. 맥미니에는 아직 등록하지 않았다 (#162). **한 번에 한 곳에서만 돌린다.** 두 곳에서 돌면 같은 이슈를 함께 잡는다. 같은 클론에서 겹쳐 실행하는 것은 파일 잠금이 막는다.
 
