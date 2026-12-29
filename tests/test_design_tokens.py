@@ -41,6 +41,7 @@ def _css_rgb(name: str) -> tuple[int, ...]:
         ("PANEL", "panel"),
         ("TILE", "tile"),
         ("LINE", "line"),
+        ("STAND", "stand"),
         ("NAME", "name"),
         ("TEXT", "text"),
         ("MUTED", "muted"),
@@ -170,6 +171,7 @@ def _contrast(a: str, b: str) -> float:
             (grade, "bg") for grade in tokens.COLOR if grade.startswith("grade-")
         ),
         ("name", "line"),  # 단상 숫자
+        *((text, "stand") for text in ("name", "text")),
         ("badge", "badge-bg"),
     ],
 )

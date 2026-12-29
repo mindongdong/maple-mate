@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import math
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -17,6 +18,7 @@ IMG_BG = COLOR["bg"]
 PANEL = COLOR["panel"]
 TILE = COLOR["tile"]  # 패널 안의 어두운 칸
 LINE = COLOR["line"]
+STAND = COLOR["stand"]  # 1위가 아닌 단상
 NAME = COLOR["name"]
 TEXT = COLOR["text"]
 MUTED = COLOR["muted"]
@@ -33,6 +35,8 @@ SIZE_BODY = PX["size-body"]
 SIZE_TITLE = PX["size-title"]
 SIZE_NAME = PX["size-name"]
 SIZE_HERO = PX["size-hero"]
+SIZE_VALUE = PX["size-value"]
+SIZE_MOMENT = PX["size-moment"]
 WIDTH = PX["width"]
 _PILL_PAD = PX["space-2"]  # 알약 안쪽 위아래
 BADGE_ROW = SIZE_NOTE + _PILL_PAD * 2 + PX["space-3"]  # 표시 알약과 그 아래 여백
@@ -133,6 +137,24 @@ class Canvas:
     def dot(self, x, y, r, fill) -> None:
         self.draw.ellipse([v * SCALE for v in (x - r, y - r, x + r, y + r)], fill=fill)
 
+    def star(self, cx, cy, r, fill) -> None:
+        """다섯 갈래 별. 꺼진 별은 `LINE` 으로 그린다."""
+        self.draw.polygon(
+            [
+                (
+                    (cx + reach * math.sin(i * math.pi / 5)) * SCALE,
+                    (cy - reach * math.cos(i * math.pi / 5)) * SCALE,
+                )
+                for i, reach in enumerate((r, r * 0.45) * 5)
+            ],
+            fill=fill,
+        )
+
+    def arrow_down(self, cx, y, fill) -> None:
+        """아래로 향한 작은 세모. 폭 22, 높이 12."""
+        points = ((cx - 11, y), (cx + 11, y), (cx, y + 12))
+        self.draw.polygon([(px * SCALE, py * SCALE) for px, py in points], fill=fill)
+
     def width(self, text: str, size: int, bold: bool) -> float:
         return self.draw.textlength(text, font=self.font(size, bold)) / SCALE
 
@@ -144,6 +166,19 @@ class Canvas:
             fill=fill,
             anchor=anchor,
         )
+
+    def outlined(self, x, y, text, size, fill, *, anchor="ma") -> None:
+        """카드 바탕색 테두리를 두른 굵은 글. 캐릭터가 뒤로 지나가도 읽힌다."""
+        self.draw.text(
+            (x * SCALE, y * SCALE),
+            text,
+            font=self.font(size, True),
+            fill=PANEL,
+            anchor=anchor,
+            stroke_width=3 * SCALE,
+            stroke_fill=PANEL,
+        )
+        self.text(x, y, text, size, fill, bold=True, anchor=anchor)
 
     def printable(self, text: str) -> str:
         """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다.
