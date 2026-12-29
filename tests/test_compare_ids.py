@@ -1,0 +1,55 @@
+"""`/비교` 버튼의 custom_id (#112, ADR-0034)."""
+
+from __future__ import annotations
+
+import pytest
+
+from maple_mate.compare import ids
+from maple_mate.registration.realm import Realm
+
+
+@pytest.mark.parametrize(
+    ("custom_id", "field", "world"),
+    [
+        ("mm:compare:power:main", "power", Realm.MAIN),
+        ("mm:compare:level:chal", "level", Realm.CHALLENGERS),
+        ("mm:compare:luck:-", "luck", None),
+    ],
+)
+def test_compare_id_round_trip(custom_id, field, world):
+    assert ids.compare_id(field, world) == custom_id
+    assert ids.split(custom_id) == ("compare", custom_id.split(":")[2:])
+    assert ids.read_spot(custom_id.split(":")[2:]) == (field, world)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [],
+        ["power"],
+        ["union", "main"],
+        ["power", "스카니아"],
+        ["power", "main", "123456789012345678"],
+        ["POWER", "main"],
+    ],
+)
+def test_unknown_values_are_refused(values):
+    assert ids.read_spot(values) is None
+
+
+def test_other_buttons_are_not_ours():
+    assert ids.split("mm:news:join") == ("news", ["join"])
+    assert ids.split("") is None
+    assert ids.split("panel") is None
+
+
+def test_user_ids_are_packed():
+    users = [2**63 - 1, 1, 123456789012345678, 987654321098765432]
+    packed = ids.pack_users(users)
+    assert len(packed) <= 55
+    assert ids.unpack_users(packed) == users
+
+
+@pytest.mark.parametrize("text", ["", "a b", "1.2.3.4.5", "한글", "-1", "z" * 14, "1."])
+def test_broken_user_ids_are_refused(text):
+    assert ids.unpack_users(text) is None
