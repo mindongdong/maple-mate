@@ -1,0 +1,105 @@
+"""일일 소식 카드 PNG — 한 명은 뛰는 전신, 두세 명은 나란히, 네 명부터 얼굴 줄 (순수 렌더, #126).
+
+한 사람은 한 자리에만 나온다. 두 명부터는 모두 축하할 사람이라 아무도 주황으로 칠하지 않는다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from .canvas import (
+    ACCENT,
+    BADGE_ROW,
+    LINE,
+    NAME,
+    SIZE_HERO,
+    SIZE_NAME,
+    SIZE_TITLE,
+    TEXT,
+    TILE,
+    WIDTH,
+    Canvas,
+    load_character,
+)
+from .tokens import PX
+
+MAX_STARS = 10  # 넘친 사람은 부르는 쪽이 글로 적는다
+
+# ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
+_GAP, _SPACE, _PAD = PX["space-2"], PX["space-3"], PX["space-4"]
+_SOLO_HEIGHT, _SOLO_FLOOR, _SOLO_TEXT_X = 236, 216, 290
+_FLOOR = 254
+_CENTERS = {2: (234, 546), 3: (138, 390, 642)}
+_NAME_WIDTH = 236
+_FEAT_ROW = 32
+_ROW, _FACE = 72, 52
+_FACE_PAD = (_ROW - _FACE) / 2
+
+
+@dataclass(frozen=True)
+class Star:
+    """소식의 주인공 한 명."""
+
+    name: str  # 서버 별명
+    feats: Sequence[str]  # "Lv.288", "전투력 5억", "유니온 10,000"
+    image: bytes | None  # 없거나 깨졌으면 실루엣
+    alt_name: str = ""  # name 에 그릴 수 있는 글자가 없을 때
+
+
+def render_daily(stars: Sequence[Star], *, badge: str | None = None) -> bytes:
+    """stars 는 싣는 순서대로 1~10명."""
+    kind = {1: _solo, 2: _together, 3: _together}.get(len(stars), _rows)
+    canvas = kind(stars, BADGE_ROW if badge else 0)
+    if badge:
+        canvas.badge(badge)
+    return canvas.png()
+
+
+def _name(c: Canvas, star: Star, size: int, limit: int) -> str:
+    return c.fit(c.printable(star.name) or star.alt_name, size, True, limit)
+
+
+def _solo(stars: Sequence[Star], extra: int) -> Canvas:
+    [star] = stars
+    c = Canvas(WIDTH, _SOLO_HEIGHT + extra)
+    image = load_character(star.image)
+    c.character(image, 150, _SOLO_FLOOR, zoom=2.5, half=44, height=78)
+    feats = f"{' · '.join(star.feats)} 달성!"
+    c.text(_SOLO_TEXT_X, 80, feats, SIZE_TITLE, ACCENT, bold=True, anchor="la")
+    name = _name(c, star, SIZE_HERO, WIDTH - _SOLO_TEXT_X - _PAD)
+    c.text(_SOLO_TEXT_X, 116, name, SIZE_HERO, NAME, bold=True, anchor="la")
+    return c
+
+
+def _together(stars: Sequence[Star], extra: int) -> Canvas:
+    lines = max(len(star.feats) for star in stars)
+    c = Canvas(WIDTH, _FLOOR + 56 + lines * _FEAT_ROW + _SPACE + extra)
+    c.box(40, _FLOOR - 1, WIDTH - 40, _FLOOR + 2, 1, LINE)
+    for star, x in zip(stars, _CENTERS[len(stars)], strict=True):
+        image = load_character(star.image)
+        c.character(image, x, _FLOOR, zoom=3, half=42, height=78)
+        name = _name(c, star, SIZE_NAME, _NAME_WIDTH)
+        c.text(x, _FLOOR + 14, name, SIZE_NAME, NAME, bold=True)
+        for i, feat in enumerate(star.feats):
+            y = _FLOOR + 54 + i * _FEAT_ROW
+            c.text(x, y, feat, SIZE_TITLE, TEXT, bold=True)
+    return c
+
+
+def _rows(stars: Sequence[Star], extra: int) -> Canvas:
+    bottom = _PAD + len(stars) * (_ROW + _GAP) - _GAP
+    c = Canvas(WIDTH, bottom + (_SPACE + extra if extra else _PAD))
+    left, right = _PAD + _FACE_PAD + _FACE + _SPACE, WIDTH - _PAD - _SPACE
+    for i, star in enumerate(stars):
+        y = _PAD + i * (_ROW + _GAP)
+        middle = y + _ROW / 2
+        c.box(_PAD, y, WIDTH - _PAD, y + _ROW, PX["radius-md"], TILE)
+        image = load_character(star.image)
+        c.face(image, _PAD + _FACE_PAD, y + _FACE_PAD, _FACE)
+        feats = " · ".join(star.feats)
+        c.text(right, middle, feats, SIZE_TITLE, TEXT, bold=True, anchor="rm")
+        room = right - c.width(feats, SIZE_TITLE, True) - _SPACE - left
+        name = _name(c, star, SIZE_NAME, int(room))
+        c.text(left, middle, name, SIZE_NAME, NAME, bold=True, anchor="lm")
+    return c

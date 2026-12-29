@@ -48,7 +48,7 @@ class NoticeState(Base):
     __tablename__ = "notice_state"
 
     # category 예: "notice", "notice-update"(공지 카테고리별 마지막 식별자), "sunday"(마지막 발송 주차),
-    # "job:news"(잡의 마지막 실행 — updated_at, #154)
+    # "news:daily"(일일 소식을 마지막으로 판정한 날짜), "job:news"(잡의 마지막 실행 — updated_at, #154)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_identifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from maple_mate.leaderboard.broadcast import run_exp_snapshot_job
+from maple_mate.news import daily
 from maple_mate.news.broadcast import run_news_job
 
 from .helpers import bot, fetch, insert
@@ -72,7 +73,9 @@ def two_guilds(user_db):
     return user_db
 
 
-def test_one_fetch_and_news_in_every_server_i_joined(two_guilds):
+def test_one_fetch_and_news_in_every_server_i_joined(two_guilds, monkeypatch):
+    # 일일 소식은 test_news_daily.py 가 본다. 돌리는 시각에 따라 끼어들지 않게 한다.
+    monkeypatch.setattr(daily, "due", lambda now, last: False)
     nexon, discord = Nexon(), Discord()
 
     def check():

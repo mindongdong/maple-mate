@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -30,7 +30,6 @@ class Kind(str, Enum):
 
     OVERTAKE = "overtake"
     RECLAIM = "reclaim"
-    LEVEL_UP = "level_up"
     APPROACH = "approach"
     WIDEN = "widen"
 
@@ -69,7 +68,6 @@ class Event:
     gap: float = 0.0
     previous_gap: float = 0.0
     days: int = 0  # RECLAIM: 빼앗긴 지 며칠
-    level: int = 0  # LEVEL_UP
 
 
 PairKey = tuple[str, str]
@@ -102,7 +100,6 @@ def detect(
     pairs: Mapping[PairKey, PairState],
     *,
     today: date,
-    level_from: int,
 ) -> tuple[list[Event], dict[PairKey, PairState]]:
     """(이벤트, 바뀐·새 쌍 상태). prev 에만 있는 캐릭터는 이번 조회에 실패한 것으로 본다.
 
@@ -203,21 +200,8 @@ def detect(
             )
         )
 
-    events += [
-        Event(Kind.LEVEL_UP, ocid, level=cur[ocid].level)
-        for ocid in order
-        if ocid in cur
-        and ocid in prev
-        and cur[ocid].level > prev[ocid].level
-        and cur[ocid].level >= level_from
-    ]
     events.sort(key=lambda e: PRIORITY[e.kind])
     return events, changed
-
-
-def level_place(values: Collection[Entry], level: int) -> int:
-    """그 레벨에 도달한 참여자 수 = 방금 달성한 사람이 몇 번째인지."""
-    return sum(1 for e in values if e.level >= level)
 
 
 def days_until_overtake(gap: float, closing_per_day: float) -> int | None:
