@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSIONS = "maple_mate/alembic/versions"
-BLOCKED = "소유자 승인 전에는 머지하지 않는다"
+BLOCKED = "main에는 소유자가 직접 동의한 뒤에만 병합한다"
 UNKNOWN = "비교할 수 없다"
 
 
