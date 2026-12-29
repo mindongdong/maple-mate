@@ -341,6 +341,28 @@ DAILY_CHEERS = (
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
 
+# ── 하루 상한을 넘친 소식이 든 일일 소식 (#128). who = "수찬 님", "수찬 님 외 1명" ──
+
+DAILY_SPILLED = "친구 {count}명의 소식을 모았어요"
+DAILY_SPILLED_ONE_MORE = "{name} 님의 소식도 있어요"
+DAILY_SPILLED_MORE = "{name} 님 외 {count}명의 소식도 있어요"
+# 파괴와 추격도 섞여 있어 축하 대신 응원을 쓴다
+DAILY_SPILLED_CHEERS = (
+    "모두의 모험을 응원할게요",
+    "다음 소식도 기대할게요",
+    "오늘도 신나는 하루가 될 거예요",
+)
+# 카드를 못 그렸을 때의 한 줄. 상대의 이름이 이어져 콜론으로 가른다
+DAILY_SPILLED_LINE = "{name} 님: {feats}"
+DAILY_WHO = "{name} 님"
+DAILY_WHO_MORE = "{name} 님 외 {count}명"
+DAILY_OVERTAKE = "{who}을 역전"
+DAILY_RECLAIM = "{who}을 다시 역전"
+DAILY_APPROACH = "{who}을 추격"
+DAILY_WIDEN = "{who}과 차이 벌림"
+DAILY_TIMES = "{feat} {count}번"
+DAILY_FEATS_REST = "외 {count}건"
+
 # ── 강화 소식 (#125). item = "앱솔랩스 케이프", "아케인셰이드 완드 · 잠재" ─────
 
 NEWS_STAR = "{name} 님이 {star}성에 성공했어요"

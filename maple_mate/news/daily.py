@@ -7,24 +7,38 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from ..registration.realm import Realm
 from .achievements import RULES, level_reached, reached
+from .enhance import FeatKind
+from .rules import Kind
 
 HOUR = 10
 KINDS = ("level", "power", "union")  # 싣는 순서
+# 즉시 소식을 싣는 순서. 맨 앞이 카드가 된다 — 축하할 일이 먼저, 파괴는 끝.
+# 하루 상한을 넘치면(#128) 일일 소식에서 KINDS 뒤에 이 순서로 잇는다.
+INSTANT = (
+    Kind.OVERTAKE,
+    Kind.RECLAIM,
+    FeatKind.STAR,
+    FeatKind.LEGEND,
+    Kind.APPROACH,
+    Kind.WIDEN,
+    FeatKind.DESTROY,
+)
 
 
 @dataclass(frozen=True)
 class Feat:
-    """한 캐릭터가 새로 이룬 일 하나. value 는 레벨이거나 넘은 기준값이다."""
+    """한 캐릭터의 일 하나. value 는 레벨, 넘은 기준값, 강화의 성 수다."""
 
     realm: Realm
     ocid: str
     kind: str
-    value: int
+    value: int = 0
+    others: tuple[str, ...] = ()  # 넘친 순위 소식의 상대
 
 
 def due(now: datetime, last: date | None) -> bool:
@@ -51,14 +65,21 @@ def judge(
 
 
 def arrange(feats: Iterable[Feat]) -> list[tuple[str, list[Feat]]]:
-    """(ocid, 한 일)의 목록. 한 사람은 한 자리이고, 사람의 순서는 각자의 첫 번째 일로 정한다."""
+    """(ocid, 한 일)의 목록. 한 사람은 한 자리이고, 사람의 순서는 각자의 첫 번째 일로 정한다.
+
+    여러 번 넘친 같은 종류의 순위 소식은 상대를 모아 하나로 잇는다.
+    """
 
     def order(feat: Feat) -> tuple[int, int, str]:
-        return KINDS.index(feat.kind), -feat.value, feat.ocid
+        return (KINDS + INSTANT).index(feat.kind), -feat.value, feat.ocid
 
     people: dict[str, list[Feat]] = {}
     for feat in sorted(feats, key=order):
-        people.setdefault(feat.ocid, []).append(feat)
+        done = people.setdefault(feat.ocid, [])
+        if feat.others and done and done[-1].kind == feat.kind:
+            others = dict.fromkeys(done.pop().others + feat.others)
+            feat = replace(feat, others=tuple(others))
+        done.append(feat)
     return list(people.items())
 
 

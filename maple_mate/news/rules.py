@@ -18,6 +18,9 @@ MIN_CHANGE = 0.3
 APPROACH_RATIO = 0.5  # 기준 격차의 절반 이하로 좁혀지면 추격
 WIDEN_RATIO = 1.5  # 기준 격차의 1.5배 이상 벌어지면 벌리기
 RECLAIM_DAYS = 7  # 추월당한 지 이 안에 되찾으면 '다시 역전'
+# 참여 인원이 이만큼인 월드는 즉시 카드를 하루에 이만큼까지 보낸다(#128). 한 장은 한 회차의 카드 하나다.
+CAP_FROM = 10
+CARDS_PER_DAY = 5
 
 
 def news_day(now: datetime) -> date:

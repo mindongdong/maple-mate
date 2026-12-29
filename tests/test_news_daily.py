@@ -136,3 +136,39 @@ def test_place_counts_everyone_who_got_there():
     }
     assert daily.place(bests, "abcd", Feat(Realm.MAIN, "a", "level", 288)) == 2
     assert daily.place(bests, "acd", Feat(Realm.MAIN, "a", "level", 288)) == 1
+
+
+# ── 하루 상한을 넘친 소식 (#128) ────────────────────────────────────────────
+
+
+def test_spilled_news_come_after_records_and_races_are_joined():
+    def feat(ocid, kind, value=0, *others):
+        return Feat(Realm.MAIN, ocid, kind, value, others)
+
+    feats = [
+        feat("a", "destroy", 21),
+        feat("a", "overtake", 0, "b"),
+        feat("a", "star", 22),
+        feat("a", "union", 9000),
+        feat("a", "overtake", 0, "c", "b"),
+        feat("a", "star", 22),
+        feat("b", "level", 270),
+        feat("c", "widen", 0, "a"),
+        feat("d", "reclaim", 0, "a"),
+        feat("e", "legend"),
+        feat("f", "approach", 0, "a"),
+    ]
+    assert daily.arrange(feats) == [
+        ("b", [feat("b", "level", 270)]),
+        (
+            "a",
+            [
+                feat("a", "union", 9000),
+                feat("a", "overtake", 0, "b", "c"),
+                feat("a", "star", 22),
+                feat("a", "star", 22),
+                feat("a", "destroy", 21),
+            ],
+        ),
+        *((o, [f]) for o, f in zip("defc", (feats[i] for i in (8, 9, 10, 7)))),
+    ]

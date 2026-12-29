@@ -19,8 +19,11 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from sqlalchemy import (
+    ARRAY,
     ColumnElement,
     Select,
+    Text,
+    cast,
     delete,
     exists,
     func,
@@ -546,6 +549,19 @@ async def has_saved_data(
         return bool(await session.scalar(select(or_(*found))))
 
 
+async def _forget_rival(session: AsyncSession, ocids: list[str]) -> None:
+    """남의 넘친 순위 소식(#128)에 상대로 적힌 캐릭터를 뺀다. 상대가 남지 않는 줄은 지운다."""
+    others = NewsPending.detail["others"]
+    named = others.has_any(cast(ocids, ARRAY(Text)))
+    await session.execute(delete(NewsPending).where(named, others.contained_by(ocids)))
+    left = others.op("-")(cast(ocids, ARRAY(Text)))
+    await session.execute(
+        update(NewsPending)
+        .where(named)
+        .values(detail=func.jsonb_set(NewsPending.detail, ["others"], left))
+    )
+
+
 async def delete_user(
     session_factory: async_sessionmaker[AsyncSession],
     cipher: KeyCipher,
@@ -554,7 +570,7 @@ async def delete_user(
     """키 삭제 — 이 유저의 모든 것을 한 트랜잭션에서 지운다(ADR-0035 결정 5). 키가 있었으면 True.
 
     유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값,
-    강화 소식의 표시, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
+    보낼 줄(남의 줄에 적힌 상대도), 강화 소식의 표시, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
     다시 등록하면 새 유저다.
     """
     mine = UserCharacter.discord_user_id == discord_user_id
@@ -579,6 +595,7 @@ async def delete_user(
         )
         for table in (NewsBest, NewsPending):
             await session.execute(delete(table).where(table.ocid.in_(ocids)))
+        await _forget_rival(session, list(await session.scalars(ocids)))
         for table in _OWNED:
             await session.execute(
                 delete(table).where(table.discord_user_id == discord_user_id)

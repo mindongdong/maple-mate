@@ -94,7 +94,7 @@ class NewsBest(Base):
 
 
 class NewsPending(Base):
-    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. 레벨·전투력·유니온의 detail 은 `{"value": 값}` 이다."""
+    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. detail 은 `{"value": 값}` 이고, 상한을 넘친 순위 소식(#128)은 `others` 에 상대가 있다."""
 
     __tablename__ = "news_pending"
     __table_args__ = (Index("ix_news_pending_guild_id_realm", "guild_id", "realm"),)
@@ -111,7 +111,7 @@ class NewsPending(Base):
 
 
 class NewsCardDay(Base):
-    """서버가 그날 받은 즉시 카드 수. 하루 상한(#128)이 쓴다."""
+    """참여 인원이 많은 서버가 그날 받은 즉시 카드 수. 하루 상한(#128)이 쓴다."""
 
     __tablename__ = "news_card_day"
 

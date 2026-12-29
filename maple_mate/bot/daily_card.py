@@ -40,6 +40,7 @@ _NAME_WIDTH = 236
 _FEAT_ROW = 32
 _ROW, _FACE = 72, 52
 _FACE_PAD = (_ROW - _FACE) / 2
+_ROW_NAME = 150  # 한 일이 길어도 이름에 남기는 폭. 이름이 짧으면 그만큼만
 
 
 @dataclass(frozen=True)
@@ -47,9 +48,10 @@ class Star:
     """소식의 주인공 한 명."""
 
     name: str  # 서버 별명
-    feats: Sequence[str]  # "Lv.288", "전투력 5억", "유니온 10,000"
+    feats: Sequence[str]  # "Lv.288", "전투력 5억", "수찬 님을 역전", "22성 성공"
     image: bytes | None  # 없거나 깨졌으면 실루엣
     alt_name: str = ""  # name 에 그릴 수 있는 글자가 없을 때
+    rest: str = ""  # "외 1건". 얼굴 줄에서만 쓰고, 한 일이 길어도 남긴다
 
 
 @dataclass(frozen=True)
@@ -65,9 +67,13 @@ class EnhanceStar:
     image: bytes | None  # 없거나 깨졌으면 실루엣
 
 
-def render_daily(stars: Sequence[Star], *, badge: str | None = None) -> bytes:
-    """stars 는 싣는 순서대로 1~10명."""
+def render_daily(
+    stars: Sequence[Star], *, badge: str | None = None, rows: bool = False
+) -> bytes:
+    """stars 는 싣는 순서대로 1~10명. rows = 인원과 상관없이 얼굴 줄로."""
     kind = {1: _solo, 2: _together, 3: _together}.get(len(stars), _rows)
+    if rows:
+        kind = _rows
     canvas = kind(stars, BADGE_ROW if badge else 0)
     if badge:
         canvas.badge(badge)
@@ -143,9 +149,13 @@ def _rows(stars: Sequence[Star], extra: int) -> Canvas:
         c.box(_PAD, y, WIDTH - _PAD, y + _ROW, PX["radius-md"], TILE)
         image = load_character(star.image)
         c.face(image, _PAD + _FACE_PAD, y + _FACE_PAD, _FACE)
-        feats = " · ".join(star.feats)
+        name = _name(c, star, SIZE_NAME, _ROW_NAME)
+        rest = f" · {star.rest}" if star.rest else ""
+        most = right - left - _SPACE - c.width(name, SIZE_NAME, True)
+        most -= c.width(rest, SIZE_TITLE, True)
+        feats = c.fit(" · ".join(star.feats), SIZE_TITLE, True, int(most)) + rest
         c.text(right, middle, feats, SIZE_TITLE, TEXT, bold=True, anchor="rm")
         room = right - c.width(feats, SIZE_TITLE, True) - _SPACE - left
-        name = _name(c, star, SIZE_NAME, int(room))
+        name = _name(c, star, SIZE_NAME, max(_ROW_NAME, int(room)))
         c.text(left, middle, name, SIZE_NAME, NAME, bold=True, anchor="lm")
     return c
