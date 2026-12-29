@@ -44,6 +44,8 @@ MAX_CHARACTERS_PER_USER = 10
 MAX_NICKNAME_LENGTH = 12
 # 키로 받는 모양 — 공백 없는 영문·숫자·기호 200자까지. 아니면 넥슨에 보내지 않는다.
 _KEY_SHAPE = re.compile(r"[!-~]{1,200}")
+# 넥슨이 받지 않는 키의 안내. 시작하기는 이 값으로 다른 오류와 가른다.
+KEY_REJECTED = "API 키가 무효입니다. 키만 다시 확인해서 `/키등록`으로 등록해 주세요."
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -114,10 +116,7 @@ async def verify_and_encrypt_key(
             "키 검증 중 넥슨 API 오류가 발생했어요. 잠시 후 다시 시도해 주세요.",
         )
     if not valid:
-        return (
-            None,
-            "API 키가 무효입니다. 키만 다시 확인해서 `/키등록`으로 등록해 주세요.",
-        )
+        return None, KEY_REJECTED
     return cipher.encrypt(api_key), None
 
 

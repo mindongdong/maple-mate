@@ -19,6 +19,34 @@ BROKEN = "잠깐 문제가 생겼어요"
 
 KEY_PLACEHOLDER = "넥슨 Open API에서 발급한 키를 붙여 넣어 주세요"
 
+# ── 시작하기 (#106) ─────────────────────────────────────────────────────────
+
+START = "시작하기"
+START_LOADING = "캐릭터를 불러오고 있어요"
+START_KEY_TITLE = "API 키를 한 번만 등록해 주세요"
+START_KEY_GUIDE = (
+    "캐릭터는 제가 알아서 불러오고 계속 갱신할게요\n\n"
+    "1. openapi.nexon.com에 로그인\n"
+    "2. 애플리케이션 등록 (서비스 단계)\n"
+    "3. 마이 페이지에서 API 키 복사\n"
+    "4. 아래 버튼을 눌러 붙여 넣기"
+)
+START_KEY_INPUT = "API 키 입력"
+START_KEY_SITE = "키 발급하러 가기"
+START_KEY_MODAL = "API 키 등록"
+START_KEY_LABEL = "넥슨 개인 API 키"
+START_KEY_SAFE = "키는 암호화해서 보관하고, 채널에 남지 않아요"
+START_KEY_REJECTED = "이 키로는 조회할 수 없어요"
+START_KEY_AGAIN = "다시 입력"
+START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"
+START_CONSENT = (
+    "참여한 친구에게 내 캐릭터가 보이고, 나도 친구를 볼 수 있어요."
+    " 강화 성공과 파괴도 올라가고, 내 설정에서 끌 수 있어요"
+)
+START_JOIN = "참여하기"
+START_LATER = "나중에"
+START_LATER_NOTICE = "키와 캐릭터는 저장했어요. 참여는 언제든 할 수 있어요"
+
 # ── 참여하지 않은 서버. `/키등록` 이 있으면 키 등록 버튼이 붙는다 ────────────
 
 NOT_JOINED = (
