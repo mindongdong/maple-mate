@@ -38,6 +38,7 @@ class Screen:
     embed: discord.Embed
     buttons: Sequence[discord.ui.Item] = ()
     picture: bytes | None = None
+    left: int | None = None  # 홈의 남은 수. 카드가 없는 화면은 None
 
     def send(self) -> dict:
         view = {"view": _view(self.buttons)} if self.buttons else {}
@@ -45,10 +46,15 @@ class Screen:
         return {"embed": self.embed, **file, **view}
 
     def edit(self) -> dict:
-        """앞 화면의 버튼과 그림은 남기지 않는다."""
+        """앞 화면의 버튼과 그림, 정시 알림의 글은 남기지 않는다."""
         view = _view(self.buttons) if self.buttons else None
         files = [self._file()] if self.picture else []
-        return {"embed": self.embed, "attachments": files, "view": view}
+        return {
+            "content": None,
+            "embed": self.embed,
+            "attachments": files,
+            "view": view,
+        }
 
     def _file(self) -> discord.File:
         return discord.File(io.BytesIO(self.picture), "scheduler.png")
@@ -86,14 +92,15 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
     faces = await fetch.faces(deps, got, emotions)
     picture = await asyncio.to_thread(render_scheduler_home, rows, faces, got.at.date())
     notes, items = [], []
-    if any(row.count for row in rows):
+    left = sum(row.count for row in rows)
+    if left:
         items.append(menu(rows))
     if saved is None or not saved.enabled:
         notes.append(texts.SCHEDULER_ALERT_OFF)
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
     notes.append(hidden(excluded))
     embed = notice(" · ".join(filter(None, notes)), got.at)
-    return Screen(embed, [*items, refresh, to_settings], picture)
+    return Screen(embed, [*items, refresh, to_settings], picture, left)
 
 
 async def turn_on_alert(deps: Deps, user_id: int) -> Screen:

@@ -14,6 +14,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
 
+# notice_state 의 `scheduler:<유저 ID>` 행 — 오늘 정시 알림을 보낸 사람(#183). 다음 날 지운다.
+ALERTED_KEY = "scheduler:"
+
 
 class UserSchedulerSubscription(Base):
     __tablename__ = "user_scheduler_subscription"

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 봇 배포 | Railway. main에 병합하면 바로 운영에 배포된다 | #178 |
 | 빌드 | `Dockerfile`. 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
-| 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
+| 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다. 정시 스케줄러 알림만은 사람마다 그날 보냈다는 표시를 남겨 다시 돌아도 한 번만 간다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
 | 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행을 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
