@@ -113,12 +113,14 @@ class MapleMateBot(discord.Client):
         if interaction.type is discord.InteractionType.component:
             from ..compare.commands import handle_component as handle_compare
             from ..news.commands import handle_component as handle_news
+            from ..onboarding.start import handle_component as handle_start
             from ..panel.commands import handle_component as handle_panel
 
             await register_prompt.handle_component(interaction)
             await handle_panel(interaction)
             await handle_news(interaction)
             await handle_compare(interaction)
+            await handle_start(interaction)
 
     async def close(self) -> None:
         if self.scheduler is not None:
