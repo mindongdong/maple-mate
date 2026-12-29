@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from maple_mate.compare import warm
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import key_state
 from maple_mate.scheduler import fetch
@@ -71,6 +74,7 @@ def load(monkeypatch, nexon):
     call.deps = SimpleNamespace(session_factory=None, nexon=nexon, cipher=cipher)
     monkeypatch.setattr(fetch.service, "resolve_self_characters", resolve)
     monkeypatch.setattr(fetch, "_loaded", {})
+    monkeypatch.setattr(fetch, "_today", {})
     return call
 
 
@@ -220,6 +224,101 @@ async def test_old_values_do_not_pile_up(load, monkeypatch):
 
 async def test_the_saved_key_is_not_in_the_repr(load):
     assert "암호문" not in repr(await load())
+
+
+# ── 오늘 받은 값 (#186) ─────────────────────────────────────────────────────
+
+_DOWN = error("OPENAPI00011")
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """fetch 가 보는 시각. clock(시, 분, day=…) 로 옮긴다."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return move.at
+
+    def move(hour, minute, *, day=28):
+        move.at = datetime(2026, 12, day, hour, minute, tzinfo=fetch.KST)
+
+    move(9, 40)
+    monkeypatch.setattr(fetch, "datetime", Clock)
+    return move
+
+
+async def test_a_failure_does_not_erase_what_came_today(load, nexon, clock):
+    await load()
+    clock(12, 0)
+    nexon.answers["b"] = _DOWN
+    got = await load()  # 가, 다는 12:00 에 다시 받았다
+    assert got.failed == ("나",)
+    assert [(c.ocid, f"{c.at:%H:%M}") for c in got.last] == [("b", "09:40")]
+    clock(21, 4)
+    nexon.answers = dict.fromkeys("abc", _DOWN)
+    got = await load()
+    assert got.characters == ()
+    times = [(c.ocid, f"{c.at:%H:%M}") for c in got.last]
+    assert times == [("a", "12:00"), ("b", "09:40"), ("c", "12:00")]
+
+
+async def test_yesterdays_values_are_never_used(load, nexon, clock):
+    clock(23, 59)
+    await load()
+    clock(0, 0, day=29)  # 받아 둔 지 10초가 안 됐어도, 아직 지우지 않았어도
+    nexon.answers = dict.fromkeys("abc", _DOWN)
+    got = await load()
+    assert got.characters == got.last == ()
+    assert fetch._today
+    fetch.forget_old()
+    assert fetch._today == {}
+
+
+async def test_forgetting_leaves_other_users_alone(load, nexon, clock):
+    await load()
+    await load(user_id=ME + 1)
+    fetch.forget(ME)
+    nexon.answers = dict.fromkeys("abc", _DOWN)
+    assert (await load(fresh=True)).last == ()
+    assert len((await load(user_id=ME + 1, fresh=True)).last) == 3
+
+
+async def test_values_that_arrive_after_forgetting_are_dropped(load, nexon):
+    """받는 동안 키를 지웠다."""
+    asking = asyncio.create_task(load())
+    while not nexon.calls:
+        await asyncio.sleep(0)
+    fetch.forget(ME)
+    await asking
+    assert fetch._loaded == fetch._today == {}
+
+
+async def test_characters_that_are_gone_are_not_shown(load, nexon, clock):
+    await load()
+    load.saved = "암호문", [("a", "가")]
+    nexon.answers = dict.fromkeys("abc", _DOWN)
+    assert [c.ocid for c in (await load()).last] == ["a"]
+
+
+async def test_the_half_hourly_job_forgets_old_values(monkeypatch):
+    done = []
+    monkeypatch.setattr(fetch, "forget_old", lambda: done.append(True))
+    await warm.run_warm_job(SimpleNamespace(guilds=[]), SimpleNamespace())
+    assert done == [True]
+
+
+def test_every_change_of_key_or_characters_forgets_the_values():
+    """키나 캐릭터를 바꾸는 저장 함수를 부르는 곳마다 `fetch.forget` 이 있다."""
+    changes = re.compile(
+        r"await service\.(register_key|delete_user|exclude_characters|show_characters)\("
+    )
+    found = {}
+    for path in Path(fetch.__file__).parents[1].rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if count := len(changes.findall(source)):
+            found[path.name] = (count, source.count("fetch.forget("))
+    assert found == {"start.py": (1, 1), "me.py": (2, 2), "commands.py": (4, 4)}
 
 
 # ── 얼굴 ────────────────────────────────────────────────────────────────────

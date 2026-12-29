@@ -11,6 +11,7 @@ import pytest
 from maple_mate.bot import core, texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.nexon.client import KST
+from maple_mate.registration.key_state import KeyState
 from maple_mate.scheduler import commands, fetch, home
 from maple_mate.scheduler.service import ContentItem, Homework, Subscription
 
@@ -119,17 +120,26 @@ def mine(monkeypatch):
     async def has_personal_key(session_factory, user_id):
         return state.has_key
 
+    async def key_state(session_factory, user_id):
+        return KeyState.NONE
+
+    async def show_merge_notice(deps, interaction):
+        pass
+
     async def load(deps, user_id, *, fresh=False):
         state.built.append(user_id)
         if isinstance(state.homeworks, Exception):
             raise state.homeworks
-        found = [fetch.Fetched(h.character_name, h, None) for h in state.homeworks]
-        return fetch.Loaded(tuple(found), (), datetime.now(KST), ())
+        now = datetime.now(KST)
+        found = [fetch.Fetched(h.character_name, h, None, now) for h in state.homeworks]
+        return fetch.Loaded(tuple(found), (), now, ())
 
     async def get_subscription(session_factory, user_id):
         return Subscription(ME, 21)
 
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
+    monkeypatch.setattr(home, "key_state", key_state)
+    monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(home.fetch, "load", load)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
     return state
@@ -307,7 +317,10 @@ async def test_open_in_server_with_blocked_dm(bot, mine):
     await bot.on_interaction(press)
     assert press.last("send")["ephemeral"] is True
     answer = press.last("edit")
-    assert answer["embed"].description == "DM을 보낼 수 없어요"
+    assert answer["embed"].description == (
+        "DM을 보낼 수 없어요\n디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
+        "메이트와의 DM에서 /스케줄러를 입력해 주세요"
+    )
     assert _buttons(answer) == [("다시 시도", "mm:sch:open")]
 
 

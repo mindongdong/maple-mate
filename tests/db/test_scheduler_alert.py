@@ -97,6 +97,7 @@ def alerts(user_db, monkeypatch):
 
     monkeypatch.setattr(broadcast, "datetime", Clock)
     fetch._loaded.clear()
+    fetch._today.clear()
     return alerts
 
 
@@ -151,6 +152,17 @@ def test_the_day_changes_at_midnight_in_korea(alerts):
     )
     alerts.now = datetime(2026, 12, 29, tzinfo=KST)
     assert alerts.run() == [ME]
+
+
+def test_an_outage_notice_is_the_one_of_the_day(alerts):
+    """장애 안내를 보낸 날에는 넥슨이 돌아와도 알림이 더 가지 않는다 (#186)."""
+    working = alerts.nexon.accounts
+    alerts.nexon.accounts = dict.fromkeys(working, "OPENAPI00011")
+    assert sorted(alerts.run()) == [ME, FRIEND]
+    alerts.nexon.accounts = working
+    assert alerts.run() == []
+    alerts.now += timedelta(days=1)
+    assert sorted(alerts.run()) == [ME, FRIEND]
 
 
 def test_a_blocked_dm_is_knocked_on_once_a_day(alerts):

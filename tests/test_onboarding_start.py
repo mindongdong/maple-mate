@@ -164,6 +164,7 @@ class Account:
         monkeypatch.setattr(home, "home", scheduler_home)
         monkeypatch.setattr(start, "join", join)
         monkeypatch.setattr(start, "key_state", key_state)
+        monkeypatch.setattr(home, "key_state", key_state)
         monkeypatch.setattr(start, "show_merge_notice", show_merge_notice)
 
     def expire(self) -> None:
@@ -609,6 +610,7 @@ async def test_no_character_notice_fetches_again(server, account):
 # ── 더는 동작하지 않는 키 (#109) ────────────────────────────────────────────
 
 _AGAIN = {"키 다시 등록": "mm:start:key"}
+_AGAIN_IN_DM = {**_AGAIN, "키 발급 방법": None}
 
 
 @pytest.mark.parametrize("custom_id", [start.OPEN_ID, start.JOIN_ID])
@@ -700,11 +702,25 @@ async def test_a_wrong_key_in_the_bot_dm_can_be_typed_again(server, account):
     assert custom_ids(again.result) == _HOME
 
 
+async def test_only_a_saved_key_forgets_the_values_at_hand(
+    server, account, monkeypatch
+):
+    """확인하지 못한 키를 넣었다고 장애 때 쓸 값이 사라지지 않는다 (#186)."""
+    forgotten = []
+    monkeypatch.setattr(start.fetch, "forget", forgotten.append)
+    account.key_answer = (503, "OPENAPI00010")
+    await _in_dm(server, start.SUBMIT_ID)
+    assert forgotten == []
+    account.key_answer = None
+    await _in_dm(server, start.SUBMIT_ID, at=10)
+    assert forgotten == [ME]
+
+
 async def test_a_key_that_dies_in_the_bot_dm(server, account):
     account.dies = True
     click = await _in_dm(server, start.SUBMIT_ID)
     assert _text(click.result) == texts.KEY_DEAD
-    assert custom_ids(click.result) == _AGAIN
+    assert custom_ids(click.result) == _AGAIN_IN_DM
 
 
 async def test_without_characters_the_bot_dm_says_why(server, account):

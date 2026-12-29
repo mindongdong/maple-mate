@@ -39,6 +39,7 @@ from ..onboarding.start import (
 from ..registration import service
 from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_info, key_state
+from ..scheduler import fetch
 from ..scheduler import service as scheduler
 from ..scheduler.category_filter import (
     BUCKET_BOSS,
@@ -288,6 +289,7 @@ async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     chosen = interaction.data.get("values") or []
     await _loading(interaction)
     await service.show_characters(deps.session_factory, me, offered, chosen)
+    fetch.forget(me)
     await _show(interaction, await characters(deps, me))
 
 
@@ -512,6 +514,7 @@ async def _ask_delete(deps: Deps, interaction: discord.Interaction) -> None:
 async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
     me = interaction.user.id
     await service.delete_user(deps.session_factory, deps.cipher, me)
+    fetch.forget(me)
     _looks.pop(me, None)
     await _show(interaction, _screen(status.empty(texts.ME_DELETED), [start_button()]))
 

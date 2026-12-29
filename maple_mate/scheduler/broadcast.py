@@ -1,7 +1,7 @@
 """정시 스케줄러 알림 (ADR-0036 결정 9) — 알림을 켠 사람에게 하루 한 번, 스케줄러 홈 한 장을 DM 으로.
 
-매시 정각 잡의 본체다. 화면은 `home.py` 의 것을 그대로 쓰고 위에 글 한 줄만 더한다. 보여 줄 것이 없거나
-넥슨에서 하나도 받지 못했으면 보내지 않는다(장애 안내는 #186).
+매시 정각 잡의 본체다. 화면은 `home.py` 의 것을 그대로 쓰고 위에 글 한 줄만 더한다. 보여 줄 것이 없으면
+보내지 않고, 넥슨 장애면 홈의 장애 화면을 대신 보낸다(#186).
 """
 
 from __future__ import annotations
@@ -38,11 +38,13 @@ async def run_scheduler_reminder_job(bot: discord.Client, deps: Deps) -> None:
 async def _alert(bot: discord.Client, deps: Deps, user_id: int, now: datetime) -> bool:
     """한 사람의 알림. 보냈으면 True."""
     screen = await home.home(deps, user_id, fresh=True)
-    if screen.left is None:
+    if screen.left is None and not screen.outage:
         return False
     # 보내기 전에 표시한다. 보내다 멈추거나 DM 이 막혔어도 오늘은 다시 보내지 않는다
     if not await service.mark_alerted(deps.session_factory, user_id, now):
         return False
+    if screen.outage:  # 알림 대신 그 화면을 글 없이
+        return await send_dm(bot, user_id, **screen.send())
     text = texts.SCHEDULER_ALERT_DONE
     if screen.left:
         text = texts.SCHEDULER_ALERT_LEFT.format(count=screen.left)

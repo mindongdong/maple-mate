@@ -15,9 +15,9 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from maple_mate.bot import texts
 from maple_mate.nexon.client import KST
-from maple_mate.registration import key_state
-from maple_mate.scheduler import broadcast, home
+from maple_mate.scheduler import broadcast, fetch, home
 from maple_mate.scheduler.category_filter import BUCKET_BOSS, BUCKET_GUILD
 from maple_mate.scheduler.service import Subscription
 
@@ -26,6 +26,7 @@ from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ME,
     REFRESH,
+    RETRY,
     SETTINGS,
     _changed,
     _items,
@@ -51,7 +52,7 @@ def job(mine, monkeypatch):
     """job() 이 21시의 잡을 한 번 돌리고, 그때까지 나간 DM 을 돌려준다. job.due 가 그 시각의 구독자다."""
 
     async def has_personal_key(session_factory, user_id):
-        return True
+        return not mine.invalid
 
     async def forget_alerted(session_factory, now):
         run.alerted.clear()
@@ -157,9 +158,8 @@ async def test_some_failures_leave_the_rest(mine, job):
         _state("길드만", guild=(0,)),
         error("OPENAPI00003"),
         error("OPENAPI00004"),
-        error("OPENAPI00011"),
     ],
-    ids=["등록 없음", "끈 묶음뿐", "00003", "00004", "넥슨 장애"],
+    ids=["등록 없음", "끈 묶음뿐", "00003", "00004"],
 )
 async def test_nothing_to_show_sends_nothing(mine, job, answer):
     mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), answer)
@@ -168,16 +168,27 @@ async def test_nothing_to_show_sends_nothing(mine, job, answer):
     assert job.alerted == []  # 보내지 않았으니 오늘 다른 시각에 받을 수 있다
 
 
+@pytest.mark.parametrize("known", [True, False])
+async def test_an_outage_is_told_once_instead(mine, job, known):
+    """오늘 받은 값이 있으면 그 카드, 없으면 오류 (#186). 글은 붙이지 않는다."""
+    if known:
+        await fetch.load(job.deps, ME)
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), error("OPENAPI00011"))
+    [(_, sent)] = await job()
+    assert "content" not in sent and ("file" in sent) is known
+    assert sent["embed"].description == (
+        texts.SCHEDULER_MAINTENANCE if known else texts.SCHEDULER_UNAVAILABLE
+    )
+    assert _items(sent) == (None, [RETRY, SETTINGS])
+    assert job.alerted == [ME]
+
+
 async def test_without_characters_sends_nothing(mine, job):
     mine.characters = []
     assert await job() == [] and mine.nexon.calls == []
 
 
-async def test_a_key_that_dies_on_the_way_sends_nothing(mine, job, monkeypatch):
-    async def mark_invalid(session_factory, user_id, encrypted):
-        return False
-
-    monkeypatch.setattr(key_state, "mark_invalid", mark_invalid)
+async def test_a_key_that_dies_on_the_way_sends_nothing(mine, job):
     mine.nexon.answers["star"] = error("OPENAPI00005")
     assert await job() == []
 

@@ -33,6 +33,7 @@ from ..bot.names import safe_name
 from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.errors import NexonAPIError
+from ..scheduler import fetch
 from . import service
 from .prompt import _MODAL_TIMEOUT, KeyModal, key_button, with_register_prompt
 from .realm import is_challengers
@@ -119,6 +120,7 @@ async def handle_key_register(
             **with_register_prompt(result.error),
         )
         return
+    fetch.forget(interaction.user.id)
     # 키 등록 직후 계정 동기화 화면을 바로 띄운다(ADR-0025) — 조회 실패해도 키 등록은 성공으로 유지.
     embed, view = await build_account_sync(
         deps,
@@ -490,6 +492,7 @@ class CharacterManageView(_ManagedView):
             removed, unsubscribed = await service.exclude_characters(
                 self._deps.session_factory, self._user_id, pending
             )
+            fetch.forget(self._user_id)
             if not removed:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
             note = f"🗑️ **{', '.join(map(safe_name, removed))}** 삭제했어요."
@@ -533,6 +536,7 @@ class CharacterManageView(_ManagedView):
             had_key = await service.delete_user(
                 self._deps.session_factory, self._deps.cipher, self._user_id
             )
+            fetch.forget(self._user_id)
             if not had_key:
                 return "이미 키가 없어요."
             return "🔑 개인 키와 저장된 캐릭터·기록·알림·참여를 모두 삭제했어요."
@@ -754,6 +758,7 @@ class AccountSyncView(_ManagedView):
             removed, unsubscribed = await service.exclude_characters(
                 self._deps.session_factory, self._user_id, pending
             )
+            fetch.forget(self._user_id)
             if not removed:
                 return "이미 삭제됐거나 본인 캐릭터가 아니에요."
             note = f"🧹 **{', '.join(map(safe_name, removed))}** 정리했어요."
