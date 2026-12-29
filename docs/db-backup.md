@@ -38,7 +38,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    | 설정 | 값 |
    | --- | --- |
    | Source Repo | `mindongdong/maple-mate` |
-   | Branch | `renewal`. 리뉴얼이 main에 나간 뒤 `main`으로 바꾼다 |
+   | Branch | `renewal`의 검토한 커밋 하나에 고정한다. 그래야 `renewal`에 머지한 코드가 저절로 운영에서 돌지 않는다. 리뉴얼이 main에 나간 뒤 `main`으로 바꾼다 |
    | Root Directory | `/ops/backup` |
    | Watch Paths | `/ops/backup/**` |
    | Cron Schedule | `40 19 * * *` (UTC. 한국 시각 04:40) |
@@ -46,7 +46,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    | Healthcheck Path, 공개 도메인 | 비워 둔다 |
 
 4. **빌드 확인:** 대기 중인 변경이 `db-backup`과 `backup-bucket`뿐인지 보고 `Deploy`를 누른다. 봇이나 `maple-mate-db`가 섞여 있으면 멈춘다. 빌드 로그가 `postgres:18`에서 시작해야 한다. 아니면 3번의 Root Directory를 다시 본다.
-5. **변수:** `Variables`에 아래 10개를 그대로 넣는다. 값이 아니라 참조라서 비밀번호나 키를 옮겨 적을 일이 없다. `DATABASE_URL`은 만들지 않는다. 넣은 뒤 4번처럼 변경 목록을 보고 `Deploy`를 누른다.
+5. **변수:** `Variables`에 아래 11개를 그대로 넣는다. 값이 아니라 참조라서 비밀번호나 키를 옮겨 적을 일이 없다. `DATABASE_URL`은 만들지 않는다. 넣은 뒤 4번처럼 변경 목록을 보고 `Deploy`를 누른다.
 
    ```
    PGHOST=${{maple-mate-db.PGHOST}}
@@ -59,7 +59,10 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    AWS_DEFAULT_REGION=${{backup-bucket.REGION}}
    AWS_ENDPOINT_URL=${{backup-bucket.ENDPOINT}}
    BACKUP_BUCKET=${{backup-bucket.BUCKET}}
+   PGOPTIONS=-c default_transaction_read_only=on
    ```
+
+   `PGOPTIONS`는 이 서비스가 DB에 한 줄도 쓰지 못하게 막는다. 성공 시각을 읽는 봇이 운영에 나간 뒤(1.0.0) 지운다.
 
 6. **설정 다시 보기:** 배포 뒤 `Settings`에서 Restart Policy가 `Never`이고 Healthcheck Path가 비어 있는지 다시 본다. `Never`가 아니면 한 번 실패할 때 여러 번 다시 돌아 옛 백업을 밀어낼 수 있다.
 7. **맥미니 CLI 준비:** `brew install railway`, `railway login`, 레포 폴더에서 `railway link`로 이 프로젝트와 운영 환경을 고른다.
@@ -73,7 +76,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
 | `db-backup`의 실행 기록 | 매일 하나씩 성공 |
 | `/health`의 `jobs.db_backup` | `ok`. 05:40까지 그날 백업이 없으면 `late`가 되고 `status`가 `degraded`다. 한 번도 돌지 않았으면 `waiting` |
 
-`/health`의 잡 상태는 리뉴얼이 main에 나간 뒤부터 나온다. 그 전에는 실행 기록만 있다.
+`/health`의 잡 상태는 리뉴얼이 main에 나가고 `PGOPTIONS`를 지운 뒤부터 나온다. 그 전에는 실행 기록만 있다.
 
 실패하면 로그의 `백업 실패:` 뒤에 멈춘 단계가 나온다.
 
