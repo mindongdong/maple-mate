@@ -214,6 +214,7 @@ class Click:
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
         self.channel_id = channel_id
+        self.extras: dict = {}
         self.user = SimpleNamespace(
             id=user_id, display_name=server.members.get(user_id, f"별명{user_id}")
         )

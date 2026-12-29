@@ -71,6 +71,17 @@ async def handle_compare(deps: Deps, interaction: discord.Interaction) -> None:
     await respond.post(interaction, partial(_open, deps, interaction, _compare, _FIRST))
 
 
+async def handle_versus(
+    deps: Deps, interaction: discord.Interaction, member: discord.Member
+) -> None:
+    """우클릭 `나와 비교`."""
+
+    async def meet(ctx: Context, values: list[str]) -> Screen | Notice:
+        return await pair.meet(ctx, member)
+
+    await respond.post(interaction, partial(_open, deps, interaction, meet, []))
+
+
 async def handle_component(interaction: discord.Interaction) -> None:
     """비교 화면의 버튼이면 처리한다(그 외 컴포넌트는 무시)."""
     screen, values = ids.split((interaction.data or {}).get("custom_id", "")) or (
