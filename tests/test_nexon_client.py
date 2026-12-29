@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+import traceback
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -152,6 +154,27 @@ async def test_timeout_is_retried_then_raises_timeout():
     assert calls["n"] == 3  # 최초 1 + 재시도 2
 
 
+@pytest.mark.parametrize("personal", [None, "fake_personal_key"])
+async def test_errors_never_carry_the_key(personal):
+    key = personal or "app_key"
+
+    def disconnected(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"boom {key}")
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        return _error_response(500, "OPENAPI00001", f"bad key {key}")
+
+    for handler, message in (
+        (disconnected, "ConnectError"),
+        (refused, "bad key ***"),
+    ):
+        async with _client(handler, max_retry=0) as client:
+            with pytest.raises(NexonAPIError) as exc:
+                await client._request("maplestory/v1/id", api_key=personal)
+        assert exc.value.message == message
+        assert key not in "".join(traceback.format_exception(exc.value))
+
+
 def _image(fmt: str = "PNG", size: tuple[int, int] = (1, 1)) -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size).save(out, fmt)
@@ -171,6 +194,20 @@ async def test_fetch_image_downloads_and_caches():
         assert await client.fetch_image(url) == png
         assert await client.fetch_image(url) == png
     assert calls["n"] == 1  # 두 번째는 캐시 → 네트워크 1회만
+
+
+async def test_kept_icons_do_not_pile_up(monkeypatch):
+    monkeypatch.setattr(client_mod, "IMAGE_CACHE_MAX", 2)
+    png, asked = _image(), []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+
+    async with _client(handler) as client:
+        for name in "abcbca":  # c 가 오면 가장 먼저 받은 a 를 버린다
+            await client.fetch_image(f"https://x/{name}")
+    assert asked == ["/a", "/b", "/c", "/a"]
 
 
 async def test_fetch_image_failure_raises_timeout_class():
@@ -338,6 +375,33 @@ async def test_personal_keys_have_independent_buckets():
         )
         elapsed = time.monotonic() - t0
     assert elapsed < 0.15  # 같은 버킷에 직렬화됐다면 ≥0.4s(0.2×2)
+
+
+async def test_keys_that_are_not_used_anymore_are_forgotten(monkeypatch):
+    """입력창에 넣은 키마다 하나씩 생긴다. 틀린 키도 마찬가지다(#141)."""
+    now = 1_000.0
+    monkeypatch.setattr(client_mod, "time", SimpleNamespace(monotonic=lambda: now))
+    async with _client(_bucket_probe_handler({}), personal_throttle=0.001) as client:
+        for i in range(50):
+            await client.verify_personal_key(f"typed{i}")
+        assert len(client._buckets) == 50  # 방금 쓴 키의 간격은 지킨다
+        now += client_mod.BUCKET_IDLE + 1
+        await client.verify_personal_key("typed0")
+        await client.verify_personal_key("new")
+        assert client._buckets.keys() == {"typed0", "new"}
+
+
+async def test_a_waiting_key_is_not_forgotten(monkeypatch):
+    """오래 줄을 선 키를 버리면 같은 키가 두 줄로 나간다."""
+    now = 1_000.0
+    monkeypatch.setattr(client_mod, "time", SimpleNamespace(monotonic=lambda: now))
+    async with _client(_bucket_probe_handler({})) as client:
+        await client.verify_personal_key("busy")
+        bucket = client._buckets["busy"]
+        async with bucket.lock:
+            now += client_mod.BUCKET_IDLE + 1
+            await client.verify_personal_key("new")
+        assert client._buckets["busy"] is bucket
 
 
 # ── 최신 스펙 30분 캐시 (스케일 튜닝 3-2, D5) ─────────────────────────

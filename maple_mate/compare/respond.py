@@ -1,0 +1,182 @@
+"""디스코드에 답하는 순서 (ADR-0034).
+
+- 명령: 불러오는 중을 본인에게만 띄우고, 되면 결과를 채널에 새로 올린 뒤 지운다.
+- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다.
+- 실패와 내 값이 없는 것은 본인에게만 알린다. 채널의 카드는 그대로 둔다.
+- 채널에 너무 자주 올리면 거절하지 않고 그 카드를 본인에게만 보여 준다(#142).
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import suppress
+from dataclasses import replace
+from datetime import datetime
+
+import discord
+
+from ..bot import status, texts
+from ..bot.cooldowns import cooldown_embed
+from ..bot.embeds import append_source, format_footer
+from ..metrics import service as metrics
+from ..nexon.client import KST
+from . import data, ids, item, limits, rank, solo
+from .context import Context, Notice, Screen
+from .fields import FIELDS
+
+log = logging.getLogger(__name__)
+
+_VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
+_MINE = {"ephemeral": True}
+
+Draw = Callable[[], Awaitable[Screen | Notice]]
+
+
+async def post(interaction: discord.Interaction, draw: Draw) -> None:
+    """명령의 답."""
+    await _loading(interaction)
+    result = await _drawn(interaction, draw)
+    public = isinstance(result, Screen) and not result.private
+    crowded = public and limits.post(interaction) is not None
+    if public and not crowded:
+        message = _message(interaction, result)
+        try:
+            await interaction.followup.send(files=message.pop("attachments"), **message)
+        except discord.HTTPException:
+            log.warning("비교 결과를 올리지 못함", exc_info=True)
+            result = _broken()
+        else:
+            with suppress(discord.HTTPException):  # 그 사이 본인이 닫았다
+                await interaction.delete_original_response()
+            deps = interaction.client.deps  # type: ignore[attr-defined]
+            await metrics.count(deps.session_factory, metrics.Item.COMPARE_CARD)
+            return
+    note = texts.COMPARE_ONLY_ME if crowded else None
+    await interaction.edit_original_response(**_message(interaction, result, note))
+
+
+async def fill(interaction: discord.Interaction, draw: Draw) -> None:
+    """부르는 쪽이 이미 띄운 본인만 보는 `불러오는 중` 을 답으로 바꾼다."""
+    result = await _drawn(interaction, draw)
+    await interaction.edit_original_response(**_message(interaction, result))
+
+
+async def click(interaction: discord.Interaction, draw: Draw) -> None:
+    """버튼의 답."""
+    with limits.alone(interaction) as free:
+        if not free:
+            await interaction.response.defer()
+            return
+        private = interaction.message.flags.ephemeral
+        opened = private or _opened_by_me(interaction)
+        if opened:
+            await interaction.response.defer()
+        else:
+            await _loading(interaction)
+        result = await _drawn(interaction, draw)
+        message = _message(interaction, result)
+        for_me = isinstance(result, Notice) or result.private
+        if opened and for_me and not private:
+            files = message.pop("attachments")
+            await interaction.followup.send(files=files, **message, **_MINE)
+        else:
+            await interaction.edit_original_response(**message)
+
+
+def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
+    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 전체 순위와 월드."""
+
+    card = isinstance(screen, Screen)  # 안내에서는 `다시 시도` 만 파랑이다
+
+    def made() -> Iterator[discord.ui.Button | None]:
+        if len(ctx.players) < 2:
+            if card:
+                yield solo.button(ctx)
+        else:
+            for field in FIELDS.values():
+                if field.READY:
+                    world = ctx.world if field.WORLDS else None
+                    yield _button(
+                        field.LABEL,
+                        ids.compare_id(field.KEY, world),
+                        primary=card and field.KEY == ctx.field,
+                    )
+            yield item.button(ctx, screen)
+        if card:
+            yield rank.button(ctx)
+        [other] = ctx.people.keys() - {ctx.world}
+        if FIELDS[ctx.field].WORLDS and ctx.people[other]:
+            yield _button(other.value, ids.compare_id(ctx.field, other), row=1)
+
+    return [button for button in made() if button is not None]
+
+
+def _button(
+    label: str, custom_id: str, *, primary: bool = False, row: int = 0
+) -> discord.ui.Button:
+    style = discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary
+    return discord.ui.Button(label=label, custom_id=custom_id, style=style, row=row)
+
+
+def _opened_by_me(interaction: discord.Interaction) -> bool:
+    """이 메시지를 연 사람이 누른 사람인지. 소식처럼 봇이 올린 메시지에는 연 사람이 없다."""
+    opened = interaction.message.interaction_metadata
+    return opened is not None and opened.user.id == interaction.user.id
+
+
+async def _loading(interaction: discord.Interaction) -> None:
+    await interaction.response.send_message(
+        embed=status.loading(texts.COMPARE_LOADING), **_MINE
+    )
+
+
+async def _drawn(interaction: discord.Interaction, draw: Draw) -> Screen | Notice:
+    """너무 자주 눌렀거나 그리다 실패하면 다시 누를 수 있는 안내로 바꾼다."""
+    try:
+        limits.act(interaction)
+        return await draw()
+    except limits.TooSoon as exc:
+        return Notice(cooldown_embed(exc.retry_after), retry=True)
+    except data.Unavailable as exc:
+        return Notice(status.error(exc.text), retry=True)
+    except data.Nothing as exc:
+        return replace(exc.notice, buttons=buttons(exc.ctx, exc.notice))
+    except Exception:
+        log.exception("비교 화면을 그리지 못함")
+        return _broken()
+
+
+def _broken() -> Notice:
+    return Notice(status.error(texts.BROKEN), retry=True)
+
+
+def _retry(interaction: discord.Interaction, *, primary: bool) -> discord.ui.Button:
+    """누른 버튼을 다시 누르는 것과 같다. 화면이 `retry` 를 남겼으면 그 버튼을, 명령이나 입력창이었으면 첫 화면을 연다."""
+    pressed = interaction.extras.get("retry") or interaction.data.get("custom_id", "")
+    if ids.split(pressed) is None:
+        pressed = ids.compare_id("power", None)
+    return _button(texts.RETRY, ids.retry_id(pressed), primary=primary, row=1)
+
+
+def _message(
+    interaction: discord.Interaction, result: Screen | Notice, note: str | None = None
+) -> dict:
+    """edit 에 넘기는 인자. 새로 보낼 때는 attachments 를 files 로 바꾼다. note = 카드 밑 글의 첫 줄."""
+    view = discord.ui.View(timeout=_VIEW_TIMEOUT)
+    for button in result.buttons:
+        view.add_item(button)
+    if result.retry:
+        blue = discord.ButtonStyle.primary  # 한 화면에 하나
+        taken = any(getattr(b, "style", None) is blue for b in result.buttons)
+        view.add_item(_retry(interaction, primary=not taken))
+    if isinstance(result, Notice):
+        return {"embed": result.embed, "attachments": [], "view": view}
+    lines = [line for line in (note, result.outage) if line]
+    lines += status.missing_lines(result.missing)
+    embed = status.notice("\n".join(lines))
+    embed.set_footer(text=append_source(format_footer(result.as_of, datetime.now(KST))))
+    suffix = "gif" if result.picture.startswith(b"GIF") else "png"
+    file = discord.File(io.BytesIO(result.picture), f"compare.{suffix}")
+    return {"embed": embed, "attachments": [file], "view": view}

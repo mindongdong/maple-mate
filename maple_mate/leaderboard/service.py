@@ -7,9 +7,9 @@
 - sample_dates/history_progress: 그래프 기간(기본 30일)의 달력 앵커 샘플 날짜 → 캐릭터별 진행도 시계열.
 - prune_old_snapshots: snapshot_date 가 90일 경과한 행 삭제(09:00 운영 잡 편승).
 
-스냅샷 키 = (guild_id, discord_user_id, ocid, snapshot_date) — 캐릭터(ocid) 차원 포함(ADR-0018).
-집계·매칭 키도 전부 ocid 다(labels = ocid → 표시 라벨) — 같은 유저의 캐릭터 N개가 한 판에 공존하는
-`/내캐릭터 경험치`와 유저당 대표 1캐릭인 서버 리더보드가 같은 파이프라인을 쓴다.
+스냅샷 키 = (discord_user_id, ocid, snapshot_date) — 캐릭터(ocid) 차원 포함(ADR-0018), 서버와 무관(ADR-0035).
+조회는 대상 캐릭터의 ocid 로 거른다.
+집계·매칭 키도 전부 ocid 다(labels = ocid → 표시 라벨) — 같은 유저의 캐릭터 N개가 한 판에 나온다.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from ..error_log import service as error_log
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from ..registration.realm import Realm, realm_of
 from ..registration.service import Target
-from .models import ExpSnapshot
+from .models import UserExpSnapshot
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ class LeaderRow:
     """순위표 1행(전달 계층이 표로 렌더).
 
     ocid 는 라이브 레벨 덮어쓰기(with_live_levels)의 매칭 키(캐릭터 차원, ADR-0018 —
-    `/내캐릭터`는 한 유저의 캐릭터 N행이라 유저 키로는 구분 불가). nickname 은 표시 라벨
+    한 유저의 캐릭터 N행이라 유저 키로는 구분 불가). nickname 은 표시 라벨
     (캐릭터 닉). exp_rate 는 레벨 내 경험치 백분율(있을 때만
     'Lv.287 (45.2%)'). level·exp_rate 는 표시 시 character/basic 라이브 값으로 덮어써진다.
     """
@@ -78,7 +78,6 @@ def snapshot_cutoff(now: datetime) -> date:
 async def _upsert_snapshot(
     session_factory: async_sessionmaker[AsyncSession],
     *,
-    guild_id: int,
     discord_user_id: int,
     ocid: str,
     snapshot_date: date,
@@ -86,16 +85,15 @@ async def _upsert_snapshot(
     character_level: int,
     exp_rate: float | None,
 ) -> None:
-    """character/basic 응답 1건 → (guild, user, ocid, date) 스냅샷 upsert(재실행 시 최신값 덮어씀).
+    """character/basic 응답 1건 → (user, ocid, date) 스냅샷 upsert(재실행 시 최신값 덮어씀).
 
     realm 은 캐릭터 world 에서 파생된 디스크리미넌트(본서버/챌린저스) — PK 에서 강등된 일반
     컬럼이라 set_ 에도 포함해 최신 판정을 따라간다(ADR-0018).
     """
     async with session_factory() as session:
         stmt = (
-            pg_insert(ExpSnapshot)
+            pg_insert(UserExpSnapshot)
             .values(
-                guild_id=guild_id,
                 discord_user_id=discord_user_id,
                 ocid=ocid,
                 snapshot_date=snapshot_date,
@@ -104,16 +102,12 @@ async def _upsert_snapshot(
                 exp_rate=exp_rate,
             )
             .on_conflict_do_update(
-                index_elements=[
-                    "guild_id",
-                    "discord_user_id",
-                    "ocid",
-                    "snapshot_date",
-                ],
+                index_elements=["discord_user_id", "ocid", "snapshot_date"],
                 set_={
                     "realm": realm,
                     "character_level": character_level,
                     "exp_rate": exp_rate,
+                    "fetched_at": func.now(),
                 },
             )
         )
@@ -168,7 +162,6 @@ async def _fetch_one_day(
         exp_rate = None
     await _upsert_snapshot(
         deps.session_factory,
-        guild_id=target.guild_id,
         discord_user_id=target.discord_user_id,
         ocid=target.ocid,
         snapshot_date=snapshot_date,
@@ -183,7 +176,6 @@ async def _fetch_one_day(
 
 async def fetch_and_store(
     deps: Deps,
-    guild_id: int,
     targets: Sequence[Target],
     date_iso: str,
 ) -> int:
@@ -199,7 +191,6 @@ async def fetch_and_store(
 
 async def _existing_dates(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     ocid: str,
     dates: Sequence[date],
@@ -210,11 +201,10 @@ async def _existing_dates(
     필터(dual-realm 대표가 서로의 빈 날을 가리는 구멍 방지)는 자연히 포섭된다.
     """
     async with session_factory() as session:
-        stmt = select(ExpSnapshot.snapshot_date).where(
-            ExpSnapshot.guild_id == guild_id,
-            ExpSnapshot.discord_user_id == discord_user_id,
-            ExpSnapshot.ocid == ocid,
-            ExpSnapshot.snapshot_date.in_(list(dates)),
+        stmt = select(UserExpSnapshot.snapshot_date).where(
+            UserExpSnapshot.discord_user_id == discord_user_id,
+            UserExpSnapshot.ocid == ocid,
+            UserExpSnapshot.snapshot_date.in_(list(dates)),
         )
         rows = (await session.execute(stmt)).scalars().all()
     return set(rows)
@@ -222,7 +212,6 @@ async def _existing_dates(
 
 async def backfill(
     deps: Deps,
-    guild_id: int,
     targets: Sequence[Target],
     days: int = BACKFILL_DAYS,
     *,
@@ -251,7 +240,6 @@ async def backfill(
     for target in targets:
         existing = await _existing_dates(
             deps.session_factory,
-            target.guild_id,
             target.discord_user_id,
             target.ocid,  # 멱등 판정 = 날짜×캐릭터(ADR-0018)
             dates,
@@ -269,7 +257,6 @@ async def backfill(
 
 async def latest_snapshot_date(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     ocids: Sequence[str],
     on_or_before: date,
     realm: Realm | None = None,
@@ -282,30 +269,29 @@ async def latest_snapshot_date(
     시각에도 리더보드가 뜨게 한다(표시 레벨은 어차피 라이브 덮어쓰기라 신선도 무손실).
     """
     async with session_factory() as session:
-        stmt = select(func.max(ExpSnapshot.snapshot_date)).where(
-            ExpSnapshot.guild_id == guild_id,
-            ExpSnapshot.ocid.in_(list(ocids)),
-            ExpSnapshot.snapshot_date <= on_or_before,
+        stmt = select(func.max(UserExpSnapshot.snapshot_date)).where(
+            UserExpSnapshot.ocid.in_(list(ocids)),
+            UserExpSnapshot.snapshot_date <= on_or_before,
         )
         if realm is not None:
-            stmt = stmt.where(ExpSnapshot.realm == realm.value)
+            stmt = stmt.where(UserExpSnapshot.realm == realm.value)
         return (await session.execute(stmt)).scalar()
 
 
 async def snapshots_on(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
+    ocids: Sequence[str],
     snapshot_date: date,
     realm: Realm | None = None,
-) -> list[ExpSnapshot]:
-    """길드의 특정 일자 스냅샷(순서 무관 — build_rows 가 정렬). realm 지정 시 그 realm 만(누수 0)."""
+) -> list[UserExpSnapshot]:
+    """대상 캐릭터들의 특정 일자 스냅샷(순서 무관 — build_rows 가 정렬). realm 지정 시 그 realm 만(누수 0)."""
     async with session_factory() as session:
-        stmt = select(ExpSnapshot).where(
-            ExpSnapshot.guild_id == guild_id,
-            ExpSnapshot.snapshot_date == snapshot_date,
+        stmt = select(UserExpSnapshot).where(
+            UserExpSnapshot.ocid.in_(list(ocids)),
+            UserExpSnapshot.snapshot_date == snapshot_date,
         )
         if realm is not None:
-            stmt = stmt.where(ExpSnapshot.realm == realm.value)
+            stmt = stmt.where(UserExpSnapshot.realm == realm.value)
         return list((await session.execute(stmt)).scalars().all())
 
 
@@ -321,7 +307,7 @@ def _rank_key(level: int, exp_rate: float | None) -> tuple[int, float]:
 
 
 def build_rows(
-    today_snaps: Sequence[ExpSnapshot],
+    today_snaps: Sequence[UserExpSnapshot],
     *,
     labels: dict[str, str],
 ) -> tuple[list[LeaderRow], int]:
@@ -441,7 +427,6 @@ def sample_dates(ref_date: date, days: int) -> list[date]:
 
 async def history_progress(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     labels: dict[str, str],
     dates: Sequence[date],
     *,
@@ -450,7 +435,7 @@ async def history_progress(
     """그래프용 캐릭터별 진행도 시계열(라벨 → [(날짜, progress|None), ...]) — `dates` 만 조회.
 
     labels = ocid → 표시 라벨. 조회도 그 ocid 들만(수집이 전 캐릭터로 확장돼도 표시 대상은
-    호출측이 정한다 — 서버 리더보드는 대표 ocid, `/내캐릭터`는 내 캐릭 전부. ADR-0018).
+    호출측이 정한다 — ADR-0018).
     `dates` = 그래프 기간의 샘플 날짜(`sample_dates`, 오름차순, 끝 = 기준일). 각 날짜 d 의
     progress = character_level + exp_rate/100(예: Lv.287 45.2% → 287.452) — 레벨업을 넘어
     연속이다. exp_rate 가 없거나 그날 스냅샷이 없으면 None(선 끊김). 절대 progress 만 반환한다.
@@ -459,17 +444,16 @@ async def history_progress(
     display_dates = list(dates)
     async with session_factory() as session:
         stmt = select(
-            ExpSnapshot.ocid,
-            ExpSnapshot.snapshot_date,
-            ExpSnapshot.character_level,
-            ExpSnapshot.exp_rate,
+            UserExpSnapshot.ocid,
+            UserExpSnapshot.snapshot_date,
+            UserExpSnapshot.character_level,
+            UserExpSnapshot.exp_rate,
         ).where(
-            ExpSnapshot.guild_id == guild_id,
-            ExpSnapshot.ocid.in_(list(labels)),
-            ExpSnapshot.snapshot_date.in_(display_dates),
+            UserExpSnapshot.ocid.in_(list(labels)),
+            UserExpSnapshot.snapshot_date.in_(display_dates),
         )
         if realm is not None:
-            stmt = stmt.where(ExpSnapshot.realm == realm.value)
+            stmt = stmt.where(UserExpSnapshot.realm == realm.value)
         rows = (await session.execute(stmt)).all()
 
     by_ocid: dict[str, dict[date, float]] = {}
@@ -493,11 +477,11 @@ async def prune_old_snapshots(
     now: datetime,
     days: int = RETENTION_DAYS,
 ) -> int:
-    """snapshot_date 가 90일 경과한 exp_snapshot 행 단일 DELETE. 삭제 행수 반환(작업지시서 Q12)."""
+    """snapshot_date 가 90일 경과한 user_exp_snapshot 행 단일 DELETE. 삭제 행수 반환(작업지시서 Q12)."""
     cutoff = now.astimezone(KST).date() - timedelta(days=days)
     async with session_factory() as session:
         result = await session.execute(
-            delete(ExpSnapshot).where(ExpSnapshot.snapshot_date < cutoff)
+            delete(UserExpSnapshot).where(UserExpSnapshot.snapshot_date < cutoff)
         )
         await session.commit()
         return result.rowcount or 0

@@ -59,7 +59,7 @@ def draw_rank_cell(c: Canvas, cell: RankCell, x: float, y: float, width: float) 
         pill = c.pill_width("나", SIZE_NOTE)
         c.pill(right - pill / 2, y + _GAP, "나", SIZE_NOTE, DARK, NEUTRAL)
         right -= pill + PX["space-1"]
-    name = c.fit(c.printable(cell.name), SIZE_BODY, True, int(right - left))
+    name = c.fit(cell.name, SIZE_BODY, True, int(right - left))
     c.text(left, y + 12, name, SIZE_BODY, NAME, bold=True, anchor="la")
     c.text(left, y + 41, cell.value, SIZE_NOTE, MUTED, anchor="la")
 

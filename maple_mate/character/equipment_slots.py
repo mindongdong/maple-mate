@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-# /아이템 드롭다운 부위 = 표준 슬롯 개별(반지 4·펜던트 2 각각). Discord 25 choices 상한 내(24개).
+# `/비교` 아이템의 부위 메뉴 = 표준 슬롯 개별(반지 4·펜던트 2 각각). Discord 25 choices 상한 내(24개).
 SLOT_CHOICES: tuple[str, ...] = (
     "모자",
     "얼굴장식",

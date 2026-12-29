@@ -38,6 +38,16 @@ def test_actions_and_scanners_are_pinned():
     assert len(images) == 2
     for image in images:
         assert re.search(r":v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$", image), image
+    (s3,) = re.findall(r"S3_IMAGE: (.*)", TEXT)
+    assert re.fullmatch(r"motoserver/moto:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", s3)
+
+
+def test_backup_is_restored_on_the_same_postgres_as_production():
+    job = CI["jobs"]["migrations"]
+    assert "bash ops/backup/ci_test.sh" in [step.get("run") for step in job["steps"]]
+    dockerfile = GITHUB.parent / "ops" / "backup" / "Dockerfile"
+    base = re.findall(r"^FROM (.+)$", dockerfile.read_text(encoding="utf-8"), re.M)
+    assert base == [job["services"]["postgres"]["image"]] == ["postgres:18"]
 
 
 def test_secrets_run_on_every_event_and_deps_only_on_pull_requests():
@@ -103,3 +113,20 @@ def test_dependabot_covers_every_lock_file():
     covered = {(u["package-ecosystem"], u["directory"]) for u in config["updates"]}
     assert covered == {("uv", "/"), ("npm", "/site"), ("github-actions", "/")}
     assert all(u["schedule"]["interval"] == "weekly" for u in config["updates"])
+
+
+def test_image_check_runs_without_secrets():
+    runs = [step.get("run", "") for step in CI["jobs"]["migrations"]["steps"]]
+    assert "docker build -t maple-mate ." in runs
+    assert not re.search(r"\$\{\{[^}]*(secrets|github\.token)", TEXT)
+
+
+def test_database_tests_run_in_ci():
+    # 기본 실행에서 빠지므로, 이 줄이 없어지면 아무도 돌리지 않는다
+    runs = [step.get("run", "") for step in CI["jobs"]["migrations"]["steps"]]
+    assert 'TEST_DATABASE_URL="$DATABASE_URL" uv run pytest -m db' in runs
+
+
+def test_container_does_not_run_as_root():
+    dockerfile = (GITHUB.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^USER (.+)$", dockerfile, re.M)[-1:] == ["mate"]

@@ -16,22 +16,27 @@ from zoneinfo import ZoneInfo
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..bot import emojis
-from ..bot.dm import send_dm
+from ..bot import emojis, texts
 from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..error_log import summary as ops_summary
+from ..guilds import cleanup
 from ..history import service as history_cache
 from ..leaderboard import service as leaderboard_service
+from ..metrics import service as metrics
 from ..news.rules import DAY_START_HOUR
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
+from ..scheduler.commands import open_button, settings_button
+from ..scheduler.home import VIEW_TIMEOUT
 from . import notice_service, service
+from .dm import send_alert
 from .models import NoticeState
 from .notice_service import NoticeItem
 from .service import SundayEvent
@@ -54,6 +59,11 @@ NOTICE_MINUTE = "0,30"
 # 운영 요약: 매일 09:00 KST.
 OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE = 9, 0
 
+# 계정 갱신: 매일 08:20 KST(#109). 경험치 기록보다 먼저 돌아 새 캐릭터가 그날부터 잡힌다. 다른 잡의 분과
+# 08:00(소식의 하루가 바뀌는 때)을 피한다. 놓친 날은 1시간까지만 따라잡고 다음 날 한다.
+ACCOUNT_SYNC_HOUR, ACCOUNT_SYNC_MINUTE = 8, 20
+ACCOUNT_SYNC_MISFIRE_GRACE = 3600
+
 # 경험치 기록: 매일 10:00 KST(작업지시서 #7). 발송은 없다. 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
 # 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
@@ -71,6 +81,9 @@ NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
 JOB_KEY = "job:"
 # 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
 JOB_LATE_AFTER = timedelta(hours=1)
+# 봇 밖에서 도는 잡. 끝나면 같은 자리에 시각을 남긴다(ops/backup/backup.sh, #159). 시각을 바꾸면
+# Railway 예약 서비스의 Cron Schedule 도 바꾼다.
+OUTSIDE_JOBS = {"db_backup": CronTrigger(hour=4, minute=40, timezone=KST_ZONE)}
 
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
@@ -112,13 +125,24 @@ async def _resolve_channel(
         return None
 
 
+def _dm_view() -> discord.ui.View:
+    view = discord.ui.View(timeout=VIEW_TIMEOUT)
+    view.add_item(open_button())
+    view.add_item(settings_button("alert", texts.SCHEDULER_ALERT_SETTINGS))
+    return view
+
+
 async def _dm_embeds(
-    bot: discord.Client, user_ids: Sequence[int], embeds: Sequence[discord.Embed]
+    bot: discord.Client,
+    deps: Deps,
+    user_ids: Sequence[int],
+    embeds: Sequence[discord.Embed],
 ) -> int:
     """공지·썬데이 개인 구독자(distinct user)에게 임베드 DM(10개씩 배치, ADR-0017). 보낸 user 수 반환.
 
     user_ids 는 dm_subscriber_users 가 이미 distinct(글로벌 콘텐츠 디듀프, 결정 6). DM 차단·실패는
-    send_dm 이 앱로그만 남기고 False — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
+    send_alert 가 앱로그만 남기고 False(차단이면 다음부터 멈춘다, #131) — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
+    마지막 메시지에 스케줄러로 가는 버튼을 단다(ADR-0036 결정 11).
     """
     if not embeds or not user_ids:
         return 0
@@ -130,7 +154,10 @@ async def _dm_embeds(
     for user_id in user_ids:
         delivered = False
         for batch in batches:
-            if await send_dm(bot, user_id, embeds=batch):
+            last = {"view": _dm_view()} if batch is batches[-1] else {}
+            if await send_alert(
+                bot, deps.session_factory, user_id, embeds=batch, **last
+            ):
                 delivered = True
             else:
                 break
@@ -225,7 +252,9 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
 
     sent = await broadcast_sunday(bot, channels, events)
     dm_sent = (
-        await _dm_embeds(bot, dm_users, build_event_embeds(events)) if dm_users else 0
+        await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
+        if dm_users
+        else 0
     )
     log.info(
         "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
@@ -328,6 +357,8 @@ async def run_ops_summary_job(bot: discord.Client, deps: Deps) -> None:
         pruned_cache,
         pruned_exp,
     )
+    await metrics.daily(bot, deps)  # 서버 수와 등록자 수(#133)
+    await cleanup.sync(bot, deps)  # 나간 서버 정리(#149)도 같은 일일 잡에 편승
 
 
 def build_notice_embeds(items: Sequence[NoticeItem]) -> list[discord.Embed]:
@@ -420,7 +451,7 @@ async def _poll_notice_category(
     if new_items:
         sent = await broadcast_notices(bot, channels, new_items)
         dm_sent = (
-            await _dm_embeds(bot, dm_users, build_notice_embeds(new_items))
+            await _dm_embeds(bot, deps, dm_users, build_notice_embeds(new_items))
             if dm_users
             else 0
         )
@@ -516,19 +547,21 @@ def job_states(
 ) -> dict[str, dict[str, str | None]]:
     """`/health`용 잡별 상태. since 는 봇이 뜬 시각으로, 기록이 없는 잡은 이때부터 늦음을 센다.
 
-    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown.
+    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown. 봇 밖의 잡은 켜지 않은 곳(테스트
+    봇, 로컬)이 있어, 기록이 없으면 계속 waiting.
     """
     states: dict[str, dict[str, str | None]] = {}
-    for job in scheduler.get_jobs():
-        last = (runs or {}).get(job.id)
-        due = job.trigger.get_next_fire_time(last or since, now)
+    triggers = {job.id: job.trigger for job in scheduler.get_jobs()} | OUTSIDE_JOBS
+    for job_id, trigger in triggers.items():
+        last = (runs or {}).get(job_id)
+        due = trigger.get_next_fire_time(last or since, now)
         if runs is None:
             state = "unknown"
-        elif now > due + JOB_LATE_AFTER:
+        elif now > due + JOB_LATE_AFTER and (last or job_id not in OUTSIDE_JOBS):
             state = "late"
         else:
             state = "ok" if last else "waiting"
-        states[job.id] = {
+        states[job_id] = {
             "state": state,
             "last_run": last and last.astimezone(KST).isoformat(timespec="seconds"),
         }
@@ -610,11 +643,41 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
+    from ..registration.auto_sync import run_account_sync_job  # 순환 import 회피
+
+    scheduler.add_job(
+        _run_once,
+        trigger=CronTrigger(
+            hour=ACCOUNT_SYNC_HOUR, minute=ACCOUNT_SYNC_MINUTE, timezone=KST_ZONE
+        ),
+        args=["account_sync", run_account_sync_job, bot, deps],
+        id="account_sync",
+        name="계정 갱신",
+        misfire_grace_time=ACCOUNT_SYNC_MISFIRE_GRACE,
+        coalesce=True,
+        max_instances=1,
+    )
+    from ..compare import warm  # 순환 import 회피
+
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(warm.EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["compare_warm", warm.run_warm_job, bot, deps],
+        id="compare_warm",
+        name="비교 미리 받기",
+        next_run_time=datetime.now(KST) + warm.FIRST,
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
     log.info(
-        "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
+        "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
         SUNDAY_HOUR,
         SUNDAY_MINUTE,
+        ACCOUNT_SYNC_HOUR,
+        ACCOUNT_SYNC_MINUTE,
         EXP_HOUR,
         EXP_MINUTE,
         SCHEDULER_REMINDER_MINUTE,

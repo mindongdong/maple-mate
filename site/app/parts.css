@@ -1,0 +1,105 @@
+/* 여러 쪽이 함께 쓰는 부품 (시안: docs/mockups/site/) */
+
+/* ── 버튼: 주 버튼은 한 쪽에 하나 ── */
+.mm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.mm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 24px;
+  border: 1px solid var(--tx-muted);
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  color: var(--tx-primary);
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.mm-btn:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.mm-btn--main {
+  border-color: var(--cta);
+  background: var(--cta);
+  color: var(--cta-text);
+}
+.mm-btn--main:hover {
+  border-color: var(--cta-hover);
+  background: var(--cta-hover);
+  color: var(--cta-text);
+}
+
+/* ── 글 속의 이름 ── */
+.mm-name {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--tx-primary);
+  font-family: var(--font-base);
+  font-size: 0.94em;
+  font-weight: 700;
+  white-space: nowrap;
+}
+/* 회색 바탕 위에서는 칩이 묻히지 않게 바탕을 바꾼다 */
+.mm-begin .mm-name,
+.mm-tip .mm-name {
+  background: var(--bg-base);
+}
+.mm-name.mm-name--cmd {
+  border-color: var(--cmd-chip-border);
+  background: var(--cmd-chip-bg);
+  color: var(--cmd-chip-tx);
+}
+
+/* ── 그림 ── */
+.mm-shot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+.mm-shot > a {
+  position: relative;
+  display: block;
+}
+.mm-shot > a img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+}
+.mm-shot figcaption {
+  color: var(--tx-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* ── 없는 주소 ── */
+.mm-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 120px 20px;
+  text-align: center;
+}
+.mm-missing h1 {
+  font-size: 30px;
+  font-weight: 700;
+}
+.mm-missing p {
+  color: var(--tx-secondary);
+}
+
+@media (max-width: 720px) {
+  .mm-actions {
+    flex-direction: column;
+  }
+}

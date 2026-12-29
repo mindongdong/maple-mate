@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -18,6 +18,9 @@ MIN_CHANGE = 0.3
 APPROACH_RATIO = 0.5  # 기준 격차의 절반 이하로 좁혀지면 추격
 WIDEN_RATIO = 1.5  # 기준 격차의 1.5배 이상 벌어지면 벌리기
 RECLAIM_DAYS = 7  # 추월당한 지 이 안에 되찾으면 '다시 역전'
+# 참여 인원이 이만큼인 월드는 즉시 카드를 하루에 이만큼까지 보낸다(#128). 한 장은 한 회차의 카드 하나다.
+CAP_FROM = 10
+CARDS_PER_DAY = 5
 
 
 def news_day(now: datetime) -> date:
@@ -30,7 +33,6 @@ class Kind(str, Enum):
 
     OVERTAKE = "overtake"
     RECLAIM = "reclaim"
-    LEVEL_UP = "level_up"
     APPROACH = "approach"
     WIDEN = "widen"
 
@@ -69,7 +71,6 @@ class Event:
     gap: float = 0.0
     previous_gap: float = 0.0
     days: int = 0  # RECLAIM: 빼앗긴 지 며칠
-    level: int = 0  # LEVEL_UP
 
 
 PairKey = tuple[str, str]
@@ -102,7 +103,6 @@ def detect(
     pairs: Mapping[PairKey, PairState],
     *,
     today: date,
-    level_from: int,
 ) -> tuple[list[Event], dict[PairKey, PairState]]:
     """(이벤트, 바뀐·새 쌍 상태). prev 에만 있는 캐릭터는 이번 조회에 실패한 것으로 본다.
 
@@ -203,21 +203,8 @@ def detect(
             )
         )
 
-    events += [
-        Event(Kind.LEVEL_UP, ocid, level=cur[ocid].level)
-        for ocid in order
-        if ocid in cur
-        and ocid in prev
-        and cur[ocid].level > prev[ocid].level
-        and cur[ocid].level >= level_from
-    ]
     events.sort(key=lambda e: PRIORITY[e.kind])
     return events, changed
-
-
-def level_place(values: Collection[Entry], level: int) -> int:
-    """그 레벨에 도달한 참여자 수 = 방금 달성한 사람이 몇 번째인지."""
-    return sum(1 for e in values if e.level >= level)
 
 
 def days_until_overtake(gap: float, closing_per_day: float) -> int | None:

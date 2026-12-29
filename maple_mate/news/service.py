@@ -5,23 +5,49 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import asyncio
+import logging
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, func, select, update
+from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
-from ..leaderboard.models import ExpSnapshot
+from ..history.potential_service import fetch_potential_records
+from ..history.service import (
+    HistoryTarget,
+    fetch_starforce_records,
+    get_users_history_targets,
+)
+from ..leaderboard.models import UserExpSnapshot
+from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
-from ..notification.models import ChannelSettings
-from ..registration.models import Registration
+from ..notification.models import ChannelSettings, NoticeState
+from ..registration.models import UserCharacter
+from ..registration.participants import participants
 from ..registration.realm import Realm
-from ..registration.service import Target, fetch_each
-from .models import NewsMember, NewsPairState, NewsState
+from ..registration.service import Target, fetch_each, get_my_character_targets
+from ..union.service import union_latest
+from . import enhance
+from .daily import INSTANT, KINDS, Feat
+from .models import (
+    FIRST_PAIR_KEY,
+    GuildWelcome,
+    NewsBest,
+    NewsCardDay,
+    NewsEnhanceMark,
+    NewsMember,
+    NewsPairState,
+    NewsPending,
+    NewsState,
+)
 from .rules import Entry, PairKey, PairState
+
+log = logging.getLogger(__name__)
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -50,31 +76,38 @@ def to_entry(basic: Mapping) -> Entry | None:
 # ── 참여자 ──────────────────────────────────────────────────────────────────
 
 
-async def member_ids(session_factory: SessionFactory, guild_id: int) -> list[int]:
-    """소식에 나오는 유저(참여를 누른 순서). 그 서버에 키를 등록한 참여자만이다."""
-    async with session_factory() as session:
-        rows = await session.execute(
-            select(NewsMember.discord_user_id)
-            .join(
-                Registration,
-                (Registration.guild_id == NewsMember.guild_id)
-                & (Registration.discord_user_id == NewsMember.discord_user_id),
-            )
-            .where(
-                NewsMember.guild_id == guild_id,
-                Registration.api_key_encrypted.is_not(None),
-            )
-            .order_by(NewsMember.created_at, NewsMember.discord_user_id)
-        )
-        return list(rows.scalars())
-
-
 async def is_member(
     session_factory: SessionFactory, guild_id: int, user_id: int
 ) -> bool:
-    """참여를 눌렀는지. 키를 지워도 참여는 남아, 키를 다시 등록하면 돌아온다."""
+    """참여를 눌렀는지. 키가 무효가 돼도 참여는 남아, 키를 다시 등록하면 돌아온다."""
     async with session_factory() as session:
         return await session.get(NewsMember, (guild_id, user_id)) is not None
+
+
+async def get_member(
+    session_factory: SessionFactory, guild_id: int, user_id: int
+) -> NewsMember | None:
+    """참여 기록과 강화·파괴 소식을 켰는지. 참여하지 않았으면 None."""
+    async with session_factory() as session:
+        return await session.get(NewsMember, (guild_id, user_id))
+
+
+async def set_history_news(
+    session_factory: SessionFactory,
+    guild_id: int,
+    user_id: int,
+    **values: bool,
+) -> None:
+    """강화 소식(`enhance_news`)이나 파괴 소식(`destroy_news`)을 이 서버에서 켜고 끈다. 참여하지 않았으면 그대로다."""
+    async with session_factory() as session:
+        await session.execute(
+            update(NewsMember)
+            .where(
+                NewsMember.guild_id == guild_id, NewsMember.discord_user_id == user_id
+            )
+            .values(**values)
+        )
+        await session.commit()
 
 
 async def join(session_factory: SessionFactory, guild_id: int, user_id: int) -> None:
@@ -99,7 +132,42 @@ async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) ->
     await _forget_if_silent(session_factory, guild_id)
 
 
+async def welcome(session_factory: SessionFactory, guild_id: int, user_id: int) -> bool:
+    """환영한 사람으로 적는다. 이 서버에서 처음이면 True. 함께 불러도 한 번만 True 다."""
+    return await _once(
+        session_factory,
+        pg_insert(GuildWelcome)
+        .values(guild_id=guild_id, discord_user_id=user_id)
+        .returning(GuildWelcome.guild_id),
+    )
+
+
+async def mark_first_pair(session_factory: SessionFactory, guild_id: int) -> bool:
+    """첫 비교 카드를 올린 서버로 적는다. 처음이면 True. 봇이 서버에서 나가면 지워진다."""
+    return await _once(
+        session_factory,
+        pg_insert(NoticeState)
+        .values(category=f"{FIRST_PAIR_KEY}{guild_id}")
+        .returning(NoticeState.category),
+    )
+
+
+async def _once(session_factory: SessionFactory, stmt: Insert) -> bool:
+    """행이 새로 들어갔는지."""
+    async with session_factory() as session:
+        new = await session.scalar(stmt.on_conflict_do_nothing())
+        await session.commit()
+    return new is not None
+
+
 # ── 채널 설정 ───────────────────────────────────────────────────────────────
+
+# 소식이 나가는 채널. 참여자만 보던 채널(`news_private`)과 보낼 수 없어 멈춘 채널(#131)은 뺀다.
+_RUNNING = (
+    ChannelSettings.news_alert.is_(True),
+    ChannelSettings.news_private.is_(False),
+    ChannelSettings.news_stopped_at.is_(None),
+)
 
 
 async def enabled_channels(
@@ -107,11 +175,9 @@ async def enabled_channels(
 ) -> list[tuple[int, int]]:
     """소식을 보낼 (guild_id, channel_id). guild_id 를 주면 그 서버 것만.
 
-    참여자만 보던 채널(`news_private`)은 뺀다 — 자동으로 공개하지 않는다(ADR-0034 결정 15).
+    참여자만 보던 채널은 자동으로 공개하지 않는다(ADR-0034 결정 15).
     """
-    stmt = select(ChannelSettings.guild_id, ChannelSettings.channel_id).where(
-        ChannelSettings.news_alert.is_(True), ChannelSettings.news_private.is_(False)
-    )
+    stmt = select(ChannelSettings.guild_id, ChannelSettings.channel_id).where(*_RUNNING)
     if guild_id is not None:
         stmt = stmt.where(ChannelSettings.guild_id == guild_id)
     async with session_factory() as session:
@@ -132,6 +198,37 @@ async def needs_channel(session_factory: SessionFactory, guild_id: int) -> bool:
         return row.first() is not None
 
 
+async def stop_channel(
+    session_factory: SessionFactory, guild_id: int, channel_id: int
+) -> None:
+    """채널이 없거나 권한이 없어 소식을 멈춘다. 관리자가 채널을 다시 골라야 풀린다(#131)."""
+    async with session_factory() as session:
+        await session.execute(
+            update(ChannelSettings)
+            .where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.channel_id == channel_id,
+                *_RUNNING,
+            )
+            .values(news_stopped_at=func.now())
+        )
+        await session.commit()
+    await _forget_if_silent(session_factory, guild_id)
+
+
+async def is_stopped(session_factory: SessionFactory, guild_id: int) -> bool:
+    """소식을 보낼 수 없어 멈춘 채널이 있는 서버인지."""
+    async with session_factory() as session:
+        row = await session.execute(
+            select(ChannelSettings.channel_id).where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.news_alert.is_(True),
+                ChannelSettings.news_stopped_at.is_not(None),
+            )
+        )
+        return row.first() is not None
+
+
 async def enable_channel(
     session_factory: SessionFactory, guild_id: int, channel_id: int
 ) -> None:
@@ -139,19 +236,15 @@ async def enable_channel(
 
     소식이 멈춰 있던 서버면 비교 기억을 비운다 — 멈춘 동안의 변화가 첫 확인에 쏟아지지 않는다.
     """
-    values = {"news_alert": True, "news_private": False}
+    values = {"news_alert": True, "news_private": False, "news_stopped_at": None}
     async with session_factory() as session:
         running = await session.scalar(
             select(ChannelSettings.channel_id)
-            .where(
-                ChannelSettings.guild_id == guild_id,
-                ChannelSettings.news_alert.is_(True),
-                ChannelSettings.news_private.is_(False),
-            )
+            .where(ChannelSettings.guild_id == guild_id, *_RUNNING)
             .limit(1)
         )
         if running is None:
-            for state in (NewsState, NewsPairState):
+            for state in (NewsState, NewsPairState, NewsPending):
                 await session.execute(delete(state).where(state.guild_id == guild_id))
         await session.execute(
             update(ChannelSettings)
@@ -159,7 +252,7 @@ async def enable_channel(
                 ChannelSettings.guild_id == guild_id,
                 ChannelSettings.channel_id != channel_id,
             )
-            .values(news_alert=False)
+            .values(news_alert=False, news_stopped_at=None)
         )
         await session.execute(
             pg_insert(ChannelSettings)
@@ -176,21 +269,21 @@ async def _forget_if_silent(session_factory: SessionFactory, guild_id: int) -> N
     if not await enabled_channels(session_factory, guild_id):
         for realm in Realm:
             await prune(session_factory, guild_id, realm, ())
+        await take_pending(session_factory, guild_id)  # 보낼 곳이 없으니 버린다
 
 
 async def disable_channel(
-    session_factory: SessionFactory, guild_id: int, channel_id: int
+    session_factory: SessionFactory, guild_id: int, channel_id: int | None = None
 ) -> bool:
-    """소식 끄기. 켜져 있던 채널(멈춘 것 포함)이면 True."""
+    """소식 끄기. 채널을 비우면 서버 전체다. 켜져 있던 채널(멈춘 것 포함)이면 True."""
+    stmt = update(ChannelSettings).where(
+        ChannelSettings.guild_id == guild_id, ChannelSettings.news_alert.is_(True)
+    )
+    if channel_id is not None:
+        stmt = stmt.where(ChannelSettings.channel_id == channel_id)
     async with session_factory() as session:
         result = await session.execute(
-            update(ChannelSettings)
-            .where(
-                ChannelSettings.guild_id == guild_id,
-                ChannelSettings.channel_id == channel_id,
-                ChannelSettings.news_alert.is_(True),
-            )
-            .values(news_alert=False)
+            stmt.values(news_alert=False, news_stopped_at=None)
         )
         await session.commit()
     await _forget_if_silent(session_factory, guild_id)
@@ -322,43 +415,412 @@ async def save_state(
         await session.commit()
 
 
+# ── 일일 소식 (#126) ────────────────────────────────────────────────────────
+
+DAILY_KEY = "news:daily"  # notice_state 의 행. 마지막으로 판정한 날짜
+
+
+async def last_daily(session_factory: SessionFactory) -> date | None:
+    async with session_factory() as session:
+        day = await session.scalar(
+            select(NoticeState.last_identifier).where(NoticeState.category == DAILY_KEY)
+        )
+    return date.fromisoformat(day) if day else None
+
+
+async def load_bests(
+    session_factory: SessionFactory, ocids: Iterable[str]
+) -> dict[str, dict[str, int]]:
+    """ocid → 종류 → 지금까지의 최고값."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(NewsBest.ocid, NewsBest.kind, NewsBest.value).where(
+                NewsBest.ocid.in_(list(ocids))
+            )
+        )
+        bests: dict[str, dict[str, int]] = {}
+        for ocid, kind, value in rows:
+            bests.setdefault(ocid, {})[kind] = value
+        return bests
+
+
+async def save_daily(
+    session_factory: SessionFactory,
+    now: datetime,
+    values: Mapping[str, Mapping[str, int]],
+    feats: Mapping[int, Sequence[Feat]],
+    *,
+    keep: Iterable[str],
+) -> None:
+    """오늘의 판정을 한 트랜잭션으로 저장한다 — 최고값, 서버마다 보낼 줄, 오늘 표시.
+
+    keep 에 없는 캐릭터의 최고값은 지운다(참여 취소, 대표 변경, 키 무효). 돌아오면 첫 확인이다.
+    그제까지 보내지 못한 줄은 버린다. 넘친 소식(#128)은 일어난 다음 날의 줄이라 하루 더 둔다.
+    """
+    yesterday = datetime.combine(now.date() - timedelta(days=1), time(), now.tzinfo)
+    best = pg_insert(NewsBest)
+    best = best.on_conflict_do_update(
+        index_elements=["ocid", "kind"],
+        set_={
+            "value": func.greatest(NewsBest.value, best.excluded.value),
+            "updated_at": now,
+        },
+    )
+    mark = {"last_identifier": now.date().isoformat(), "updated_at": now}
+    async with session_factory() as session:
+        await session.execute(delete(NewsBest).where(NewsBest.ocid.not_in(list(keep))))
+        for ocid, by_kind in values.items():
+            for kind, value in by_kind.items():
+                await session.execute(
+                    best.values(ocid=ocid, kind=kind, value=value, updated_at=now)
+                )
+        await session.execute(
+            delete(NewsPending).where(
+                NewsPending.created_at
+                < case(
+                    (NewsPending.kind.in_(KINDS), yesterday),
+                    else_=yesterday - timedelta(days=1),
+                )
+            )
+        )
+        for guild_id, lines in feats.items():
+            for feat in lines:
+                await session.execute(
+                    delete(
+                        NewsPending
+                    ).where(  # 못 보낸 같은 종류의 줄은 새 줄이 대신한다
+                        NewsPending.guild_id == guild_id,
+                        NewsPending.ocid == feat.ocid,
+                        NewsPending.kind == feat.kind,
+                    )
+                )
+                await session.execute(
+                    pg_insert(NewsPending).values(
+                        guild_id=guild_id,
+                        realm=feat.realm.value,
+                        ocid=feat.ocid,
+                        kind=feat.kind,
+                        detail={"value": feat.value},
+                        created_at=now,
+                    )
+                )
+        await session.execute(
+            pg_insert(NoticeState)
+            .values(category=DAILY_KEY, **mark)
+            .on_conflict_do_update(index_elements=["category"], set_=mark)
+        )
+        await session.commit()
+
+
+async def take_pending(session_factory: SessionFactory, guild_id: int) -> list[Feat]:
+    """서버의 보낼 줄을 꺼내면서 지운다. 발송이 실패해도 다시 보내지 않는다."""
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                delete(NewsPending)
+                .where(NewsPending.guild_id == guild_id)
+                .returning(
+                    NewsPending.realm,
+                    NewsPending.ocid,
+                    NewsPending.kind,
+                    NewsPending.detail,
+                )
+            )
+        ).all()
+        await session.commit()
+    return [
+        Feat(Realm(realm), ocid, kind, detail["value"], tuple(detail.get("others", ())))
+        for realm, ocid, kind, detail in rows
+        if kind in KINDS + INSTANT
+        and isinstance(detail.get("value"), int)
+        and isinstance(detail.get("others", []), list)
+    ]
+
+
+# ── 하루 상한 (#128) ────────────────────────────────────────────────────────
+
+
+async def take_card(
+    session_factory: SessionFactory, guild_id: int, realm: Realm, day: date, limit: int
+) -> bool:
+    """오늘의 즉시 카드 한 장을 쓴다. 이미 limit 장을 썼으면 False. 함께 불러도 limit 을 넘지 않는다."""
+    first = pg_insert(NewsCardDay).values(
+        guild_id=guild_id, realm=realm.value, day=day, cards=1
+    )
+    today = NewsCardDay.day == day
+    stmt = first.on_conflict_do_update(
+        index_elements=["guild_id", "realm"],
+        set_={"day": day, "cards": case((today, NewsCardDay.cards + 1), else_=1)},
+        where=~today | (NewsCardDay.cards < limit),
+    ).returning(NewsCardDay.cards)
+    async with session_factory() as session:
+        taken = await session.scalar(stmt)
+        await session.commit()
+    return taken is not None
+
+
+async def add_overflow(
+    session_factory: SessionFactory, guild_id: int, feats: Sequence[Feat], now: datetime
+) -> None:
+    """상한을 넘친 소식을 다음 일일 소식의 줄로 남긴다. 한 사람의 같은 종류도 모두 남긴다."""
+    rows = [
+        {
+            "guild_id": guild_id,
+            "realm": feat.realm.value,
+            "ocid": feat.ocid,
+            "kind": feat.kind,
+            "detail": {"value": feat.value, "others": feat.others},
+            "created_at": now,
+        }
+        for feat in feats
+    ]
+    async with session_factory() as session:
+        await session.execute(pg_insert(NewsPending).values(rows))
+        await session.commit()
+
+
+async def owners(
+    session_factory: SessionFactory, user_ids: Iterable[int], ocids: Iterable[str]
+) -> dict[str, int]:
+    """ocid → user_ids 가운데 그 캐릭터의 주인. 저장하지 않았거나 본인이 뺀 캐릭터는 없다."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(UserCharacter.ocid, UserCharacter.discord_user_id).where(
+                UserCharacter.discord_user_id.in_(list(user_ids)),
+                UserCharacter.ocid.in_(list(ocids)),
+                UserCharacter.excluded.is_(False),
+            )
+        )
+        return {ocid: uid for ocid, uid in rows}
+
+
+# ── 강화 소식 (#125) ────────────────────────────────────────────────────────
+
+_HISTORY_LIMIT = 8.0  # 한 사람. 하루 한도를 다 쓴 키는 다시 시도하느라 12초까지 간다
+_HISTORY_AT_ONCE = 10
+
+
+@dataclass(frozen=True)
+class Switches:
+    """한 서버에서 켠 강화 소식."""
+
+    enhance: bool
+    destroy: bool
+
+    def allow(self, kind: enhance.FeatKind) -> bool:
+        return self.destroy if kind is enhance.FeatKind.DESTROY else self.enhance
+
+
+async def enhance_switches(
+    session_factory: SessionFactory, guild_id: int
+) -> dict[int, Switches]:
+    """참여자 → 켠 것. 둘 다 끈 사람은 빠진다 — 그 사람의 키는 쓰지 않는다."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(
+                NewsMember.discord_user_id,
+                NewsMember.enhance_news,
+                NewsMember.destroy_news,
+            ).where(
+                NewsMember.guild_id == guild_id,
+                NewsMember.discord_user_id.in_(participants(guild_id)),
+                NewsMember.enhance_news | NewsMember.destroy_news,
+            )
+        )
+        return {uid: Switches(on, broken) for uid, on, broken in rows}
+
+
+async def load_marks(
+    session_factory: SessionFactory, user_ids: Iterable[int]
+) -> dict[int, dict[str, datetime]]:
+    """유저 → 이력의 종류 → 마지막으로 본 기록의 시각."""
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(NewsEnhanceMark).where(
+                NewsEnhanceMark.discord_user_id.in_(list(user_ids))
+            )
+        )
+        marks: dict[int, dict[str, datetime]] = {}
+        for row in rows:
+            marks.setdefault(row.discord_user_id, {})[row.kind] = row.seen_at
+        return marks
+
+
+async def save_marks(
+    session_factory: SessionFactory, marks: Mapping[int, Mapping[str, datetime]]
+) -> None:
+    """표시는 뒤로 가지 않는다."""
+    rows = [
+        {"discord_user_id": uid, "kind": kind, "seen_at": at}
+        for uid, by_kind in marks.items()
+        for kind, at in by_kind.items()
+    ]
+    if not rows:
+        return
+    stmt = pg_insert(NewsEnhanceMark).values(rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["discord_user_id", "kind"],
+        set_={"seen_at": func.greatest(NewsEnhanceMark.seen_at, stmt.excluded.seen_at)},
+    )
+    async with session_factory() as session:
+        await session.execute(stmt)
+        await session.commit()
+
+
+async def prune_marks(
+    session_factory: SessionFactory,
+    starforce: Collection[int],
+    potential: Collection[int],
+) -> None:
+    """이제 보지 않는 유저의 표시를 지운다. 다시 켜면 첫 확인이라 쉬는 동안의 강화가 쏟아지지 않는다.
+
+    starforce, potential = 그 이력을 계속 볼 유저.
+    """
+    is_starforce = NewsEnhanceMark.kind == enhance.STAR_SOURCE
+    async with session_factory() as session:
+        for of_kind, keep in ((is_starforce, starforce), (~is_starforce, potential)):
+            await session.execute(
+                delete(NewsEnhanceMark).where(
+                    of_kind, NewsEnhanceMark.discord_user_id.not_in(list(keep))
+                )
+            )
+        await session.commit()
+
+
+async def fetch_feats(
+    deps: Deps, users: Mapping[int, bool], now: datetime
+) -> dict[int, list[tuple[Target, enhance.Feat]]]:
+    """유저 → 지난 확인 뒤의 (캐릭터, 강화 소식). users = 유저 → 큐브와 재설정도 볼지.
+
+    서버와 상관없이 유저마다 한 번만 조회한다. 못 받은 유저는 표시가 그대로라 다음 확인에서 잡힌다.
+    발송이 실패해도 같은 강화를 되풀이하지 않도록 표시를 먼저 저장한다.
+    """
+    if not users:
+        return {}
+    sf = deps.session_factory
+    marks = await load_marks(sf, users)
+    slots = asyncio.Semaphore(_HISTORY_AT_ONCE)
+
+    async def look(target: HistoryTarget) -> enhance.Records | None:
+        uid = target.discord_user_id
+        try:
+            async with slots, asyncio.timeout(_HISTORY_LIMIT):
+                return await _history(deps, target, now, potential=users[uid])
+        except Exception as exc:  # 한 사람의 오류가 모두의 소식을 막지 않는다
+            # 오류의 원문은 적지 않는다 — 키나 이력의 식별자가 들어 있을 수 있다
+            nexon = isinstance(exc, NexonAPIError)
+            reason = exc.code if nexon else type(exc).__name__
+            log.warning("강화 이력 조회 실패 (user=%s): %s", uid, reason)
+            return None
+
+    targets = [
+        target
+        for target in await get_users_history_targets(sf, list(users))
+        if target.api_key_encrypted is not None
+    ]
+    found: dict[int, list[enhance.Feat]] = {}
+    seen: dict[int, dict[str, datetime]] = {}
+    for target, records in zip(
+        targets, await asyncio.gather(*map(look, targets)), strict=True
+    ):
+        if records is not None:
+            uid = target.discord_user_id
+            found[uid], seen[uid] = enhance.pick(records, marks.get(uid, {}), now)
+    await save_marks(sf, seen)
+
+    result: dict[int, list[tuple[Target, enhance.Feat]]] = {}
+    for uid, feats in found.items():
+        if not feats:
+            continue
+        # 저장하지 않았거나 본인이 뺀 캐릭터는 소식에 나오지 않는다
+        mine = {t.nickname: t for t in await get_my_character_targets(sf, uid)}
+        result[uid] = [(mine[f.character], f) for f in feats if f.character in mine]
+    return result
+
+
+async def _history(
+    deps: Deps, target: HistoryTarget, now: datetime, *, potential: bool
+) -> enhance.Records:
+    """강화 소식이 개인 키로 넥슨을 부르는 유일한 곳."""
+    days = enhance.dates(now)
+    stars = await fetch_starforce_records(deps, target, days, now=now)
+    if not potential:
+        return dict(zip(enhance.SOURCES, [stars], strict=False))
+    rolled = await fetch_potential_records(deps, target, days, now=now)
+    return dict(zip(enhance.SOURCES, [stars, *rolled], strict=True))
+
+
+async def picture_url(deps: Deps, ocid: str) -> str | None:
+    """캐릭터 그림의 주소. 받지 못하면 None."""
+    try:
+        return (await deps.nexon.character_basic(ocid)).get("character_image")
+    except NexonAPIError:
+        return None
+
+
 # ── 넥슨 조회 ───────────────────────────────────────────────────────────────
 
 
-async def fetch_current(
-    deps: Deps, targets: Sequence[Target], cache: dict[str, dict] | None = None
-) -> dict[str, Current]:
+async def fetch_current(deps: Deps, targets: Sequence[Target]) -> dict[str, Current]:
     """참여 캐릭터의 현재 레벨·경험치·외형. 실패한 캐릭터는 결과에서 빠진다.
 
-    cache 를 넘기면 여러 서버에 등록된 같은 캐릭터를 한 번만 조회한다.
+    여러 서버에 있는 캐릭터도 한 번만 조회한다. 실패해도 다시 부르지 않는다.
     """
-    seen = {} if cache is None else cache
 
     async def fetch(ocid: str) -> tuple[str, dict]:
-        if ocid not in seen:
-            seen[ocid] = await deps.nexon.character_basic(ocid, fresh=True)
-        return ocid, seen[ocid]
+        return ocid, await deps.nexon.character_basic(ocid, fresh=True)
 
-    outcomes = await fetch_each(
-        targets=targets,
-        nexon=deps.nexon,
-        session_factory=deps.session_factory,
-        command="소식알림",
-        fetch=fetch,
-    )
     result: dict[str, Current] = {}
-    for outcome in outcomes:
-        if not outcome.ok:
+    for target in {t.ocid: t for t in targets}.values():
+        try:
+            [outcome] = await fetch_each(
+                targets=[target],
+                nexon=deps.nexon,
+                session_factory=deps.session_factory,
+                command="소식알림",
+                fetch=fetch,
+            )
+            if not outcome.ok:
+                continue
+            ocid, basic = outcome.data
+            entry = to_entry(basic)
+        except Exception:  # 한 캐릭터의 오류가 모든 서버의 소식을 막지 않는다
+            log.exception("소식 조회 실패 (user=%s)", target.discord_user_id)
             continue
-        ocid, basic = outcome.data
-        entry = to_entry(basic)
         # ocid 가 바뀐 캐릭터는 다음 확인에서 새 ocid 로 첫 확인을 한다.
-        if entry is not None and ocid == outcome.target.ocid:
+        if entry is not None and ocid == target.ocid:
             result[ocid] = Current(
                 entry=entry,
                 image_url=basic.get("character_image"),
                 nickname=basic.get("character_name") or "",
             )
+    return result
+
+
+async def fetch_unions(deps: Deps, targets: Sequence[Target]) -> dict[str, int]:
+    """캐릭터의 유니온 레벨. 실패했거나 기록이 없는 캐릭터는 결과에서 빠진다."""
+    now = datetime.now(KST)
+
+    async def fetch(ocid: str) -> int:
+        return int((await union_latest(deps.nexon, ocid, now))["union_level"])
+
+    result: dict[str, int] = {}
+    for target in targets:
+        try:
+            [outcome] = await fetch_each(
+                targets=[target],
+                nexon=deps.nexon,
+                session_factory=deps.session_factory,
+                command="일일소식",
+                fetch=fetch,
+            )
+        except (KeyError, TypeError, ValueError):  # 유니온이 없는 캐릭터는 빈 값이 온다
+            continue
+        except Exception:  # 한 캐릭터의 오류가 모든 서버의 소식을 막지 않는다
+            log.exception("유니온 조회 실패 (user=%s)", target.discord_user_id)
+            continue
+        if outcome.ok:
+            result[target.ocid] = outcome.data
     return result
 
 
@@ -374,7 +836,6 @@ async def progress_on(deps: Deps, ocid: str, day: date) -> float | None:
 
 async def days_led(
     session_factory: SessionFactory,
-    guild_id: int,
     loser: str,
     winner: str,
     today: date,
@@ -384,14 +845,13 @@ async def days_led(
         rows = (
             await session.execute(
                 select(
-                    ExpSnapshot.snapshot_date,
-                    ExpSnapshot.ocid,
-                    ExpSnapshot.character_level,
-                    ExpSnapshot.exp_rate,
+                    UserExpSnapshot.snapshot_date,
+                    UserExpSnapshot.ocid,
+                    UserExpSnapshot.character_level,
+                    UserExpSnapshot.exp_rate,
                 ).where(
-                    ExpSnapshot.guild_id == guild_id,
-                    ExpSnapshot.ocid.in_([loser, winner]),
-                    ExpSnapshot.snapshot_date >= today - timedelta(days=90),
+                    UserExpSnapshot.ocid.in_([loser, winner]),
+                    UserExpSnapshot.snapshot_date >= today - timedelta(days=90),
                 )
             )
         ).all()

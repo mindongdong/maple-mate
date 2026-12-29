@@ -18,6 +18,7 @@ from .canvas import (
     LINE,
     MUTED,
     NAME,
+    SCALE,
     SIZE_BODY,
     SIZE_NOTE,
     SIZE_SMALL,
@@ -52,7 +53,7 @@ class Stand:
 
 
 def _layout(count: int) -> tuple[int, int, int, float, int]:
-    """(시상대 높이, 단상 폭, 간격, 확대, 좌우 폭). 네다섯 명은 지금의 `/스펙` 만 쓴다."""
+    """(시상대 높이, 단상 폭, 간격, 확대, 좌우 폭). 네다섯 명은 `내 캐릭터 전투력` 만 쓴다."""
     if count >= 4:
         return 420, 138, 6, 2.5, 48
     return 450, 190 if count < 3 else 170, 44, 3, 40
@@ -65,8 +66,8 @@ def render_podium(
     badge: str | None = None,
     frame_ms: int,
 ) -> bytes:
-    """1~3명과 얼굴 칸 0~3개 → GIF 바이트. 그림이 하나도 없으면 실루엣만 있는 한 장짜리."""
-    half = _layout(len(stands))[-1]
+    """1~3명과 얼굴 칸들 → GIF 바이트. 그림이 하나도 없으면 실루엣만 있는 한 장짜리."""
+    bottom, *_, half = _layout(len(stands))
     figures = []  # 사람마다 (프레임들, 발 위치)
     for stand in stands:
         images = [load_character(f) for f in stand.frames]
@@ -76,12 +77,16 @@ def render_podium(
         figures.append((images, max(foot_y(image, half) for image in images)))
 
     count = max((len(images) for images, _ in figures), default=0) or 1
-    frames = [_draw(stands, figures, i, cells, badge) for i in range(count)]
+    below = _draw_below(cells, badge, bottom)
+    frames = [_draw(stands, figures, i, below) for i in range(count)]
     # 프레임마다 팔레트가 다르면 배경이 깜빡인다 — 전 프레임을 이어 붙여 한 팔레트를 뽑는다.
-    width, height = frames[0].size
-    strip = Image.new("RGB", (width, height * count))
-    for i, frame in enumerate(frames):
-        strip.paste(frame, (0, i * height))
+    # 시상대 밑은 프레임마다 같으므로 첫 프레임 것만 넣는다.
+    width, height = below.size
+    podium = bottom * SCALE
+    strip = Image.new("RGB", (width, height + podium * (count - 1)))
+    strip.paste(frames[0])
+    for i, frame in enumerate(frames[1:]):
+        strip.paste(frame.crop((0, 0, width, podium)), (0, height + i * podium))
     palette = strip.quantize(255, dither=Image.Dither.NONE)
     first, *rest = (
         f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames
@@ -91,20 +96,37 @@ def render_podium(
     return out.getvalue()
 
 
+def _draw_below(
+    cells: Sequence[RankCell], badge: str | None, bottom: int
+) -> Image.Image:
+    """시상대 자리를 비워 둔 카드. 얼굴 칸은 한 줄에 셋, 모자란 줄은 가운데로 모은다."""
+    rows = [cells[i : i + 3] for i in range(0, len(cells), 3)]
+    height = bottom + (len(rows) * (CELL_HEIGHT + _GAP) - _GAP + _PAD if rows else 0)
+    c = Canvas(WIDTH, height + (BADGE_ROW - _GAP if badge else 0))
+    width = (WIDTH - _PAD * 2 - _GAP * 2) / 3
+    for i, row in enumerate(rows):
+        x = (WIDTH - len(row) * width - (len(row) - 1) * _GAP) / 2
+        y = bottom + i * (CELL_HEIGHT + _GAP)
+        for j, cell in enumerate(row):
+            draw_rank_cell(c, cell, x + j * (width + _GAP), y, width)
+    if badge:
+        c.badge(badge)
+    return c.image
+
+
 def _draw(
     stands: Sequence[Stand],
     figures: list,
     frame: int,
-    cells: Sequence[RankCell],
-    badge: str | None,
+    below: Image.Image,
 ) -> Image.Image:
     count = len(stands)
     bottom, column, gap, zoom, half = _layout(count)
     floor = bottom - _FLOOR_FROM_BOTTOM
     left = (WIDTH - count * column - (count - 1) * gap) / 2
 
-    height = bottom + (CELL_HEIGHT + _PAD if cells else 0)
-    c = Canvas(WIDTH, height + (BADGE_ROW - _GAP if badge else 0))
+    c = Canvas(WIDTH, below.height // SCALE)
+    c.image.paste(below)
     # 낮은 단상부터 그린다 — 날개·망토가 옆의 높은 단상의 숫자를 가리지 않게.
     for i in sorted(range(count), key=lambda i: (stands[i].ratio, -i)):
         stand, (images, foot) = stands[i], figures[i]
@@ -135,18 +157,11 @@ def _draw(
         rank_color = ACCENT if stand.accent else MUTED
         c.text(center, floor + 13, rank, SIZE_NOTE, rank_color, bold=True)
         room = column + gap - 4
-        name = c.fit(c.printable(stand.name), SIZE_BODY, True, room)
+        name = c.fit(stand.name, SIZE_BODY, True, room)
         c.text(center, floor + 35, name, SIZE_BODY, NAME, bold=True)
         me = " (나)" if stand.mine else ""
         room -= int(c.width(me, SIZE_NOTE, False))
-        owner = c.fit(c.printable(stand.owner), SIZE_NOTE, False, room)
+        owner = c.fit(stand.owner, SIZE_NOTE, False, room)
         c.text(center, floor + 62, (owner + me).strip(), SIZE_NOTE, MUTED)
     c.box(34, floor, WIDTH - 34, floor + 3, 1, LINE)
-
-    width = (WIDTH - _PAD * 2 - _GAP * 2) / 3
-    x = (WIDTH - len(cells) * width - (len(cells) - 1) * _GAP) / 2
-    for i, cell in enumerate(cells):
-        draw_rank_cell(c, cell, x + i * (width + _GAP), bottom, width)
-    if badge:
-        c.badge(badge)
     return c.image

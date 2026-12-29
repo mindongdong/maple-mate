@@ -1,4 +1,4 @@
-"""`/캐릭터목록`·등록 완료 그림 — 나란히 선 캐릭터 (순수 렌더, ADR-0033)."""
+"""캐릭터 목록 그림 — 나란히 선 캐릭터 (순수 렌더, ADR-0033)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from .canvas import (
     DARK,
     MUTED,
     NAME,
-    SIZE_BODY,
-    SIZE_HERO,
     SIZE_NOTE,
     SIZE_SMALL,
     TILE,
@@ -43,7 +41,7 @@ def _level(level: int | None) -> str:
 
 
 def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
-    """등록 캐릭터 1~10명 → PNG. 한 줄에 5명, 3명 이하면 크게."""
+    """등록 캐릭터 → PNG. 한 줄에 5명, 3명 이하면 크게. limit 을 넘으면(자동 저장, 옛 등록) 개수만 적는다."""
     large = len(tiles) <= 3
     columns = 3 if large else _PER_ROW
     zoom = 3 if large else 2
@@ -53,7 +51,8 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
     rows = -(-len(tiles) // columns)
     c = Canvas(_W, _HEADER + rows * (tile_h + _GAP) - _GAP + _PAD)
 
-    c.heading(22, "내 캐릭터", f"{len(tiles)} / {limit}")
+    count = f"{len(tiles)} / {limit}" if len(tiles) <= limit else f"{len(tiles)}개"
+    c.heading(22, "내 캐릭터", count)
 
     for i, tile in enumerate(tiles):
         x = _PAD + (i % columns) * (tile_w + _GAP)
@@ -83,17 +82,4 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
             )
         else:
             c.text(center, y + body_h + 38, level, SIZE_NOTE, MUTED)
-    return c.png()
-
-
-def render_registered(
-    name: str, level: int | None, world: str | None, image: bytes | None
-) -> bytes:
-    """방금 등록한 캐릭터 한 명 → PNG."""
-    c = Canvas(_W, 320)
-    c.character(load_character(image), 150, 290, zoom=3.5, half=36, height=78)
-    c.text(290, 104, "등록 완료!", SIZE_BODY, ACCENT, bold=True, anchor="la")
-    c.text(290, 134, name, SIZE_HERO, NAME, bold=True, anchor="la")
-    detail = " · ".join(filter(None, [_level(level), world]))
-    c.text(290, 182, detail, SIZE_BODY, MUTED, anchor="la")
     return c.png()

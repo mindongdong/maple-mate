@@ -1,6 +1,57 @@
+import sys
+from collections.abc import Iterator
+
+import discord
 import pytest
 
+from maple_mate.news import newcomer
+from maple_mate.onboarding import start
 from maple_mate.registration import realm
+from maple_mate.scheduler import commands as scheduler
+
+from .compare_helpers import server  # noqa: F401  /비교 테스트의 가짜 서버
+from .permission_table import find
+
+
+@pytest.fixture(autouse=True)
+def listed_buttons(monkeypatch) -> Iterator[list[str]]:
+    """봇이 만드는 버튼, 메뉴, 입력창의 custom_id 가 모두 권한 표에 있다(#141).
+
+    id 를 어떻게 적거나 이어 붙였든, 어느 글에 달리든 만들 때 본다. 목록은 표에 없는 것이다.
+    """
+    unlisted: list[str] = []
+
+    def watch(item: type) -> None:
+        init = item.__init__
+
+        def __init__(self, *args, **kwargs) -> None:
+            init(self, *args, **kwargs)
+            maker = sys._getframe(1).f_globals["__name__"]
+            custom_id = kwargs.get("custom_id")
+            if maker.startswith("maple_mate.") and custom_id is not None:
+                if find(custom_id) is None:
+                    unlisted.append(custom_id)
+
+        monkeypatch.setattr(item, "__init__", __init__)
+
+    for item in (discord.ui.Button, discord.ui.Modal, *_SELECTS):
+        watch(item)
+    yield unlisted
+    assert unlisted == [], "tests/permission_table.py 에 줄을 더한다"
+
+
+_SELECTS = [
+    *(discord.ui.Select, discord.ui.ChannelSelect, discord.ui.UserSelect),
+    *(discord.ui.RoleSelect, discord.ui.MentionableSelect),
+]
+
+
+@pytest.fixture(autouse=True)
+def forget_presses():
+    """앞 테스트가 누른 수를 잊는다. 가짜 클릭은 모두 같은 시각에 누른 것이라 그냥 두면 쌓인다."""
+    shared = start._OPENS_IN_GUILD, start._SUBMITS_IN_GUILD, newcomer._ONCE_A_DAY
+    for cooldown in (*shared, *scheduler._OPEN_COOLDOWNS.values()):
+        cooldown._buckets.clear()
 
 
 @pytest.fixture

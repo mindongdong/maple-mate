@@ -11,14 +11,7 @@ from maple_mate.bot.canvas import SCALE
 
 _CHARACTERS = Path(__file__).resolve().parents[1] / "site/scripts/characters"
 # 리뉴얼에서 없애거나 새로 그릴 카드. 갤러리와 토큰 검사에서 빠진다. 그 이슈가 줄을 뺀다.
-OLD_CARDS = {
-    "bitik_card.py",
-    "item_card.py",
-    "leaderboard_image.py",
-    "scheduler_card.py",
-    "spec_card.py",
-    "table_image.py",
-}
+OLD_CARDS = {"leaderboard_image.py", "spec_card.py"}
 PICTURE = (_CHARACTERS / "mage_A00_E02.png").read_bytes()  # 주황·회색이 없는 그림
 
 
@@ -42,6 +35,23 @@ def painted(image: Image.Image, color, box=None, *, near=8) -> tuple[float, ...]
         return None
     x1, y1, x2, y2 = (v / SCALE for v in found)
     return left + x1, top + y1, left + x2, top + y2
+
+
+def text_boxes(monkeypatch) -> list[tuple]:
+    """그리는 글을 (글, 글자가 칠해지는 네모, 그림 크기) 로 모은다(실제 픽셀)."""
+    from maple_mate.bot.canvas import Canvas
+
+    drawn: list[tuple] = []
+    original = Canvas.text
+
+    def text(self, x, y, value, size, fill, *, bold=False, anchor="ma"):
+        at, font = (x * SCALE, y * SCALE), self.font(size, bold)
+        box = self.draw.textbbox(at, value, font=font, anchor=anchor)
+        drawn.append((value, box, self.image.size))
+        original(self, x, y, value, size, fill, bold=bold, anchor=anchor)
+
+    monkeypatch.setattr(Canvas, "text", text)
+    return drawn
 
 
 def texts(monkeypatch) -> list[tuple]:

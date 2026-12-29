@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from maple_mate.bot.embeds import DATA_SOURCE
@@ -50,7 +52,13 @@ def _deps(nexon):
 def patched(monkeypatch):
     """notice_service DB 함수·broadcast·error_log·DM 을 페이크로 교체하고 호출을 기록한다."""
     calls: list = []
-    state = {"channels": [(1, 100)], "last_ids": {}, "dm_users": [], "dmed": []}
+    state = {
+        "channels": [(1, 100)],
+        "last_ids": {},
+        "dm_users": [],
+        "dmed": [],
+        "dms": [],
+    }
 
     async def enabled_notice_channels(sf):
         calls.append("channels")
@@ -69,8 +77,9 @@ def patched(monkeypatch):
         calls.append(("broadcast", tuple(i.notice_id for i in items)))
         return len(channels)
 
-    async def send_dm(bot, user_id, **kwargs):
+    async def send_alert(bot, sf, user_id, **kwargs):
         state["dmed"].append(user_id)
+        state["dms"].append(kwargs)
         return True
 
     async def record(sf, **kwargs):
@@ -87,7 +96,7 @@ def patched(monkeypatch):
         scheduler.notice_service, "set_last_notice_id", set_last_notice_id
     )
     monkeypatch.setattr(scheduler, "broadcast_notices", broadcast_notices)
-    monkeypatch.setattr(scheduler, "send_dm", send_dm)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     monkeypatch.setattr(scheduler.error_log, "record", record)
     return calls, state
 
@@ -203,6 +212,34 @@ async def test_no_channels_no_subs_skips_nexon(patched):
     assert calls == ["channels"]  # 채널·구독자 0 → 넥슨 호출 안 함
 
 
+async def test_dm_ends_with_scheduler_buttons(patched):
+    """공지가 두 메시지로 나뉘면 마지막에만 붙는다(#180)."""
+    calls, state = patched
+    state["last_ids"] = {"notice": 100, "notice-update": 200}
+    state["dm_users"] = [10]
+    nexon = _Nexon(calls, notice_raw=_raw(*range(101, 113)), update_raw=_raw(200))
+    await scheduler.run_notice_job(bot=object(), deps=_deps(nexon))
+    first, last = state["dms"]
+    assert (len(first["embeds"]), len(last["embeds"])) == (10, 2)
+    assert "view" not in first
+    assert [(b.label, b.custom_id) for b in last["view"].children] == [
+        ("스케줄러 열기", "mm:sch:open"),
+        ("알림 설정", "mm:sch:open:alert"),
+    ]
+
+
+async def test_channel_notice_has_no_scheduler_buttons():
+    sent: list[dict] = []
+
+    async def send(**kwargs):
+        sent.append(kwargs)
+
+    bot = SimpleNamespace(get_channel=lambda channel_id: SimpleNamespace(send=send))
+    item = NoticeItem(notice_id=1, title="점검", url="https://x/1", date_text="오늘")
+    assert await scheduler.broadcast_notices(bot, [(1, 100)], [item]) == 1
+    assert [set(message) for message in sent] == [{"embeds"}]
+
+
 async def test_dm_failure_skips_to_next_user(patched, monkeypatch):
     calls, state = patched
     state["channels"] = []
@@ -210,11 +247,11 @@ async def test_dm_failure_skips_to_next_user(patched, monkeypatch):
     state["dm_users"] = [10, 20]
     attempted: list[int] = []
 
-    async def send_dm(bot, user_id, **kwargs):
+    async def send_alert(bot, sf, user_id, **kwargs):
         attempted.append(user_id)
         return user_id != 10  # 10 은 DM 차단
 
-    monkeypatch.setattr(scheduler, "send_dm", send_dm)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     nexon = _Nexon(calls, notice_raw=_raw(101), update_raw=[])
     await scheduler.run_notice_job(bot=object(), deps=_deps(nexon))
     assert attempted == [10, 20]  # 차단된 10 이후에도 20 시도

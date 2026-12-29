@@ -1,0 +1,58 @@
+"""순위와 카드에 설 사람 (순수). 누가 부르든 순위는 같고, 자리만 누른 사람을 따른다."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from .context import Player
+
+
+@dataclass(frozen=True)
+class Place:
+    player: Player
+    value: float
+    rank: int
+    tied: bool  # 공동 순위
+
+
+def rank(values: Mapping[Player, float]) -> list[Place]:
+    """앞선 사람부터. 값이 같으면 캐릭터 이름, 캐릭터 순이라 누가 불러도 같은 사람이 먼저 선다."""
+    order = sorted(values, key=lambda p: (-values[p], p.nickname, p.ocid))
+    ranked = [values[p] for p in order]
+    return [
+        Place(p, values[p], ranked.index(values[p]) + 1, ranked.count(values[p]) > 1)
+        for p in order
+    ]
+
+
+def index_of(places: Sequence[Place], me: int) -> int | None:
+    return next(
+        (i for i, p in enumerate(places) if p.player.discord_user_id == me), None
+    )
+
+
+def podium(places: Sequence[Place]) -> list[Place]:
+    """시상대의 왼쪽부터 2위, 1위, 3위. 둘이면 앞선 사람이 오른쪽."""
+    first, *others = places[:3]
+    return [*others[:1], first, *others[1:]]
+
+
+def below(places: Sequence[Place], me: int) -> list[Place]:
+    """시상대 밑의 한 줄 — 시상대에 서지 못한 나와 바로 위아래 친구. 시상대에 선 친구는 뺀다."""
+    i = index_of(places, me)
+    if i is None or i < 3:
+        return []
+    return list(places[max(i - 1, 3) : i + 2])
+
+
+def pair(places: Sequence[Place], users: Sequence[int]) -> list[Place]:
+    """이 사람들만. 뒤 → 앞이라 앞선 사람이 오른쪽에 선다."""
+    return [p for p in reversed(places) if p.player.discord_user_id in users]
+
+
+def neighbors(places: Sequence[Place], me: int) -> list[Place]:
+    """레벨 카드에 나란히 설 나와 바로 위아래 친구. 뒤 → 앞. 내가 없으면 상위 세 명."""
+    i = index_of(places, me)
+    line = places[:3] if i is None else places[max(i - 1, 0) : i + 2]
+    return list(reversed(line))

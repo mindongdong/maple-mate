@@ -4,15 +4,12 @@
   - 레벨 매칭 불필요 — 레코드에 `item_level` 이 직접 있음(equipment_level·unmatched 제보 없음).
   - 두 엔드포인트 합산 — `history/cube` + `history/potential` 둘 다 페치(캐시 type 둘).
 
-집계는 순수함수 `aggregate_potential`:
-  - 사용 큐브/재설정 횟수.
+집계는 순수함수 `aggregate_potential`. 쓴 메소는 내지 않는다(`luck.py`):
   - 등업: cube+reset 합쳐 `result == "성공"` 인 레코드를 **종류별(잠재/에디)** from-등급 카운트
     (레전드리·미상 from 제외). 종류는 `_kind_of` 로 가르고 from-등급은 그 종류의 before 최고 등급
     (잠재=before_pot·에디=before_add) — 종류 무시하고 before_pot 만 보면 에디 등업이 잠재로
     오집계된다(ADR-0015). ⚠️ "성공"=등급 상승 가정은 G1 미니스파이크 전엔 미검증(potential-handoff.md).
     레전드리(종착) from 은 버킷에서 빠지므로 엔드게임 동급 재롤은 자연히 등업에서 제외된다.
-  - 메소: meso_cost(단가표, G2) 주입 시만 합산. 미주입이면 None('사용 메소' 컬럼 숨김, D3).
-  - 단일 대상 보조: 큐브종류 분포·등급별 재설정 횟수(잠재/에디).
 """
 
 from __future__ import annotations
@@ -22,22 +19,15 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Protocol
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
+from ..registration.key_state import watch
 from .cache import is_cache_fresh
 from .models import HistoryCache
-
-# 기간·대상은 스타포스와 공유(재사용 — 새로 만들지 않는다).
-from .service import (  # noqa: F401  (재노출: 명령 계층이 이 모듈에서 import)
-    DEFAULT_PRESET,
-    HistoryTarget,
-    get_history_targets,
-    resolve_period,
-)
+from .service import HistoryTarget
 
 log = logging.getLogger(__name__)
 
@@ -69,10 +59,7 @@ class CubeRecord:
     before_add: tuple[str, ...]
     after_add: tuple[str, ...]
     date_create: str
-    # 사용 후 옵션 텍스트(예: "보스 몬스터 공격 시 데미지 : +40%"). /비틱 끝 옵션 풀표시용.
-    after_pot_values: tuple[str, ...] = ()
-    after_add_values: tuple[str, ...] = ()
-    character_name: str = ""  # 계정 전체화 — /비틱만 대표 닉으로 필터
+    character_name: str = ""  # 계정 전체 기록에서 누구의 것인지
 
 
 @dataclass(frozen=True)
@@ -91,16 +78,13 @@ class ResetRecord:
     before_add: tuple[str, ...]
     after_add: tuple[str, ...]
     date_create: str
-    # 사용 후 옵션 텍스트. /비틱 끝 옵션 풀표시용(CubeRecord 와 동일).
-    after_pot_values: tuple[str, ...] = ()
-    after_add_values: tuple[str, ...] = ()
-    character_name: str = ""  # 계정 전체화 — /비틱만 대표 닉으로 필터
+    character_name: str = ""  # 계정 전체 기록에서 누구의 것인지
 
 
-# ── 잠재 종류 판정 (단일 출처 — /비틱·/잠재 공유, ADR-0015) ─────────────────
+# ── 잠재 종류 판정 (단일 출처, ADR-0015) ────────────────────────────────────
 #
 # 잠재는 잠재능력(pot)/에디셔널 잠재능력(add) 두 종류다. 큐브는 cube_type, 메소 재설정은
-# potential_type 에 종류가 담긴다. 이력류 도메인이 자연 거처라 여기 두고 /비틱이 import 한다.
+# potential_type 에 종류가 담긴다.
 
 POTENTIAL_KIND = "잠재능력"
 ADDITIONAL_KIND = "에디셔널 잠재능력"
@@ -121,13 +105,6 @@ def _grades(options: object) -> tuple[str, ...]:
     return tuple(o.get("grade", "") for o in options if isinstance(o, dict))
 
 
-def _values(options: object) -> tuple[str, ...]:
-    """넥슨 옵션 배열 → 옵션 텍스트 튜플. _grades 와 동일 규약."""
-    if not isinstance(options, list):
-        return ()
-    return tuple(o.get("value", "") for o in options if isinstance(o, dict))
-
-
 def _int(value: object) -> int:
     try:
         return int(value)  # type: ignore[arg-type]
@@ -141,7 +118,7 @@ _NON_CUBE_TYPES = frozenset({"펄스 인핸서"})
 
 
 def parse_cube_records(records: Sequence[dict]) -> list[CubeRecord]:
-    """넥슨 cube 레코드 → CubeRecord 목록(계정 전체, 순수). character_name 보존(/비틱 필터용).
+    """넥슨 cube 레코드 → CubeRecord 목록(계정 전체, 순수). character_name 보존.
 
     특수 재화 재설정(_NON_CUBE_TYPES, 펄스 인핸서)은 큐브가 아니라 제외한다.
     """
@@ -163,8 +140,6 @@ def parse_cube_records(records: Sequence[dict]) -> list[CubeRecord]:
                 before_add=_grades(r.get("before_additional_potential_option")),
                 after_add=_grades(r.get("after_additional_potential_option")),
                 date_create=r.get("date_create", ""),
-                after_pot_values=_values(r.get("after_potential_option")),
-                after_add_values=_values(r.get("after_additional_potential_option")),
                 character_name=r.get("character_name", ""),
             )
         )
@@ -172,7 +147,7 @@ def parse_cube_records(records: Sequence[dict]) -> list[CubeRecord]:
 
 
 def parse_reset_records(records: Sequence[dict]) -> list[ResetRecord]:
-    """넥슨 potential 레코드 → ResetRecord 목록(계정 전체, 순수). character_name 보존(/비틱 필터용)."""
+    """넥슨 potential 레코드 → ResetRecord 목록(계정 전체, 순수). character_name 보존."""
     out: list[ResetRecord] = []
     for r in records:
         out.append(
@@ -189,8 +164,6 @@ def parse_reset_records(records: Sequence[dict]) -> list[ResetRecord]:
                 before_add=_grades(r.get("before_additional_potential_option")),
                 after_add=_grades(r.get("after_additional_potential_option")),
                 date_create=r.get("date_create", ""),
-                after_pot_values=_values(r.get("after_potential_option")),
-                after_add_values=_values(r.get("after_additional_potential_option")),
                 character_name=r.get("character_name", ""),
             )
         )
@@ -271,7 +244,10 @@ async def fetch_potential_records(
             deps.session_factory, account_key, CUBE_TYPE, query_date, now
         )
         if cached_cube is None:
-            cached_cube = await deps.nexon.cube_history(api_key, date_iso)
+            async with watch(
+                deps.session_factory, target.discord_user_id, target.api_key_encrypted
+            ):
+                cached_cube = await deps.nexon.cube_history(api_key, date_iso)
             await _store(
                 deps.session_factory,
                 account_key,
@@ -286,7 +262,10 @@ async def fetch_potential_records(
             deps.session_factory, account_key, RESET_TYPE, query_date, now
         )
         if cached_reset is None:
-            cached_reset = await deps.nexon.potential_history(api_key, date_iso)
+            async with watch(
+                deps.session_factory, target.discord_user_id, target.api_key_encrypted
+            ):
+                cached_reset = await deps.nexon.potential_history(api_key, date_iso)
             await _store(
                 deps.session_factory,
                 account_key,
@@ -306,13 +285,6 @@ async def fetch_potential_records(
 # ── 집계 (순수) ────────────────────────────────────────────────────────────
 
 
-class MesoCostModel(Protocol):
-    """잠재 메소 단가 모델(G2). potential_cost 모듈이 구조적으로 만족 — 의존성 주입(순수 유지)."""
-
-    def appraisal_cost(self, item_level: int) -> int: ...
-    def reset_cost(self, item_level: int, grade: str, potential_type: str) -> int: ...
-
-
 @dataclass(frozen=True)
 class PotentialSummary:
     """대상 1명의 잠재 집계 결과.
@@ -320,25 +292,10 @@ class PotentialSummary:
     tierups_pot/tierups_add = 종류별(잠재/에디) from-등급별 등업 횟수(레어/에픽/유니크,
       0건 제외, 등급 오름차순). 종류마다 자기 before 배열(잠재=before_pot, 에디=before_add)에서
       from-등급을 뽑는다 — 이전엔 항상 before_pot 만 봐 에디 등업이 잠재로 오집계됐다(ADR-0015).
-    메소(total/appraisal/reset) = cost 모델 주입 시만 산출(G2). 미주입이면 None('사용 메소' 숨김).
-      total_meso = appraisal_meso(큐브 감정비 합) + reset_meso(메소 재설정비 합).
-    by_cube_type/by_grade = 단일 대상 보조 노출용(다인 비교 시 미사용).
     """
 
-    cube_count: int
-    reset_count: int
     tierups_pot: tuple[tuple[str, int], ...]
     tierups_add: tuple[tuple[str, int], ...]
-    total_meso: int | None
-    appraisal_meso: int | None  # 큐브 감정비 합
-    reset_meso: int | None  # 메소 잠재/에디 재설정비 합
-    by_cube_type: tuple[tuple[str, int], ...]
-    by_grade: tuple[tuple[str, int, int], ...]  # (등급, 잠재 횟수, 에디 횟수)
-
-    @property
-    def total_resets(self) -> int:
-        """잠재 재설정 전체 횟수 = 큐브 사용 + 메소 직접 재설정(둘 다 재설정 행위라 합산)."""
-        return self.cube_count + self.reset_count
 
     @property
     def tierup_total(self) -> int:
@@ -367,22 +324,10 @@ def _tierup_from(result: str, before: tuple[str, ...]) -> str | None:
     return g if g in TIERUP_FROM_GRADES else None
 
 
-def _cost_grade(before: tuple[str, ...], fallback: str) -> str:
-    """재설정 비용 기준 등급 = 재설정 시점(before) 최고 등급. before 비면 fallback(현재 등급)."""
-    g = _from_grade(before)
-    return g if g is not None else fallback
-
-
 def aggregate_potential(
-    cubes: Sequence[CubeRecord],
-    resets: Sequence[ResetRecord],
-    *,
-    cost: MesoCostModel | None = None,
+    cubes: Sequence[CubeRecord], resets: Sequence[ResetRecord]
 ) -> PotentialSummary:
-    """큐브+재설정 → 사용 큐브·재설정·등업(from-등급별)·(메소)·단일 대상 보조 분포. 순수함수."""
-    cube_count = len(cubes)
-    reset_count = len(resets)
-
+    """큐브+재설정 → 등업(from-등급별). 순수함수."""
     # 등업: cube+reset 합쳐 성공·등급상승만 종류별(잠재/에디) from-등급 카운트.
     # 종류는 _kind_of 로 가르고, 잠재는 before_pot·에디는 before_add 에서 from 을 뽑는다
     # (이전엔 항상 before_pot 만 봐 에디 등업이 잠재로 샜다, ADR-0015).
@@ -400,49 +345,4 @@ def aggregate_potential(
     tierups_pot = tuple((g, bucket_pot[g]) for g in TIERUP_FROM_GRADES if bucket_pot[g])
     tierups_add = tuple((g, bucket_add[g]) for g in TIERUP_FROM_GRADES if bucket_add[g])
 
-    # 메소(G2): cost 모델 주입 시만. 큐브=감정비(레벨), 재설정=단가(레벨 구간×등급, 잠재/에디).
-    total_meso: int | None
-    appraisal_meso: int | None
-    reset_meso: int | None
-    if cost is None:
-        total_meso = appraisal_meso = reset_meso = None
-    else:
-        appraisal_meso = sum(cost.appraisal_cost(c.item_level) for c in cubes)
-        reset_meso = 0
-        for r in resets:
-            if "에디" in r.potential_type:  # 에디 재설정은 에디 옵션 등급으로 단가 결정
-                grade = _cost_grade(r.before_add, r.add_grade)
-            else:
-                grade = _cost_grade(r.before_pot, r.pot_grade)
-            reset_meso += cost.reset_cost(r.item_level, grade, r.potential_type)
-        total_meso = appraisal_meso + reset_meso
-
-    # 단일 대상 보조: 큐브종류 분포(내림차순) + 등급별 재설정 횟수(잠재/에디).
-    cube_types: Counter[str] = Counter(c.cube_type for c in cubes if c.cube_type)
-    by_cube_type = tuple(cube_types.most_common())
-
-    pot_by_grade: Counter[str] = Counter()
-    add_by_grade: Counter[str] = Counter()
-    for rec in (*cubes, *resets):
-        if rec.pot_grade in GRADE_ORDER:
-            pot_by_grade[rec.pot_grade] += 1
-        if rec.add_grade in GRADE_ORDER:
-            add_by_grade[rec.add_grade] += 1
-    grades_seen = sorted(
-        set(pot_by_grade) | set(add_by_grade),
-        key=lambda g: GRADE_ORDER[g],
-        reverse=True,
-    )
-    by_grade = tuple((g, pot_by_grade[g], add_by_grade[g]) for g in grades_seen)
-
-    return PotentialSummary(
-        cube_count=cube_count,
-        reset_count=reset_count,
-        tierups_pot=tierups_pot,
-        tierups_add=tierups_add,
-        total_meso=total_meso,
-        appraisal_meso=appraisal_meso,
-        reset_meso=reset_meso,
-        by_cube_type=by_cube_type,
-        by_grade=by_grade,
-    )
+    return PotentialSummary(tierups_pot=tierups_pot, tierups_add=tierups_add)

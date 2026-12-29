@@ -28,6 +28,9 @@ KST = timezone(timedelta(hours=9))
 # 환경변수로 노출하지 않는다(ADR-0004). 앱 키 간격은 생성자 `throttle`(NEXON_THROTTLE).
 PERSONAL_KEY_THROTTLE = 0.2
 
+# 이만큼(초) 쓰지 않은 키의 간격은 잊는다.
+BUCKET_IDLE = 60.0
+
 # 최신(date 무지정) 스펙 응답 캐시 TTL(초). 스펙류는 일 단위(D-1) 스냅샷이라
 # 30분 stale 무해(작업지시서 D5). date 지정 호출은 비캐시(CombatPowerCache 담당).
 SPEC_CACHE_TTL = 30 * 60
@@ -41,6 +44,7 @@ SPEC_CACHE_MAX = 100
 IMAGE_MAX_BYTES = 1_000_000
 IMAGE_MAX_SIDE = 1000  # 한 변(px)
 IMAGE_FORMATS = ("PNG", "GIF", "JPEG", "WEBP")
+IMAGE_CACHE_MAX = 500  # 기억하는 아이콘 수. 넘으면 먼저 받은 것부터 버린다
 
 
 # 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
@@ -136,12 +140,12 @@ class NexonClient:
             transport=transport,
         )
         # 키별 스로틀 버킷(ADR-0004): None=앱 키, 그 외=해당 개인 키. in-memory 라
-        # 단일 프로세스 전제(단계 3 분산 시 Redis 리미터로 대체). entry 수는
-        # 활성 개인 키 수(≈등록 유저 수) 수준이라 정리 로직 불요.
+        # 단일 프로세스 전제(단계 3 분산 시 Redis 리미터로 대체). 입력창에 넣어 본 키마다
+        # 생기므로 새 키가 올 때 쓰지 않는 것을 지운다.
         self._buckets: dict[str | None, _ThrottleBucket] = {}
         self._image_cache: dict[
             str, bytes
-        ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 영구 캐시)
+        ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 기한 없음)
         # 앱 키로 한 마지막 호출의 (상태, 시각). 아직 부른 적이 없으면 None.
         self.app_key_result: tuple[str, datetime] | None = None
         # 최신 스펙 단기 캐시(D5): ocid 또는 길드 키 → (첫 조회 시각 monotonic, path → 응답).
@@ -164,6 +168,7 @@ class NexonClient:
             return
         bucket = self._buckets.get(api_key)
         if bucket is None:
+            self._forget_idle_buckets()
             bucket = self._buckets[api_key] = _ThrottleBucket()
         async with bucket.lock:
             now = time.monotonic()
@@ -171,6 +176,12 @@ class NexonClient:
             if wait > 0:
                 await asyncio.sleep(wait)
             bucket.next_allowed = time.monotonic() + interval
+
+    def _forget_idle_buckets(self) -> None:
+        old = time.monotonic() - BUCKET_IDLE
+        for key, bucket in list(self._buckets.items()):
+            if bucket.next_allowed < old and not bucket.lock.locked():
+                del self._buckets[key]
 
     async def _request(
         self, path: str, *, api_key: str | None = None, **params: object
@@ -201,12 +212,13 @@ class NexonClient:
                     attempt += 1
                     await asyncio.sleep(self._retry_wait * attempt)
                     continue
+                # 원문에는 보낸 요청의 값이 섞일 수 있어 종류만 남긴다.
                 raise NexonAPIError(
                     "TIMEOUT",
-                    str(exc),
+                    type(exc).__name__,
                     http_status=None,
                     error_class=ErrorClass.TIMEOUT,
-                ) from exc
+                ) from None
 
             if response.status_code == 200:
                 return response.json()
@@ -225,6 +237,8 @@ class NexonClient:
                 )
                 await asyncio.sleep(self._retry_wait * attempt)
                 continue
+            # 응답이 키를 되돌려 줘도 로그와 error_log 에 남지 않게 지운다.
+            message = str(message or "").replace(api_key or self._app_key, "***")
             raise NexonAPIError(
                 code, message, http_status=response.status_code, error_class=error_class
             )
@@ -238,7 +252,7 @@ class NexonClient:
         실패는 NexonAPIError(TIMEOUT)로 raise (호출자가 잡아 아이콘 없이 렌더).
         봇이 여는 외부 이미지는 모두 여기를 지난다 — 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
 
-        cache=False: 영구 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
+        cache=False: 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
         max_retry: 재시도 횟수(미지정 = 클라이언트 기본). 꾸밈용은 0 으로 빨리 포기한다.
         """
         retries = self._max_retry if max_retry is None else max_retry
@@ -265,6 +279,8 @@ class NexonClient:
             _check_image(data)
             if cache:
                 self._image_cache[url] = data
+                if len(self._image_cache) > IMAGE_CACHE_MAX:
+                    del self._image_cache[next(iter(self._image_cache))]
             return data
 
     async def _download_image(self, url: str) -> bytes:
@@ -295,11 +311,19 @@ class NexonClient:
 
         G0 스파이크(2026-10-16) 실측: 필드 = ocid·character_name·world_name·character_class·
         character_level, ocid 는 공개 `/id` 와 동일, 레벨은 실시간, 96개 0.15s. 키 무효면 AUTH_INVALID.
+        목록이 깨진 계정이 하나라도 있으면 오류다 — 나머지만 주면 그 계정의 캐릭터가 사라진 것으로 보인다.
         """
         data = await self._request("maplestory/v1/character/list", api_key=api_key)
         chars: list[dict] = []
         for account in data.get("account_list") or []:
-            chars.extend(account.get("character_list") or [])
+            listed = (
+                account.get("character_list") if isinstance(account, dict) else None
+            )
+            if not isinstance(listed, list):
+                raise NexonAPIError(
+                    "CHARACTER_LIST", "캐릭터 목록이 없는 계정", http_status=200
+                )
+            chars.extend(listed)
         return chars
 
     async def verify_personal_key(self, api_key: str) -> bool:

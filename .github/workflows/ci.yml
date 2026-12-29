@@ -44,14 +44,14 @@ jobs:
       # 표 이미지 렌더링 테스트용 한글 폰트 (canvas._FONT_CANDIDATES 리눅스 경로)
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
       - run: uv sync --frozen
-      # live 마커는 pyproject addopts(-m 'not live')로 기본 제외 — 오프라인 실행
+      # live·db 마커는 pyproject addopts로 기본 제외 — 오프라인 실행
       - run: uv run pytest
 
   migrations:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18  # 운영 DB와 같은 버전
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -72,9 +72,28 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
+      # QA 순회가 카드에 그린 이름을 읽는다. 한글 글꼴이 없으면 이름이 잘린다 (#151)
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
       - run: uv sync --frozen
       - run: uv run alembic upgrade head
       - run: uv run alembic check
+      # 백업 이미지로 가짜 저장소에 올렸다가 새 DB에 복구해 본다
+      - run: bash ops/backup/ci_test.sh
+        env:
+          S3_IMAGE: motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+      # 저장소 비밀 없이 빌드하고, 올리지 않는다
+      - run: docker build -t maple-mate .
+      - name: 이미지가 root가 아닌 사용자로 뜬다
+        run: |
+          run() { docker run --rm --network host -e DATABASE_URL maple-mate "$@"; }
+          uid=$(run id -u)
+          [ "$uid" != 0 ] || { echo "::error::root로 돈다"; exit 1; }
+          run uv run --no-sync python -c "from maple_mate.bot.canvas import _load_fonts; assert _load_fonts(20)[0].getname()[0] == 'NanumGothic'"
+          # 운영 명령을 그대로 실행한다. 마이그레이션을 지나 설정 확인에서 멈춰야 맞다
+          out=$(run 2>&1) || true
+          echo "$out"
+          grep -q "기동 거부" <<< "$out"
+      - run: TEST_DATABASE_URL="$DATABASE_URL" uv run pytest -m db
 
   secrets:
     runs-on: ubuntu-latest
@@ -119,3 +138,14 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
           scan source --config /repo/.github/osv-scanner.toml
           --lockfile /repo/uv.lock --lockfile /repo/site/package-lock.json
+
+  # 마이그레이션이 든 PR은 승인받아도 빨갛다. 푸시에서 돌면 머지한 뒤의 브랜치까지 빨개진다
+  migration-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 2  # PR의 머지 커밋과 그 부모
+          persist-credentials: false
+      - run: bash ops/migration_gate.sh

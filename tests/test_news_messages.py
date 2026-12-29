@@ -11,8 +11,16 @@ from PIL import Image
 
 from maple_mate.bot.canvas import Canvas
 from maple_mate.character.motion import pose_url
-from maple_mate.news import messages
-from maple_mate.news.messages import Scene, around, build_message, build_position
+from maple_mate.news import enhance, messages
+from maple_mate.news.daily import Feat
+from maple_mate.news.enhance import FeatKind
+from maple_mate.news.messages import (
+    Enhanced,
+    Person,
+    Scene,
+    build_daily,
+    build_message,
+)
 from maple_mate.news.rules import Entry, Event, Kind
 from maple_mate.news.service import Current, to_entry
 from maple_mate.nexon.client import KST
@@ -20,7 +28,7 @@ from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.realm import Realm
 
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
-NAMES = {"a": "동민", "b": "수찬", "c": "진혁"}
+NAMES = {"a": "예린", "b": "서준", "c": "지훈"}
 
 
 def _png(width: int = 60) -> bytes:
@@ -61,7 +69,19 @@ def _scene(realm=Realm.MAIN, **kwargs) -> Scene:
     )
 
 
+def _person(name="민지", *feats, url="https://img/a", **kwargs) -> Person:
+    feats = feats or (("level", 288),)
+    given = {"nickname": "단풍이", "image_url": url} | kwargs
+    done = [Feat(Realm.MAIN, name, kind, value) for kind, value in feats]
+    return Person(name=name, feats=done, **given)
+
+
+def _broken(*args, **kwargs):
+    raise RuntimeError("그리지 못함")
+
+
 OVERTAKE = Event(Kind.OVERTAKE, "b", ("a",), gap=0.04)
+WIDEN = Event(Kind.WIDEN, "c", ("a",), gap=1.3, previous_gap=0.8)
 
 
 @pytest.fixture(autouse=True)
@@ -74,8 +94,8 @@ async def test_overtake_card_and_text():
     message = await build_message(
         nexon, [OVERTAKE], _scene(caption="67일 만에 바뀐 1위"), overnight=False
     )
-    assert message.embed.title == "수찬 님이 동민 님의 경험치를 앞질렀어요"
-    assert message.embed.description == "동민 님, 다시 따라잡을 수 있어요!"
+    assert message.embed.title == "서준 님이 예린 님의 경험치를 앞질렀어요"
+    assert message.embed.description == "예린 님, 다시 따라잡을 수 있어요!"
     assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
     assert message.embed.image.url == "attachment://news-main.png"
     assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 840)
@@ -91,12 +111,11 @@ def test_three_cheers_take_turns_for_each_kind():
 
 
 async def test_only_time_and_source_are_under_the_news():
-    level_up = Event(Kind.LEVEL_UP, "a", level=288)
     results = [
         await build_message(_Nexon(), [event], _scene(), overnight=False)
-        for event in (OVERTAKE, level_up)
+        for event in (OVERTAKE, WIDEN)
     ]
-    results.append(await build_position(_Nexon(), "a", _scene(), {}))
+    results.append(await build_daily(_Nexon(), Realm.MAIN, [_person()], NOW))
     for message in results:
         assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
         assert message.embed.fields == []
@@ -110,39 +129,40 @@ async def test_image_failure_falls_back_to_text(caplog):
     # 글로만 나간 까닭을 남긴다. 유저 이름과 그림 주소는 적지 않는다.
     [record] = caplog.records
     assert "글로 보냄" in record.message
-    assert not any(word in record.message for word in ("동민", "수찬", "https"))
+    assert not any(word in record.message for word in ("예린", "서준", "https"))
     assert message.files == () and message.embed.image.url is None
     assert message.embed.description == (
-        "동민 님, 다시 따라잡을 수 있어요!\n수찬 Lv.288 (34%) · 동민 Lv.288 (30%)"
+        "예린 님, 다시 따라잡을 수 있어요!\n서준 Lv.288 (34%) · 예린 Lv.288 (30%)"
     )
 
 
 async def test_broken_image_falls_back_to_text():
     nexon = _Nexon(image=b"broken")
     message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
-    assert message.files == () and "수찬 Lv.288 (34%)" in message.embed.description
-    position = await build_position(nexon, "a", _scene(), {})
-    assert position.files == () and "동민 Lv.288 (30%)" in position.embed.description
+    assert message.files == () and "서준 Lv.288 (34%)" in message.embed.description
 
 
 async def test_only_first_event_is_a_card_and_rest_are_lines():
-    events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
-    message = await build_message(_Nexon(), events, _scene(), overnight=False)
-    assert message.embed.description.endswith("\n\n**레벨업** 진혁 님 287 달성!")
+    message = await build_message(
+        _Nexon(), [OVERTAKE, WIDEN], _scene(), overnight=False
+    )
+    assert message.embed.description.endswith(
+        "\n\n**벌리기** 지훈 님이 예린 님과 경험치 차이를 벌렸어요"
+    )
     assert len(message.files) == 1
 
 
 async def test_overnight_digest_and_overflow():
-    events = [OVERTAKE] + [Event(Kind.LEVEL_UP, "c", level=285 + i) for i in range(6)]
+    events = [OVERTAKE, *[WIDEN] * 6]
     message = await build_message(_Nexon(), events, _scene(), overnight=True)
     lines = message.embed.description.split("\n")
     assert message.embed.title == "밤사이 소식 7건"
-    assert lines[0] == "**역전** 수찬 님이 동민 님의 경험치를 앞질렀어요"
+    assert lines[0] == "**역전** 서준 님이 예린 님의 경험치를 앞질렀어요"
     assert len(lines) == 6 and lines[-1] == "외 2건"
 
 
 async def test_digest_after_an_outage():
-    events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
+    events = [OVERTAKE, WIDEN]
 
     async def title(events, *, overnight):
         message = await build_message(
@@ -154,57 +174,29 @@ async def test_digest_after_an_outage():
     # 밤과 점검이 이어졌으면 멈춘 동안 전부를 가리킨다.
     assert await title(events, overnight=True) == "그동안의 소식 2건"
     alone = await title([OVERTAKE], overnight=False)
-    assert alone == "수찬 님이 동민 님의 경험치를 앞질렀어요"
+    assert alone == "서준 님이 예린 님의 경험치를 앞질렀어요"
 
 
-async def test_attachments_of_both_realms_fit_in_one_message(monkeypatch):
-    async def gif(nexon, url):
-        return b"GIF"
-
-    monkeypatch.setattr(messages, "character_gif", gif)
-    for event in (OVERTAKE, Event(Kind.LEVEL_UP, "a", level=288)):
-        names = []
-        for realm in Realm:
-            message = await build_message(
-                _Nexon(), [event], _scene(realm), overnight=False
-            )
-            [(name, _)] = message.files
-            shown = message.embed.image.url or message.embed.thumbnail.url
-            assert shown == f"attachment://{name}"
-            names.append(name)
-        assert len(set(names)) == 2
+@pytest.mark.parametrize("kind", ["순간", "하루"])
+async def test_attachments_of_both_realms_fit_in_one_message(kind):
+    names = []
+    for realm in Realm:
+        if kind == "순간":
+            made = build_message(_Nexon(), [OVERTAKE], _scene(realm), overnight=False)
+        else:
+            made = build_daily(_Nexon(), realm, [_person()], NOW)
+        message = await made
+        [(name, _)] = message.files
+        assert message.embed.image.url == f"attachment://{name}"
+        names.append(name)
+    assert len(set(names)) == 2
 
 
 async def test_challengers_title_prefix():
     message = await build_message(
         _Nexon(), [OVERTAKE], _scene(Realm.CHALLENGERS), overnight=False
     )
-    assert message.embed.title.startswith("🏆 챌린저스 수찬 님이")
-
-
-async def test_level_up_text(monkeypatch):
-    async def gif(nexon, url):
-        return b"GIF"
-
-    monkeypatch.setattr(messages, "character_gif", gif)
-    event = Event(Kind.LEVEL_UP, "a", level=288)
-    message = await build_message(_Nexon(), [event], _scene(), overnight=False)
-    assert message.embed.title == "동민 님 288 달성!"
-    assert message.embed.description == (
-        "함께하는 친구 중 두 번째예요\n다음은 진혁 님, 1레벨 남았어요"
-    )
-    assert message.embed.thumbnail.url == "attachment://news-main.gif"
-
-
-async def test_level_up_text_for_the_first_and_a_close_friend():
-    close = {**_scene().roster, "b": Entry(287, 287.999), "c": Entry(286, 286.0)}
-    event = Event(Kind.LEVEL_UP, "a", level=288)
-    message = await build_message(
-        _Nexon(fail=True), [event], replace(_scene(), roster=close), overnight=False
-    )
-    assert message.embed.description == (
-        "함께하는 친구 중 가장 먼저 도착했어요\n다음은 수찬 님, 곧 도착해요"
-    )
+    assert message.embed.title.startswith("🏆 챌린저스 서준 님이")
 
 
 @pytest.mark.parametrize(
@@ -212,15 +204,14 @@ async def test_level_up_text_for_the_first_and_a_close_friend():
     [
         (
             Event(Kind.OVERTAKE, "a", ("b", "c")),
-            "동민 님이 수찬 · 진혁 님의 경험치를 앞질렀어요",
+            "예린 님이 서준 · 지훈 님의 경험치를 앞질렀어요",
         ),
         (
             Event(Kind.RECLAIM, "a", ("b",), days=3),
-            "동민 님이 사흘 만에 자리를 되찾았어요",
+            "예린 님이 사흘 만에 자리를 되찾았어요",
         ),
-        (Event(Kind.APPROACH, "a", ("b",)), "동민 님이 수찬 님을 바짝 따라붙었어요"),
-        (Event(Kind.WIDEN, "a", ("b",)), "동민 님이 수찬 님과 경험치 차이를 벌렸어요"),
-        (Event(Kind.LEVEL_UP, "a", level=288), "동민 님 288 달성!"),
+        (Event(Kind.APPROACH, "a", ("b",)), "예린 님이 서준 님을 바짝 따라붙었어요"),
+        (Event(Kind.WIDEN, "a", ("b",)), "예린 님이 서준 님과 경험치 차이를 벌렸어요"),
     ],
 )
 def test_headlines(event, title):
@@ -235,29 +226,25 @@ async def test_forecast_and_previous_gap_on_approach():
         _scene(forecast="이 속도면 10일쯤 뒤에 역전이에요"),
         overnight=False,
     )
-    assert message.embed.title == "동민 님이 수찬 님을 바짝 따라붙었어요"
+    assert message.embed.title == "예린 님이 서준 님을 바짝 따라붙었어요"
     assert message.embed.description == (
-        "이 속도면 10일쯤 뒤에 역전이에요. 수찬 님, 여기까지 앞서 온 것도 멋져요"
+        "이 속도면 10일쯤 뒤에 역전이에요. 서준 님, 여기까지 앞서 온 것도 멋져요"
     )
 
 
 async def test_names_cannot_inject_markdown_into_lines():
     scene = _scene()
     scene = Scene(**{**scene.__dict__, "names": {**NAMES, "c": "**굵게**"}})
-    events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
-    message = await build_message(_Nexon(), events, scene, overnight=False)
+    message = await build_message(_Nexon(), [OVERTAKE, WIDEN], scene, overnight=False)
     assert r"\*\*굵게\*\* 님" in message.embed.description
 
 
 async def test_braces_in_names_are_just_letters():
     names = {**NAMES, "a": "{other}", "b": "{0}", "c": "{"}
     scene = replace(_scene(), names=names)
-    events = [OVERTAKE, Event(Kind.LEVEL_UP, "c", level=287)]
-    message = await build_message(_Nexon(), events, scene, overnight=False)
+    message = await build_message(_Nexon(), [OVERTAKE, WIDEN], scene, overnight=False)
     assert message.embed.title == "{0} 님이 {other} 님의 경험치를 앞질렀어요"
     assert message.embed.description.startswith("{other} 님, 다시")
-    position = await build_position(_Nexon(), "a", scene, {"a": 0.28, "b": 0.84})
-    assert "{0} 님은 0.84레벨" in position.embed.description
 
 
 async def test_top_line_escapes_names_too():
@@ -270,24 +257,8 @@ async def test_top_line_escapes_names_too():
 
 def test_card_drops_glyphs_the_font_lacks():
     canvas = Canvas(100, 100)
-    assert canvas.printable("🔥수찬🔥 K") == "수찬 K"
+    assert canvas.printable("🔥서준🔥 K") == "서준 K"
     assert canvas.printable("🔥🔥") == ""  # 카드에서는 캐릭터 닉네임으로 대신한다
-
-
-def test_around_shows_neighbors_from_behind_to_ahead():
-    roster = _scene().roster
-    assert around(roster, "a") == ["c", "a", "b"]
-    assert around(roster, "b") == ["a", "b"]  # 1위
-    assert around(roster, "c") == ["c", "a"]  # 꼴찌
-
-
-async def test_position_card():
-    message = await build_position(_Nexon(), "a", _scene(), {"a": 0.28, "b": 0.84})
-    assert message.embed.title == "동민 님은 지금 경험치 2위"
-    assert message.embed.description == (
-        "최근 7일 동안 수찬 님은 0.84레벨, 동민 님은 0.28레벨 올랐어요"
-    )
-    assert len(message.files) == 1
 
 
 def test_formats():
@@ -314,18 +285,339 @@ def test_to_entry_handles_missing_values():
     assert to_entry({"character_level": None}) is None
 
 
-async def test_names_are_escaped_in_title_and_body():
+async def test_names_are_escaped_in_title_and_body(monkeypatch):
     rough, escaped = "**<@1>**", r"\*\*\<@1>\*\*"
     scene = replace(_scene(), names=dict.fromkeys(NAMES, rough))
     single = await build_message(_Nexon(fail=True), [OVERTAKE], scene, overnight=False)
     night = await build_message(_Nexon(), [OVERTAKE] * 2, scene, overnight=True)
-    level_up = await build_message(
-        _Nexon(), [Event(Kind.LEVEL_UP, "a", level=288)], scene, overnight=False
-    )
-    position = await build_position(_Nexon(fail=True), "a", scene, {"a": 0.28})
-    for message in (single, night, level_up, position):
+    people = [_person(rough)] * 11
+    one = await build_daily(_Nexon(), Realm.MAIN, people[:1], NOW)
+    many = await build_daily(_Nexon(), Realm.MAIN, people, NOW)
+    monkeypatch.setattr(messages, "render_daily", _broken)
+    lines = await build_daily(_Nexon(), Realm.MAIN, people, NOW)
+    for message in (single, night, one, many, lines):
         text = f"{message.embed.title}\n{message.embed.description}"
         assert escaped in text and rough not in text.replace(escaped, "")
         assert "<@1>" not in text.replace(r"\<@1>", "")
     assert single.embed.title.startswith(f"{escaped} 님이 {escaped} 님의")
-    assert position.embed.title.startswith(f"{escaped} 님은")
+
+
+# ── 일일 소식 (#126) ────────────────────────────────────────────────────────
+
+_MANY = (("level", 280), ("power", 500_000_000), ("union", 9000))
+
+
+async def _daily(*people, nexon=None, **kwargs):
+    return await build_daily(nexon or _Nexon(), Realm.MAIN, people, NOW, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("people", "place", "expected"),
+    [
+        (1, None, "민지 님 Lv.288 달성!\n함께 축하해 주세요!"),
+        (1, 1, "민지 님 Lv.288 달성!\n함께하는 친구 중 가장 먼저 도착했어요"),
+        (1, 2, "민지 님 Lv.288 달성!\n함께하는 친구 중 두 번째예요"),
+        (1, 3, "민지 님 Lv.288 달성!\n함께하는 친구 중 세 번째예요"),
+        (1, 4, "민지 님 Lv.288 달성!\n함께 축하해 주세요!"),
+        (3, None, "친구 3명이 새 기록을 세웠어요\n함께 축하해 주세요!"),
+        (10, None, "친구 10명이 새 기록을 세웠어요\n함께 축하해 주세요!"),
+        (11, None, "친구 11명이 새 기록을 세웠어요\n친구10 님도 해냈어요"),
+        (13, None, "친구 13명이 새 기록을 세웠어요\n친구10 님 외 2명도 해냈어요"),
+    ],
+)
+async def test_daily_text(people, place, expected):
+    named = [_person("민지")] + [_person(f"친구{i}") for i in range(1, people)]
+    message = await _daily(*named, place=place)
+    assert message.embed.title == "오늘의 소식"
+    assert message.embed.description == expected
+    assert message.embed.image.url == "attachment://news-main.png"
+
+
+async def test_daily_text_of_many_feats():
+    message = await _daily(_person("민지", *_MANY))
+    assert message.embed.description == (
+        "민지 님이 새 기록을 3개나 세웠어요\n함께 축하해 주세요!"
+    )
+
+
+async def test_daily_card_gets_the_feats_and_the_pose(monkeypatch):
+    drawn = []
+
+    def render(stars, *, badge, rows):
+        assert rows is False  # 인원수로 모양을 고른다
+        drawn.append((stars, badge))
+        return b"PNG"
+
+    monkeypatch.setattr(messages, "render_daily", render)
+    nexon = _Nexon()
+    people = [_person("🔥", *_MANY)] + [_person(f"친구{i}") for i in range(11)]
+    await build_daily(nexon, Realm.CHALLENGERS, people[:1], NOW)
+    await build_daily(nexon, Realm.MAIN, people, NOW)
+    (alone, badge), (many, none) = drawn
+    assert (badge, none) == ("챌린저스", None)
+    [star] = alone
+    assert list(star.feats) == ["Lv.280", "전투력 5억", "유니온 9,000"]
+    assert (star.name, star.alt_name) == ("🔥", "단풍이")
+    assert len(many) == 10
+    # 한 사람에 그림 한 장. 혼자면 뛰고 여럿이면 서 있다. 카드에 없는 사람의 그림은 받지 않는다.
+    assert len(nexon.urls) == 11
+    assert "action=A06&emotion=E09&wmotion=W04" in nexon.urls[0]
+    assert all("action=A00&emotion=E09&wmotion=W04" in url for url in nexon.urls[1:])
+
+
+async def test_daily_card_without_pictures_is_still_a_card():
+    message = await _daily(_person(url=None), _person("하늘"), nexon=_Nexon(fail=True))
+    assert len(message.files) == 1
+
+
+async def test_daily_card_failure_falls_back_to_text(monkeypatch):
+    monkeypatch.setattr(messages, "render_daily", _broken)
+    people = [_person("민지", *_MANY)] + [_person(f"친구{i}") for i in range(1, 7)]
+
+    async def text(*people, **kwargs):
+        message = await _daily(*people, **kwargs)
+        assert message.files == () and message.embed.image.url is None
+        return message.embed.description.split("\n")
+
+    assert await text(*people) == [
+        "친구 7명이 새 기록을 세웠어요",
+        "민지 님 Lv.280 · 전투력 5억 · 유니온 9,000",
+        *(f"친구{i} 님 Lv.288" for i in range(1, 5)),
+        "외 2명",
+    ]
+    assert len(await text(*people[:5])) == 6  # 다 적었으면 '외 N명'이 없다
+    assert await text(people[1], place=1) == [
+        "친구1 님 Lv.288 달성!",
+        "함께하는 친구 중 가장 먼저 도착했어요",
+    ]
+    assert await text(people[0]) == [
+        "민지 님이 새 기록을 3개나 세웠어요",
+        "Lv.280 · 전투력 5억 · 유니온 9,000",
+        "함께 축하해 주세요!",
+    ]
+
+
+def test_three_daily_cheers_take_turns():
+    for cheers in (messages.texts.DAILY_CHEERS, messages.texts.DAILY_SPILLED_CHEERS):
+        assert len(set(cheers)) == 3
+
+
+# ── 하루 상한을 넘친 소식 (#128) ────────────────────────────────────────────
+
+FRIENDS = {"s": ("서준", "캐릭s"), "d": ("예린", "캐릭d"), "z": ("🔥🔥", "예티")}
+
+
+def _busy(name="민지", *feats, **kwargs) -> Person:
+    """feats = (종류, 값) 또는 (종류, 상대들)."""
+    done = [
+        Feat(Realm.MAIN, name, kind, 0, what)
+        if isinstance(what, tuple)
+        else Feat(Realm.MAIN, name, kind, what)
+        for kind, what in feats
+    ]
+    given = {"nickname": "단풍이", "image_url": None, "friends": FRIENDS} | kwargs
+    return Person(name=name, feats=done, **given)
+
+
+@pytest.mark.parametrize(
+    ("feats", "expected"),
+    [
+        ([("overtake", ("s",))], "서준 님을 역전"),
+        ([("overtake", ("s", "d"))], "서준 님 외 1명을 역전"),
+        ([("reclaim", ("s",))], "서준 님을 다시 역전"),
+        ([("approach", ("s",))], "서준 님을 추격"),
+        ([("widen", ("s",))], "서준 님과 차이 벌림"),
+        ([("star", 22)], "22성 성공"),
+        ([("legend", 0)], "레전드리"),
+        ([("destroy", 21)], "21성에서 파괴"),
+        ([("star", 22), ("star", 22)], "22성 성공 2번"),
+        ([("star", 23), ("star", 22)], "23성 성공 · 22성 성공"),
+        (
+            [("level", 288), ("star", 22), ("legend", 0), ("destroy", 21)],
+            "Lv.288 · 22성 성공 · 레전드리 · 외 1건",
+        ),
+        (
+            [
+                ("overtake", ("s",)),
+                ("star", 22),
+                ("star", 22),
+                ("legend", 0),
+                ("approach", ("d",)),
+                *[("destroy", 21)] * 2,
+            ],
+            "서준 님을 역전 · 22성 성공 2번 · 레전드리 · 외 3건",
+        ),
+    ],
+)
+def test_spilled_labels(feats, expected):
+    person = _busy("민지", *feats)
+    assert person.line() == expected
+    drawn, rest = person.labels(drawn=True)
+    assert " · ".join([*drawn, rest] if rest else drawn) == expected
+
+
+def test_spilled_friend_names_on_the_card_and_in_text():
+    ghost = _busy("민지", ("overtake", ("z",)))
+    assert ghost.labels(drawn=True) == (["예티 님을 역전"], "")
+    assert ghost.line() == "🔥🔥 님을 역전"
+    friends = {"s": ("**<@1>**" + "가" * 24, "캐릭s")}
+    rough = _busy("민지", ("overtake", ("s",)), friends=friends)
+    text, ([card], _) = rough.line(), rough.labels(drawn=True)
+    assert text.startswith(r"\*\*\<@1>\*\*")
+    assert card.startswith("**<@1") and card.endswith("… 님을 역전")
+
+
+@pytest.mark.parametrize(
+    ("people", "second"),
+    [
+        (1, "모두의 모험을 응원할게요"),
+        (10, "모두의 모험을 응원할게요"),
+        (11, "친구10 님의 소식도 있어요"),
+        (13, "친구10 님 외 2명의 소식도 있어요"),
+    ],
+)
+async def test_spilled_text(people, second):
+    named = [_busy("민지", ("star", 22))]
+    named += [_person(f"친구{i}") for i in range(1, people)]
+    message = await _daily(*named)
+    assert message.embed.title == "오늘의 소식"
+    first = f"친구 {people}명의 소식을 모았어요"
+    assert message.embed.description == f"{first}\n{second}"
+
+
+async def test_spilled_card_is_always_rows(monkeypatch):
+    drawn = []
+
+    def render(stars, *, badge, rows):
+        drawn.append((stars, rows))
+        return b"PNG"
+
+    monkeypatch.setattr(messages, "render_daily", render)
+    nexon = _Nexon()
+    person = _busy("민지", ("level", 288), ("destroy", 21), image_url="https://img/a")
+    await _daily(person, nexon=nexon)
+    [([star], rows)] = drawn
+    assert rows and list(star.feats) == ["Lv.288", "21성에서 파괴"]
+    assert "action=A00" in nexon.urls[0]  # 얼굴이 칸 가운데에 오게 서 있다
+
+
+async def test_spilled_card_failure_falls_back_to_text(monkeypatch):
+    monkeypatch.setattr(messages, "render_daily", _broken)
+    message = await _daily(_busy("민지", ("overtake", ("s",)), ("star", 22)))
+    assert message.embed.description.split("\n") == [
+        "친구 1명의 소식을 모았어요",
+        "민지 님: 서준 님을 역전 · 22성 성공",
+    ]
+
+
+# ── 강화 소식 (#125) ────────────────────────────────────────────────────────
+
+CAPE, WAND = "앱솔랩스 케이프", "아케인셰이드 완드"
+
+
+def _enhanced(kind=FeatKind.STAR, item=CAPE, name="민지", **feat) -> Enhanced:
+    made = enhance.Feat(kind, "단풍이", item, NOW, **({"star": 22} | feat))
+    return Enhanced(name, "단풍이", "x", Realm.MAIN, made, "https://img/x?wmotion=W01")
+
+
+LEGEND = _enhanced(FeatKind.LEGEND, WAND, "하늘", star=0)
+DESTROYED = _enhanced(FeatKind.DESTROY, "파프니르 해머", "도윤", star=21)
+
+
+def _quiet(realm=Realm.MAIN) -> Scene:
+    """순위를 비교하지 않는 회차."""
+    return Scene(realm, {}, {}, {}, NOW)
+
+
+async def _enhance(*news, nexon=None, overnight=False):
+    return await build_message(
+        nexon or _Nexon(), list(news), _quiet(), overnight=overnight
+    )
+
+
+@pytest.mark.parametrize(
+    ("news", "title", "body", "pose"),
+    [
+        (
+            _enhanced(),
+            "민지 님이 22성에 성공했어요",
+            "앱솔랩스 케이프\n별이 하나 더 반짝여요. 축하해요!",
+            "action=A10&emotion=E22",
+        ),
+        (
+            LEGEND,
+            "하늘 님이 레전드리를 띄웠어요",
+            "아케인셰이드 완드\u00a0·\u00a0잠재\n초록빛이 반짝반짝해요. 축하해요!",
+            "action=A10&emotion=E22",
+        ),
+        (
+            DESTROYED,
+            "도윤 님의 21성이 파괴됐어요",
+            "파프니르 해머\n아이템이 별을 보러 먼저 떠났어요. 다음에는 꼭 붙을 거예요!",
+            "action=A33&emotion=E23",
+        ),
+    ],
+)
+async def test_enhance_title_item_and_cheer(news, title, body, pose):
+    nexon = _Nexon()
+    message = await _enhance(news, nexon=nexon)
+    assert (message.embed.title, message.embed.description) == (title, body)
+    assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
+    assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 472)
+    assert message.compare == "mm:compare:luck:-"
+    [url] = nexon.urls
+    assert pose in url
+
+
+def test_three_cheers_take_turns_for_each_enhance_kind():
+    assert messages._ENHANCE_CHEERS.keys() == set(FeatKind)
+    assert all(len(set(c)) == 3 for c in messages._ENHANCE_CHEERS.values())
+
+
+async def test_other_enhance_news_are_lines():
+    extra = _enhanced(FeatKind.LEGEND, "몽환의 벨트", "지우", star=0, additional=True)
+    message = await _enhance(_enhanced(), extra, DESTROYED)
+    assert message.embed.description.split("\n")[2:] == [
+        "",
+        "**레전드리** 지우 님 몽환의 벨트\u00a0·\u00a0에디셔널",
+        "**21성 파괴** 도윤 님 파프니르 해머",
+    ]
+    message = await _enhance(_enhanced(), extra, overnight=True)
+    assert message.embed.title == "밤사이 소식 2건"
+    assert message.embed.description.startswith("**22성 성공** 민지 님 앱솔랩스 케이프")
+
+
+async def test_enhance_and_race_share_a_message():
+    message = await build_message(
+        _Nexon(), [_enhanced(), WIDEN], _scene(), overnight=False
+    )
+    assert message.embed.title == "민지 님이 22성에 성공했어요"
+    assert message.embed.description.endswith(
+        "\n\n**벌리기** 지훈 님이 예린 님과 경험치 차이를 벌렸어요"
+    )
+    message = await build_message(
+        _Nexon(), [OVERTAKE, DESTROYED], _scene(), overnight=False
+    )
+    assert message.compare == "mm:compare:level:main"
+    assert message.embed.description.endswith("**21성 파괴** 도윤 님 파프니르 해머")
+
+
+async def test_enhance_without_a_picture_is_still_a_card():
+    message = await _enhance(_enhanced(), nexon=_Nexon(fail=True))
+    assert len(message.files) == 1
+
+
+async def test_enhance_card_failure_loses_no_words(monkeypatch):
+    monkeypatch.setattr(messages, "render_enhance", _broken)
+    message = await _enhance(_enhanced())
+    assert message.files == () and message.embed.image.url is None
+    assert message.embed.description.startswith("앱솔랩스 케이프\n")
+    assert message.compare == "mm:compare:luck:-"
+
+
+async def test_enhance_names_cannot_inject_markdown():
+    news = _enhanced(item="[링크](https://x)", name="**굵게** @everyone")
+    message = await _enhance(news, news)
+    for text in (message.embed.title, message.embed.description):
+        assert "@everyone" not in text
+        assert "\\*\\*굵게" in text

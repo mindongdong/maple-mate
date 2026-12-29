@@ -40,14 +40,14 @@ def _has(image: Image.Image, color: tuple[int, int, int], box=None) -> bool:
 def test_render_graph_multi_user():
     # progress = 레벨+exp%/100. None 구간 선 끊김, 레벨업(287→288) 연속.
     entries = _entries(
-        손바=[287.0, 287.2, 287.5, None, 288.0, 288.3, 288.7],
-        라딘라면=[290.0, 290.1, 290.3, 290.4, 290.6, 290.8, 291.0],
+        단풍이=[287.0, 287.2, 287.5, None, 288.0, 288.3, 288.7],
+        주황버섯=[290.0, 290.1, 290.3, 290.4, 290.6, 290.8, 291.0],
     )
     _open(render_progress_graph(entries))
 
 
 def test_render_graph_single_user():
-    entries = _entries(손바=[None, None, None, None, None, 287.0, 287.9])
+    entries = _entries(단풍이=[None, None, None, None, None, 287.0, 287.9])
     _open(render_progress_graph(entries))
 
 
@@ -61,7 +61,7 @@ def test_person_without_points_still_gets_a_row():
 
 
 def test_nobody_has_points():
-    _open(render_progress_graph(_entries(손바=[None] * 7, 라딘라면=[None] * 7)))
+    _open(render_progress_graph(_entries(단풍이=[None] * 7, 주황버섯=[None] * 7)))
 
 
 def test_single_day_of_history():
@@ -72,7 +72,7 @@ def test_single_day_of_history():
 def test_growth_within_one_level_still_shows_the_scale():
     """한 레벨 안에서만 올라도 세로축에 레벨이 하나는 나온다."""
     vals = [285.40 + i * 0.01 for i in range(7)]
-    image = _open(render_progress_graph(_entries(손바=vals)))
+    image = _open(render_progress_graph(_entries(단풍이=vals)))
     axis = (0, 0, leaderboard_image._X1 * 2 - 10, image.height)
     assert len(image.crop(axis).getcolors()) > 1
 
@@ -104,9 +104,9 @@ def test_render_graph_ten_users():
 def test_render_graph_dual_realm_crossing_lines():
     # 교차·급상승(정규화 outlier +72레벨)·동레벨 혼합 경로 예외 없이 PNG.
     entries = _entries(
-        무기콤보=[None, None, 200.0, 200.5, 262.4, 272.5, 272.5],
-        중망레테=[None, None, 262.2, 266.4, 272.1, 276.1, 276.1],
-        힘찬하악질=[None, None, 260.6, 260.7, 262.2, 272.7, 272.7],
+        돌의정령=[None, None, 200.0, 200.5, 262.4, 272.5, 272.5],
+        리본돼지=[None, None, 262.2, 266.4, 272.1, 276.1, 276.1],
+        와일드보어=[None, None, 260.6, 260.7, 262.2, 272.7, 272.7],
     )
     _open(render_progress_graph(entries))
 

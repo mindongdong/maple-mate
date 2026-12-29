@@ -1,0 +1,71 @@
+"""너무 자주 누르는 것과 채널 도배, 조회 중인 클릭의 겹침 막기 (ADR-0034, #142).
+
+넥슨 호출은 클릭 수가 아니라 받은 값과 실패를 기억하는 시간(`data.py`)이 묶는다.
+
+메모리에만 둔다. 재시작으로 사라져도 된다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import discord
+
+from ..bot.cooldowns import (
+    ComponentCooldown,
+    first_wait,
+    per_channel,
+    per_guild,
+)
+
+
+class TooSoon(Exception):
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(retry_after)
+        self.retry_after = retry_after
+
+
+# 화면을 그리는 모든 명령과 버튼. 한 사람이 쉬지 않고 눌러도 서버의 몫은 남는다.
+_ACTIONS = ComponentCooldown(20.0, 10), ComponentCooldown(60.0, 60, per_guild)
+# 채널에 공개로 올리는 카드와 초대 글
+_POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
+_cooldowns: dict[str, ComponentCooldown] = {}  # 분야 → 유저별 간격
+_busy: set[tuple[int, int, str]] = set()  # 조회 중인 (메시지, 유저, 버튼)
+
+
+def act(interaction: discord.Interaction) -> None:
+    """화면 하나를 센다. 너무 잦으면 TooSoon."""
+    retry_after = first_wait(interaction, *_ACTIONS)
+    if retry_after is not None:
+        raise TooSoon(retry_after)
+
+
+def post(interaction: discord.Interaction) -> float | None:
+    """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다."""
+    return first_wait(interaction, *_POSTS)
+
+
+def spend(interaction: discord.Interaction, field: str, per: float) -> None:
+    """이번 조회를 센다. 앞의 조회에서 per 초가 지나지 않았으면 TooSoon."""
+    cooldown = _cooldowns.setdefault(field, ComponentCooldown(per))
+    retry_after = cooldown.retry_after(interaction)
+    if retry_after is not None:
+        raise TooSoon(retry_after)
+
+
+@contextmanager
+def alone(interaction: discord.Interaction, button: str = "") -> Iterator[bool]:
+    """같은 사람이 같은 메시지에서 조회 중이면 False. 늦게 끝난 조회가 새 화면을 덮지 않게 한다.
+
+    button 을 주면 그 버튼끼리만 본다. 답이 저마다 새 메시지라 서로 덮지 않는 버튼들이다.
+    """
+    key = interaction.message.id, interaction.user.id, button
+    if key in _busy:
+        yield False
+        return
+    _busy.add(key)
+    try:
+        yield True
+    finally:
+        _busy.discard(key)

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import maple_mate.error_log.models  # noqa: E402,F401
 import maple_mate.history.models  # noqa: E402,F401
 import maple_mate.leaderboard.models  # noqa: E402,F401
+import maple_mate.metrics.models  # noqa: E402,F401
 import maple_mate.news.models  # noqa: E402,F401
 import maple_mate.notification.models  # noqa: E402,F401
 
@@ -36,7 +37,10 @@ database_url = os.environ.get("DATABASE_URL")
 if database_url:
     # 운영(Render)은 postgresql:// 를 주므로 asyncpg 로 정규화 — async_engine_from_config 가
     # 동기 드라이버(psycopg2, 미설치)로 떨어지지 않게 한다.
-    config.set_main_option("sqlalchemy.url", normalize_db_url(database_url))
+    # 설정 파일 문법에서 % 는 특수 문자라 두 번 쓴다(비밀번호를 인코딩하면 들어간다).
+    config.set_main_option(
+        "sqlalchemy.url", normalize_db_url(database_url).replace("%", "%%")
+    )
 
 target_metadata = Base.metadata
 
@@ -66,6 +70,7 @@ async def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        hide_parameters=True,  # 이관이 실패해도 암호문과 닉네임을 로그에 남기지 않는다
     )
     async with connectable.connect() as connection:
         await connection.run_sync(_do_run_migrations)

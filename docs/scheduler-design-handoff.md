@@ -18,11 +18,11 @@
 
 실데이터 렌더 결과:
 ```
-🏆 챌린저스 칠한하약알 의 스케줄러 숙제        (본서버는 🗓, 라벨 없음)
-Lv.276 · 챌린저스2                            (부제 = 레벨·월드)
+🏆 챌린저스 별사탕 의 스케줄러 숙제        (본서버는 🗓, 라벨 없음)
+Lv.270 · 챌린저스2                            (부제 = 레벨·월드)
 
 📅 일일 · 1/11 완료  ▰▱▱▱▱▱▱▱
-  🟡 스올미 추윤 조사 `64/100`                (진행 중만 게이지 개별 — 달성률 내림차순)
+  🟡 스올미 추윤 조사 `40/100`                (진행 중만 게이지 개별 — 달성률 내림차순)
   ⚪ 남은 9개 · 레멜라트 최고의 조사 · 아콘카니 점령 작전 …   (미시작=now0 → 이름만 한 줄 접기)
   ✅ 완료 1개                                  (완료는 수만)
 📆 주간 · 0/1 완료  ▱▱▱▱▱▱▱▱
@@ -51,9 +51,9 @@ from maple_mate.registration.realm import Realm
 from maple_mate.scheduler.service import parse_homework
 from maple_mate.scheduler.broadcast import build_embed
 data = {  # 스크린샷 모사: 일일 점수형 다수(0/100) + 진행1 + 완료1
-  'character_name':'칠한하약알','world_name':'챌린저스2','character_level':276,
+  'character_name':'별사탕','world_name':'챌린저스2','character_level':270,
   'daily_contents':[{'content_name':'무릉도장','registration_flag':'true','now_count':1,'max_count':1},
-    {'content_name':'[일일/웨스트] 스올미 추윤 조사','registration_flag':'true','now_count':64,'max_count':100},
+    {'content_name':'[일일/웨스트] 스올미 추윤 조사','registration_flag':'true','now_count':40,'max_count':100},
     *[{'content_name':f'[일일/웨스트] 조사{i}','registration_flag':'true','now_count':0,'max_count':100} for i in range(9)]],
   'weekly_contents':[{'content_name':'길드 콘텐츠','registration_flag':'true','now_count':3,'max_count':7}],
   'boss_contents':[{'content_name':'스우','difficulty':'노말','list_order_no':1,'registration_flag':'true','complete_flag':'false'},
@@ -86,7 +86,7 @@ docker compose logs -f app   # "스케줄러 시작: …스케줄러 알리미(�
 
 1. **`남은 N개 · …` 줄이 여전히 길다.** 미시작이 많으면(수로 9~12개) 한 줄이지만 모바일에서 3~4줄 래핑. 후보: 앞 K개만 + `…외 M개`(이름 budget 축소), 또는 이름 더 짧게.
 2. **보스 미처치가 많으면** 개별 줄이 다시 벽이 될 수 있다. 후보: 난이도별/주차별 묶기, 또는 일정 수 넘으면 접기.
-3. **점수형 vs 횟수형 구분.** 수로 `64/100`(점수)와 무릉 `1/1`(횟수)이 같은 게이지. 후보: 점수형은 `%`, 횟수형은 `n/m`.
+3. **점수형 vs 횟수형 구분.** 수로 `40/100`(점수)와 무릉 `1/1`(횟수)이 같은 게이지. 후보: 점수형은 `%`, 횟수형은 `n/m`.
 4. **완료 항목 노출 정책.** 지금은 `완료 N개`(수만). 일부 유저는 ✅ 이름 확인을 원할 수 있음 → 소수면 이름 표기 옵션.
 5. **색/강조.** 임베드 단색(브랜드 오렌지). 후보: 전부 완료 시 초록, 남은 게 있으면 오렌지 등 상태색.
 6. **진행바 문자/폭.** `▰▱` 8칸 — 모바일 폭 확인 후 6칸/다른 글리프 검토.

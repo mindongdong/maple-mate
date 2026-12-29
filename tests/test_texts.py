@@ -56,38 +56,6 @@ def _sentences(source: str) -> list[str]:
 
 # ── 흩어진 문장 ─────────────────────────────────────────────────────────────
 
-# 없애거나 새로 만들 화면에 남은 문장의 상한과, 그 화면을 바꾸는 이슈. 줄이기만 하고 늘리지 않는다.
-_REGISTRATION = "#106 #107 #108 #111"
-_SETTINGS = "#110 #111 #122"
-_SCHEDULER = "#181 #182 #183"
-_OLD_COMMANDS = "#124"
-_LEGACY = {
-    "registration/commands.py": (40, _REGISTRATION),
-    "registration/realm.py": (4, _REGISTRATION),
-    "registration/service.py": (14, _REGISTRATION),
-    "guide/commands.py": (3, _SETTINGS),
-    "news/commands.py": (19, _SETTINGS),
-    "notification/commands.py": (11, _SETTINGS),
-    "notification/toggle.py": (3, _SETTINGS),
-    "panel/commands.py": (5, _SETTINGS),
-    "bot/scheduler_card.py": (4, _SCHEDULER),
-    "scheduler/commands.py": (18, _SCHEDULER),
-    "scheduler/service.py": (3, _SCHEDULER),
-    "bitik/commands.py": (19, _OLD_COMMANDS),
-    "bot/comparison.py": (5, _OLD_COMMANDS),
-    "bot/comparison_tabs.py": (8, _OLD_COMMANDS),
-    "bot/embeds.py": (1, _OLD_COMMANDS),
-    "bot/leaderboard_image.py": (1, _OLD_COMMANDS),
-    "bot/scope.py": (1, _OLD_COMMANDS),
-    "character/commands.py": (8, _OLD_COMMANDS),
-    "history/commands.py": (11, _OLD_COMMANDS),
-    "history/potential_commands.py": (9, _OLD_COMMANDS),
-    "leaderboard/broadcast.py": (1, _OLD_COMMANDS),
-    "leaderboard/commands.py": (7, _OLD_COMMANDS),
-    "mychar/commands.py": (7, _OLD_COMMANDS),
-    "union/commands.py": (3, _OLD_COMMANDS),
-}
-
 
 def _scattered() -> dict[str, list[str]]:
     """`texts.py` 밖의 문장. 파일 → 문장들."""
@@ -121,18 +89,9 @@ def f():
     ]
 
 
-def test_new_sentences_go_to_texts():
-    over = {
-        name: sentences
-        for name, sentences in _scattered().items()
-        if len(sentences) > _LEGACY.get(name, (0, ""))[0]
-    }
-    assert not over, f"문장은 maple_mate/{_TEXTS} 에 둔다: {over}"
-
-
-def test_legacy_table_has_no_finished_files():
-    finished = _LEGACY.keys() - _scattered().keys()
-    assert not finished, f"문장이 없는 파일은 표에서 지운다: {finished}"
+def test_sentences_are_only_in_texts():
+    scattered = _scattered()
+    assert not scattered, f"문장은 maple_mate/{_TEXTS} 에 둔다: {scattered}"
 
 
 # ── 말투 ────────────────────────────────────────────────────────────────────

@@ -45,12 +45,8 @@
 
 ## OG 이미지 재생성
 
-OG(`site/public/og.png`)는 마스코트-forward 정적 이미지다. 소스 = `site/scripts/og.html`.
+OG(`site/public/og.png`)는 소개 자료의 대표 그림(`docs/promo/og.png`)과 같은 파일이다. 아래 명령이 둘 다 그린다.
 ```bash
-# 1200×630 캡처 (Pretendard 로드를 위해 virtual-time-budget 지정)
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-  --headless --disable-gpu --hide-scrollbars --window-size=1200,630 \
-  --virtual-time-budget=3500 \
-  --screenshot=site/public/og.png "file://$PWD/site/scripts/og.html"
+PYTHONPATH=. uv run python scripts/promo_images.py
 ```
 도메인 확정 후 `NEXT_PUBLIC_SITE_URL` 을 갱신하면 OG 절대경로가 그 도메인으로 맞춰진다.

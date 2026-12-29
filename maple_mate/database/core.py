@@ -34,8 +34,10 @@ def normalize_db_url(url: str) -> str:
 
 
 def make_engine(database_url: str) -> AsyncEngine:
-    """DATABASE_URL 로 async 엔진 생성(스킴은 asyncpg 로 정규화)."""
-    return create_async_engine(normalize_db_url(database_url), pool_pre_ping=True)
+    """DATABASE_URL 로 async 엔진 생성(스킴은 asyncpg 로 정규화). SQL 오류 문구에 값을 남기지 않는다."""
+    return create_async_engine(
+        normalize_db_url(database_url), pool_pre_ping=True, hide_parameters=True
+    )
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

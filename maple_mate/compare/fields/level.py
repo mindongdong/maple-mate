@@ -1,0 +1,120 @@
+"""레벨 분야 — 앞사람을 쫓아가는 카드. 나와 바로 위아래 친구가 선다."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from datetime import datetime, timedelta
+from itertools import pairwise
+
+from ...bot import texts
+from ...bot.cooldowns import SPEC_PER
+from ...bot.news_card import Gap, RaceCard, Runner, render_race_card
+from ...character.motion import pose_image
+from ...news.messages import format_gap, gap_label, level_label
+from ...nexon.client import KST
+from .. import cast, data, people, solo
+from ..context import Context, Player, Screen
+
+KEY = "level"
+LABEL = "레벨"
+READY = True
+WORLDS = True
+
+_AHEAD, _ME, _BEHIND = ("A02.1", "E01"), ("A00", "E02"), ("A02.1", "E07")
+
+
+async def build(ctx: Context) -> Screen:
+    loaded = await data.load(ctx, KEY, SPEC_PER)
+    ctx = replace(ctx, stale=loaded.stale)
+    places = cast.rank({p: level.value for p, level in loaded.values.items()})
+    if ctx.only:
+        line = cast.pair(places, ctx.only)
+    else:
+        line = cast.neighbors(places, ctx.me)
+    if len(line) == 1:
+        [only] = line
+        level = loaded.values[only.player]
+        text = level_label(level.entry)
+        owner = only.player.owner
+        picture = await solo.draw(ctx, only, level.image_url, owner, LABEL, text)
+    else:
+        picture = await draw(ctx, loaded.values, line, await _my_week(ctx, line))
+    return Screen(
+        picture,
+        cast=[p.player for p in line],
+        missing=loaded.missing,
+        as_of=loaded.as_of,
+        outage=loaded.outage,
+    )
+
+
+async def draw(
+    ctx: Context,
+    levels: Mapping[Player, data.Level],
+    line: Sequence[cast.Place],
+    caption: str = "",
+) -> bytes:
+    """line 을 뒤 → 앞(왼쪽 → 오른쪽)으로 세운다. 두 명이나 세 명."""
+    mine = cast.index_of(line, ctx.me)
+    images = await asyncio.gather(
+        *(
+            data.picture(
+                pose_image(
+                    ctx.deps.nexon,
+                    levels[p.player].image_url,
+                    *_pose(i, mine, len(line)),
+                ),
+                None,
+            )
+            for i, p in enumerate(line)
+        )
+    )
+    runners = [
+        Runner(
+            place.player.nickname,
+            f"{level_label(levels[place.player].entry)} · "
+            f"{'공동 ' if place.tied else ''}{place.rank}위",
+            place.value,
+            image,
+            accent_name=place.rank == 1,
+            accent_dot=place.rank == 1,
+        )
+        for place, image in zip(line, images, strict=True)
+    ]
+    # 나와 바로 위 친구의 격차만 강조한다.
+    gaps = [
+        Gap(_gap(ahead.value - behind.value), accent=i == mine)
+        for i, (behind, ahead) in enumerate(pairwise(line))
+    ]
+    card = RaceCard(runners, gaps, caption, ctx.badge)
+    return await asyncio.to_thread(render_race_card, card)
+
+
+def _pose(i: int, mine: int | None, count: int) -> tuple[str, str]:
+    """(동작, 표정). 내가 없으면 맨 앞 사람을 나머지가 쫓는다."""
+    if i == mine:
+        return _ME
+    leading = i == count - 1 if mine is None else i > mine
+    return _AHEAD if leading else _BEHIND
+
+
+def _gap(gap: float) -> str:
+    return gap_label(gap) if gap else texts.COMPARE_TIED
+
+
+async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> str:
+    """내가 7일 동안 오른 만큼. 내가 없거나, 기록이 없거나, 오르지 않았으면 비운다."""
+    mine = cast.index_of(line, ctx.me)
+    if mine is None:
+        return ""
+    before = await people.progress_on(
+        ctx.deps.session_factory,
+        line[mine].player,
+        datetime.now(KST).date() - timedelta(days=7),
+    )
+    gain = line[mine].value - before if before is not None else 0
+    if gain < 0.01:
+        return ""
+    return texts.COMPARE_MY_WEEK.format(gain=format_gap(gain))

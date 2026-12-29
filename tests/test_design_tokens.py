@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageColor, ImageFont
 
-from maple_mate.bot import canvas, embeds, table_image, tokens
+from maple_mate.bot import canvas, embeds, tokens
 from maple_mate.bot.canvas import Canvas
 from scripts.card_gallery import SAMPLES
 
@@ -63,7 +63,7 @@ def test_embed_and_grade_colors_come_from_the_css():
         "에픽": "epic",
         "레어": "rare",
     }
-    assert table_image.GRADE_COLORS == {
+    assert canvas.GRADE_COLORS == {
         grade: _css_rgb(f"grade-{name}") for grade, name in grades.items()
     }
 
@@ -165,6 +165,9 @@ def _contrast(a: str, b: str) -> float:
             ("on-accent", background)
             for background in tokens.COLOR
             if background in ("accent", "neutral") or background.startswith("grade-")
+        ),
+        *(  # 아이템 표의 등급 글자
+            (grade, "bg") for grade in tokens.COLOR if grade.startswith("grade-")
         ),
         ("name", "line"),  # 단상 숫자
         ("badge", "badge-bg"),

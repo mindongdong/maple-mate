@@ -34,6 +34,7 @@ def patched(monkeypatch):
         ],  # 비어있지 않으면 발송 대상(DM 미사용 테스트는 문자열로 충분)
         "dm_users": [],
         "dmed": [],
+        "dms": [],
         "raise": None,
     }
 
@@ -61,8 +62,9 @@ def patched(monkeypatch):
         calls.append("broadcast")
         return len(channels)
 
-    async def send_dm(bot, user_id, **kwargs):
+    async def send_alert(bot, sf, user_id, **kwargs):
         state["dmed"].append(user_id)
+        state["dms"].append(kwargs)
         return True
 
     async def record(sf, **kwargs):
@@ -78,7 +80,7 @@ def patched(monkeypatch):
     monkeypatch.setattr(scheduler.service, "select_sunday_events", select_sunday_events)
     monkeypatch.setattr(scheduler.service, "mark_week_sent", mark_week_sent)
     monkeypatch.setattr(scheduler, "broadcast_sunday", broadcast_sunday)
-    monkeypatch.setattr(scheduler, "send_dm", send_dm)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     monkeypatch.setattr(scheduler.error_log, "record", record)
     return calls, state
 
@@ -142,6 +144,11 @@ async def test_dm_fanout_to_subscriber_users(patched):
     await scheduler.run_sunday_job(bot=object(), deps=_deps())
     assert state["dmed"] == [10, 20]  # distinct user 각 1건
     assert "mark" in calls  # DM 만으로도 주차 마킹(같은 주 1회)
+    for message in state["dms"]:
+        assert [b.custom_id for b in message["view"].children] == [
+            "mm:sch:open",
+            "mm:sch:open:alert",
+        ]
 
 
 async def test_no_channels_no_subs_skips_nexon(patched):

@@ -45,7 +45,7 @@
 
 ## G0 — 라이브 스파이크 결과 (착수 전 게이트, 완료)
 
-[spike/verify_ranking.py](../spike/verify_ranking.py) 실행(2026-06-14 12:47 KST, `손바`·`라딘라면` Lv287)로 확정:
+[spike/verify_ranking.py](../spike/verify_ranking.py) 실행(2026-06-14 12:47 KST, `단풍이`·`주황버섯` Lv287)로 확정:
 
 | # | 항목 | 결과 |
 |---|---|---|
