@@ -27,6 +27,7 @@ from maple_mate.security.crypto import KeyCipher
 from .compare_helpers import GUILD_ID, Click, custom_ids, files, labels
 
 KEY = "live_fake0key0for0tests"
+REJECTED = f"{texts.START_KEY_REJECTED}\n{texts.START_KEY_RECOPY}"
 ME = 9
 
 
@@ -73,7 +74,8 @@ class Account:
         ]
         self.saved: list[CharacterInfo] = []
         self.verified = 0
-        self.key_answer: tuple[int, str] | None = None  # 키 검증의 (HTTP, 오류 코드)
+        # 키 검증의 (HTTP, 오류 코드) 또는 연결 실패
+        self.key_answer: tuple[int, str] | Exception | None = None
         self.list_fails = False
         self.joined: list[tuple[int, int]] = []
 
@@ -81,6 +83,8 @@ class Account:
             path = request.url.path
             if path.endswith("/history/starforce"):
                 self.verified += 1
+                if isinstance(self.key_answer, Exception):
+                    raise self.key_answer
                 if self.key_answer:
                     status, code = self.key_answer
                     error = {"name": code, "message": f"bad key {KEY}"}
@@ -144,11 +148,18 @@ async def _press(server, custom_id, **kwargs) -> Start:
     return click
 
 
+def _dialog(server, key=KEY, **kwargs) -> Start:
+    """입력창 제출. 디스코드가 보내는 데이터뿐이고 입력창 객체는 없다."""
+    click = Start(server, custom_id=start.SUBMIT_ID, **kwargs)
+    click.type = discord.InteractionType.modal_submit
+    box = {"type": 4, "custom_id": "random", "value": key}
+    click.data["components"] = [{"type": 18, "component": box}]
+    return click
+
+
 async def _submit(server, key=KEY, **kwargs) -> Start:
-    modal = start.KeyModal(timeout=1)
-    modal.api_key.component._value = key
-    click = Start(server, custom_id="random0modal0id", **kwargs)
-    await modal.on_submit(click)
+    click = _dialog(server, key, **kwargs)
+    await start.handle_component(click)
     return click
 
 
@@ -265,16 +276,16 @@ async def test_the_dialog_opens_before_any_lookup(server, account):
 
 async def test_nothing_happens_outside_a_server_with_the_bot(server, account):
     server.has_key.add(ME)
-    for custom_id in (start.OPEN_ID, start.JOIN_ID):
-        dm = Start(server, custom_id=custom_id)
+    for custom_id in (start.OPEN_ID, start.JOIN_ID, start.SUBMIT_ID):
+        dm, uninvited = (_dialog(server) for _ in range(2))
+        dm.data["custom_id"] = uninvited.data["custom_id"] = custom_id
         dm.guild = dm.guild_id = None
         await start.handle_component(dm)
-        uninvited = Start(server, custom_id=custom_id)
         uninvited.is_user_integration = lambda: True
         uninvited.is_guild_integration = lambda: False
         await start.handle_component(uninvited)
         assert dm.log == uninvited.log == []
-    assert account.joined == []
+    assert account.joined == [] and account.verified == 0
 
 
 async def test_joining_needs_a_key(server, account):
@@ -286,6 +297,26 @@ async def test_only_known_steps_are_handled(server, account):
     for custom_id in ("mm:start:", "mm:start:join:5", "mm:compare:power:main", ""):
         click = await _press(server, custom_id)
         assert click.log == [] and click.modals == []
+
+
+async def test_a_dialog_left_open_still_works(server, account):
+    """입력창의 제한 시간이 지났거나 봇이 재시작하면 제출 데이터만 온다."""
+    bot = MapleMateBot(deps=server.deps, dev_guild_id=None)
+    click = _dialog(server)
+    await bot.on_interaction(click)
+    assert start.JOIN_ID in custom_ids(click.result).values()
+    assert account.verified == 1
+    unknown = _dialog(server)
+    unknown.data["custom_id"] = "random0modal0id"  # 다른 입력창은 건드리지 않는다
+    await bot.on_interaction(unknown)
+    assert unknown.log == []
+
+
+async def test_a_submit_is_handled_once(server, account):
+    """제한 시간 안의 제출은 discord.py 가 입력창에도 넘긴다. 거기서는 아무것도 하지 않는다."""
+    [modal] = (await _press(server, start.KEY_ID)).modals
+    assert modal.custom_id == start.SUBMIT_ID
+    assert type(modal).on_submit is discord.ui.Modal.on_submit
 
 
 async def test_the_bot_routes_start_buttons(server, account):
@@ -306,23 +337,39 @@ def test_start_button_for_other_screens():
 
 
 @pytest.mark.parametrize(
-    ("key", "answer", "text", "button"),
+    ("key", "answer", "text"),
     [
-        (KEY, (400, "OPENAPI00005"), texts.START_KEY_REJECTED, start.KEY_ID),
-        (f"{KEY} x", None, texts.START_KEY_REJECTED, start.KEY_ID),
-        (KEY, (500, "OPENAPI00001"), texts.BROKEN, start.OPEN_ID),
+        (KEY, (400, "OPENAPI00005"), REJECTED),
+        (KEY, (403, "OPENAPI00002"), REJECTED),
+        (f"{KEY} x", None, REJECTED),
+        ("", None, REJECTED),
+        (None, None, REJECTED),
+        (KEY, (500, "OPENAPI00001"), texts.START_KEY_UNCHECKED),
+        (KEY, (503, "OPENAPI00010"), texts.START_KEY_UNCHECKED),
+        (KEY, httpx.ConnectError("x"), texts.START_KEY_UNCHECKED),
     ],
 )
-async def test_a_key_that_was_not_saved(
-    server, account, caplog, key, answer, text, button
-):
+async def test_a_key_that_was_not_saved(server, account, caplog, key, answer, text):
     caplog.set_level(logging.DEBUG)
     account.key_answer = answer
-    click = await _submit(server, key)
-    assert _text(click.result) == text
-    assert list(custom_ids(click.result).values()) == [button]
+    shown = (await _submit(server, key)).result
+    assert _text(shown) == text
+    [again, *links] = shown["view"].children
+    assert (again.label, again.custom_id) == ("다시 입력", start.KEY_ID)
+    wanted = ["https://openapi.nexon.com"] if text == REJECTED else []
+    assert [link.url for link in links] == wanted
     assert ME not in server.has_key and account.saved == []
-    assert KEY not in caplog.text and KEY not in str(click.result["embed"].to_dict())
+    assert KEY not in caplog.text and KEY not in str(shown["embed"].to_dict())
+
+
+async def test_a_submit_without_a_text_box_is_a_wrong_key(server, account):
+    for components in (None, [], [{"type": 18}], [{"type": 18, "component": None}]):
+        start._SUBMIT_COOLDOWN._buckets.clear()
+        click = _dialog(server)
+        click.data["components"] = components
+        await start.handle_component(click)
+        assert _text(click.result) == REJECTED
+    assert account.verified == 0
 
 
 async def test_the_key_stays_out_of_logs_and_answers(server, account, caplog):
@@ -361,11 +408,81 @@ async def test_a_message_i_closed_is_not_an_error(server, account):
 
 async def test_without_the_character_list_the_key_still_counts(server, account):
     account.list_fails = True
-    consent = (await _submit(server)).result
-    assert start.JOIN_ID in custom_ids(consent).values() and files(consent) == []
+    failed = (await _submit(server)).result
+    assert _text(failed) == texts.START_NO_LIST and files(failed) == []
+    assert custom_ids(failed) == {"다시 시도": start.OPEN_ID}  # 참여는 아직 묻지 않는다
+    assert ME in server.has_key
     account.list_fails = False
     again = await _press(server, start.OPEN_ID)  # 다시 열면 한 번 더 가져온다
     assert len(account.saved) == 10 and len(files(again.result)) == 1
+    assert start.JOIN_ID in custom_ids(again.result).values()
+
+
+async def test_a_new_key_keeps_the_characters_when_the_list_fails(server, account):
+    await _submit(server)
+    start._SUBMIT_COOLDOWN._buckets.clear()
+    account.list_fails = True
+    shown = (await _submit(server)).result
+    assert start.JOIN_ID in custom_ids(shown).values() and len(files(shown)) == 1
+
+
+@pytest.mark.parametrize("joined", [False, True])
+async def test_an_account_without_characters(server, account, joined):
+    if joined:
+        server.fill(2)
+        server.join(ME, 90_000_000)
+    characters, account.characters = account.characters, []
+    submitted = await _submit(server)
+    opened = await _press(server, start.OPEN_ID)
+    for click in (submitted, opened):
+        assert _text(click.result) == texts.START_NO_CHARACTER
+        assert custom_ids(click.result) == {
+            "다시 불러오기": start.OPEN_ID,
+            "다른 키 입력": start.KEY_ID,
+        }
+        assert files(click.result) == []
+    assert ME in server.has_key and account.joined == []
+
+    account.characters = characters
+    start._OPEN_COOLDOWN._buckets.clear()
+    again = (await _press(server, start.OPEN_ID)).result
+    assert ("전투력" if joined else "참여하기") in custom_ids(again)
+    assert len(files(again)) == 1
+
+
+async def test_characters_in_many_worlds(server, account):
+    """월드를 가리지 않고 레벨 상위 10개. 무엇을 가져왔는지는 작은 한 줄로 알린다."""
+    worlds = ("스카니아", "루나", "챌린저스", "챌린저스2")
+    account.characters = [
+        {
+            "ocid": f"w{i}",
+            "character_name": f"월드{i:02}",
+            "world_name": worlds[i % 4],
+            "character_level": 200 + i,
+        }
+        for i in range(14)
+    ]
+    consent = (await _submit(server)).result
+    assert [c.level for c in account.saved] == list(range(213, 203, -1))
+    assert {c.world for c in account.saved} == set(worlds)
+    assert len(files(consent)) == 1 and start.JOIN_ID in custom_ids(consent).values()
+    both = f"{texts.START_TWO_WORLDS} · {texts.START_TOP_LEVELS}"
+    assert consent["embed"].footer.text == both
+
+
+@pytest.mark.parametrize(
+    ("count", "world", "line"),
+    [
+        (9, "스카니아", None),
+        (10, "스카니아", texts.START_TOP_LEVELS),
+        (2, "챌린저스", texts.START_TWO_WORLDS),
+    ],
+)
+async def test_the_line_under_the_consent(server, account, count, world, line):
+    account.characters = account.characters[:count]
+    account.characters[0]["world_name"] = world
+    consent = (await _submit(server)).result
+    assert consent["embed"].footer.text == line
 
 
 async def test_saved_characters_are_not_fetched_again(server, account):
