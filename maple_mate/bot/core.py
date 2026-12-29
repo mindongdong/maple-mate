@@ -20,7 +20,7 @@ from ..notification.scheduler import start_scheduler
 from ..registration import key_state
 from ..registration import prompt as register_prompt
 from ..scheduler.commands import OPEN_COMMAND
-from . import command_links, emojis, texts
+from . import command_links, emojis, old_buttons, texts
 from .comparison import TooManyTargets
 from .cooldowns import cooldown_embed
 from .embeds import make_embed
@@ -132,6 +132,7 @@ class MapleMateBot(discord.Client):
             from ..settings.me import handle_component as handle_me
             from ..settings.server import handle_component as handle_server
 
+            old_buttons.reroute(interaction)
             await register_prompt.handle_component(interaction)
             await handle_panel(interaction)
             await handle_news(interaction)

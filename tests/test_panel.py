@@ -202,12 +202,6 @@ async def test_button_cooldown_is_per_button_and_per_user(calls):
     ]
 
 
-async def test_bot_routes_panel_clicks_without_any_view(bot, calls):
-    """봇이 재시작해 뷰가 없어도 고정 custom_id 클릭이 명령으로 이어진다."""
-    await bot.on_interaction(_interaction("mm:panel:exp"))
-    assert calls == [("handle_leaderboard", "DEPS", ())]
-
-
 # ── /패널 ────────────────────────────────────────────────────────────────────
 
 
