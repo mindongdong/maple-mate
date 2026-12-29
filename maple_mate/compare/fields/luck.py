@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
-from ...bot import status, texts
+from ...bot import texts
 from ...bot.cooldowns import HISTORY_PER
 from ...bot.status import Missing
 from ...registration.realm import Realm
 from .. import cast, data, solo
-from ..context import Context, Notice, Player, Screen
+from ..context import Context, Player, Screen
 from . import power
 
 KEY = "luck"
@@ -19,10 +19,9 @@ READY = True
 WORLDS = False  # 기록에 월드가 없는 것이 있어 계정 전체를 합친다
 
 
-async def build(ctx: Context) -> Screen | Notice:
+async def build(ctx: Context) -> Screen:
     loaded = await load(ctx)
-    if isinstance(loaded, Notice):
-        return loaded
+    ctx = replace(ctx, stale=loaded.stale)
     places = cast.rank({p: luck.value for p, luck in loaded.values.items()})
     if ctx.only:
         stands, cells = cast.pair(places, ctx.only), []
@@ -51,23 +50,21 @@ async def build(ctx: Context) -> Screen | Notice:
         cast=[p.player for p in (*stands, *mine)],
         missing=loaded.missing,
         as_of=loaded.as_of,
+        outage=loaded.outage,
     )
 
 
-async def load(ctx: Context) -> data.Loaded | Notice:
-    """참여자들의 값. 설 사람이 아무도 기록이 없으면 본인에게만 보이는 안내."""
+async def load(ctx: Context) -> data.Loaded:
+    """참여자들의 값. 설 사람이 아무도 기록이 없으면 이름을 적지 않는다."""
     try:
         return await data.load(ctx, KEY, HISTORY_PER)
-    except data.Unavailable as exc:
-        reasons = {why for _, why in exc.missing}
-        if Missing.NO_HISTORY not in reasons:
-            raise
-        if len(reasons) == 1:
-            text = texts.LUCK_NOBODY
-        else:  # 받지 못한 사람에게는 기록이 있을 수 있다
-            text = "\n".join(status.missing_lines(exc.missing))
-        me = [p for p in ctx.players if p.discord_user_id == ctx.me]
-        return Notice(status.empty(text), cast=me)
+    except data.Nothing as exc:
+        # 받지 못한 사람에게는 기록이 있을 수 있어 이유를 그대로 적는다.
+        if len(exc.missing) > 1 and {why for _, why in exc.missing} == {
+            Missing.NO_HISTORY
+        }:
+            exc.text = texts.LUCK_NOBODY
+        raise
 
 
 def merge_worlds(ctx: Context) -> Context:

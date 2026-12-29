@@ -15,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..leaderboard.models import UserExpSnapshot
 from ..news.service import is_member
 from ..registration.realm import Realm
-from ..registration.service import Target, get_targets, has_personal_key
+from ..registration.service import (
+    Target,
+    get_my_target,
+    get_targets,
+    has_personal_key,
+)
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -44,6 +49,16 @@ async def standing(
     if not await is_member(session_factory, guild_id, user_id):
         return Standing.NOT_JOINED
     return Standing.READY
+
+
+async def my_character(
+    session_factory: SessionFactory, user_id: int
+) -> tuple[Realm, Target] | None:
+    """참여하지 않은 사람의 대표 캐릭터. 본서버가 먼저다."""
+    for world in Realm:
+        if target := await get_my_target(session_factory, user_id, world):
+            return world, target
+    return None
 
 
 async def progress_on(

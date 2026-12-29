@@ -118,7 +118,7 @@ def test_the_longest_id_fits():
     biggest = [2**64 - 1 - i for i in range(4)]
     for slot in (*item.SLOTS, "pick"):
         made = ids.item_id("compare", "power", Realm.MAIN, biggest, slot)
-        assert len(made) <= 100
+        assert len(ids.retry_id(made)) <= 100
 
 
 # ── 첫 화면 ─────────────────────────────────────────────────────────────────

@@ -327,7 +327,7 @@ async def test_failure_can_be_retried_with_the_same_friend(server, drawn):
     assert click.steps == ["send", "edit"]
     assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
     [(label, custom_id)] = custom_ids(click.result).items()
-    assert (label, custom_id) == (texts.RETRY, "mm:pair:power:-:1.2")
+    assert (label, custom_id) == (texts.RETRY, "mm:retry:pair:power:-:1.2")
     server.nexon.fail.clear()
     data._failed.clear()
     drawn.seen.clear()

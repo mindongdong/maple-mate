@@ -17,7 +17,7 @@ from ..character.service import format_eok
 from ..news.messages import level_label
 from ..registration.realm import Realm
 from . import cast, data, ids
-from .context import Context, Notice, Screen
+from .context import Context, Screen
 from .fields import FIELDS, enter, luck, power
 
 SIZE = 10  # 한 쪽의 인원이자 버튼이 나오는 인원
@@ -42,7 +42,7 @@ def button(ctx: Context) -> discord.ui.Button | None:
     )
 
 
-async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
+async def show(ctx: Context, values: list[str]) -> Screen | None:
     """`mm:rank:<분야>:<월드>:<쪽>`"""
     found = ids.read_rank(values)
     if found is None:
@@ -53,10 +53,9 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         return None
     if field == luck.KEY:
         loaded = await luck.load(ctx)
-        if isinstance(loaded, Notice):  # 버튼이 나온 뒤에 모두의 기록이 7일을 넘겼다
-            return replace(loaded, buttons=[_back(ctx)])
     else:
         loaded = await data.load(ctx, field, SPEC_PER)
+    ctx = replace(ctx, stale=loaded.stale)
     places = cast.rank({p: got.value for p, got in loaded.values.items()})
     page = page_of(len(places), cast.index_of(places, ctx.me), page)
     shown = places[(page - 1) * SIZE : page * SIZE]
@@ -77,6 +76,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         cast=(),
         missing=loaded.missing,
         as_of=loaded.as_of,
+        outage=loaded.outage,
         buttons=_buttons(ctx, page, last=page * SIZE >= len(places)),
     )
 

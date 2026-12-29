@@ -183,6 +183,8 @@ COMPARE_NO_KEY = "API 키를 한 번 등록하면 바로 비교할 수 있어요
 COMPARE_NOT_JOINED = "참여하면 친구들과 비교할 수 있어요"
 COMPARE_NO_CHARACTER = "아직 비교할 캐릭터가 없어요"
 COMPARE_UNAVAILABLE = "지금은 넥슨에서 기록을 불러올 수 없어요"
+COMPARE_MAINTENANCE = "지금은 넥슨 점검 중이라 새로 불러올 수 없어요"
+COMPARE_STALE = "{month}월 {day}일 {time} 기준 · 지금 값이 아니에요"
 COMPARE_MY_WEEK = "지난 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
 

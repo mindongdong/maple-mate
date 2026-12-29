@@ -250,7 +250,7 @@ async def test_few_values_stand_alone(server, cards, count):
     server.fill(10)
     for uid in range(count + 1, 11):
         server.nexon.fail[f"o{uid}"] = "OPENAPI00009"
-    click = await _press(server, 7, "mm:rank:power:main:0")
+    click = await _press(server, count, "mm:rank:power:main:0")
     [(stands, cells)] = cards
     assert (_names(stands), cells) == (["캐릭2", "캐릭1"][-count:], [])
     assert "갱신되기 전" in click.result["embed"].description

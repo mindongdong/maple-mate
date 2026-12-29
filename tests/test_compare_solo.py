@@ -118,7 +118,7 @@ async def test_friends_without_data_are_not_invited(server, drawn):
     click = await _run(server, 1)
     [(_, kwargs)] = drawn
     assert kwargs["caption"] == ""
-    assert labels(click.result) == ["전투력", "레벨", "강화 운", "아이템"]
+    assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
 
 
 async def test_my_card_costs_nothing_when_the_value_is_known(server):

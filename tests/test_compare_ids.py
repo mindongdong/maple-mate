@@ -43,6 +43,27 @@ def test_other_buttons_are_not_ours():
     assert ids.split("panel") is None
 
 
+@pytest.mark.parametrize(
+    "custom_id",
+    [
+        "mm:compare:power:main",
+        "mm:rank:luck:-:2",
+        "mm:pair:level:chal:1.2",
+        "mm:item:compare:power:main:1.2.3.4:hat",
+    ],
+)
+def test_retry_opens_the_same_screen_with_another_id(custom_id):
+    retry = ids.retry_id(custom_id)
+    assert retry == custom_id.replace("mm:", "mm:retry:", 1)
+    assert ids.split(retry) == ids.split(custom_id)
+    assert ids.retry_id(retry) == retry
+
+
+@pytest.mark.parametrize("custom_id", ["mm:start:join", "mm:invite"])
+def test_retry_of_other_buttons_is_the_button_itself(custom_id):
+    assert ids.retry_id(custom_id) == custom_id
+
+
 def test_user_ids_are_packed():
     users = [2**63 - 1, 1, 123456789012345678, 987654321098765432]
     packed = ids.pack_users(users)

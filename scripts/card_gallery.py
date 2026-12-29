@@ -502,6 +502,19 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
             )
         )
     ),
+    "예외, 키 무효": lambda: status.error(texts.KEY_DEAD),
+    "예외, 참여 전 내 카드": lambda: _solo(caption=texts.COMPARE_NOT_JOINED),
+    "예외, 내 데이터 없음": lambda: status.empty(
+        "\n".join(missing_lines([("민지", Missing.NEW_CHARACTER)]))
+    ),
+    "예외, 장애 안내": lambda: status.notice(
+        "\n".join(
+            [
+                texts.COMPARE_MAINTENANCE,
+                *missing_lines([("도윤", Missing.UNAVAILABLE)]),
+            ]
+        )
+    ),
 }
 
 

@@ -434,7 +434,7 @@ async def test_failure_leaves_the_public_card_alone(server, monkeypatch):
     assert click.steps == ["defer", "followup"]
     assert click.result["ephemeral"] is True
     assert click.result["embed"].description == texts.BROKEN
-    assert custom_ids(click.result) == {texts.RETRY: "mm:compare:level:main"}
+    assert custom_ids(click.result) == {texts.RETRY: "mm:retry:compare:level:main"}
 
 
 async def test_loading_does_not_stay_when_posting_fails(server):
@@ -473,7 +473,7 @@ async def test_the_wait_counts_only_when_nexon_is_called(server):
     click = await _press(server, 1, "mm:compare:level:main", opened_by=1, at=3)
     assert click.steps == ["defer", "followup"]
     assert "잠시 뒤에 다시 눌러 주세요" in click.result["embed"].description
-    assert custom_ids(click.result) == {texts.RETRY: "mm:compare:level:main"}
+    assert custom_ids(click.result) == {texts.RETRY: "mm:retry:compare:level:main"}
     # 분야와 사람마다 따로 센다.
     click = await _press(server, 1, "mm:compare:power:main", opened_by=1, at=3)
     assert click.steps == ["defer", "edit"]

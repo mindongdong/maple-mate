@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 
@@ -26,6 +27,7 @@ _AHEAD, _ME, _BEHIND = ("A02.1", "E01"), ("A00", "E02"), ("A02.1", "E07")
 
 async def build(ctx: Context) -> Screen:
     loaded = await data.load(ctx, KEY, SPEC_PER)
+    ctx = replace(ctx, stale=loaded.stale)
     places = cast.rank({p: level.value for p, level in loaded.values.items()})
     if ctx.only:
         line = cast.pair(places, ctx.only)
@@ -44,6 +46,7 @@ async def build(ctx: Context) -> Screen:
         cast=[p.player for p in line],
         missing=loaded.missing,
         as_of=loaded.as_of,
+        outage=loaded.outage,
     )
 
 

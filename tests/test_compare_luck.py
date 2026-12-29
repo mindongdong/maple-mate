@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import time
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -145,7 +146,7 @@ async def test_one_with_a_record_stands_alone(server, lucky, monkeypatch):
     server.fill(3)
     lucky[2] = (34, 1)
     seen = drawn_texts(monkeypatch)
-    click = await _press(server, 1)
+    click = await _press(server, 2)
     assert click.steps == ["defer", "edit"]
     words = {value for value, *_ in seen}
     assert {
@@ -271,18 +272,30 @@ async def test_ranking_without_any_record(server, lucky, cards):
     click = await _press(server, 1, "mm:rank:luck:-:1")  # 전에 나온 버튼
     assert cards == [] and click.steps == ["defer", "followup"]
     assert click.result["embed"].description == texts.LUCK_NOBODY
-    assert custom_ids(click.result) == {texts.COMPARE_RANK_BACK: LUCK}
+    assert custom_ids(click.result) == {
+        "전투력": "mm:compare:power:main",
+        "레벨": "mm:compare:level:main",
+        "강화 운": LUCK,
+        "아이템": "mm:item:compare:luck:-:1:main",
+        texts.RETRY: "mm:retry:rank:luck:-:1",
+    }
 
 
 # ── 기록이 없거나 받지 못할 때 ──────────────────────────────────────────────
 
 
 async def test_i_have_no_record(server, lucky, cards):
-    """내게 기록이 없어도 시상대는 나온다."""
+    """나에게는 이유만 알리고, 기록이 있는 친구가 부르면 시상대가 나온다(#119)."""
     server.fill(6)
     lucky |= {4: (10, 0), 5: (20, 0), 6: RuntimeError("x")}
     click = await _press(server, 1)
-    assert click.steps == ["defer", "edit"]
+    assert click.steps == ["defer", "followup"] and cards == []
+    assert click.result["ephemeral"] is True
+    assert (
+        click.result["embed"].description == "별명1 님은 이 기간에 강화 기록이 없어요"
+    )
+    click = await _press(server, 4)
+    assert click.steps == ["defer", "edit"] and len(cards) == 1
     assert click.result["embed"].description.split("\n") == [
         "별명1 님 외 2명은 이 기간에 강화 기록이 없어요",
         "별명6 님 기록은 지금 불러올 수 없어요",
@@ -301,6 +314,7 @@ async def test_nobody_has_a_record(server, lucky, cards):
         "레벨": "mm:compare:level:main",
         "강화 운": LUCK,
         "아이템": "mm:item:compare:luck:-:2:main",
+        texts.RETRY: "mm:retry:compare:luck:-",
     }
 
 
@@ -321,7 +335,7 @@ async def test_everyone_failed(server, lucky, cards):
     lucky |= dict.fromkeys((1, 2), RuntimeError("x"))
     click = await _press(server, 1)
     assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
-    assert custom_ids(click.result) == {texts.RETRY: LUCK}
+    assert custom_ids(click.result) == {texts.RETRY: "mm:retry:compare:luck:-"}
 
 
 async def test_interval_is_thirty_seconds_and_only_for_lookups(server, lucky, cards):
@@ -373,6 +387,24 @@ async def test_the_same_character_shows_each_ones_own_luck(server, cards):
             == "별명2 님 외 1명은 이 기간에 강화 기록이 없어요"
         )
     assert sorted(server.asked) == [1, 2, 3, 4]
+
+
+async def test_the_last_values_in_an_outage_are_each_ones_own(server, lucky, cards):
+    """장애 때 쓰는 마지막 값도 사람으로 찾는다. 대표가 같은 사람의 값이 나오지 않는다."""
+    server.fill(3)
+    main = server.targets[Realm.MAIN]
+    main[2] = replace(main[2], ocid="o1")
+    lucky |= {1: (5, 1), 2: (20, 0), 3: (40, 2)}
+    await _press(server, 1)
+    for key, got in data._values.items():
+        data._values[key] = data.Got(got.value, got.at - timedelta(hours=3))
+    lucky |= dict.fromkeys((1, 2, 3), RuntimeError())
+    click = await _press(server, 1, at=60)
+    assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
+    (before, _, _), (after, _, _) = cards
+    values = {s.name: s.value for s in after}
+    assert values == {s.name: s.value for s in before}
+    assert values["캐릭1"] != values["캐릭3"]
 
 
 async def test_my_luck_stays_out_of_a_server_i_did_not_join(server, cards, monkeypatch):

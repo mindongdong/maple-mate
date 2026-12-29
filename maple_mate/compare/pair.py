@@ -13,7 +13,7 @@ import discord
 from ..bot import status, texts
 from ..bot.names import safe_name
 from ..registration.realm import Realm
-from . import ids, item, solo
+from . import data, ids, item, solo
 from .context import Context, Notice, Screen
 from .fields import FIELDS, enter
 
@@ -54,7 +54,10 @@ async def draw(
     """둘 다 이 월드의 참여자여야 한다."""
     field = FIELDS[key] if FIELDS[key].READY else FIELDS["power"]
     ctx = enter(replace(ctx, world=world, only=users), field.KEY)
-    screen = await field.build(ctx)
+    try:
+        screen = await field.build(ctx)
+    except data.Nothing as exc:
+        screen = exc.notice
     return replace(screen, buttons=list(_buttons(ctx, screen)))
 
 
@@ -71,7 +74,7 @@ def _buttons(ctx: Context, screen: Screen | Notice) -> Iterator[discord.ui.Butto
     """`/비교` 와 같은 줄(`respond.buttons`)에서 전체 순위만 없다."""
 
     def made(label: str, key: str, world: Realm, *, row: int = 0) -> discord.ui.Button:
-        now = row == 0 and key == ctx.field
+        now = row == 0 and key == ctx.field and isinstance(screen, Screen)
         style = discord.ButtonStyle.primary if now else discord.ButtonStyle.secondary
         where = world if FIELDS[key].WORLDS else None
         custom_id = ids.pair_id(key, where, ctx.only)

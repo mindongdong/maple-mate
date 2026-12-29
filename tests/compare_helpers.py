@@ -13,13 +13,14 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from maple_mate.compare import data, limits, people, solo
+from maple_mate.compare import commands, data, gate, limits, people, solo
 from maple_mate.error_log import service as error_log
 from maple_mate.history import luck, potential_service
 from maple_mate.history import service as history_service
 from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
 from maple_mate.nexon.client import KST, NexonClient
+from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 from maple_mate.security.crypto import KeyCipher
@@ -37,6 +38,7 @@ _ERRORS = {
     "OPENAPI00005": 400,
     "OPENAPI00009": 400,
     "OPENAPI00010": 503,
+    "OPENAPI00011": 503,
 }
 
 
@@ -48,6 +50,7 @@ class FakeNexon:
         self.power: dict[str, int] = {}
         self.fail: dict[str, str] = {}  # ocid → 넥슨 오류 코드
         self.worn: dict[str, list[dict]] = {}  # ocid → 아이템 비교가 받을 장비
+        self.born: dict[str, str] = {}  # ocid → 캐릭터 생성일
         self.latency = 0.0
         self.picture_latency = 0.0
         self.calls: Counter[str] = Counter()
@@ -128,6 +131,7 @@ class FakeNexon:
                 "world_name": "스카니아",
                 "character_guild_name": f"길드{ocid}",
                 "character_image": f"https://{IMAGE_HOST}/static/{ocid}?w=1",
+                "character_date_create": self.born.get(ocid, "2015-04-23T00:00+09:00"),
                 "access_flag": "true",
             },
             "character/stat": m.stat,
@@ -167,6 +171,9 @@ class Server:
         self.targets: dict[Realm, list[Target]] = {realm: [] for realm in Realm}
         self.members: dict[int, str] = {}
         self.has_key: set[int] = set()
+        self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
+        self.outsiders: dict[int, tuple[Realm, Target]] = {}  # 참여 전 유저의 대표
+        self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
         self.weekly: float | None = None  # 7일 전 진행도
         self.guild = SimpleNamespace(
             id=GUILD_ID,
@@ -296,11 +303,25 @@ async def server(monkeypatch):
         )
         return people.Standing.READY if joined else people.Standing.NOT_JOINED
 
+    async def key_state(session_factory, user_id):
+        if user_id in server.dead_key:
+            return KeyState.INVALID
+        return KeyState.READY if user_id in server.has_key else KeyState.NONE
+
+    async def show_merge_notice(deps, interaction):
+        server.merge_notices.append(interaction.steps)
+
+    async def my_character(session_factory, user_id):
+        return server.outsiders.get(user_id)
+
     async def progress_on(session_factory, target, day):
         return server.weekly
 
     monkeypatch.setattr(people, "participants", participants)
     monkeypatch.setattr(people, "standing", standing)
+    monkeypatch.setattr(gate, "key_state", key_state)
+    monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
+    monkeypatch.setattr(people, "my_character", my_character)
     monkeypatch.setattr(people, "progress_on", progress_on)
     _fake_history(server, monkeypatch)
     yield server
@@ -381,7 +402,8 @@ def labels(message: dict, row: int | None = None) -> list[str]:
 
 
 def custom_ids(message: dict) -> dict[str, str]:
-    return {b.label: b.custom_id for b in message["view"].children}
+    """선택 메뉴의 이름은 `메뉴` 다."""
+    return {getattr(b, "label", "메뉴"): b.custom_id for b in message["view"].children}
 
 
 def files(message: dict) -> list[discord.File]:

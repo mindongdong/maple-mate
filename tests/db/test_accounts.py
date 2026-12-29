@@ -9,12 +9,15 @@ import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
+from maple_mate.compare import people
 from maple_mate.history.service import get_history_targets, get_my_history_target
 from maple_mate.leaderboard import service as exp
 from maple_mate.news import service as news
 from maple_mate.notification import service as notification
 from maple_mate.registration import service
+from maple_mate.registration.key_state import KeyState, key_state
 from maple_mate.registration.participants import participant_ids
+from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import AccountCharacter, Target
 from maple_mate.scheduler import service as scheduler
 from maple_mate.security.crypto import KeyCipher
@@ -388,6 +391,20 @@ def guild_db(user_db):
 
 
 EVERYONE = [JOINED, NO_KEY, INVALID, NOT_JOINED, ELSEWHERE, NO_CHARACTER]
+
+
+def test_people_outside_the_comparison_are_told_why(guild_db):
+    """무효인 키는 없는 키와 다르고, 참여하지 않은 사람도 자기 캐릭터는 본다(#119)."""
+
+    async def work(sf):
+        invalid = {u for u in EVERYONE if await key_state(sf, u) is KeyState.INVALID}
+        return invalid, {u: await people.my_character(sf, u) for u in EVERYONE}
+
+    invalid, mine = bot(guild_db, work)
+    assert invalid == {INVALID}
+    world, target = mine[NOT_JOINED]
+    assert (world, target.ocid) == (Realm.MAIN, f"main{NOT_JOINED}")
+    assert mine[NO_CHARACTER] is None
 
 
 def test_only_participants_with_a_working_key_are_compared(guild_db):

@@ -8,6 +8,7 @@ from datetime import datetime
 
 import discord
 
+from ..bot import texts
 from ..bot.status import Missing
 from ..dependencies import Deps
 from ..registration.realm import Realm
@@ -32,6 +33,8 @@ class Context:
     field: str = "power"
     only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
     note: str | None = None  # 월드 대신 카드에 붙이는 표시
+    stale: datetime | None = None  # 넥슨 장애라 마지막 값으로 그릴 때 그 값의 시각
+    joined: bool = True  # 누른 사람이 이 서버에 참여했는지
 
     @property
     def me(self) -> int:
@@ -49,9 +52,15 @@ class Context:
     @property
     def badge(self) -> str | None:
         """카드 맨 아래의 표시."""
-        if self.note or self.world is not Realm.CHALLENGERS:
-            return self.note
-        return self.world.value
+        marks = [self.note]
+        if not self.note and self.world is Realm.CHALLENGERS:
+            marks = [self.world.value]
+        if at := self.stale:
+            time = f"{at:%H:%M}"
+            marks.append(
+                texts.COMPARE_STALE.format(month=at.month, day=at.day, time=time)
+            )
+        return " · ".join(filter(None, marks)) or None
 
 
 @dataclass(frozen=True)
@@ -64,6 +73,14 @@ class Screen:
     as_of: datetime
     buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴
     private: bool = False  # 연 사람이 눌러도 그 메시지를 바꾸지 않고 본인에게만 답한다
+    outage: str | None = None  # 마지막 값으로 그렸으면 카드 밑에 적을 넥슨 장애 안내
+
+    @property
+    def retry(self) -> bool:
+        """지금 받지 못한 값이 있어 `다시 시도` 를 붙이는지."""
+        return bool(self.outage) or any(
+            why is Missing.UNAVAILABLE for _, why in self.missing
+        )
 
 
 @dataclass(frozen=True)
@@ -73,3 +90,4 @@ class Notice:
     embed: discord.Embed
     buttons: Sequence[discord.ui.Button] = ()
     cast: Sequence[Player] = ()  # `아이템` 이 비교할 사람
+    retry: bool = False  # `다시 시도` 를 붙인다

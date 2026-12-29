@@ -547,7 +547,7 @@ async def test_a_comparison_that_fails_after_joining_can_be_retried(server, acco
     assert account.joined and custom_ids(joined.result) == {"다시 시도": start.JOIN_ID}
     # 입력창 제출에서 이어졌으면 누른 버튼이 없다. 비교의 첫 화면을 다시 연다.
     submitted = await _submit(server)
-    assert custom_ids(submitted.result) == {"다시 시도": "mm:compare:power:-"}
+    assert custom_ids(submitted.result) == {"다시 시도": "mm:retry:compare:power:-"}
 
 
 # ── 비교에서 오는 길 ────────────────────────────────────────────────────────
