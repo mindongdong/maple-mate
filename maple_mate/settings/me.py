@@ -22,6 +22,7 @@ from ..bot import cooldowns, status, texts
 from ..bot.embeds import make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
+from ..compare import limits
 from ..dependencies import Deps
 from ..mychar.commands import handle_my_exp, handle_my_spec
 from ..news import service as news
@@ -92,6 +93,8 @@ _BUCKETS = {  # 메뉴의 값 → 묶음
 _PICTURE_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
 _LEVEL_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
 _POWER_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+# 넥슨을 부르는 버튼은 비교 화면과 같은 유저별·서버별 한도를 함께 쓴다(#142).
+_MY_LIMIT, _GUILD_LIMIT = limits._ACTIONS
 
 # 유저 → (받기 시작한 시각, 캐릭터 그림). 칸을 오가거나 메뉴를 고를 때 넥슨을 다시 부르지 않는다.
 _looks: dict[int, tuple[float, dict]] = {}
@@ -324,14 +327,21 @@ async def _open_characters(deps: Deps, interaction: discord.Interaction) -> None
     me = interaction.user.id
     mine = await service.get_characters(deps.session_factory, me)
     if any(c.ocid not in _my_looks(me) for c in mine) and await _too_soon(
-        interaction, _PICTURE_COOLDOWN, CHARACTER_ID
+        interaction, _PICTURE_COOLDOWN, CHARACTER_ID, _MY_LIMIT, _GUILD_LIMIT
     ):
         return
     await _loading(interaction)
     await _show_characters(deps, interaction)
 
 
+async def _picked_too_often(interaction: discord.Interaction) -> bool:
+    """고를 때마다 그림이 없는 캐릭터를 넥슨에 다시 묻는다. 너무 잦으면 저장하기 전에 안내하고 True."""
+    return await _too_soon(interaction, _MY_LIMIT, CHARACTER_ID, _GUILD_LIMIT)
+
+
 async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> None:
+    if await _picked_too_often(interaction):
+        return
     me = interaction.user.id
     values = interaction.data.get("values") or []
     await _loading(interaction)
@@ -344,6 +354,8 @@ async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> 
 
 async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     """누른 메뉴에 있던 캐릭터만 바꾼다. 메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터를 빼지 않기 위해서다."""
+    if await _picked_too_often(interaction):
+        return
     me = interaction.user.id
     offered = {
         option.value
@@ -367,10 +379,16 @@ async def _compare_mine(
     interaction: discord.Interaction,
 ) -> None:
     """내 캐릭터끼리의 그래프나 카드를 본인만 보이는 새 메시지로 연다. 캐릭터 칸은 그대로 둔다."""
-    retry_after = cooldown.retry_after(interaction)
-    if retry_after is None:
-        await handler(deps, interaction)
-        return
+    with limits.alone(interaction, again) as free:
+        if not free:  # 앞의 것을 아직 만들고 있다
+            await interaction.response.defer()
+            return
+        retry_after = cooldowns.first_wait(
+            interaction, cooldown, _MY_LIMIT, _GUILD_LIMIT
+        )
+        if retry_after is None:
+            await handler(deps, interaction)
+            return
     view = _screen(cooldowns.cooldown_embed(retry_after), [_button(texts.RETRY, again)])
     await interaction.response.send_message(
         embed=view["embed"], view=view["view"], ephemeral=True

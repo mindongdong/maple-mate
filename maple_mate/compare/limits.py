@@ -31,7 +31,7 @@ _ACTIONS = ComponentCooldown(20.0, 10), ComponentCooldown(60.0, 60, per_guild)
 # 채널에 공개로 올리는 카드와 초대 글
 _POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
 _cooldowns: dict[str, ComponentCooldown] = {}  # 분야 → 유저별 간격
-_busy: set[tuple[int, int]] = set()  # 조회 중인 (메시지, 유저)
+_busy: set[tuple[int, int, str]] = set()  # 조회 중인 (메시지, 유저, 버튼)
 
 
 def act(interaction: discord.Interaction) -> None:
@@ -55,9 +55,12 @@ def spend(interaction: discord.Interaction, field: str, per: float) -> None:
 
 
 @contextmanager
-def alone(interaction: discord.Interaction) -> Iterator[bool]:
-    """같은 사람이 같은 메시지에서 조회 중이면 False. 늦게 끝난 조회가 새 화면을 덮지 않게 한다."""
-    key = interaction.message.id, interaction.user.id
+def alone(interaction: discord.Interaction, button: str = "") -> Iterator[bool]:
+    """같은 사람이 같은 메시지에서 조회 중이면 False. 늦게 끝난 조회가 새 화면을 덮지 않게 한다.
+
+    button 을 주면 그 버튼끼리만 본다. 답이 저마다 새 메시지라 서로 덮지 않는 버튼들이다.
+    """
+    key = interaction.message.id, interaction.user.id, button
     if key in _busy:
         yield False
         return

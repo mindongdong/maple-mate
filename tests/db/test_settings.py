@@ -14,6 +14,7 @@ from maple_mate.registration.key_state import KeyInfo, KeyState, key_info
 from maple_mate.scheduler import service as scheduler
 from maple_mate.settings import me, server
 
+from ..compare_helpers import forget_limits
 from .helpers import bot, fetch, insert
 from .test_accounts import (
     CIPHER,
@@ -43,6 +44,7 @@ def quiet(monkeypatch):
 
     monkeypatch.setattr(registration, "_fetch_look", no_picture)
     me._looks.clear()
+    forget_limits()
     for cooldown in (me._PICTURE_COOLDOWN, *server._COOLDOWNS.values()):
         cooldown._buckets.clear()
 
