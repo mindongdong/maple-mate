@@ -1,4 +1,7 @@
-"""장애 대응 (#158) — 신호를 이슈로, 이슈를 긴급 수정과 기능 끄기로. 켜기 전에는 아무것도 쓰지 않는다."""
+"""장애 대응 (#158)과 넥슨 계약 (#167) — 신호를 이슈로, 이슈를 긴급 수정과 기능 끄기로.
+
+켜기 전에는 아무것도 쓰지 않는다.
+"""
 
 from __future__ import annotations
 
@@ -56,7 +59,9 @@ class GitHub:
         self.issues = {i["number"]: i for i in issues}
         self.comments: dict[int, list[dict]] = {}
         self.on, self.writes, self.ran = on, [], []
+        self.nexon = False  # 저장소 변수 OPS_NEXON_FIX
         self.refuse: Exception | None = None
+        self.rechecks: list[str] = []  # main에서 손으로 부른 계약 테스트의 때
         self.main: list[tuple[str, str]] = []  # main의 커밋: 때와 메시지
         self.merged: str | None = ago(minutes=90)  # 긴급 수정 PR이 병합된 때
 
@@ -68,6 +73,9 @@ class GitHub:
             run = {"id": 1, "created_at": "2027-01-15T11:00:00Z", "event": "schedule"}
             run["head_repository"] = {"full_name": incident.loop.REPO}
             return {"workflow_runs": [run | {"conclusion": "success"}]}
+        if parts[:3] == ["actions", "workflows", "nexon-contract.yml"]:
+            assert "branch=main&event=workflow_dispatch&created=%3E2027-" in path
+            return {"workflow_runs": [{"created_at": at} for at in self.rechecks]}
         if parts == ["commits"]:
             since = re.search(r"sha=main&since=([^&]+)", path)[1]
             found = [message for at, message in self.main if at >= since]
@@ -76,8 +84,13 @@ class GitHub:
             assert "head=mindongdong:hotfix/13&" in path
             return [{"merged_at": self.merged}]
         if parts[0] == "actions":
-            ran = "success" if self.on else "skipped"
-            return {"jobs": [{"name": "report", "conclusion": ran}]}
+            ran = {"report": self.on, "nexon-fix": self.on and self.nexon}
+            return {
+                "jobs": [
+                    {"name": name, "conclusion": "success" if on else "skipped"}
+                    for name, on in ran.items()
+                ]
+            }
         if parts == ["issues", "comments"]:
             return [c for some in self.comments.values() for c in some]
         if parts[:2] == ["issues", "comments"]:
@@ -108,7 +121,7 @@ class GitHub:
             {
                 "id": 1000 * number + len(some),
                 "body": text,
-                "user": {"login": login},
+                "user": {"login": login, "type": "Bot" if login == BOT else "User"},
                 "created_at": at or ago(),
             }
         )
@@ -518,6 +531,472 @@ def test_refused_dispatch_can_be_tried_again_but_an_unsure_one_cannot(use):
         incident.switch(12, "news", "끄기", "장애", NOW)
 
 
+# ── 넥슨 계약 (#167) ──
+
+BASIC, CUBE = "character/basic", "history/cube"
+MISSING = "character_exp_rate: 필드 없음<br>date: 형식이 다름"
+
+
+def contract_body(rows: dict, seen: datetime) -> str:
+    """계약 테스트(#165)의 `scripts/contract_issue.py`가 쓰는 모양. rows는 이름 → (종류, 무엇이 다른지)."""
+    at = f"{seen.astimezone(incident.loop.KST):%Y-%m-%d %H:%M}"
+    table = "\n".join(f"| {n} | {k} | {what} | 레벨 |" for n, (k, what) in rows.items())
+    hidden = json.dumps({n: k for n, (k, _) in rows.items()}, ensure_ascii=False)
+    return f"""\
+봇이 읽는 넥슨 응답이 코드와 맞지 않는다.
+
+- 처음 깨진 때: 2027-01-10 14:20
+- 마지막 확인: {at} (한국 시간, [실행 기록](https://x/1))
+
+| 엔드포인트 | 종류 | 무엇이 다른지 | 쓰는 곳 |
+| --- | --- | --- | --- |
+{table}
+
+<!-- contract {hidden} -->
+"""
+
+
+def contract_issue(*names, number=30, opened=ago(hours=9), seen=1, **over) -> dict:
+    """seen은 마지막으로 본 때가 몇 시간 전인지."""
+    rows = over.pop("rows", None) or {n: ("계약", MISSING) for n in names or [BASIC]}
+    return bot_issue(number) | {
+        "title": incident.CONTRACT_TITLE,
+        "created_at": opened,
+        "body": contract_body(rows, NOW - timedelta(hours=seen)),
+        **over,
+    }
+
+
+def closed_contract(**over) -> dict:
+    return contract_issue(state="closed", closed_at=ago(hours=1), **over)
+
+
+def nexon_fix(number=13, *labels, created=ago(hours=7), **over) -> dict:
+    return fix_issue(number, 30, "nexon", *labels, created_at=created, **over)
+
+
+@pytest.fixture
+def nexon(use):
+    def set_up(*issues) -> GitHub:
+        github = use(*issues)
+        github.nexon = True
+        return github
+
+    return set_up
+
+
+def turn_off(feature="compare"):
+    incident.switch(30, feature, "끄기", "장애", NOW)
+
+
+def test_every_endpoint_the_bot_calls_has_its_switches():
+    code = (ROOT / "maple_mate/nexon/client.py").read_text(encoding="utf-8")
+    called = set(re.findall(r'"maplestory/v1/([a-z/-]+)"', code))
+    assert len(called) > 20
+    assert set(incident.ENDPOINTS) == called | {"캐릭터 그림", "장비 아이콘"}
+    used = {feature for each in incident.ENDPOINTS.values() for feature in each}
+    assert used == set(incident.FEATURES) - {"cs"}
+
+
+@pytest.mark.parametrize(
+    ("names", "features"),
+    [
+        (["character/list"], ["start"]),
+        ([BASIC], ["compare", "news"]),
+        (["character/stat", "guild/basic"], ["compare"]),
+        (["user/union"], ["news"]),
+        (
+            [CUBE, "scheduler/character-state"],
+            "compare scheduler news reminder".split(),
+        ),
+        (["notice-update", "notice-event"], ["notice", "sunday"]),
+        (["캐릭터 그림"], []),
+    ],
+)
+def test_switches_follow_the_broken_endpoints(names, features):
+    assert incident.features_of(names) == features
+
+
+def test_matches_what_the_contract_test_writes():
+    """계약 테스트(#165)는 아직 이 브랜치에 없다. 들어오면 이름과 이슈의 모양이 같은지 여기서 본다."""
+    contract = pytest.importorskip("tests.nexon_contract")
+    script = pytest.importorskip("scripts.contract_issue")
+    assert {e.name for e in contract.ENDPOINTS} == set(incident.ENDPOINTS)
+    assert (script.TITLE, script.AUTHOR) == (incident.CONTRACT_TITLE, incident.AUTHOR)
+
+    def rows(**status):
+        return [
+            {
+                "name": e.name,
+                "used": e.used,
+                "status": status.get(e.name.replace("/", "_"), "통과"),
+                "kind": "계약" if e.name.replace("/", "_") in status else None,
+                "detail": ["x: 필드 없음"]
+                if e.name.replace("/", "_") in status
+                else [],
+            }
+            for e in contract.ENDPOINTS
+        ]
+
+    now = "2027-01-15 20:00"
+    broken = rows(character_basic="깨짐", history_cube="깨짐")
+    ((_, new),) = script.decide(None, broken, now, "https://x/1")
+    issue = contract_issue(body=new["body"])
+    found = incident.contract_of(issue, [])
+    assert found.broken == {BASIC: "x: 필드 없음", CUBE: "x: 필드 없음"}
+    assert found.seen == NOW - timedelta(hours=1)
+
+    later = rows(character_basic="확인 못 함", history_cube="깨짐")
+    edit = dict(script.decide(issue, later, now, "https://x/2"))["edit"]
+    found = incident.contract_of(issue | edit, [])
+    assert (list(found.broken), found.unseen) == ([CUBE], [BASIC])
+    more = rows(character_basic="깨짐", history_cube="깨짐", id="깨짐")
+    said = dict(script.decide(issue, more, now, "https://x/2"))["comment"]["body"]
+    assert said.startswith("새로 깨짐")
+    done = dict(script.decide(issue, rows(), now, "https://x/3"))
+    assert done["comment"]["body"].startswith("깨졌던 것이 모두 돌아왔다")
+
+
+def test_only_known_contracts_from_the_workflow_are_read(nexon, capsys):
+    rows = {
+        BASIC: ("계약", f"date: 필드 없음<br><b>{HIDDEN}</b><br>[x](https://x)"),
+        "character/list": ("키", "키를 받지 않음 (OPENAPI00005)"),
+        "계약 테스트": ("실행", "결과가 없음"),
+        HIDDEN: ("계약", "date: 필드 없음"),
+    }
+    mine = contract_issue(rows=rows)
+    assert incident.contract_of(mine, []).broken == {BASIC: "date: 필드 없음"}
+    assert incident.contract_of(mine, []).unseen == []
+    strangers = [
+        contract_issue(number=31, user={"login": "stranger", "type": "User"}),
+        contract_issue(number=32, user={"login": OWNER, "type": "User"}),
+        contract_issue(number=33, user={"login": BOT, "type": "User"}),
+        contract_issue(number=34, title="다른 제목"),
+        contract_issue(number=35, body="<!-- contract [1] -->"),
+        contract_issue(number=36, body=None),
+    ]
+    github = nexon(mine, *strangers)
+    incident.show_next(NOW)
+    text = capsys.readouterr().out
+    assert "#30" in text and "긴급 수정 이슈를 만든다" in text and HIDDEN not in text
+    assert not any(f"#{n}" in text for n in range(31, 37))
+    assert github.writes == []
+    for one in strangers:
+        with pytest.raises(SystemExit):
+            incident.nexon(one["number"], NOW)
+    assert github.writes == []
+
+
+def test_the_bots_report_never_touches_the_contract_issue(use):
+    github = use(contract_issue())
+    incident.report({"db": "error"}, NOW)
+    assert [w[:2] for w in github.writes] == [("POST", "issues")]
+
+
+def test_a_blocked_runner_is_not_a_broken_contract(nexon, capsys):
+    """첫 호출부터 코드 없이 막히면 실행기의 주소 탓이거나 점검 화면이다."""
+    for status in (302, 403):
+        what = f"오류 응답 (HTTP {status})"
+        names = ["character/list", "history/starforce", CUBE, "notice", "notice-event"]
+        rows = {n: ("계약", what) for n in [*names, "notice-update"]}
+        github = nexon(contract_issue(rows=rows))
+        incident.show_next(NOW)
+        assert "기다린다" in capsys.readouterr().out
+        for call in (turn_off, lambda: incident.nexon(30, NOW)):
+            with pytest.raises(SystemExit):
+                call()
+        assert github.writes == [] and github.ran == []
+    # 목록은 되는데 한 곳만 그러면 계약이 깨진 것이다
+    rows = {CUBE: ("계약", "오류 응답 (HTTP 403)")}
+    assert incident.contract_of(contract_issue(rows=rows), []).broken
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_contracts_are_left_alone_before_the_owner_turns_it_on(use, capsys, on):
+    """OPS_INCIDENT만 켜졌거나 둘 다 꺼졌다."""
+    github = use(contract_issue(), nexon_fix(), on=on)
+    github.say(30, incident.mark("끄기", "compare"))
+    commands = [["nexon", "30"], ["recheck", "30"]]
+    commands += [["switch", "30", "compare", turn] for turn in ("끄기", "켜기")]
+    for argv in commands:
+        with pytest.raises(SystemExit) as stopped:
+            incident.main(argv, {})
+        assert "OPS_" in str(stopped.value.code)
+    if on:
+        incident.show_next(NOW)
+        assert "열린 장애가 없다" in capsys.readouterr().out
+    assert github.writes == [] and github.ran == []
+
+
+def test_contract_fix_goes_to_dev_with_what_differs(nexon):
+    github = nexon(contract_issue(BASIC, CUBE))
+    incident.nexon(30, NOW)
+    ((method, path, new),) = github.writes
+    assert (method, path) == ("POST", "issues")
+    assert new["labels"] == ["bug", "hotfix", "stage:dev"]
+    assert (
+        "> - character/basic: character_exp_rate: 필드 없음, date: 형식" in new["body"]
+    )
+    assert "`compare`, `news`" in new["body"]
+    made = {"user": {"login": OWNER}, "state": "open", "number": 9, "milestone": None}
+    made |= new | {"labels": [{"name": n} for n in new["labels"]]}
+    assert incident.loop.issue_problem(made) is None
+    assert incident.loop.to_task(made)[2:5] == ("dev", "main", "auto")
+    assert incident.loop.contract_names(made) == [BASIC, CUBE]
+    assert incident.fix_of([made], 30) == (made, "nexon")
+
+
+MANY = list(incident.ENDPOINTS)[:6]
+
+
+@pytest.mark.parametrize(
+    "issues",
+    [
+        [contract_issue(*MANY)],  # 한꺼번에 여섯
+        [contract_issue(rows={BASIC: ("계약", incident.UNSEEN)})],
+        [contract_issue(rows={"character/list": ("키", "x")})],
+        [closed_contract()],
+        [contract_issue(), nexon_fix(state="closed")],  # 이미 했다
+        [contract_issue(), fix_issue(13, 7)],  # 봇 장애를 고치는 중이다
+        [contract_issue()] + [fix_issue(n, n, state="closed") for n in (7, 8)],
+        [bot_issue(30)],
+    ],
+)
+def test_contract_fix_is_not_made(nexon, issues):
+    github = nexon(*issues)
+    with pytest.raises(SystemExit):
+        incident.nexon(30, NOW)
+    assert github.writes == []
+
+
+STUCK = ("hotfix", "stage:review", "blocked")
+
+
+@pytest.mark.parametrize(
+    "issues",
+    [
+        [contract_issue(*MANY)],
+        [contract_issue(), nexon_fix()],
+        [contract_issue(), nexon_fix(13, *STUCK, created=ago(hours=2))],
+        [contract_issue(), nexon_fix(state="closed")],
+    ],
+    ids=["여섯 개", "6시간", "수정이 멈춤", "고친 뒤에도 깨짐"],
+)
+def test_a_failed_contract_fix_switches_off_each_paired_feature_once(
+    nexon, capsys, issues
+):
+    github = nexon(*issues)
+    incident.show_next(NOW)
+    assert "끌 수 있다: " in capsys.readouterr().out
+    turn_off()
+    turn_off("news")
+    want = {"turn": "끄기", "reason": "넥슨 업데이트"}
+    assert [args[2] for args in github.ran] == [
+        {"feature": f, **want} for f in ("compare", "news")
+    ]
+    with pytest.raises(SystemExit):
+        turn_off()
+    assert len(github.ran) == 2
+
+
+@pytest.mark.parametrize(
+    ("issues", "feature"),
+    [
+        ([contract_issue()], "compare"),  # 고쳐 보지 않았다
+        ([contract_issue(), nexon_fix(created=ago(hours=5))], "compare"),
+        ([contract_issue(), nexon_fix()], "scheduler"),  # 짝이 아니다
+        ([contract_issue(), nexon_fix()], "bot"),
+        ([contract_issue(), nexon_fix()], "none"),
+        ([contract_issue(seen=4), nexon_fix()], "compare"),  # 옛 결과다
+        (
+            [contract_issue(rows={BASIC: ("계약", incident.UNSEEN)}), nexon_fix()],
+            "news",
+        ),
+        ([contract_issue(*MANY, opened=ago(minutes=90))], "start"),  # 한 번만 봤다
+        ([closed_contract(), nexon_fix()], "compare"),
+        ([contract_issue(state="closed", closed_at=ago()), nexon_fix()], "compare"),
+    ],
+)
+def test_does_not_switch_off_an_unsure_contract(nexon, issues, feature):
+    github = nexon(*issues)
+    with pytest.raises(SystemExit):
+        turn_off(feature)
+    assert github.ran == [] and github.writes == []
+
+
+def test_newly_broken_endpoints_start_the_wait_again(nexon):
+    """키가 없어 오래 열려 있던 이슈에 방금 여섯 개가 깨졌다."""
+    github = nexon(contract_issue(*MANY, opened=ago(days=9)))
+    github.say(30, "새로 깨짐: character/list. [실행 기록](x)", BOT, ago(hours=1.5))
+    with pytest.raises(SystemExit):
+        turn_off("start")
+    github.comments[30][0]["created_at"] = ago(hours=3)
+    turn_off("start")
+    assert len(github.ran) == 1
+
+
+def test_main_must_be_looked_at_again_before_switching_off(nexon, capsys):
+    """이슈의 값은 하루에 한 번 바뀐다. 고친 뒤나 오래된 뒤에는 옛것이다."""
+    fixed = nexon_fix(state="closed", state_reason="completed")
+    for seen, main in ((5, []), (2, [(ago(hours=1.5), "Merge pull request #1")])):
+        github = nexon(contract_issue(seen=seen), fixed)
+        github.main = main
+        with pytest.raises(SystemExit):
+            turn_off()
+        incident.show_next(NOW)
+        assert "recheck" in capsys.readouterr().out
+        incident.recheck(30, NOW)
+        assert github.ran == [("nexon-contract.yml", "main")] and github.writes == []
+
+
+def test_recheck_ends_when_the_issue_never_changes(nexon, capsys):
+    """워크플로가 고장 나 이슈를 고쳐 쓰지 못한다. 차례마다 다시 부르지 않는다."""
+    github = nexon(contract_issue(seen=5), nexon_fix())
+    github.rechecks = [ago(hours=6), ago(hours=4)]  # 앞의 것은 이슈에 적혔다
+    incident.recheck(30, NOW)
+    github.rechecks.append(ago(hours=2))
+    with pytest.raises(SystemExit):
+        incident.recheck(30, NOW)
+    incident.show_next(NOW)
+    said = capsys.readouterr().out
+    assert "소유자에게 알린다" in said and "recheck" not in said
+    assert len(github.ran) == 1
+
+
+def test_next_offers_only_what_switch_would_do(nexon, capsys):
+    """껐다 켠 기능의 계약이 같은 이슈에서 다시 깨졌다. 다시 끄지도, 다시 보지도 않고 알린다."""
+    for seen in (1, 5):  # 방금 봤든 오래됐든
+        github = nexon(contract_issue(seen=seen), nexon_fix(created=ago(days=4)))
+        for feature in ("compare", "news"):
+            github.say(30, incident.mark("끄기", feature), at=ago(days=3))
+            github.say(30, incident.mark("켜기", feature), at=ago(days=2))
+        incident.show_next(NOW)
+        said = capsys.readouterr().out
+        assert "더 끌 것이 없다. 소유자에게 알린다" in said
+        assert "recheck" not in said and "끌 수 있다" not in said
+        with pytest.raises(SystemExit):
+            turn_off()
+        assert github.ran == [] and github.writes == []
+
+
+def test_one_issue_switches_a_feature_off_once_even_days_later(nexon, capsys):
+    """하루 한도가 지난 뒤다. 아직 끄지 않은 기능만 끈다."""
+    github = nexon(contract_issue(), nexon_fix(created=ago(days=4)))
+    github.say(30, incident.mark("끄기", "compare"), at=ago(days=3))
+    with pytest.raises(SystemExit) as stopped:
+        turn_off("compare")
+    assert "이미 껐다" in str(stopped.value.code)
+    incident.show_next(NOW)
+    assert "끌 수 있다: news\n" in capsys.readouterr().out
+    turn_off("news")
+    assert [args[2]["feature"] for args in github.ran] == ["news"]
+
+
+def test_next_does_not_offer_what_was_switched_off_today(nexon, capsys):
+    """다른 이슈로 하루 안에 껐다. switch가 거절하는 것은 권하지 않는다."""
+    github = nexon(contract_issue(CUBE), nexon_fix())
+    for feature in ("compare", "news"):
+        github.say(29, incident.mark("끄기", feature), at=ago(hours=5))
+    incident.show_next(NOW)
+    said = capsys.readouterr().out
+    assert "소유자에게 알린다" in said and "끌 수 있다" not in said
+
+
+@pytest.mark.parametrize("turn", ["끄기", "켜기"])
+def test_a_refused_switch_is_not_tried_forever(nexon, capsys, turn):
+    issue = contract_issue() if turn == "끄기" else closed_contract()
+    github = nexon(issue, nexon_fix())
+    github.say(30, "깨졌던 것이 모두 돌아왔다. x", BOT)
+    if turn == "켜기":
+        github.say(30, incident.mark("끄기", "compare"))
+    github.refuse = subprocess.CalledProcessError(1, "gh", stderr="HTTP 403")
+    for _ in range(2):
+        with pytest.raises(subprocess.CalledProcessError):
+            incident.switch(30, "compare", turn, "장애", NOW)
+    before = len(github.writes)
+    with pytest.raises(SystemExit) as stopped:
+        incident.switch(30, "compare", turn, "장애", NOW)
+    assert "소유자에게 알린다" in str(stopped.value.code)
+    assert len(github.writes) == before
+    incident.show_next(NOW)
+    said = capsys.readouterr().out
+    assert "끌 수 있다: news\n" in said if turn == "끄기" else "거절했다" in said
+
+
+@pytest.mark.parametrize(
+    ("issues", "why"),
+    [
+        ([contract_issue(rows={BASIC: ("계약", incident.UNSEEN)})], "기다린다"),
+        ([contract_issue(), fix_issue(13, 7)], "#13이 열려 있다"),
+    ],
+    ids=["보지 못함", "다른 긴급 수정"],
+)
+def test_waiting_longer_than_a_day_goes_to_the_owner(nexon, capsys, issues, why):
+    for opened, told in ((ago(hours=23), False), (ago(hours=25), True)):
+        nexon(issues[0] | {"created_at": opened}, *issues[1:])
+        incident.show_next(NOW)
+        said = capsys.readouterr().out
+        assert why in said and "(nexon)" not in said
+        assert ("소유자에게 알린다" in said) == told
+
+
+@pytest.mark.parametrize(
+    ("issue", "main"),
+    [
+        (contract_issue(seen=0.5), []),  # 방금 봤다
+        (contract_issue(seen=5), [(ago(minutes=30), "Merge pull request #1")]),
+        (contract_issue(opened=ago(minutes=50), seen=0.8), []),
+        (closed_contract(), []),
+        (bot_issue(30), []),
+    ],
+)
+def test_recheck_is_not_called_too_often(nexon, issue, main):
+    github = nexon(issue)
+    github.main = main
+    with pytest.raises(SystemExit):
+        incident.recheck(30, NOW)
+    assert github.ran == []
+
+
+def test_back_on_after_the_contract_test_closed_the_issue(nexon, capsys):
+    github = nexon(closed_contract(), nexon_fix())
+    github.say(30, incident.mark("끄기", "compare"))
+    with pytest.raises(SystemExit):  # 사람이 닫았다
+        incident.switch(30, "compare", "켜기", "장애", NOW)
+    github.say(30, "깨졌던 것이 모두 돌아왔다. x", "stranger")
+    with pytest.raises(SystemExit):
+        incident.switch(30, "compare", "켜기", "장애", NOW)
+    github.say(30, "깨졌던 것이 모두 돌아왔다. [실행 기록](x)", BOT)
+    incident.show_next(NOW)
+    assert "compare: 돌아왔다. 켠다" in capsys.readouterr().out
+    github.main = [(ago(minutes=50), RESTORE)]  # 본 뒤에 되돌려졌다
+    incident.show_next(NOW)
+    said = capsys.readouterr().out
+    assert "켠다" not in said and "소유자에게 알린다" in said
+    with pytest.raises(SystemExit):
+        incident.switch(30, "compare", "켜기", "장애", NOW)
+    github.main = []
+    incident.switch(30, "compare", "켜기", "장애", NOW)
+    with pytest.raises(SystemExit):
+        incident.switch(30, "compare", "켜기", "장애", NOW)
+    assert [args[2]["turn"] for args in github.ran] == ["켜기"]
+    incident.show_next(NOW)
+    assert "열린 장애가 없다" in capsys.readouterr().out
+
+
+def test_a_feature_comes_back_when_its_own_contracts_do(nexon):
+    """`news`만 쓰는 것이 돌아왔고 `compare`는 아직이다. 보지 못한 것은 깨진 채로 둔다."""
+    rows = {"guild/id": ("계약", "x"), "notice": ("계약", incident.UNSEEN)}
+    github = nexon(contract_issue(rows=rows), nexon_fix())
+    for feature in ("news", "compare", "notice"):
+        github.say(30, incident.mark("끄기", feature))
+    for feature in ("compare", "notice"):
+        with pytest.raises(SystemExit):
+            incident.switch(30, feature, "켜기", "장애", NOW)
+    incident.switch(30, "news", "켜기", "장애", NOW)
+    assert len(github.ran) == 1
+
+
 # ── 워크플로 ──
 
 TEXT = (ROOT / ".github/workflows/incident.yml").read_text(encoding="utf-8")
@@ -548,6 +1027,9 @@ def test_workflow_writes_nothing_before_the_owner_turns_it_on():
     merge = FLOW["jobs"][incident.loop.MERGE_JOB]
     assert merge["if"] == "vars.OPS_INCIDENT == 'on' && vars.OPS_HOTFIX_MERGE == 'on'"
     assert merge["permissions"] == {} and incident.ON_JOB == "report"
+    nexon = FLOW["jobs"][incident.loop.NEXON_JOB]
+    assert nexon["if"] == "vars.OPS_INCIDENT == 'on' && vars.OPS_NEXON_FIX == 'on'"
+    assert nexon["permissions"] == {}
     assert incident.loop.INCIDENT == "incident.yml"
     assert check["timeout-minutes"] * 60 > incident.WAIT * (incident.LOOKS - 1)
 

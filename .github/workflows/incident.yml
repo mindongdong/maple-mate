@@ -41,6 +41,15 @@ jobs:
     steps:
       - run: echo "긴급 수정의 자동 병합이 켜져 있다"
 
+  # 위와 같다. 깨진 넥슨 계약을 고치거나 끄는 것을 소유자가 켰는지 (#167)
+  nexon-fix:
+    if: vars.OPS_INCIDENT == 'on' && vars.OPS_NEXON_FIX == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "넥슨 자동 수정이 켜져 있다"
+
   # 이슈를 쓰는 잡. 비밀이 없다. 정상이어도 돌아온 것을 적어야 해서 돈다
   report:
     needs: check

@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -45,7 +45,13 @@ HOTFIX, FROM_CS = "hotfix", "from-cs"
 # 소유자가 켰는지 보는 곳. 잡은 저장소 변수가 on일 때만 돈다
 INCIDENT, SWITCH_HOURS = "incident.yml", 3
 MERGE_JOB = "hotfix-merge"  # 변수는 OPS_HOTFIX_MERGE. 없으면 main에 병합하지 않는다
+NEXON_JOB = "nexon-fix"  # 변수는 OPS_NEXON_FIX. 없으면 깨진 계약을 고치지 않는다(#167)
 CONTRACT = "nexon-contract.yml"  # 계약 테스트(#165)
+# 첫 호출부터 넥슨의 오류 코드 없이 막힌 것. 실행기의 주소 탓이거나 점검 화면이다
+BLOCKED = re.compile(r"오류 응답 \(HTTP (30\d|403)\)")
+HOTFIX_HOURS = (
+    6  # 긴급 수정을 만든 때부터. 넘으면 고치지 못한 것이고 더 기다리지 않는다
+)
 SMOKE = ("smoke",)  # 테스트 봇이 커밋에 남기는 체크(#101)
 CAP = 85  # 사용률 %. 넘지 않을 선 90에서 돌던 세션이 더 쓸 몫을 뺐다
 KST = timezone(timedelta(hours=9))
@@ -536,41 +542,111 @@ def patch_bump(old: str, new: str) -> bool:
     return before[:2] == after[:2] and int(after[2]) > int(before[2])
 
 
-def contract_passed(sha: str) -> bool:
-    """이 커밋에서 돌린 계약 테스트가 깨진 것 없이 하나라도 통과했는가.
+def contract_names(issue: dict) -> list[str]:
+    """이 긴급 수정이 고치려는 엔드포인트 (#167). 계약에서 온 것이 아니면 비어 있다."""
+    found = re.search(r"^<!-- loop:contract (\[.*\]) -->$", body_of(issue), re.M)
+    return json.loads(found[1]) if found else []
+
+
+def contract_result(run: dict, names: Collection[str] = ()) -> str:
+    """계약 테스트 실행 하나: passed | broken | unseen. 읽을 수 없으면 빈 글.
 
     넥슨 점검 중에는 모두 `확인 못 함`이어도 실행은 초록이다. 그래서 로그의 마지막 줄을 센다.
+    첫 호출부터 실행기가 막혔으면 깨진 것이 있어도 unseen이다.
+    names가 있으면 그중 하나라도 보지 못했을 때 unseen이다. 보지 못한 것은 요약의 표에 모두
+    나온다. 표의 줄 수가 마지막 줄의 수와 다르거나, 본 것의 수가 우리가 아는 엔드포인트의 수와
+    다르면(목록에서 빠졌다) 읽지 못한 것이다.
     """
+    from .incident import ENDPOINTS  # 이 파일을 가져오는 쪽이라 여기서 부른다
+
+    for job in gh(f"actions/runs/{run['id']}/jobs")["jobs"]:
+        if job.get("conclusion") == "skipped":  # 로그가 없다
+            continue
+        log = call(["gh", "api", f"repos/{REPO}/actions/jobs/{job['id']}/logs"])
+        found = re.findall(r"통과 (\d+) · 깨짐 (\d+) · 확인 못 함 (\d+)", log)
+        if not found:
+            continue
+        passed, broken, missed = map(int, found[-1])
+        unseen = set(re.findall(r"\| ([^|\n]+) \| 확인 못 함 \|", log))
+        first = re.search(r"\| character/list \| [^|\n]+ \| ([^|\n]+) \|", log)
+        if first and BLOCKED.fullmatch(first[1]):
+            return "unseen"
+        if broken:
+            return "broken"
+        if names and (len(unseen), passed + missed) != (missed, len(ENDPOINTS)):
+            return ""
+        return "unseen" if not passed or unseen & set(names) else "passed"
+    return ""
+
+
+def last_contract(sha: str) -> dict | None:
+    """이 커밋에서 마지막으로 돌린 계약 테스트."""
+    path = f"actions/workflows/{CONTRACT}/runs?head_sha={sha}&per_page=100"
+    ours = [
+        run
+        for run in gh(path)["workflow_runs"]
+        if run["head_sha"] == sha and run["conclusion"] != "cancelled"
+    ]
+    return max(ours, key=lambda run: run["created_at"], default=None)
+
+
+def contract_state(sha: str, names: list[str]) -> str:
+    """이 커밋의 마지막 계약 테스트. contract_result의 값이거나 running이다."""
+    try:
+        last = last_contract(sha)
+        if not last:
+            return ""
+        done = last["status"] == "completed"
+        return contract_result(last, names) if done else "running"
+    except subprocess.CalledProcessError as error:
+        if outage(error):
+            raise
+    return ""
+
+
+def wait_contract(sha: str, names: list[str]) -> str:
+    for _ in range(CI_CHECKS):
+        state = contract_state(sha, names)
+        if state != "running":
+            break
+        time.sleep(CI_INTERVAL)
+    return state
+
+
+def contract_passed(sha: str, names: Collection[str] = ()) -> bool:
+    """이 커밋에서 돌린 계약 테스트가 깨진 것 없이 통과한 적이 있는가."""
     try:
         runs = gh(f"actions/workflows/{CONTRACT}/runs?head_sha={sha}&status=success")
         for run in runs["workflow_runs"]:
-            if run["head_sha"] != sha:
-                continue
-            for job in gh(f"actions/runs/{run['id']}/jobs")["jobs"]:
-                log = call(["gh", "api", f"repos/{REPO}/actions/jobs/{job['id']}/logs"])
-                found = re.findall(r"통과 (\d+) · 깨짐 (\d+) · 확인 못 함 \d+", log)
-                if found and int(found[-1][0]) and not int(found[-1][1]):
-                    return True
+            if run["head_sha"] == sha and contract_result(run, names) == "passed":
+                return True
     except subprocess.CalledProcessError as error:
         if outage(error):
             raise
     return False  # 워크플로가 아직 없어도 여기로 온다
 
 
-def hotfix_gate(pr: dict, files: list[dict], sha: str) -> str:
-    """main에 병합할 수 없는 이유를 모두. 빈 글이면 열렸다. CI와 충돌은 merge_verdict가 본다."""
+def hotfix_gate(
+    pr: dict, files: list[dict], sha: str, names: Collection[str] = ()
+) -> str:
+    """main에 병합할 수 없는 이유를 모두. 빈 글이면 열렸다. CI와 충돌은 merge_verdict가 본다.
+
+    names는 고치려는 엔드포인트. 계약에서 온 긴급 수정에만 있다.
+    """
     old, new = version_at("main"), version_at(sha)
     reasons = [hotfix_files(pr, files, old, new)]
     if not patch_bump(old, new):
         reasons.append("버전의 끝자리가 main보다 오르지 않았다")
     if gh(f"compare/main...{sha}")["behind_by"]:
         reasons.append("그사이 main이 바뀌어 확인한 것과 배포될 것이 다르다")
-    if not contract_passed(sha):
+    if not contract_passed(sha, names):
         reasons.append("이 커밋의 계약 테스트 통과가 없다")
     if ci_state(check_runs_of(sha), SMOKE) != "success":
         reasons.append("이 커밋의 테스트 봇 스모크 통과가 없다")
     if not switched_on(MERGE_JOB):
         reasons.append("자동 병합이 꺼져 있다(`OPS_HOTFIX_MERGE`)")
+    if names and not switched_on(NEXON_JOB):
+        reasons.append("넥슨 자동 수정이 꺼져 있다(`OPS_NEXON_FIX`)")
     return "; ".join(filter(None, reasons))
 
 
@@ -800,6 +876,13 @@ def finish_counted(number: int, stage: str, path: Path) -> None:
         fail(number, stage, run, reason)
 
 
+def hours_since(at: str) -> float:
+    return (time.time() - datetime.fromisoformat(at).timestamp()) / 3600
+
+
+STILL_BROKEN = "이 커밋의 계약 테스트가 아직 깨져 있다. 실행 기록의 요약을 본다"
+
+
 def finish(number: int, stage: str, path: Path) -> None:
     """한 단계의 결과를 GitHub에 옮긴다. 라벨을 마지막에 바꿔, 끊겨도 다시 실행할 수 있다."""
     path = path.absolute()
@@ -812,6 +895,7 @@ def finish(number: int, stage: str, path: Path) -> None:
     if data.get("issue", number) != number:
         raise Stopped(f"#{number}: 다른 이슈의 결과다. 아무것도 쓰지 않았다")
     maker = "dev" if stage == "review" else stage  # 작업을 고칠 단계
+    names = contract_names(issue) if task.base == "main" else []
 
     def wait_for_owner(kind: str, text: str) -> None:
         say(number, kind, stage, run, text)
@@ -862,7 +946,10 @@ def finish(number: int, stage: str, path: Path) -> None:
             pr = gh("pulls", "POST", content | head)
         if task.base == "main":
             start_contract(branch_of(number, task.base))
-        problem = wait_ci(pr["number"], git(cwd, "rev-parse", "HEAD"))
+        head = git(cwd, "rev-parse", "HEAD")
+        problem = wait_ci(pr["number"], head)
+        if names and not problem and wait_contract(head, names) == "broken":
+            problem = STILL_BROKEN
         current_issue(number, stage, path)
         if problem:
             return fail(number, stage, run, problem)
@@ -881,16 +968,39 @@ def finish(number: int, stage: str, path: Path) -> None:
     reviewed = git(cwd, "rev-parse", "HEAD")
     if pr["head"]["sha"] == reviewed:
         wait_ci(pr["number"], reviewed)
+        if names:
+            wait_contract(reviewed, names)
     # 기다리는 동안 바뀌었을 수 있으니 PR과 이슈를 새로 읽고 판단한다
     pr = gh(f"pulls/{pr['number']}")
     files = gh(f"pulls/{pr['number']}/files?per_page=100")
     checks = check_runs_of(reviewed)
     issue = current_issue(number, stage, path)
-    needs = data["needs_approval"]
-    verdict = [to_task(issue), pr, files, checks, reviewed, needs]
+    needs, gate, late = data["needs_approval"], "", ""
+    seen = (to_task(issue), pr, files, checks, reviewed)
+    # 어차피 반려되거나 막힐 PR이면 계약을 기다리지 않는다
+    waits = names and merge_verdict(*seen, needs, "")[0] in ("merge", "approval")
+    state = contract_state(reviewed, names) if waits else ""
+    if state == "broken":
+        return fail(number, stage, run, f"{text}\n\n{STILL_BROKEN}", maker)
+    if state in ("unseen", "running"):
+        # 맥미니는 2분마다 온다. 넥슨은 한 시간에 한 번만 다시 부른다
+        last = last_contract(reviewed)
+        if state == "unseen" and hours_since(last["created_at"]) >= 1:
+            start_contract(branch_of(number, task.base))
+        if hours_since(issue["created_at"]) < HOTFIX_HOURS:
+            # 실패로 세지 않는다. 결과 파일이 남아 있어 다시 부르면 이어서 한다
+            raise SystemExit(
+                f"#{number}: 넥슨 점검 등으로 고친 계약을 아직 보지 못했다. "
+                "다음 차례에 같은 결과로 finish를 다시 부른다"
+            )
+        late = (
+            f"긴급 수정을 만든 지 {HOTFIX_HOURS}시간이 지나도록 고친 계약을 보지 못했다"
+        )
     if task.base == "main":
-        verdict.append(hotfix_gate(pr, files, reviewed))
-    action, reason = merge_verdict(*verdict)
+        gate = hotfix_gate(pr, files, reviewed, names)
+    if late:  # 어느 이유가 있어도 함께 적는다
+        needs = "; ".join(filter(None, (needs.strip(), late, gate)))
+    action, reason = merge_verdict(*seen, needs, gate)
     if action == "reject":
         return fail(number, stage, run, f"{text}\n\n머지하지 않음: {reason}", maker)
     if action == "blocked":
