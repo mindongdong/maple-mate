@@ -72,14 +72,14 @@ def _screen(
     buttons: Sequence[discord.ui.Item] = (),
     picture: bytes | None = None,
 ) -> dict:
-    """메시지를 바꾸는 인자. 앞 화면의 그림과 버튼은 남기지 않는다."""
+    """메시지를 바꾸는 인자. 앞 화면의 글, 그림, 버튼은 남기지 않는다."""
     view = None
     if buttons:
         view = discord.ui.View(timeout=_VIEW_TIMEOUT)
         for button in buttons:
             view.add_item(button)
     files = [discord.File(io.BytesIO(picture), "characters.png")] if picture else []
-    return {"embed": embed, "attachments": files, "view": view}
+    return {"content": None, "embed": embed, "attachments": files, "view": view}
 
 
 def _key_site() -> discord.ui.Button:

@@ -132,6 +132,7 @@ class Press:
         ephemeral: bool = True,
         manager: bool = False,
         guild_id: int | None = GUILD_ID,
+        group_dm: bool = False,
         offered: tuple[str, ...] = ("o1", "o2", "o3"),
         at: float = 0.0,
     ) -> None:
@@ -143,7 +144,8 @@ class Press:
         self.guild = guild_id and SimpleNamespace(
             id=guild_id, get_channel=lambda _: None
         )
-        self.user = SimpleNamespace(id=user_id)
+        self.context = SimpleNamespace(private_channel=group_dm)
+        self.user = SimpleNamespace(id=user_id, send=self._send_dm)
         self.permissions = discord.Permissions(manage_guild=manager)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
         deps = SimpleNamespace(session_factory="DB", cipher="키", nexon=None)
@@ -160,6 +162,7 @@ class Press:
             is_done=lambda: bool(self.log),
             send_message=self._first("send"),
             edit_message=self._first("change"),
+            defer=self._first("defer"),
         )
 
     def _first(self, name):
@@ -168,6 +171,10 @@ class Press:
             self.log.append((name, kwargs))
 
         return call
+
+    async def _send_dm(self, **kwargs):
+        self.log.append(("dm", kwargs))
+        return SimpleNamespace(channel=SimpleNamespace(id=777))
 
     async def edit_original_response(self, **kwargs):
         assert self.log
@@ -308,8 +315,9 @@ async def test_the_bot_routes_news_buttons_here(mine, custom_id):
 
 
 @pytest.mark.parametrize("custom_id", [me.HOME_ID, "mm:me:key:delete:yes"])
-async def test_clicks_in_the_bot_dm_are_left_alone(mine, custom_id):
-    clicked = await press(mine, custom_id, guild_id=None)
+async def test_clicks_in_a_group_dm_are_left_alone(mine, custom_id):
+    """그룹 DM 은 다른 사람이 함께 본다. 봇 DM 은 `test_settings_dm.py` 가 본다."""
+    clicked = await press(mine, custom_id, guild_id=None, group_dm=True)
     assert clicked.log == [] and mine.calls == []
 
 

@@ -30,7 +30,15 @@ from ..notification.dm import (
 )
 from ..onboarding.key_notice import show_merge_notice
 from . import detail, home
-from .home import ALERT_ID, CHARACTER_ID, HOME_ID, REFRESH_ID, Screen, button
+from .home import (
+    ALERT_ID,
+    CHARACTER_ID,
+    HOME_ID,
+    REFRESH_ID,
+    SETTINGS_ID,
+    Screen,
+    button,
+)
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +46,6 @@ Draw = Callable[[Deps], Awaitable[Screen]]
 
 OPEN_COMMAND = "스케줄러"
 OPEN_ID = "mm:sch:open"
-SETTINGS_PREFIX = "mm:me:"
 TABS = ("alert", "character", "key")  # 설정의 칸: 알림, 캐릭터, API 키
 
 _REFRESH_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
@@ -63,6 +70,8 @@ def settings_button(tab: str, label: str) -> discord.ui.Button:
 
 async def handle_open(interaction: discord.Interaction, tab: str | None = None) -> None:
     """새 메시지로 홈이나 설정의 한 칸을 연다. 누른 메시지는 그대로 둔다."""
+    from ..settings.me import open_tab  # 순환 import 회피
+
     again = f"{OPEN_ID}:{tab}" if tab else OPEN_ID
     if await _too_soon(interaction, _OPEN_COOLDOWNS[tab], again):
         return
@@ -72,11 +81,13 @@ async def handle_open(interaction: discord.Interaction, tab: str | None = None) 
     )
 
     async def draw(deps: Deps) -> Screen:
-        screen = home.settings() if tab else await home.home(deps, interaction.user.id)
-        return screen if in_dm else await _send_to_dm(interaction, screen)
+        me = interaction.user.id
+        screen = await (open_tab(deps, me, tab) if tab else home.home(deps, me))
+        return screen if in_dm else await _send_to_dm(interaction, screen, again)
 
     # DM 에서 다시 시도하면 방금 만든 메시지를 고친다
-    await _fill(interaction, draw, HOME_ID if in_dm else OPEN_ID)
+    here = SETTINGS_ID if tab else HOME_ID
+    await _fill(interaction, draw, here if in_dm else again)
     await show_merge_notice(interaction.client.deps, interaction)  # type: ignore[attr-defined]
 
 
@@ -130,16 +141,14 @@ async def _handle_resume(interaction: discord.Interaction) -> None:
         await _change(interaction, draw)
 
 
-async def _temporary_settings(deps: Deps) -> Screen:
-    return home.settings()
-
-
-async def _send_to_dm(interaction: discord.Interaction, screen: Screen) -> Screen:
-    """누른 사람의 DM 으로 보내고, 서버에서 본인에게 답할 화면을 돌려준다."""
+async def _send_to_dm(
+    interaction: discord.Interaction, screen: Screen, again: str
+) -> Screen:
+    """누른 사람의 DM 으로 보내고, 서버에서 본인에게 답할 화면을 돌려준다. again = `다시 시도` 가 누르는 버튼."""
     try:
         message = await interaction.user.send(**screen.send())
     except discord.Forbidden:
-        return Screen(status.error(texts.SCHEDULER_DM_FAILED), [_retry(OPEN_ID)])
+        return Screen(status.error(texts.SCHEDULER_DM_FAILED), [_retry(again)])
     url = f"https://discord.com/channels/@me/{message.channel.id}"
     link = discord.ui.Button(label=texts.SCHEDULER_GO_TO_DM, url=url)
     return Screen(status.empty(texts.SCHEDULER_SENT), [link])
@@ -199,9 +208,6 @@ async def handle_component(interaction: discord.Interaction) -> None:
         await _change(interaction, lambda deps: home.turn_on_alert(deps, me))
     elif custom_id == RESUME_ID:
         await _handle_resume(interaction)
-    elif custom_id.startswith(SETTINGS_PREFIX) and not interaction.response.is_done():
-        # 봇 DM 의 설정은 #184 가 만든다. 그때까지 아무도 답하지 않은 클릭에 임시 화면을 보여 준다.
-        await _change(interaction, _temporary_settings)
 
 
 # ── 트리 등록 ───────────────────────────────────────────────────────────────

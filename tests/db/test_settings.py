@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -47,7 +48,10 @@ def quiet(monkeypatch):
 
 
 def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False):
-    """버튼이나 메뉴를 누르고 마지막 화면의 (글, 버튼과 메뉴)를 돌려준다. menu = 누른 메뉴에 있던 캐릭터."""
+    """버튼이나 메뉴를 누르고 마지막 화면의 (글, 버튼과 메뉴)를 돌려준다.
+
+    menu = 누른 메뉴에 있던 캐릭터. guild 가 None 이면 봇 DM 이다.
+    """
     shown: list[dict] = []
 
     async def show(**kwargs):
@@ -69,7 +73,8 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
     click = SimpleNamespace(
         data={"custom_id": custom_id, "values": list(values)},
         guild_id=guild,
-        guild=SimpleNamespace(id=guild, me=None, get_channel=get_channel),
+        guild=guild and SimpleNamespace(id=guild, me=None, get_channel=get_channel),
+        context=SimpleNamespace(private_channel=False),
         user=SimpleNamespace(id=user),
         permissions=discord.Permissions(manage_guild=manager),
         created_at=datetime.now(timezone.utc),
@@ -77,7 +82,9 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
             flags=SimpleNamespace(ephemeral=True),
             components=[SimpleNamespace(children=[select])],
         ),
-        response=SimpleNamespace(is_done=lambda: bool(shown), edit_message=show),
+        response=SimpleNamespace(
+            is_done=lambda: bool(shown), edit_message=show, defer=show
+        ),
         edit_original_response=show,
     )
 
@@ -334,6 +341,78 @@ def test_enhancement_news_is_set_per_server(user_db):
         (OTHER_GUILD, ME, True, False),
         (GUILD, FRIEND, True, True),
     }
+
+
+# ── 봇 DM 의 설정 (#184) ────────────────────────────────────────────────────
+
+
+def test_the_bot_dm_and_the_server_share_the_same_values(user_db):
+    """봇 DM 에서 바꾸면 서버의 칸이, 서버에서 바꾸면 봇 DM 의 칸이 같은 값을 보여 준다. 친구의 것은 그대로다."""
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
+        add_characters(user_db, user, f"a{user}", f"b{user}")
+        join(user_db, (GUILD, user))
+    a, b = f"a{ME}", f"b{ME}"
+
+    press(user_db, "mm:me:alert:sch:on", guild=None)
+    press(user_db, "mm:me:alert:hour", "19", guild=None)
+    press(user_db, "mm:me:alert:show", "boss", guild=None)
+    press(user_db, "mm:me:alert:notice:on", guild=None)
+    _, items = press(user_db, "mm:me:alert")
+    labels = [item.label for item in items[:3]]
+    assert labels == ["스케줄러 켜짐", "썬데이 꺼짐", "공지 켜짐"]
+    assert picked(items) == (["19"], ["boss"])
+
+    press(user_db, "mm:me:char:show", b, menu=(a, b), guild=None)
+    assert hidden(user_db) == {a}
+    assert hidden(user_db, FRIEND) == set()
+    _, items = press(user_db, "mm:me:char")
+    shown = {option.value: option.default for option in items[1].options}
+    assert shown == {a: False, b: True}
+
+    press(user_db, "mm:me:alert:notice:off")
+    press(user_db, "mm:me:alert:hour", "7")
+    press(user_db, "mm:me:char:show", a, b, menu=(a, b))
+    text, _ = press(user_db, "mm:me:home", guild=None)
+    assert re.findall("　(.*)", text) == ["스케줄러 매일 07:00", "2개", "정상"]
+    assert owners(user_db, "user_scheduler_subscription") == {ME}
+    assert owners(user_db, "user_notification") == set()
+
+
+@pytest.mark.parametrize(
+    ("custom_id", "values"),
+    [
+        ("mm:me:join:leave", ()),
+        ("mm:me:join:enhance:off", ()),
+        ("mm:me:char:rep", ("a",)),
+        ("mm:server:notice", ("100",)),
+        ("mm:me:char:show", ("a", "x")),
+    ],
+)
+def test_the_bot_dm_leaves_the_server_and_others_alone(user_db, custom_id, values):
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "a", "b")
+    add_characters(user_db, FRIEND, "x")
+    join(user_db, (GUILD, ME))
+    menu = ("a", "b", "x")
+    press(user_db, custom_id, *values, menu=menu, guild=None, manager=True)
+    assert representative(user_db) is None
+    assert hidden(user_db) == hidden(user_db, FRIEND) == set()
+    rows = "SELECT guild_id, enhance_news FROM news_member"
+    assert fetch(user_db, rows) == [(GUILD, True)]
+    assert settings(user_db) == {}
+
+
+def test_deleting_the_key_in_the_bot_dm_leaves_a_friend_alone(user_db):
+    for user in (ME, FRIEND):
+        seed_everything(user_db, user)
+    press(user_db, "mm:me:key:delete", guild=None)
+    for table in (*USER_TABLES, *LEGACY):
+        assert owners(user_db, table) == {ME, FRIEND}, table
+    _, buttons = press(user_db, "mm:me:key:delete:yes", guild=None)
+    assert buttons[0].custom_id == "mm:start:key"
+    for table in (*USER_TABLES, *LEGACY):
+        assert owners(user_db, table) == {FRIEND}, table
 
 
 # ── 서버 설정 ───────────────────────────────────────────────────────────────

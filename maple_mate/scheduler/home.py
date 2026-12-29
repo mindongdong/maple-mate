@@ -1,4 +1,4 @@
-"""스케줄러 화면 (ADR-0036). 캐릭터 상세는 `detail.py`, 설정은 #184 가 채운다."""
+"""스케줄러 화면 (ADR-0036). 캐릭터 상세는 `detail.py`, 설정은 `settings/me.py` 가 만든다."""
 
 from __future__ import annotations
 
@@ -216,11 +216,3 @@ def _no_characters() -> Screen:
     reload = button(texts.START_RELOAD, RELOAD_ID, primary=True)
     other = button(texts.START_OTHER_KEY, KEY_ID)
     return Screen(status.empty(texts.START_NO_CHARACTER), [reload, other])
-
-
-def settings() -> Screen:
-    """설정. 칸마다 다른 내용은 #184 가 넣는다."""
-    return Screen(
-        make_embed(texts.SCHEDULER_SETTINGS),
-        [button(texts.SCHEDULER_BACK, HOME_ID)],
-    )

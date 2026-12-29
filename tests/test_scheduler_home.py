@@ -341,7 +341,6 @@ async def test_moving_between_screens_never_waits(mine, press):
         ("mm:sch:char", "bean"),
         ("mm:sch:home", None),
         ("mm:sch:alert", None),
-        ("mm:me:home", None),
         ("mm:sch:home", None),
     ]:
         _changed(await press(custom_id, value=value, at=1))
@@ -355,15 +354,6 @@ async def test_opening_again_uses_the_values_at_hand(mine, press):
     assert mine.merge_notices == 1  # 키 통합 안내는 새로 열 때만 (#109)
 
 
-@pytest.mark.parametrize("custom_id", ["mm:me:home", "mm:me:alert"])
-async def test_settings_change_the_message(mine, press, custom_id):
-    screen = _changed(await press(custom_id))
-    assert screen["embed"].title == "설정"
-    assert screen["attachments"] == []  # 앞 화면의 그림을 지운다
-    assert _items(screen)[1] == [("스케줄러로", "mm:sch:home")]
-    assert mine.nexon.calls == []
-
-
 @pytest.mark.parametrize(
     "custom_id",
     ["mm:sch:refresh", "mm:sch:char", "mm:sch:alert", "mm:sch:home"],
@@ -371,14 +361,6 @@ async def test_settings_change_the_message(mine, press, custom_id):
 async def test_buttons_work_only_in_the_bot_dm(mine, press, custom_id):
     clicked = await press(custom_id, value="bean", guild_id=1)
     assert clicked.log == [] and mine.nexon.calls == []
-
-
-async def test_settings_leave_an_answered_click_alone(mine):
-    """`mm:me:*` 를 이미 다른 곳에서 답했으면 임시 설정 화면으로 덮지 않는다."""
-    clicked = Press("mm:me:home")
-    await clicked.response.defer()
-    await commands.handle_component(clicked)
-    assert clicked.steps == ["defer"]
 
 
 # ── 넥슨 오류와 키 ──────────────────────────────────────────────────────────
