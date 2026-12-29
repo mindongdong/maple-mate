@@ -37,6 +37,8 @@ from .messages import (
     day_word,
 )
 from .rules import (
+    CAP_FROM,
+    CARDS_PER_DAY,
     DAY_START_HOUR,
     Event,
     Kind,
@@ -54,16 +56,6 @@ LEVEL_FROM = {Realm.MAIN: 285, Realm.CHALLENGERS: 280}
 FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
 _CHUNK_TIMEOUT = 30.0
-# 한 메시지에 싣는 순서. 맨 앞이 카드가 된다 — 축하할 일이 먼저, 파괴는 끝
-_ORDER = (
-    Kind.OVERTAKE,
-    Kind.RECLAIM,
-    FeatKind.STAR,
-    FeatKind.LEGEND,
-    Kind.APPROACH,
-    Kind.WIDEN,
-    FeatKind.DESTROY,
-)
 # 모두의 조회가 실패한 서버 → 일부만 복구됐을 때 나머지를 이미 한 번 기다렸는지.
 # 재시작으로 잊어도 소식은 빠지거나 겹치지 않는다 — 직전 값이 DB 에 그대로 있다.
 _outages: dict[int, bool] = {}
@@ -205,8 +197,12 @@ async def check_realm(
     *,
     recovered: bool,
     enhanced: Sequence[Enhanced] = (),
+    members: int = 0,
 ) -> Message | None:
-    """순위 소식과 강화 소식을 합친다. 보낼 소식이 있으면 메시지."""
+    """순위 소식과 강화 소식을 합친다. 보낼 소식이 있으면 메시지.
+
+    members = 이 월드의 참여 인원. 많은 월드에서 오늘의 카드를 다 썼으면 일일 소식으로 넘긴다(#128).
+    """
     now = check.now
     events: list[Event] = []
     scene = Scene(plan.realm, {}, {}, {}, now)
@@ -214,6 +210,13 @@ async def check_realm(
         events, scene = await _judge_race(deps, guild_id, plan, check)
     news = _arrange(events, enhanced)
     if not news:
+        return None
+    sf = deps.session_factory
+    if members >= CAP_FROM and not await service.take_card(
+        sf, guild_id, plan.realm, news_day(now), CARDS_PER_DAY
+    ):
+        spilled = [_spilled(plan.realm, item) for item in news]
+        await service.add_overflow(sf, guild_id, spilled, now)
         return None
 
     top = news[0]
@@ -235,8 +238,17 @@ def _arrange(
     ordered = [*events, *sorted(enhanced, key=lambda e: enhance.order(e.feat))]
     return sorted(
         ordered,
-        key=lambda e: _ORDER.index(e.feat.kind if isinstance(e, Enhanced) else e.kind),
+        key=lambda e: daily.INSTANT.index(
+            e.feat.kind if isinstance(e, Enhanced) else e.kind
+        ),
     )
+
+
+def _spilled(realm: Realm, news: Event | Enhanced) -> daily.Feat:
+    """넘친 소식 → 일일 소식의 줄. 하루가 지나면 달라지는 격차는 적지 않는다."""
+    if isinstance(news, Enhanced):
+        return daily.Feat(realm, news.ocid, news.feat.kind.value, news.feat.star)
+    return daily.Feat(realm, news.actor, news.kind.value, others=news.others)
 
 
 async def _picture(deps: Deps, ocid: str, check: Check) -> str | None:
@@ -270,6 +282,7 @@ async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message
     순위를 비교하지 않는 회차에도 이미 받은 강화 소식은 보낸다. 표시를 옮겨 다음에는 나오지 않는다.
     """
     ready, recovered = _race_ready(plan, check)
+    members = {race.realm: len(race.targets) for race in plan.realms}
     races = {race.realm: race for race in plan.realms} if ready else {}
     messages: list[Message] = []
     for realm in Realm:
@@ -285,6 +298,7 @@ async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message
                 check,
                 recovered=recovered,
                 enhanced=mine,
+                members=members.get(realm, 0),
             )
         except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
             log.exception("소식 확인 실패 (guild=%s realm=%s)", plan.guild_id, realm)
@@ -510,6 +524,7 @@ async def _daily_messages(
         if not own:
             continue
         team, names = await member_targets(deps, guild, realm)
+        own = await _settle(deps, guild.id, own, team)
         nicknames = {t.ocid: t.nickname for t in team}
         stars = daily.arrange(feat for feat in own if feat.ocid in names)
         if not stars:
@@ -520,14 +535,48 @@ async def _daily_messages(
                 nicknames[ocid],
                 current[ocid].image_url if ocid in current else None,
                 done,
+                {o: (names[o], nicknames[o]) for feat in done for o in feat.others},
             )
             for ocid, done in stars
         ]
         place = None
         if len(people) == 1 and len(people[0].feats) == 1 and len(names) > 1:
-            place = daily.place(bests, names, people[0].feats[0])
+            [feat] = people[0].feats
+            if feat.kind in daily.KINDS:
+                place = daily.place(bests, names, feat)
         messages.append(await build_daily(deps.nexon, realm, people, now, place=place))
     return messages
+
+
+async def _settle(
+    deps: Deps, guild_id: int, feats: Sequence[daily.Feat], team: Sequence[Target]
+) -> list[daily.Feat]:
+    """상한을 넘친 소식(#128)을 그 사람의 대표 캐릭터 자리로 옮긴다.
+
+    그 사이 참여를 취소했거나 서버를 떠난 사람, 캐릭터를 뺀 사람, 그 종류를 끈 사람의 것은 버린다.
+    """
+    spilled = [feat for feat in feats if feat.kind in daily.INSTANT]
+    if not spilled:
+        return list(feats)
+    sf = deps.session_factory
+    seats = {t.discord_user_id: t.ocid for t in team}
+    ocids = {ocid for feat in spilled for ocid in (feat.ocid, *feat.others)}
+    owners = await service.owners(sf, seats, ocids)
+    switches = await service.enhance_switches(sf, guild_id)
+
+    settled = [feat for feat in feats if feat.kind in daily.KINDS]
+    for feat in spilled:
+        uid = owners.get(feat.ocid)
+        if uid is None:
+            continue
+        others = tuple(seats[owners[ocid]] for ocid in feat.others if ocid in owners)
+        if feat.kind in FeatKind:
+            if uid not in switches or not switches[uid].allow(FeatKind(feat.kind)):
+                continue
+        elif not others:
+            continue
+        settled.append(replace(feat, ocid=seats[uid], others=others))
+    return settled
 
 
 async def run_news_job(bot: discord.Client, deps: Deps) -> None:

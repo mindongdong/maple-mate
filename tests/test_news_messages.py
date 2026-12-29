@@ -368,7 +368,8 @@ async def test_daily_text_of_many_feats():
 async def test_daily_card_gets_the_feats_and_the_pose(monkeypatch):
     drawn = []
 
-    def render(stars, *, badge):
+    def render(stars, *, badge, rows):
+        assert rows is False  # 인원수로 모양을 고른다
         drawn.append((stars, badge))
         return b"PNG"
 
@@ -422,7 +423,116 @@ async def test_daily_card_failure_falls_back_to_text(monkeypatch):
 
 
 def test_three_daily_cheers_take_turns():
-    assert len(set(messages.texts.DAILY_CHEERS)) == 3
+    for cheers in (messages.texts.DAILY_CHEERS, messages.texts.DAILY_SPILLED_CHEERS):
+        assert len(set(cheers)) == 3
+
+
+# ── 하루 상한을 넘친 소식 (#128) ────────────────────────────────────────────
+
+FRIENDS = {"s": ("수찬", "캐릭s"), "d": ("동민", "캐릭d"), "z": ("🔥🔥", "예티")}
+
+
+def _busy(name="민지", *feats, **kwargs) -> Person:
+    """feats = (종류, 값) 또는 (종류, 상대들)."""
+    done = [
+        Feat(Realm.MAIN, name, kind, 0, what)
+        if isinstance(what, tuple)
+        else Feat(Realm.MAIN, name, kind, what)
+        for kind, what in feats
+    ]
+    given = {"nickname": "단풍이", "image_url": None, "friends": FRIENDS} | kwargs
+    return Person(name=name, feats=done, **given)
+
+
+@pytest.mark.parametrize(
+    ("feats", "expected"),
+    [
+        ([("overtake", ("s",))], "수찬 님을 역전"),
+        ([("overtake", ("s", "d"))], "수찬 님 외 1명을 역전"),
+        ([("reclaim", ("s",))], "수찬 님을 다시 역전"),
+        ([("approach", ("s",))], "수찬 님을 추격"),
+        ([("widen", ("s",))], "수찬 님과 차이 벌림"),
+        ([("star", 22)], "22성 성공"),
+        ([("legend", 0)], "레전드리"),
+        ([("destroy", 21)], "21성에서 파괴"),
+        ([("star", 22), ("star", 22)], "22성 성공 2번"),
+        ([("star", 23), ("star", 22)], "23성 성공 · 22성 성공"),
+        (
+            [("level", 288), ("star", 22), ("legend", 0), ("destroy", 21)],
+            "Lv.288 · 22성 성공 · 레전드리 · 외 1건",
+        ),
+        (
+            [
+                ("overtake", ("s",)),
+                ("star", 22),
+                ("star", 22),
+                ("legend", 0),
+                ("approach", ("d",)),
+                *[("destroy", 21)] * 2,
+            ],
+            "수찬 님을 역전 · 22성 성공 2번 · 레전드리 · 외 3건",
+        ),
+    ],
+)
+def test_spilled_labels(feats, expected):
+    person = _busy("민지", *feats)
+    assert person.line() == expected
+    drawn, rest = person.labels(drawn=True)
+    assert " · ".join([*drawn, rest] if rest else drawn) == expected
+
+
+def test_spilled_friend_names_on_the_card_and_in_text():
+    ghost = _busy("민지", ("overtake", ("z",)))
+    assert ghost.labels(drawn=True) == (["예티 님을 역전"], "")
+    assert ghost.line() == "🔥🔥 님을 역전"
+    friends = {"s": ("**<@1>**" + "가" * 24, "캐릭s")}
+    rough = _busy("민지", ("overtake", ("s",)), friends=friends)
+    text, ([card], _) = rough.line(), rough.labels(drawn=True)
+    assert text.startswith(r"\*\*\<@1>\*\*")
+    assert card.startswith("**<@1") and card.endswith("… 님을 역전")
+
+
+@pytest.mark.parametrize(
+    ("people", "second"),
+    [
+        (1, "모두의 모험을 응원할게요"),
+        (10, "모두의 모험을 응원할게요"),
+        (11, "친구10 님의 소식도 있어요"),
+        (13, "친구10 님 외 2명의 소식도 있어요"),
+    ],
+)
+async def test_spilled_text(people, second):
+    named = [_busy("민지", ("star", 22))]
+    named += [_person(f"친구{i}") for i in range(1, people)]
+    message = await _daily(*named)
+    assert message.embed.title == "오늘의 소식"
+    first = f"친구 {people}명의 소식을 모았어요"
+    assert message.embed.description == f"{first}\n{second}"
+
+
+async def test_spilled_card_is_always_rows(monkeypatch):
+    drawn = []
+
+    def render(stars, *, badge, rows):
+        drawn.append((stars, rows))
+        return b"PNG"
+
+    monkeypatch.setattr(messages, "render_daily", render)
+    nexon = _Nexon()
+    person = _busy("민지", ("level", 288), ("destroy", 21), image_url="https://img/a")
+    await _daily(person, nexon=nexon)
+    [([star], rows)] = drawn
+    assert rows and list(star.feats) == ["Lv.288", "21성에서 파괴"]
+    assert "action=A00" in nexon.urls[0]  # 얼굴이 칸 가운데에 오게 서 있다
+
+
+async def test_spilled_card_failure_falls_back_to_text(monkeypatch):
+    monkeypatch.setattr(messages, "render_daily", _broken)
+    message = await _daily(_busy("민지", ("overtake", ("s",)), ("star", 22)))
+    assert message.embed.description.split("\n") == [
+        "친구 1명의 소식을 모았어요",
+        "민지 님: 수찬 님을 역전 · 22성 성공",
+    ]
 
 
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────

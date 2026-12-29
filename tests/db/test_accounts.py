@@ -13,6 +13,7 @@ from maple_mate.compare import people
 from maple_mate.history.service import get_history_targets, get_my_history_target
 from maple_mate.leaderboard import service as exp
 from maple_mate.news import service as news
+from maple_mate.news.daily import Feat
 from maple_mate.notification import service as notification
 from maple_mate.registration import service
 from maple_mate.registration.key_state import KeyState, key_state
@@ -358,6 +359,8 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
         "news_pair_state",
         [{**pair, "ocid_a": f"a{user}", "ocid_b": f"a{friend}"}],
     )
+    race = Feat(Realm.MAIN, f"a{friend}", "overtake", others=(f"a{user}", f"b{user}"))
+    bot(user_db, lambda sf: news.add_overflow(sf, GUILD, [race], T0))
     error = {"error_type": "internal", "discord_user_id": user, "guild_id": GUILD}
     insert(user_db, "error_log", [{**error, "target_ocid": f"a{user}"}])
     accounts = [CIPHER.account_key(f"{kind}-{user}") for kind in ("key", "old")]

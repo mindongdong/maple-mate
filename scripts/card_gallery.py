@@ -142,11 +142,12 @@ def _news(behind: int, ahead: int, gap: str, caption: str, badge=None) -> bytes:
 
 def _stars(*feats: str) -> list[Star]:
     """일일 소식의 주인공. feats 는 한 사람이 한 일을 ` · ` 로 이은 것이다."""
-    people = zip(_FRIENDS, feats, strict=False)
-    return [
-        Star(owner or name, done.split(" · "), _picture(look))
-        for (name, owner, *_, look, _), done in people
-    ]
+    stars = []
+    for (name, owner, *_, look, _), done in zip(_FRIENDS, feats, strict=False):
+        done, _, rest = done.partition(" · 외 ")
+        star = Star(owner or name, done.split(" · "), _picture(look))
+        stars.append(replace(star, rest=f"외 {rest}" if rest else ""))
+    return stars
 
 
 _THREE_FEATS = "Lv.280 · 전투력 5억 · 유니온 9,000"
@@ -167,6 +168,27 @@ _DAILY = (
 def _hardest_daily(count: int) -> bytes:
     feats = ("Lv.300", "전투력 10억", "유니온 12,000")
     return render_daily([Star(LONG * 3, feats, None)] * count, badge=CHALLENGERS)
+
+
+# 하루 상한을 넘친 소식이 든 일일 소식 (#128)
+_SPILLED = (
+    "Lv.288 · 도윤 님 외 1명을 다시 역전 · 22성 성공 · 외 1건",
+    "레전드리",
+    "지우 님 외 1명을 추격 · 22성에서 파괴",
+    "22성 성공 2번",
+    "단풍이 님과 차이 벌림",
+)
+
+
+def _hardest_spilled() -> bytes:
+    """긴 상대 이름은 `news/messages.py` 가 이미 줄였다."""
+    races = (
+        "WWWW… 님 외 10명을 다시 역전",
+        "WWWW… 님 외 10명을 추격",
+        "22성 성공 10번",
+    )
+    star = Star(LONG * 3, races, None, rest="외 10건")
+    return render_daily([star], badge=CHALLENGERS, rows=True)
 
 
 def _enhance(kind: str, place: int, item: str, badge=None, **kwargs) -> bytes:
@@ -535,6 +557,11 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "일일 소식, 한 명 긴 이름과 그림 없음": lambda: _hardest_daily(1),
     "일일 소식, 세 명 긴 이름과 그림 없음": lambda: _hardest_daily(3),
     "일일 소식, 10명 긴 이름과 그림 없음": lambda: _hardest_daily(MAX_STARS),
+    "일일 소식, 넘친 소식 두 명": lambda: render_daily(
+        _stars(*_SPILLED[:2]), rows=True
+    ),
+    "일일 소식, 넘친 소식 다섯 명": lambda: render_daily(_stars(*_SPILLED), rows=True),
+    "일일 소식, 넘친 소식 긴 이름과 그림 없음": _hardest_spilled,
     "강화 소식, 성공": lambda: _enhance("starforce", 6, "앱솔랩스 케이프"),
     "강화 소식, 레전드리": lambda: _enhance("potential", 2, "아케인셰이드 완드"),
     "강화 소식, 파괴": lambda: _enhance("destroy", 4, "파프니르 해머"),

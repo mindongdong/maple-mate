@@ -85,6 +85,35 @@ def test_long_names_are_cut_and_emoji_names_use_the_character(monkeypatch, count
     assert count == 1 or "단풍이" in written
 
 
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_rows_can_be_asked_for_few_people(monkeypatch, count):
+    drawn = texts(monkeypatch)
+    image = opened(render_daily(_stars(count, ("22성 성공",)), rows=True))
+    assert image.height / 2 == 24 * 2 + count * 80 - 8
+    assert painted(image, ACCENT) is None
+    assert [size for _, _, _, size, _ in drawn] == [24, 28] * count
+
+
+def test_a_long_row_keeps_room_for_the_name(monkeypatch):
+    drawn = texts(monkeypatch)
+    render_daily(
+        [Star(_LONG, ("가나다라… 님 외 10명 다시 역전",) * 3, None)], rows=True
+    )
+    feats, name = (text for text, *_ in drawn)
+    assert feats.endswith("…") and name.startswith("WWW") and name.endswith("…")
+
+
+def test_the_rest_of_a_row_is_never_cut(monkeypatch):
+    """`외 N건` 은 늘 남고, 이름이 짧으면 그만큼 한 일을 더 적는다."""
+    feats = ("Lv.288", "하은 님 외 1명을 다시 역전", "레전드리", "22성 성공 2번")
+    drawn = texts(monkeypatch)
+    stars = [Star(name, feats, None, rest="외 3건") for name in ("민지", _LONG)]
+    render_daily(stars, rows=True)
+    short, name, long, _ = (text for text, *_ in drawn)
+    assert short.endswith("… · 외 3건") and long.endswith("… · 외 3건")
+    assert len(short) > len(long) and name == "민지"
+
+
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────
 
 

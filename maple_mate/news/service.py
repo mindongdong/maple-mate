@@ -11,7 +11,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -26,14 +26,16 @@ from ..leaderboard.models import UserExpSnapshot
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..notification.models import ChannelSettings, NoticeState
+from ..registration.models import UserCharacter
 from ..registration.participants import participants
 from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
 from . import enhance
-from .daily import KINDS, Feat
+from .daily import INSTANT, KINDS, Feat
 from .models import (
     NewsBest,
+    NewsCardDay,
     NewsEnhanceMark,
     NewsMember,
     NewsPairState,
@@ -388,7 +390,7 @@ async def save_daily(
     """오늘의 판정을 한 트랜잭션으로 저장한다 — 최고값, 서버마다 보낼 줄, 오늘 표시.
 
     keep 에 없는 캐릭터의 최고값은 지운다(참여 취소, 대표 변경, 키 무효). 돌아오면 첫 확인이다.
-    그제까지 보내지 못한 줄은 버린다.
+    그제까지 보내지 못한 줄은 버린다. 넘친 소식(#128)은 일어난 다음 날의 줄이라 하루 더 둔다.
     """
     yesterday = datetime.combine(now.date() - timedelta(days=1), time(), now.tzinfo)
     best = pg_insert(NewsBest)
@@ -408,7 +410,13 @@ async def save_daily(
                     best.values(ocid=ocid, kind=kind, value=value, updated_at=now)
                 )
         await session.execute(
-            delete(NewsPending).where(NewsPending.created_at < yesterday)
+            delete(NewsPending).where(
+                NewsPending.created_at
+                < case(
+                    (NewsPending.kind.in_(KINDS), yesterday),
+                    else_=yesterday - timedelta(days=1),
+                )
+            )
         )
         for guild_id, lines in feats.items():
             for feat in lines:
@@ -456,10 +464,69 @@ async def take_pending(session_factory: SessionFactory, guild_id: int) -> list[F
         ).all()
         await session.commit()
     return [
-        Feat(Realm(realm), ocid, kind, detail["value"])
+        Feat(Realm(realm), ocid, kind, detail["value"], tuple(detail.get("others", ())))
         for realm, ocid, kind, detail in rows
-        if kind in KINDS and isinstance(detail.get("value"), int)
+        if kind in KINDS + INSTANT
+        and isinstance(detail.get("value"), int)
+        and isinstance(detail.get("others", []), list)
     ]
+
+
+# ── 하루 상한 (#128) ────────────────────────────────────────────────────────
+
+
+async def take_card(
+    session_factory: SessionFactory, guild_id: int, realm: Realm, day: date, limit: int
+) -> bool:
+    """오늘의 즉시 카드 한 장을 쓴다. 이미 limit 장을 썼으면 False. 함께 불러도 limit 을 넘지 않는다."""
+    first = pg_insert(NewsCardDay).values(
+        guild_id=guild_id, realm=realm.value, day=day, cards=1
+    )
+    today = NewsCardDay.day == day
+    stmt = first.on_conflict_do_update(
+        index_elements=["guild_id", "realm"],
+        set_={"day": day, "cards": case((today, NewsCardDay.cards + 1), else_=1)},
+        where=~today | (NewsCardDay.cards < limit),
+    ).returning(NewsCardDay.cards)
+    async with session_factory() as session:
+        taken = await session.scalar(stmt)
+        await session.commit()
+    return taken is not None
+
+
+async def add_overflow(
+    session_factory: SessionFactory, guild_id: int, feats: Sequence[Feat], now: datetime
+) -> None:
+    """상한을 넘친 소식을 다음 일일 소식의 줄로 남긴다. 한 사람의 같은 종류도 모두 남긴다."""
+    rows = [
+        {
+            "guild_id": guild_id,
+            "realm": feat.realm.value,
+            "ocid": feat.ocid,
+            "kind": feat.kind,
+            "detail": {"value": feat.value, "others": feat.others},
+            "created_at": now,
+        }
+        for feat in feats
+    ]
+    async with session_factory() as session:
+        await session.execute(pg_insert(NewsPending).values(rows))
+        await session.commit()
+
+
+async def owners(
+    session_factory: SessionFactory, user_ids: Iterable[int], ocids: Iterable[str]
+) -> dict[str, int]:
+    """ocid → user_ids 가운데 그 캐릭터의 주인. 저장하지 않았거나 본인이 뺀 캐릭터는 없다."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(UserCharacter.ocid, UserCharacter.discord_user_id).where(
+                UserCharacter.discord_user_id.in_(list(user_ids)),
+                UserCharacter.ocid.in_(list(ocids)),
+                UserCharacter.excluded.is_(False),
+            )
+        )
+        return {ocid: uid for ocid, uid in rows}
 
 
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────
