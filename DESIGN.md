@@ -105,7 +105,7 @@
 
 | 부품 | 모양 | 지금 있는 코드 |
 | --- | --- | --- |
-| 단상 | 가운데 1위, 왼쪽 2위, 오른쪽 3위. 두 명이면 앞선 사람이 오른쪽. 폭은 3명 170, 2명 190, 사이 44. 높이는 46 + 74 × (전투력 ÷ 카드에서 가장 높은 전투력)이고 강화 운의 높이는 #117이 정한다. 전체 순위의 첫 쪽에만 쓰는 레벨의 높이는 #115가 정한다. 위 모서리만 `radius-sm`. 1위는 `accent`에 `on-accent` 글자, 나머지는 `line`에 `name` 글자. 숫자는 `size-small`. 아래에 순위(`size-note`, 1위만 `accent`), 이름(`size-body`, `name`), 별명(`size-note`, `muted`) | `podium_card.py`. 지금은 `/스펙`(`spec_card.py`)만 쓰고 자리는 #112에서 바뀐다 |
+| 단상 | 가운데 1위, 왼쪽 2위, 오른쪽 3위. 두 명이면 앞선 사람이 오른쪽. 폭은 3명 170, 2명 190, 사이 44. 높이는 46 + 74 × (전투력 ÷ 카드에서 가장 높은 전투력)이고 강화 운은 46 + 74 × (1 − `상위 N%`의 N ÷ 100)이다. 전체 순위의 첫 쪽에만 쓰는 레벨의 높이는 #115가 정한다. 위 모서리만 `radius-sm`. 1위는 `accent`에 `on-accent` 글자, 나머지는 `line`에 `name` 글자. 숫자는 `size-small`. 아래에 순위(`size-note`, 1위만 `accent`), 이름(`size-body`, `name`), 별명(`size-note`, `muted`) | `podium_card.py`. 지금은 `/스펙`(`spec_card.py`)만 쓰고 자리는 #112에서 바뀐다 |
 | 격차 막대 | 높이 10, 점 반지름 10. 오른쪽이 앞선 사람이고 점은 실제 값의 자리다. `/비교`의 점은 1위만 `accent`, 나머지는 `neutral`. 두 명이면 사이를 `accent`로 채운다 | `news_card.py` |
 | 순위 얼굴 줄 | 높이 72의 `tile` 칸. 순위(`size-title`), 얼굴 52, 이름(`size-body`, `name`)과 값(`size-note`, `muted`). 순위는 `muted`, 1위만 `accent`. 내 칸은 오른쪽 위에 회색 `나` 알약. 시상대 아래에서는 한 줄에 세 칸, 칸 사이 `space-2`. 모자란 줄은 가운데로 모은다. 공동 순위는 `공동`(`size-note`)을 숫자 위에 올린다 | `rank_card.py` |
 | 제목 줄 | 왼쪽 위에 제목(`size-title`), 그 옆에 개수(`size-small`, `muted`) | `Canvas.heading` |
