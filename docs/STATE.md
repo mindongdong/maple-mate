@@ -21,6 +21,7 @@
 | 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다. 샜을 때는 [비밀 교체 절차](secret-rotation.md)를 따른다 | [.env.example](../.env.example) |
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
 | 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
+| 사용 지표 | 날짜, 항목, 횟수만 센다. 유저와 서버의 ID는 저장하지 않고 밖으로 보내지 않는다. 운영자 토큰으로 `GET /usage?days=30`(1~365)을 부르면 날짜별 횟수, 기간의 합, 판단 지표 `follow_ratio`(남이 한 번이라도 이어 누른 비교 카드 ÷ 채널에 올라간 비교 카드)가 나온다 | #133 (2026-12-29 소유자 결정), [metrics/service.py](../maple_mate/metrics/service.py) |
 | 문의 글 | 비공개 레포에만 둔다. 공개 레포에는 [규칙](cs-privacy.md)대로 가린 버그와 제안의 내용만 옮긴다 | #148 (2026-12-29 소유자 결정) |
 | 사이트 | `site/` 폴더를 Vercel에 배포한다 | #134, [배포 런북](website-deploy-runbook.md) |
 

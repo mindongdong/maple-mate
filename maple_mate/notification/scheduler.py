@@ -29,6 +29,7 @@ from ..error_log import summary as ops_summary
 from ..guilds import cleanup
 from ..history import service as history_cache
 from ..leaderboard import service as leaderboard_service
+from ..metrics import service as metrics
 from ..news.rules import DAY_START_HOUR
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
@@ -356,6 +357,7 @@ async def run_ops_summary_job(bot: discord.Client, deps: Deps) -> None:
         pruned_cache,
         pruned_exp,
     )
+    await metrics.daily(bot, deps)  # 서버 수와 등록자 수(#133)
     await cleanup.sync(bot, deps)  # 나간 서버 정리(#149)도 같은 일일 잡에 편승
 
 

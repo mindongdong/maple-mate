@@ -15,6 +15,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from discord import app_commands
 
 from ..dependencies import Deps
+from ..metrics import service as metrics
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import key_state
@@ -132,6 +133,7 @@ class MapleMateBot(discord.Client):
             from ..settings.me import handle_component as handle_me
             from ..settings.server import handle_component as handle_server
 
+            pressed = interaction.data.get("custom_id")
             old_buttons.reroute(interaction)
             await register_prompt.handle_component(interaction)
             await handle_panel(interaction)
@@ -141,6 +143,7 @@ class MapleMateBot(discord.Client):
             await handle_me(interaction)
             await handle_server(interaction)
             await handle_scheduler(interaction)
+            await metrics.pressed(self.deps, interaction, pressed)
         elif interaction.type is discord.InteractionType.modal_submit:
             from ..onboarding.start import handle_component as handle_start
 
@@ -153,11 +156,14 @@ class MapleMateBot(discord.Client):
 
         await joined(self, self.deps, guild.id)
         await post(self.deps, guild)
+        await metrics.count(self.deps.session_factory, metrics.Item.GUILD_JOIN)
 
     async def on_guild_remove(self, guild: discord.Guild) -> None:
         """서버에서 나갔다. 디스코드 장애로 잠깐 안 보이는 서버에는 오지 않는다."""
         from ..guilds.cleanup import left
 
+        # 정리는 디스코드의 답을 기다리므로 먼저 센다
+        await metrics.count(self.deps.session_factory, metrics.Item.GUILD_LEAVE)
         await left(self, self.deps, guild.id)
 
     async def close(self) -> None:

@@ -20,6 +20,7 @@ import discord
 from ..bot import status, texts
 from ..bot.cooldowns import cooldown_embed
 from ..bot.embeds import append_source, format_footer
+from ..metrics import service as metrics
 from ..nexon.client import KST
 from . import data, ids, item, limits, rank, solo
 from .context import Context, Notice, Screen
@@ -49,6 +50,8 @@ async def post(interaction: discord.Interaction, draw: Draw) -> None:
         else:
             with suppress(discord.HTTPException):  # 그 사이 본인이 닫았다
                 await interaction.delete_original_response()
+            deps = interaction.client.deps  # type: ignore[attr-defined]
+            await metrics.count(deps.session_factory, metrics.Item.COMPARE_CARD)
             return
     note = texts.COMPARE_ONLY_ME if crowded else None
     await interaction.edit_original_response(**_message(interaction, result, note))

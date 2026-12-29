@@ -20,6 +20,7 @@ from ..bot import texts
 from ..compare import data as compare_data
 from ..compare.context import Player
 from ..dependencies import Deps
+from ..metrics import service as metrics
 from ..nexon.client import KST
 from ..registration.participants import participant_ids
 from ..registration.realm import Realm, is_challengers
@@ -405,6 +406,8 @@ async def _send(
                 await service.stop_channel(deps.session_factory, guild_id, channel_id)
         except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
             log.warning("소식 발송 실패 (channel=%s): %s", channel_id, exc)
+    if sent:
+        await metrics.count(deps.session_factory, metrics.Item.NEWS_SENT, sent)
     return sent
 
 

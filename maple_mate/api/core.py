@@ -11,12 +11,14 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from ..dependencies import Deps
+from ..metrics.views import router as usage_router
 from ..notification.views import router as sunday_router
 from .health import Health
 
 # 도메인 라우터 집합점. 도메인이 HTTP 를 노출하면 여기에 include_router 로 등록.
 api_router = APIRouter()
 api_router.include_router(sunday_router)  # 수동 썬데이 발송 POST /sunday/broadcast
+api_router.include_router(usage_router)  # 사용 지표 GET /usage
 
 
 def create_app(deps: Deps) -> FastAPI:

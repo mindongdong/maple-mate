@@ -11,6 +11,7 @@ import pytest
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.guide.commands import TUTORIAL_URL
 from maple_mate.guilds import cleanup
+from maple_mate.metrics import service as metrics
 from maple_mate.news import service
 
 from .test_settings_server import GUILD_ID, Channel, make_guild
@@ -28,6 +29,10 @@ def news(monkeypatch) -> list[int]:
     async def joined(bot, deps, guild_id):  # 서버 표시는 test_guild_cleanup.py 가 본다
         pass
 
+    async def count(session_factory, item):  # 사용 지표는 test_metrics.py 가 본다
+        pass
+
+    monkeypatch.setattr(metrics, "count", count)
     monkeypatch.setattr(cleanup, "joined", joined)
     monkeypatch.setattr(service, "enabled_channels", enabled_channels)
     return channels
