@@ -24,6 +24,8 @@ jobs:
     if: github.repository == 'mindongdong/maple-mate'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      restart: ${{ steps.watch.outputs.restart }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -45,3 +47,24 @@ jobs:
         with:
           path: .watch
           key: watch-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # 15분째 답이 없으면 한 번 다시 켠다 (#157). main에 쓰는 권한은 그때만 도는 이 잡에만 있다
+  restart:
+    needs: watch
+    if: ${{ !cancelled() && needs.watch.outputs.restart == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      deployments: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: python3 -m ops.deploy_guard restart
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OPS_ENVIRONMENT: adequate-eagerness / production
+          OPS_AUTO_RESTORE: ${{ vars.OPS_AUTO_RESTORE }}
+          OPS_DISCORD_WEBHOOK: ${{ secrets.OPS_DISCORD_WEBHOOK }}

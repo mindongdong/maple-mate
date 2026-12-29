@@ -1,7 +1,7 @@
 """감시와 알림 (#155) — 고장이 새로 나거나 나았을 때만 운영 서버의 장애 채널에 올린다.
 
 봇은 `run` 이 1분마다 자기 상태를 보고 직접 올린다. 봇이 답하지 못할 때는 밖에서 `ops/watch.py` 가
-같은 판정(`readings`, `step`)으로 올린다. 그쪽은 패키지 없이 돌아 이 파일은 표준 라이브러리만 쓴다.
+올린다. 그쪽은 이 파일을 가져오지 않고 같은 말을 따로 둔다(#157).
 
 채널에는 정해 둔 말, 잡 이름, 로거 이름과 건수만 나간다. 로그 원문에는 닉네임과 디스코드 ID 가 있다.
 """
@@ -92,13 +92,7 @@ def readings(body: Mapping) -> dict[str, str | None]:
     return found
 
 
-def step(
-    state: Mapping,
-    found: Mapping[str, str | None],
-    *,
-    bad: int = IN_A_ROW,
-    good: int = IN_A_ROW,
-) -> tuple[dict, str]:
+def step(state: Mapping, found: Mapping[str, str | None]) -> tuple[dict, str]:
     """앞 상태와 이번 확인 → 다음 상태와 올릴 글(없으면 빈 글).
 
     `told`는 고장이라고 알린 항목, `turning`은 알린 것과 다른 결과가 이어진 횟수다. 글을 올리지 못했으면
@@ -113,7 +107,7 @@ def step(
         seen = turning.pop(item, 0) + 1
         if bool(problem) == (item in told):
             continue
-        if seen < (bad if problem else good):
+        if seen < IN_A_ROW:
             turning[item] = seen
         elif problem:
             told.add(item)

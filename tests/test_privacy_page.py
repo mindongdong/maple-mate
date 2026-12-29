@@ -199,6 +199,7 @@ def test_named_marks_are_the_ones_on_the_page():
         "GUILD_KEY",
         "FIRST_PAIR_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
+        "CATCH_UP_KEY",  # 위와 같다 (#157)
     }
     assert "오늘 스케줄러 알림을 보냈다는 표시" in _rows(ME)[_ALERT]
     for mark in ("메이트가 있는 서버인지", "첫 비교 카드"):

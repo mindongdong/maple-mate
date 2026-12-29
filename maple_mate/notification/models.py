@@ -58,6 +58,7 @@ class NoticeState(Base):
     # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, 없는 것을 확인했으면 앞에 `-`, #149)
     # "first-pair:<서버 ID>"(첫 비교 카드를 올린 서버, #175)
     # "switch:<이름>"(끈 기능 — 값은 운영자 메모, updated_at 은 끈 시각, #156)
+    # "catch_up:<잡>"(놓친 잡을 다시 돌린 예정 시각과 횟수, #157)
     # "cs:panel"(문의 채널에 올린 안내 — 값은 "<채널 ID>:<메시지 ID>", #161)
     # "scheduler:<유저 ID>"(오늘 정시 스케줄러 알림을 보냈다 — 다음 날 지운다, #183)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)

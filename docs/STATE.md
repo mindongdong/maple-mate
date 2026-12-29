@@ -15,8 +15,9 @@
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행, 오류 급증(`errors`), 장애 채널에 쓸 수 있는지(`ops_channel`)를 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 감시와 알림 | 운영 서버의 장애 채널 한 곳에 고장과 복구를 한 번씩 올린다. 봇이 1분마다 자기 상태를 보고 `ADMIN_CHANNEL_ID` 채널에 직접 올리고(2번 이어질 때, 10분에 ERROR 5건이면 급증), GitHub Actions의 `Watch`가 5분마다 밖에서 `/health`를 불러 응답 없음, `down`, `ops_channel`의 고장을 웹후크로 올린다. 배포 실패와 크래시는 Railway의 웹후크가 올린다. `Watch`는 Actions 비밀 `OPS_HEALTH_URL`과 `OPS_DISCORD_WEBHOOK`이 없으면 건너뛰고, 1.1.0이 main에 나간 뒤부터 돈다. 연결은 소유자가 1.1.0을 내보낼 때 한다 | [error_log/watch.py](../maple_mate/error_log/watch.py), [ops/watch.py](../ops/watch.py), [watch.yml](../.github/workflows/watch.yml), #155, #160 |
 | 기능 스위치 | 운영자가 `/ops/switches`로 기능 여덟 개를 배포 없이 끄고 켠다. 값은 `notice_state`에 있어 재시작해도 남고, 꺼진 이름은 `/health`의 `off`에 나온다. 쓰는 법은 [기능 스위치](#기능-스위치)에 있다. 1.1.0이 main에 나간 뒤부터 된다 | [switches.py](../maple_mate/switches.py), #156 |
-| 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다 | [railway.json](../railway.json) |
-| 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
+| 재시작 | 실패로 끝나거나 뜬 뒤에 `/health`가 이어서 실패하면 Railway가 10회까지 다시 켠다. 그 뒤로는 [자동 복구](#자동-복구)가 하루 한 번 다시 켠다(켜 두었을 때만) | [railway.json](../railway.json), [Railway 문서](https://docs.railway.com/deployments/restart-policy), #157 |
+| 롤백 | 마이그레이션이 없는 배포는 [자동 복구](#자동-복구)가 되돌린다(켜 두었을 때만). 나머지는 수동이다. Railway의 롤백은 이미지와 변수만 되돌리고 DB 변경은 되돌리지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기). Railway 화면에서 되돌렸으면 main도 되돌린다. 그대로 두면 다음 배포에 다시 나간다 | #138, #157 |
+| 놓친 잡 | 봇이 뜬 지 30초 뒤와 10분마다, 예정 시각이 지났는데 끝난 기록이 없는 잡을 다시 돌린다. 썬데이와 경험치 기록은 그날 안, 계정 갱신은 1시간, 정시 스케줄러 알림은 30분, 소식은 10분까지다. 공지, 운영 요약, 미리 받기는 다음 차례를 기다린다. 같은 예정은 3번까지이고 꺼 둔 기능은 돌리지 않는다 | [notification/scheduler.py](../maple_mate/notification/scheduler.py), #157 |
 | DB | Railway 서비스 `maple-mate-db`. Postgres 18(`postgres-ssl:18`), 볼륨 500MB, 공개 주소 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-29 확인) |
 | DB 백업 | **레포는 준비됐고 Railway에서 아직 켜지 않았다.** 그때까지 백업은 1개뿐이고 2027-01-12에 만료된다. 켜면 매일 04:40(KST)에 예약 서비스가 `pg_dump`로 떠서 저장소에 올리고 최근 7개를 남긴다. 다음 예정 시각에서 1시간이 지나도 없으면 `/health`의 `jobs.db_backup`이 `late`다 | [DB 백업과 복구](db-backup.md), #159 |
 | Railway 접근 | 에이전트는 1.0.0까지 읽기만 한다. 재배포와 되돌리기도 하지 않는다. 도구와 범위는 [Railway 접근](#railway-접근)에 있다 | #136 (2026-12-29 소유자 결정) |
@@ -43,7 +44,7 @@
 
 ## Railway 접근
 
-1.0.0까지 읽기만 한다 (2026-12-29 소유자 결정, #136). 재배포와 되돌리기는 무인 운영을 시작하기 전에 #157에서 더한다.
+1.0.0까지 읽기만 한다 (2026-12-29 소유자 결정, #136). [자동 복구](#자동-복구)(#157)도 Railway를 부르지 않는다. main에 커밋을 올리면 Railway가 배포한다.
 
 | 항목 | 결정 |
 | --- | --- |
@@ -110,6 +111,42 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 - `note`는 100자까지이고 유저에게 보이지 않는다.
 - 꺼진 동안의 공지와 순위 변화는 다시 켠 뒤 첫 확인에서 올라온다. 썬데이와 정시 알림은 그 시각이 지나면 보내지 않는다.
 - DB를 읽지 못하면 마지막으로 읽은 값을 쓴다. 뜬 뒤 한 번도 읽지 못했으면 모두 켜진 채로 돌고, 1분마다 다시 읽는다.
+
+## 자동 복구
+
+아직 켜지 않았다. 켜기 전에는 무엇을 했을지 장애 채널에 알리기만 하고, Actions 비밀 `OPS_HEALTH_URL`과 `OPS_DISCORD_WEBHOOK`이 없으면 아무것도 하지 않는다. 1.1.0이 main에 나간 뒤부터 돈다. 판단은 [ops/deploy_guard.py](../ops/deploy_guard.py)가 한다.
+
+| 워크플로 | 언제 | 하는 일 |
+| --- | --- | --- |
+| [Deploy watch](../.github/workflows/deploy-watch.yml) | Railway가 새 배포가 떴다고 GitHub에 남긴 뒤 10분. 30초마다 보아 3번 이어서 답이 없을 때 | main을 직전에 떠 있던 배포의 내용으로 되돌리는 커밋을 올린다. 봇이 쓰지 않는 `.github`와 `ops`는 그대로 둔다 |
+| [Watch](../.github/workflows/watch.yml) | 봇이 3번 이어서(약 15분) 답하지 않을 때 | main에 빈 커밋을 올려 같은 버전을 다시 배포한다 |
+
+답이 없다는 것은 봇이 꺼져 있거나 켜졌다 꺼지기를 되풀이하는 것이다. 봇이 답하면 DB와 디스코드의 끊김, 오류 급증은 배포 탓으로 보지 않는다. 그것은 [감시와 알림](#운영-환경)이 알린다.
+
+### 되돌리지 않는 경우
+
+- 직전 배포와의 사이에 `maple_mate/alembic`이나 `alembic.ini`가 바뀌었다. DB를 먼저 내려야 한다
+- 자동으로 되돌리거나 다시 켠 배포다. 또는 하루 안에 이미 한 번 되돌렸다
+- 그사이 main이 바뀌었다
+- 같은 커밋이 다시 배포됐다. 변수를 바꾼 때처럼 코드가 원인이 아닐 수 있다
+- 직전 배포가 정상이었다는 기록이 없다. 1시간 넘게 떠 있었고 `Watch`의 마지막 상태에 알린 고장이 없어야 한다
+- 그 뒤에 다른 버전이 떴다
+- 직전 배포를 찾거나 비교하지 못했다
+
+### 켜고 끄기
+
+1. Actions 탭의 `Deploy watch`를 `Run workflow`로 실행한다. 장애 채널에 `배포 시험`이 오고 main은 그대로다.
+2. 다음 배포 한 번을 끈 채로 지켜본다.
+3. 테스트 환경(#101)에서 Actions의 기본 토큰으로 올린 빈 커밋을 Railway가 배포하는지 본다. 배포하지 않으면 켜지 않는다.
+4. Settings → Secrets and variables → Actions → Variables에서 `OPS_AUTO_RESTORE`를 `on`으로 만든다. 지우면 바로 꺼진다.
+
+### 되돌린 뒤
+
+되돌린 작업을 다시 내보내려면 되돌림 커밋을 먼저 `git revert`하고 그 위에서 고친다. 그냥 다시 병합하면 이미 들어간 커밋이라 빠진다. 에픽 브랜치에 main을 합칠 때도 되돌림 커밋이 따라 들어간다.
+
+되돌린 main에는 옛 `maple_mate`와 지금의 `ops`가 함께 있다. 그래서 `ops`는 `maple_mate`를 가져오지 않는다. 테스트는 옛것이라, `ops`도 바꾼 배포였다면 되돌림 커밋을 `git revert`하기 전의 PR은 CI에서 실패할 수 있다.
+
+Railway의 프로젝트나 환경 이름을 바꾸면 두 워크플로에 적힌 이름도 바꾼다. 다르면 조용히 돌지 않는다.
 
 ## 문의
 
