@@ -75,7 +75,7 @@ site/
     commands.ts          # commands.json 타입·헬퍼(GROUPS/TIERS)
     icons.tsx            # 아이콘 문자열 → Lucide 매핑
   public/                # mascot.png·favicon.png·apple-touch-icon.png·og.png
-  scripts/               # og.html(OG 소스)·check-command-drift.mjs
+  scripts/               # check-command-drift.mjs (og.png 는 scripts/promo_images.py)
 tests/test_website_command_drift.py   # ← 루트(파이썬 CI). 봇 트리 == commands.json
 ```
 
