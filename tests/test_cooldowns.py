@@ -55,8 +55,6 @@ def _check(bot: MapleMateBot, name: str):
 @pytest.mark.parametrize(
     ("name", "per"),
     [
-        ("스타포스", 30.0),
-        ("잠재", 30.0),
         ("스펙", 10.0),
         ("유니온", 10.0),
         ("캐릭터등록", 5.0),
@@ -96,7 +94,7 @@ async def test_guide_has_no_cooldown(bot):
 
 
 async def test_cooldown_is_per_user_and_per_guild(bot):
-    check = _check(bot, "스타포스")
+    check = _check(bot, "스펙")
     assert await check(_interaction(guild_id=1, user_id=10, at=100.0)) is True
     # 다른 유저·다른 서버는 독립 버킷 — 즉시 통과.
     assert await check(_interaction(guild_id=1, user_id=11, at=100.0)) is True
