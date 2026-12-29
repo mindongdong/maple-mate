@@ -53,6 +53,8 @@ NO_COMMANDS = (
 NO_API_FLAGS = "-X|--method|--input|-f |-F |field"
 BANNED = [f"Bash({command}:*)" for command in NO_COMMANDS.split("|")]
 BANNED += [f"Bash(gh api *{flag}*)" for flag in NO_API_FLAGS.split("|")]
+# 터미널 세션은 계정의 커넥터(Railway 등)를 스스로 가져온다. MCP 도구를 전부 뺀다 (#136)
+BANNED += ["mcp__*"]
 
 
 class Task(NamedTuple):

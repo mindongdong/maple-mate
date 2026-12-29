@@ -71,6 +71,11 @@ async def handle_compare(deps: Deps, interaction: discord.Interaction) -> None:
     await respond.post(interaction, partial(_open, deps, interaction, _compare, _FIRST))
 
 
+async def fill_compare(deps: Deps, interaction: discord.Interaction) -> None:
+    """본인만 보는 `불러오는 중` 자리에 첫 화면을 채운다 — 참여한 직후."""
+    await respond.fill(interaction, partial(_open, deps, interaction, _compare, _FIRST))
+
+
 async def handle_versus(
     deps: Deps, interaction: discord.Interaction, member: discord.Member
 ) -> None:

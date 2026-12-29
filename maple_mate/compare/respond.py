@@ -49,6 +49,12 @@ async def post(interaction: discord.Interaction, draw: Draw) -> None:
     await interaction.edit_original_response(**_message(result))
 
 
+async def fill(interaction: discord.Interaction, draw: Draw) -> None:
+    """부르는 쪽이 이미 띄운 본인만 보는 `불러오는 중` 을 답으로 바꾼다."""
+    result = await _drawn(interaction, draw)
+    await interaction.edit_original_response(**_message(result))
+
+
 async def click(interaction: discord.Interaction, draw: Draw) -> None:
     """버튼의 답."""
     with limits.alone(interaction) as free:
@@ -133,10 +139,10 @@ def _broken(interaction: discord.Interaction) -> Notice:
 
 
 def _retry(interaction: discord.Interaction) -> discord.ui.Button:
-    """누른 버튼을 다시 누르는 것과 같다. 명령이었으면 첫 화면이나 `나와 비교` 가 남긴 버튼을 연다."""
-    pressed = interaction.data.get("custom_id") or interaction.extras.get(
-        "retry", ids.compare_id("power", None)
-    )
+    """누른 버튼을 다시 누르는 것과 같다. 명령이나 입력창이었으면 첫 화면이나 `나와 비교` 가 남긴 버튼을 연다."""
+    pressed = interaction.data.get("custom_id", "")
+    if ids.split(pressed) is None:
+        pressed = interaction.extras.get("retry", ids.compare_id("power", None))
     return _button(texts.RETRY, pressed, primary=True)
 
 
