@@ -1,0 +1,38 @@
+"""처리방침에 적힌 기간이 코드의 값과 같은지 (#149)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from maple_mate.error_log.summary import RETENTION_DAYS as ERROR_DAYS
+from maple_mate.history.service import HISTORY_CACHE_RETENTION_DAYS
+from maple_mate.leaderboard.service import RETENTION_DAYS as EXP_DAYS
+from maple_mate.notification.scheduler import OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE
+
+_PAGE = Path(__file__).parents[1] / "site/content/privacy.mdx"
+
+
+def _item(title: str) -> str:
+    """`- **title**` 로 시작하는 항목 하나. 줄바꿈은 빈칸으로 본다."""
+    [item] = [
+        part
+        for part in _PAGE.read_text().split("\n- ")
+        if part.startswith(f"**{title}**")
+    ]
+    return " ".join(item.split())
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [
+        ("남는 데이터", f"경험치 스냅샷 {EXP_DAYS}일"),
+        ("남는 데이터", f"조회 캐시 {HISTORY_CACHE_RETENTION_DAYS}일"),
+        ("오류 기록", f"{ERROR_DAYS}일 뒤"),
+        ("봇 내보내기", "그 서버의 채널 설정과 소식 참여 기록을 지워요"),
+        ("봇 내보내기", f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}"),
+    ],
+)
+def test_the_page_tells_the_real_retention(title, text):
+    assert text in _item(title)
