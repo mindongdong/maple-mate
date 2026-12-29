@@ -72,6 +72,8 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
+      # QA 순회가 카드에 그린 이름을 읽는다. 한글 글꼴이 없으면 이름이 잘린다 (#151)
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
       - run: uv sync --frozen
       - run: uv run alembic upgrade head
       - run: uv run alembic check
