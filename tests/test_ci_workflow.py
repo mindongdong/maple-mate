@@ -38,6 +38,16 @@ def test_actions_and_scanners_are_pinned():
     assert len(images) == 2
     for image in images:
         assert re.search(r":v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$", image), image
+    (s3,) = re.findall(r"S3_IMAGE: (.*)", TEXT)
+    assert re.fullmatch(r"motoserver/moto:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", s3)
+
+
+def test_backup_is_restored_on_the_same_postgres_as_production():
+    job = CI["jobs"]["migrations"]
+    assert "bash ops/backup/ci_test.sh" in [step.get("run") for step in job["steps"]]
+    dockerfile = GITHUB.parent / "ops" / "backup" / "Dockerfile"
+    base = re.findall(r"^FROM (.+)$", dockerfile.read_text(encoding="utf-8"), re.M)
+    assert base == [job["services"]["postgres"]["image"]] == ["postgres:18"]
 
 
 def test_secrets_run_on_every_event_and_deps_only_on_pull_requests():
