@@ -36,7 +36,7 @@ from ..registration.service import (
     resolve_guest_target,
     search_guild_nicknames,
 )
-from . import table_image
+from . import table_image, texts
 from .command_links import link_commands
 from .embeds import EmbedPaginator, append_source, format_footer, make_embed
 from .names import safe_name
@@ -155,10 +155,10 @@ async def resolve_targets(
     members: list[discord.Member],
     realm: Realm | None = None,
 ) -> tuple[list[Target], list[TargetOutcome]]:
-    """지정 멤버 → 등록 Target 목록 + 미등록 멤버의 실패 outcome.
+    """지정 멤버 → 참여자의 Target 목록 + 참여하지 않은 멤버의 실패 outcome.
 
-    members 비어 있으면 서버 전체 등록자(미등록 outcome 없음). 지정했지만 미등록인 멤버는
-    부분 성공 행("미등록")으로 돌려준다(handoff §4: 미등록 유저는 대상에서 제외하되 안내).
+    members 비어 있으면 그 서버의 참여자 전원(실패 outcome 없음). 지정했지만 참여하지 않은 멤버는
+    부분 성공 행으로 돌려준다(handoff §4: 대상에서 제외하되 안내).
 
     realm=None 은 realm 무필터(전 realm) — `/유니온`(realm 거름 '—', 코드 무변경)의 기존 동작.
     `/스펙`·`/아이템` 은 명시적 realm(본서버/챌린저스)을 넘긴다. 챌린저스 모드에선 그 realm
@@ -169,12 +169,8 @@ async def resolve_targets(
     targets = await get_targets(session_factory, guild_id, user_ids, realm)
     if user_ids is None:
         return targets, []
-    registered = {t.discord_user_id for t in targets}
-    error = (
-        CHALLENGERS_NO_TARGET
-        if realm is Realm.CHALLENGERS
-        else "이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요."
-    )
+    joined = {t.discord_user_id for t in targets}
+    error = CHALLENGERS_NO_TARGET if realm is Realm.CHALLENGERS else texts.NOT_JOINED
     missing = [
         TargetOutcome(
             target=Target(
@@ -186,7 +182,7 @@ async def resolve_targets(
             error=error,
         )
         for m in members
-        if m.id not in registered
+        if m.id not in joined
     ]
     return targets, missing
 
@@ -238,7 +234,7 @@ def nickname_choices(head: str, names: Sequence[str]) -> list[app_commands.Choic
 
 
 def nickname_autocomplete(deps: object) -> Callable:
-    """`닉네임` 파라미터 자동완성 콜백 — 이 서버 등록 캐릭터(부캐 포함)를 제안한다(ADR-0027).
+    """`닉네임` 파라미터 자동완성 콜백 — 이 서버 참여자의 캐릭터(부캐 포함)를 제안한다(ADR-0027).
 
     제안일 뿐이라 미등록 캐릭터 닉은 지금처럼 직접 입력하면 된다. deps(`Deps`)는 호출 시점에
     읽는다 — 명령 등록 시점엔 테스트용 더미일 수 있다.
@@ -361,7 +357,7 @@ async def _nickname_in_realm(nexon: NexonClient, target: Target, realm: Realm) -
 
 # ── 무인자 팬아웃 경계 (ADR-0008 부분개정) ─────────────────────────────────
 #
-# 무인자 실행(등록자 전원)은 인원이 늘수록 PNG 가 세로로 무한히 길어지고(가독성),
+# 무인자 실행(참여자 전원)은 인원이 늘수록 PNG 가 세로로 무한히 길어지고(가독성),
 # 넥슨 팬아웃(전역 4req/s 스로틀)으로 응답이 느려진다 → K=10 명으로 경계.
 # 선정 = **명령 실행 본인 무조건 포함 + 나머지 랜덤**(대표 레벨 상위 → 공평성 개정). 상위권만
 # 반복 노출돼 불공평하다는 판단에 따라 랜덤 비복원 추출로 바꿨다(매 실행 독립).
@@ -396,17 +392,15 @@ def select_with_self(
     return self_targets + chosen, total, self_included
 
 
-def fanout_note(
-    total: int, cap: int = MAX_UNSPECIFIED_TARGETS, *, noun: str = "등록자"
-) -> str:
+def fanout_note(total: int, cap: int = MAX_UNSPECIFIED_TARGETS) -> str:
     """무인자 푸터 한 줄 — 항상 표시, 인원수로 문구 분기(ADR-0008 부분개정 — 상시화).
 
     N ≤ cap 이면 '전원 비교' 안내, N > cap 이면 '본인 포함 랜덤 cap 명' 안내.
     """
     if total <= cap:
-        return f"{noun} 전원({total}명)을 비교했어요"
+        return f"참여자 전원({total}명)을 비교했어요"
     return (
-        f"{noun} {total}명 중 본인 포함 랜덤 {cap}명을 비교했어요 · "
+        f"참여자 {total}명 중 본인 포함 랜덤 {cap}명을 비교했어요 · "
         f"특정 인원은 대상 지정(최대 5명)으로 볼 수 있어요"
     )
 

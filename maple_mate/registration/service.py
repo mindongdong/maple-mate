@@ -1,12 +1,11 @@
 """registration 비즈니스 로직 (전달-무관). discord/http 타입에 의존하지 않는다.
 
-멀티 캐릭터 모델(작업지시서): 유저당 캐릭터 N개(`character`) + 계정 레벨 1레코드(`registration`,
-개인 키 + 대표 포인터). `/등록`(닉+키 한 방)은 `/캐릭터등록`·`/키등록`으로 분리됐다.
+키·캐릭터·대표는 유저에 하나다(ADR-0035). 서버에서든 DM 에서든 같은 데이터를 보고, 서버에는 참여 동의만 남는다.
 
-- register_character: 닉 → ocid 검증 → 레벨 스냅샷 → 상한 검사 → character upsert(+부모 자동 생성).
-- register_key: 개인 키 검증/암호화 → registration upsert(키만, 부모 자동 생성).
+- register_character: 닉 → ocid 검증 → 레벨 스냅샷 → 상한 검사 → user_character upsert(+부모 자동 생성).
+- register_key: 개인 키 검증/암호화 → user_profile upsert(키만). delete_user: 그 유저의 모든 것을 지운다.
 - 대표 해석(pick_representative): 지정 우선 → 레벨 최고(타이브레이크 created_at·ocid) → 없으면 None.
-- get_targets: 유저별 대표 1명을 비교용 Target(닉·ocid)으로 산출(스펙류·경험치의 단일 출처).
+- 본인 것은 유저 id 로, 서버의 비교 대상(get_targets 등)은 참여자(`participants`)만 고른다.
 
 결과는 dataclass 로 반환하고, 전달 계층(commands/views)이 렌더링한다.
 """
@@ -19,17 +18,22 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, Select, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..error_log import service as error_log
 from ..history.models import HistoryCache
+from ..leaderboard.models import UserExpSnapshot
+from ..news.models import GuildWelcome, NewsMember, NewsPairState, NewsState
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
-from ..scheduler.models import SchedulerSubscription
+from ..notification.models import UserNotification
+from ..scheduler.models import UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
-from .models import Character, Registration
+from . import legacy
+from .models import UserCharacter, UserProfile
+from .participants import participants
 from .realm import Realm, in_realm
 
 log = logging.getLogger(__name__)
@@ -146,13 +150,13 @@ async def register_character(
     *,
     nexon: NexonClient,
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     nickname: str,
 ) -> CharacterRegisterResult:
-    """캐릭터 등록. ocid 검증 → 레벨 스냅샷 → 상한 검사 → character upsert + 부모 자동 생성.
+    """캐릭터 등록. ocid 검증 → 레벨 스냅샷 → 상한 검사 → user_character upsert + 부모 자동 생성.
 
     같은 ocid 재등록은 닉/레벨 갱신(upsert)이라 상한에 안 걸린다. 새 ocid 가 상한(10) 초과면 거부.
+    뺀 캐릭터를 다시 등록하면 돌아온다.
     """
     ocid, err = await resolve_ocid(nexon, nickname)
     if ocid is None:
@@ -160,18 +164,9 @@ async def register_character(
     level, world = await _fetch_level_and_world(nexon, ocid)
 
     async with session_factory() as session:
-        existing = set(
-            (
-                await session.execute(
-                    select(Character.ocid).where(
-                        Character.guild_id == guild_id,
-                        Character.discord_user_id == discord_user_id,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        existing = {
+            c.ocid for c in await _load_user_characters(session, discord_user_id)
+        }
         is_new = ocid not in existing
         if is_new and len(existing) >= MAX_CHARACTERS_PER_USER:
             return CharacterRegisterResult(
@@ -182,31 +177,19 @@ async def register_character(
                 ),
             )
 
-        # 부모 registration 자동 생성(키·대표는 건드리지 않음).
-        await session.execute(
-            pg_insert(Registration)
-            .values(guild_id=guild_id, discord_user_id=discord_user_id)
-            .on_conflict_do_nothing(index_elements=["guild_id", "discord_user_id"])
-        )
+        await _ensure_profile(session, discord_user_id)
         # 캐릭터 upsert — 같은 ocid 면 닉/레벨 갱신.
+        values = {
+            "maple_nickname": nickname,
+            "level": level,
+            "world": world,  # 재등록 시 realm 신호 lazy 갱신(레거시 NULL 백필)
+            "excluded": False,
+        }
         await session.execute(
-            pg_insert(Character)
-            .values(
-                guild_id=guild_id,
-                discord_user_id=discord_user_id,
-                ocid=ocid,
-                maple_nickname=nickname,
-                level=level,
-                world=world,
-            )
+            pg_insert(UserCharacter)
+            .values(discord_user_id=discord_user_id, ocid=ocid, **values)
             .on_conflict_do_update(
-                index_elements=["guild_id", "discord_user_id", "ocid"],
-                set_={
-                    "maple_nickname": nickname,
-                    "level": level,
-                    "world": world,  # 재등록 시 realm 신호 lazy 갱신(레거시 NULL 백필)
-                    "updated_at": func.now(),
-                },
+                index_elements=["discord_user_id", "ocid"], set_=values
             )
         )
         await session.commit()
@@ -214,38 +197,90 @@ async def register_character(
     return CharacterRegisterResult(ok=True, nickname=nickname, level=level, ocid=ocid)
 
 
+async def _ensure_profile(session: AsyncSession, discord_user_id: int) -> None:
+    """부모 행 자동 생성(키·대표는 건드리지 않음)."""
+    await session.execute(
+        pg_insert(UserProfile)
+        .values(discord_user_id=discord_user_id)
+        .on_conflict_do_nothing()
+    )
+
+
 async def register_key(
     *,
     nexon: NexonClient,
     cipher: KeyCipher,
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     api_key: str,
 ) -> KeyRegisterResult:
-    """개인 키 등록. 유효성 검증 + Fernet 암호화 → registration upsert(키만, 부모 자동 생성)."""
+    """개인 키 등록·교체. 유효성 검증 + Fernet 암호화 → user_profile upsert(키만).
+
+    무효 표시와 키 통합 안내 표시를 지운다. 다른 키면 등록 시각을 새로 적고 이전 키의 이력 캐시를 지운다.
+    """
     api_key_encrypted, err = await verify_and_encrypt_key(nexon, cipher, api_key)
     if api_key_encrypted is None:
         return KeyRegisterResult(ok=False, error=err)
 
+    account_key = cipher.account_key(api_key)
     async with session_factory() as session:
-        await session.execute(
-            pg_insert(Registration)
-            .values(
-                guild_id=guild_id,
-                discord_user_id=discord_user_id,
-                api_key_encrypted=api_key_encrypted,
-            )
-            .on_conflict_do_update(
-                index_elements=["guild_id", "discord_user_id"],
-                set_={
-                    "api_key_encrypted": api_key_encrypted,
-                    "updated_at": func.now(),
-                },
-            )
+        await _ensure_profile(session, discord_user_id)
+        old = await session.scalar(
+            select(UserProfile.api_key_encrypted)
+            .where(UserProfile.discord_user_id == discord_user_id)
+            .with_for_update()
         )
+        await _forget_history(session, cipher, discord_user_id, keep=account_key)
+        values: dict[str, Any] = {
+            "api_key_encrypted": api_key_encrypted,
+            "key_invalid_at": None,
+            "key_merge_notice": False,
+        }
+        if old is None or _account_key(cipher, old) != account_key:
+            values["key_registered_at"] = func.now()
+        await session.execute(
+            update(UserProfile)
+            .where(UserProfile.discord_user_id == discord_user_id)
+            .values(**values)
+        )
+        await legacy.replace_keys(session, discord_user_id, api_key_encrypted)
         await session.commit()
     return KeyRegisterResult(ok=True)
+
+
+def _account_key(cipher: KeyCipher, api_key_encrypted: str) -> str | None:
+    """암호문 → 계정 식별자(이력 캐시의 이름표, ADR-0024). 읽지 못하면 None."""
+    try:
+        return cipher.account_key(cipher.decrypt(api_key_encrypted))
+    except InvalidToken:  # 마스터 키 불일치
+        return None
+
+
+async def _forget_history(
+    session: AsyncSession,
+    cipher: KeyCipher,
+    discord_user_id: int,
+    *,
+    keep: str | None = None,
+) -> None:
+    """이 유저가 쓰던 키의 이력 캐시를 지운다. 이관 때 고르지 않은 서버별 키도 포함한다.
+
+    keep = 계속 쓸 계정. 다른 유저가 같은 키를 쓰는 계정도 남긴다. 키를 덮거나 지우기 전에 부른다.
+    """
+    current = await session.execute(
+        select(UserProfile.discord_user_id, UserProfile.api_key_encrypted).where(
+            UserProfile.api_key_encrypted.is_not(None)
+        )
+    )
+    stored = [(uid, key) for uid, key in current] + await legacy.stored_keys(session)
+    gone = {_account_key(cipher, k) for uid, k in stored if uid == discord_user_id}
+    gone -= {keep, None}
+    if gone:
+        gone -= {_account_key(cipher, k) for uid, k in stored if uid != discord_user_id}
+    if gone:
+        await session.execute(
+            delete(HistoryCache).where(HistoryCache.account_key.in_(gone))
+        )
 
 
 # ── 대표 해석 ─────────────────────────────────────────────────────────────────
@@ -307,13 +342,14 @@ def realm_representatives(characters: Sequence[CharacterInfo]) -> set[str]:
 
 
 async def _load_user_characters(
-    session: AsyncSession, guild_id: int, discord_user_id: int
-) -> list[Character]:
+    session: AsyncSession, discord_user_id: int
+) -> list[UserCharacter]:
+    """본인의 캐릭터. 뺀 캐릭터는 없다."""
     rows = (
         await session.execute(
-            select(Character).where(
-                Character.guild_id == guild_id,
-                Character.discord_user_id == discord_user_id,
+            select(UserCharacter).where(
+                UserCharacter.discord_user_id == discord_user_id,
+                UserCharacter.excluded.is_(False),
             )
         )
     ).scalars()
@@ -321,15 +357,13 @@ async def _load_user_characters(
 
 
 async def get_characters(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> list[CharacterInfo]:
-    """본인 캐릭터 목록(레벨 내림차순). 대표 1명은 is_representative=True (대표 해석 반영)."""
+    """본인 캐릭터 목록(레벨 내림차순, 뺀 캐릭터 제외). 대표 1명은 is_representative=True."""
     async with session_factory() as session:
-        chars = await _load_user_characters(session, guild_id, discord_user_id)
-        reg = await session.get(Registration, (guild_id, discord_user_id))
-    rep_ocid = reg.representative_ocid if reg is not None else None
+        chars = await _load_user_characters(session, discord_user_id)
+        profile = await session.get(UserProfile, discord_user_id)
+    rep_ocid = profile.representative_ocid if profile is not None else None
     rep = pick_representative(chars, rep_ocid)
     rep_id = rep.ocid if rep is not None else None
     return [
@@ -346,79 +380,74 @@ async def get_characters(
 
 async def set_representative(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     ocid: str,
 ) -> str | None:
     """대표 캐릭터 수동 지정. ocid 가 본인 캐릭터면 그 닉네임 반환, 아니면 None(설정 안 함)."""
     async with session_factory() as session:
-        char = await session.get(Character, (guild_id, discord_user_id, ocid))
-        if char is None:
+        char = await session.get(UserCharacter, (discord_user_id, ocid))
+        if char is None or char.excluded:
             return None
         await session.execute(
-            pg_insert(Registration)
-            .values(
-                guild_id=guild_id,
-                discord_user_id=discord_user_id,
-                representative_ocid=ocid,
-            )
+            pg_insert(UserProfile)
+            .values(discord_user_id=discord_user_id, representative_ocid=ocid)
             .on_conflict_do_update(
-                index_elements=["guild_id", "discord_user_id"],
-                set_={"representative_ocid": ocid, "updated_at": func.now()},
+                index_elements=["discord_user_id"], set_={"representative_ocid": ocid}
             )
         )
         await session.commit()
         return char.maple_nickname
 
 
-# ── 관리 허브: 삭제 · 대표 자동 복귀 · 키 삭제 (ADR-0023) ──────────────────────
+# ── 관리 허브: 캐릭터 빼기 · 대표 자동 복귀 · 키 삭제 (ADR-0023·0035) ─────────
 
 
-async def delete_characters(
+async def exclude_characters(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     ocids: Sequence[str],
 ) -> tuple[list[str], bool]:
-    """본인 캐릭터 삭제. (지운 캐릭터 닉네임 목록, 스케줄러알림 구독 해제 여부).
+    """본인 캐릭터 빼기. (뺀 캐릭터 닉네임 목록, 스케줄러알림을 껐는지).
 
-    본인 것이 아닌 ocid 는 무시. 대표로 지정된 캐릭터를 지우면 대표 포인터를 NULL(자동=최고 레벨)로
-    되돌린다. 남은 캐릭터가 0개가 되면 스케줄러알림 구독도 지운다(캐릭터 없이 매시 잡이 조용히
-    건너뛰기만 하는 상태 방지 — 키 삭제와 같은 이유). 경험치 스냅샷은 남긴다 — 리더보드는 현재 등록
-    캐릭터만 보고, 90일 prune 이 정리하며, 재등록 시 추이가 이어진다.
+    행은 남기고 `excluded` 로 표시한다 — 자동 갱신이 되살리지 않고, 다시 등록하거나 가져오면 돌아온다.
+    본인 것이 아닌 ocid 는 무시. 대표로 지정된 캐릭터를 빼면 대표 포인터를 NULL(자동=최고 레벨)로
+    되돌린다. 남은 캐릭터가 0개가 되면 스케줄러알림도 끈다(캐릭터 없이 매시 잡이 조용히 건너뛰기만
+    하는 상태 방지). 경험치 스냅샷은 남긴다 — 90일 prune 이 정리하며, 재등록 시 추이가 이어진다.
     """
     wanted = set(ocids)
     if not wanted:
         return [], False
     async with session_factory() as session:
-        chars = await _load_user_characters(session, guild_id, discord_user_id)
+        chars = await _load_user_characters(session, discord_user_id)
         targets = [c for c in chars if c.ocid in wanted]
         if not targets:
             return [], False
         removed = [c.ocid for c in targets]
         await session.execute(
-            delete(Character).where(
-                Character.guild_id == guild_id,
-                Character.discord_user_id == discord_user_id,
-                Character.ocid.in_(removed),
+            update(UserCharacter)
+            .where(
+                UserCharacter.discord_user_id == discord_user_id,
+                UserCharacter.ocid.in_(removed),
             )
+            .values(excluded=True)
         )
         await session.execute(
-            update(Registration)
+            update(UserProfile)
             .where(
-                Registration.guild_id == guild_id,
-                Registration.discord_user_id == discord_user_id,
-                Registration.representative_ocid.in_(removed),
+                UserProfile.discord_user_id == discord_user_id,
+                UserProfile.representative_ocid.in_(removed),
             )
-            .values(representative_ocid=None, updated_at=func.now())
+            .values(representative_ocid=None)
         )
         unsubscribed = False
-        if len(targets) == len(chars):  # 전부 삭제 → 키 필요 구독도 정리
+        if len(targets) == len(chars):  # 전부 뺌 → 캐릭터가 필요한 알림도 끈다
             result = await session.execute(
-                delete(SchedulerSubscription).where(
-                    SchedulerSubscription.guild_id == guild_id,
-                    SchedulerSubscription.discord_user_id == discord_user_id,
+                update(UserSchedulerSubscription)
+                .where(
+                    UserSchedulerSubscription.discord_user_id == discord_user_id,
+                    UserSchedulerSubscription.enabled.is_(True),
                 )
+                .values(enabled=False)
             )
             unsubscribed = (result.rowcount or 0) > 0
         await session.commit()
@@ -426,65 +455,63 @@ async def delete_characters(
 
 
 async def reset_representative(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> None:
     """대표 수동 지정 해제 → 자동(저장 레벨 최고) 선택으로 되돌린다."""
     async with session_factory() as session:
         await session.execute(
-            update(Registration)
-            .where(
-                Registration.guild_id == guild_id,
-                Registration.discord_user_id == discord_user_id,
-            )
-            .values(representative_ocid=None, updated_at=func.now())
+            update(UserProfile)
+            .where(UserProfile.discord_user_id == discord_user_id)
+            .values(representative_ocid=None)
         )
         await session.commit()
 
 
-async def remove_personal_key(
+async def delete_user(
     session_factory: async_sessionmaker[AsyncSession],
     cipher: KeyCipher,
-    guild_id: int,
     discord_user_id: int,
-) -> tuple[bool, bool]:
-    """개인 키 삭제 + 그 계정의 이력 캐시 삭제 + 스케줄러알림 구독 해제. (키가 있었는지, 구독을 지웠는지).
+) -> bool:
+    """키 삭제 — 이 유저의 모든 것을 한 트랜잭션에서 지운다(ADR-0035 결정 5). 키가 있었으면 True.
 
-    - 이력 캐시(`history_cache`)는 키에서 만든 계정 식별자로 묶여 있다(ADR-0024) → 그 계정 행을 지운다.
-      "키를 지우면 그 계정 기록도 사라진다"는 기대와 맞추고, 섞인 옛 캐시도 키 삭제 → 재등록으로 해소된다.
-      같은 키를 다른 서버에도 등록했다면 그 서버는 다음 조회 때 새로 받는다(데이터는 같은 계정 것이라 무해).
-    - 스케줄러알림 구독을 남기면 매시 잡이 키 없음으로 조용히 건너뛰기만 해 유저는 알림이 왜 끊겼는지
-      모른다 → 함께 지우고 안내한다. 캐릭터는 유지(스펙류는 키 없이 조회된다).
+    유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값, 이력 캐시, 보관 중인 서버별 테이블의 행이다.
+    다시 등록하면 새 유저다.
     """
+    mine = UserCharacter.discord_user_id == discord_user_id
+    ocids = select(UserCharacter.ocid).where(mine)
+    guilds = select(NewsMember.guild_id).where(
+        NewsMember.discord_user_id == discord_user_id
+    )
     async with session_factory() as session:
-        reg = await session.get(Registration, (guild_id, discord_user_id))
-        had_key = reg is not None and reg.api_key_encrypted is not None
-        if had_key:
-            try:
-                account_key = cipher.account_key(cipher.decrypt(reg.api_key_encrypted))
-            except InvalidToken:  # 복호화 불가(마스터 키 불일치) — 키 삭제만 진행
-                account_key = None
-            if account_key is not None:
-                await session.execute(
-                    delete(HistoryCache).where(HistoryCache.account_key == account_key)
-                )
-            await session.execute(
-                update(Registration)
-                .where(
-                    Registration.guild_id == guild_id,
-                    Registration.discord_user_id == discord_user_id,
-                )
-                .values(api_key_encrypted=None, updated_at=func.now())
-            )
-        result = await session.execute(
-            delete(SchedulerSubscription).where(
-                SchedulerSubscription.guild_id == guild_id,
-                SchedulerSubscription.discord_user_id == discord_user_id,
+        profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
+        had_key = profile is not None and profile.api_key_encrypted is not None
+        await _forget_history(session, cipher, discord_user_id)
+        await session.execute(
+            delete(NewsState).where(
+                NewsState.guild_id.in_(guilds), NewsState.ocid.in_(ocids)
             )
         )
+        await session.execute(
+            delete(NewsPairState).where(
+                NewsPairState.guild_id.in_(guilds),
+                NewsPairState.ocid_a.in_(ocids) | NewsPairState.ocid_b.in_(ocids),
+            )
+        )
+        for table in (
+            NewsMember,
+            GuildWelcome,
+            UserNotification,
+            UserSchedulerSubscription,
+            UserExpSnapshot,
+            UserCharacter,
+            UserProfile,
+        ):
+            await session.execute(
+                delete(table).where(table.discord_user_id == discord_user_id)
+            )
+        await legacy.delete_user(session, discord_user_id)
         await session.commit()
-    return had_key, (result.rowcount or 0) > 0
+    return had_key
 
 
 # ── 키 기반 계정 동기화 (ADR-0025) ─────────────────────────────────────────────
@@ -565,16 +592,15 @@ async def fetch_account_characters(
     nexon: NexonClient,
     cipher: KeyCipher,
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
 ) -> tuple[list[AccountCharacter] | None, str | None]:
     """개인 키로 계정 캐릭터 조회. 성공 (목록, None) / 실패 (None, 사용자 메시지)."""
     async with session_factory() as session:
-        reg = await session.get(Registration, (guild_id, discord_user_id))
-    if reg is None or reg.api_key_encrypted is None:
+        profile = await session.get(UserProfile, discord_user_id)
+    if profile is None or profile.api_key_encrypted is None:
         return None, "개인 키가 없어요. `/키등록`으로 먼저 등록해 주세요."
     try:
-        api_key = cipher.decrypt(reg.api_key_encrypted)
+        api_key = cipher.decrypt(profile.api_key_encrypted)
     except InvalidToken:
         return None, "저장된 키를 읽지 못했어요. `/키등록`으로 다시 등록해 주세요."
     try:
@@ -589,7 +615,6 @@ async def fetch_account_characters(
 
 async def apply_account_updates(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     updates: Sequence[AccountCharacter],
 ) -> None:
@@ -599,64 +624,55 @@ async def apply_account_updates(
     async with session_factory() as session:
         for a in updates:
             await session.execute(
-                update(Character)
+                update(UserCharacter)
                 .where(
-                    Character.guild_id == guild_id,
-                    Character.discord_user_id == discord_user_id,
-                    Character.ocid == a.ocid,
+                    UserCharacter.discord_user_id == discord_user_id,
+                    UserCharacter.ocid == a.ocid,
                 )
-                .values(
-                    maple_nickname=a.nickname,
-                    level=a.level,
-                    world=a.world,
-                    updated_at=func.now(),
-                )
+                .values(maple_nickname=a.nickname, level=a.level, world=a.world)
             )
         await session.commit()
 
 
 async def import_characters(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     picks: Sequence[AccountCharacter],
 ) -> tuple[list[str], int]:
     """고른 계정 캐릭터 일괄 등록(넥슨 호출 0). (등록한 닉 목록, 자리가 없어 못 넣은 수).
 
     상한(10)은 커밋 직전에 다시 센다 — 메뉴를 띄운 사이 다른 경로로 등록돼 자리가 줄었으면 앞에서부터
-    남은 자리만큼만 넣는다. 이미 등록된 ocid 는 건너뛴다(중복 클릭·동시 등록).
+    남은 자리만큼만 넣는다. 이미 있는 ocid 는 건너뛰고(중복 클릭·동시 등록), 뺀 캐릭터는 되돌린다.
     """
     async with session_factory() as session:
         existing = {
-            c.ocid
-            for c in await _load_user_characters(session, guild_id, discord_user_id)
+            c.ocid for c in await _load_user_characters(session, discord_user_id)
         }
         fresh = [p for p in picks if p.ocid not in existing]
         room = max(MAX_CHARACTERS_PER_USER - len(existing), 0)
         chosen, skipped = fresh[:room], len(fresh[room:])
         if chosen:
-            await session.execute(
-                pg_insert(Registration)
-                .values(guild_id=guild_id, discord_user_id=discord_user_id)
-                .on_conflict_do_nothing(index_elements=["guild_id", "discord_user_id"])
+            await _ensure_profile(session, discord_user_id)
+            stmt = pg_insert(UserCharacter).values(
+                [
+                    {
+                        "discord_user_id": discord_user_id,
+                        "ocid": p.ocid,
+                        "maple_nickname": p.nickname,
+                        "level": p.level,
+                        "world": p.world,
+                        "excluded": False,
+                    }
+                    for p in chosen
+                ]
             )
             await session.execute(
-                pg_insert(Character)
-                .values(
-                    [
-                        {
-                            "guild_id": guild_id,
-                            "discord_user_id": discord_user_id,
-                            "ocid": p.ocid,
-                            "maple_nickname": p.nickname,
-                            "level": p.level,
-                            "world": p.world,
-                        }
-                        for p in chosen
-                    ]
-                )
-                .on_conflict_do_nothing(
-                    index_elements=["guild_id", "discord_user_id", "ocid"]
+                stmt.on_conflict_do_update(
+                    index_elements=["discord_user_id", "ocid"],
+                    set_={
+                        name: stmt.excluded[name]
+                        for name in ("maple_nickname", "level", "world", "excluded")
+                    },
                 )
             )
             await session.commit()
@@ -664,19 +680,21 @@ async def import_characters(
 
 
 async def has_personal_key(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> bool:
-    """이 유저가 개인 키를 등록했는지(/캐릭터목록 표시용)."""
+    """이 유저에게 쓸 수 있는 개인 키가 있는지. 무효가 된 키는 없는 것으로 본다."""
     async with session_factory() as session:
-        reg = await session.get(Registration, (guild_id, discord_user_id))
-    return reg is not None and reg.api_key_encrypted is not None
+        profile = await session.get(UserProfile, discord_user_id)
+    return (
+        profile is not None
+        and profile.api_key_encrypted is not None
+        and profile.key_invalid_at is None
+    )
 
 
 # ── 비교 대상(target) 해석 + ocid lazy 갱신 + 부분 성공 수집 (handoff §2·§4) ──
 #
-# 스펙류 비교 명령(/유니온·/스펙·/아이템)이 공유하는 머신. registration 이 대표 포인터를
+# 스펙류 비교 명령(/유니온·/스펙·/아이템)이 공유하는 머신. user_profile 이 대표 포인터를
 # 소유하므로 여기 둔다. 유저별 대표 1명을 Target(닉·ocid)으로 산출한다.
 
 
@@ -684,7 +702,7 @@ async def has_personal_key(
 class Target:
     """비교 대상 1명(유저의 대표 캐릭터 스냅샷). ORM 분리 — 전달 계층이 자유롭게 쓴다."""
 
-    guild_id: int
+    guild_id: int | None  # 오류 기록용. 서버의 비교가 아니면 None
     discord_user_id: int
     nickname: str
     ocid: str
@@ -711,34 +729,65 @@ async def get_targets(
     user_ids: Sequence[int] | None = None,
     realm: Realm | None = None,
 ) -> list[Target]:
-    """비교 대상 해석 — 유저별 대표 1명(CONTEXT.md 용어 '대상').
+    """비교 대상 해석 — 참여자별 대표 1명(CONTEXT.md 용어 '대상').
 
-    user_ids 없으면 현재 서버 등록자 전원(각자 대표), 지정 시 그 유저들 중 캐릭터 보유자만.
-    캐릭터 0개 유저(키만 등록 등)는 제외. user_ids 지정 시 입력 순서를 보존(비교 가독성).
+    user_ids 없으면 그 서버의 참여자 전원(각자 대표), 지정 시 그중 참여자만. 캐릭터 0개 유저는 제외.
+    user_ids 지정 시 입력 순서를 보존(비교 가독성).
 
     realm 지정 시 그 realm 캐릭터만으로 대표를 해석한다(결정 5 — 본서버 모드는 챌린저스 제외,
     챌린저스 모드는 챌린저스만). 그 realm 캐릭터가 없는 유저는 대상에서 빠진다(누수 0).
     """
-    async with session_factory() as session:
-        char_stmt = select(Character).where(Character.guild_id == guild_id)
-        reg_stmt = select(
-            Registration.discord_user_id, Registration.representative_ocid
-        ).where(Registration.guild_id == guild_id)
-        if user_ids is not None:
-            ids = list(user_ids)
-            char_stmt = char_stmt.where(Character.discord_user_id.in_(ids))
-            reg_stmt = reg_stmt.where(Registration.discord_user_id.in_(ids))
-        chars = (await session.execute(char_stmt)).scalars().all()
-        rep_rows = (await session.execute(reg_stmt)).all()
+    users = participants(guild_id)
+    if user_ids is not None:
+        users = users.where(NewsMember.discord_user_id.in_(list(user_ids)))
+    targets = await _representatives(session_factory, users, realm, guild_id=guild_id)
+    if user_ids is not None:
+        order = {uid: i for i, uid in enumerate(user_ids)}
+        targets.sort(key=lambda t: order.get(t.discord_user_id, len(order)))
+    return targets
 
-    rep_by_user = {uid: rep_ocid for uid, rep_ocid in rep_rows}
-    by_user: dict[int, list[Character]] = {}
-    for c in chars:
-        by_user.setdefault(c.discord_user_id, []).append(c)
+
+async def get_my_target(
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    realm: Realm | None = None,
+) -> Target | None:
+    """본인의 대표 1명. 참여했는지는 보지 않는다. 그 realm 캐릭터가 없으면 None."""
+    targets = await _representatives(session_factory, [discord_user_id], realm)
+    return targets[0] if targets else None
+
+
+async def _representatives(
+    session_factory: async_sessionmaker[AsyncSession],
+    users: Select[tuple[int]] | Sequence[int],
+    realm: Realm | None,
+    *,
+    guild_id: int | None = None,
+) -> list[Target]:
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(UserCharacter, UserProfile.representative_ocid)
+                .join(
+                    UserProfile,
+                    UserProfile.discord_user_id == UserCharacter.discord_user_id,
+                )
+                .where(
+                    UserCharacter.discord_user_id.in_(users),
+                    UserCharacter.excluded.is_(False),
+                )
+            )
+        ).all()
+
+    by_user: dict[int, list[UserCharacter]] = {}
+    rep_by_user: dict[int, str | None] = {}
+    for char, rep_ocid in rows:
+        by_user.setdefault(char.discord_user_id, []).append(char)
+        rep_by_user[char.discord_user_id] = rep_ocid
 
     targets: list[Target] = []
     for uid, clist in by_user.items():
-        rep = pick_representative(clist, rep_by_user.get(uid), realm)
+        rep = pick_representative(clist, rep_by_user[uid], realm)
         if rep is None:
             continue
         targets.append(
@@ -751,15 +800,11 @@ async def get_targets(
                 level=rep.level,
             )
         )
-    if user_ids is not None:
-        order = {uid: i for i, uid in enumerate(user_ids)}
-        targets.sort(key=lambda t: order.get(t.discord_user_id, len(order)))
     return targets
 
 
 def _my_character_targets(
-    characters: Sequence[Character],
-    guild_id: int,
+    characters: Sequence[UserCharacter],
     discord_user_id: int,
     ocids: Sequence[str] | None = None,
 ) -> list[Target]:
@@ -784,7 +829,7 @@ def _my_character_targets(
         )
     return [
         Target(
-            guild_id=guild_id,
+            guild_id=None,
             discord_user_id=discord_user_id,
             nickname=c.maple_nickname,
             ocid=c.ocid,
@@ -796,7 +841,6 @@ def _my_character_targets(
 
 async def get_my_character_targets(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     ocids: Sequence[str] | None = None,
 ) -> list[Target]:
@@ -806,21 +850,24 @@ async def get_my_character_targets(
     기존 Target 을 그대로 재사용하므로 비교 렌더 경로가 무수정으로 받는다.
     """
     async with session_factory() as session:
-        chars = await _load_user_characters(session, guild_id, discord_user_id)
-    return _my_character_targets(chars, guild_id, discord_user_id, ocids)
+        chars = await _load_user_characters(session, discord_user_id)
+    return _my_character_targets(chars, discord_user_id, ocids)
 
 
-def _guild_character_targets(
-    characters: Sequence[Character], realm: Realm | None = None
+def _all_character_targets(
+    characters: Sequence[UserCharacter],
+    realm: Realm | None = None,
+    *,
+    guild_id: int | None = None,
 ) -> list[Target]:
-    """길드 캐릭터 목록 → 캐릭터당 Target 1개(순수함수 — 단위테스트 대상).
+    """캐릭터 목록 → 캐릭터당 Target 1개(순수함수 — 단위테스트 대상).
 
     realm 지정 시 그 realm 캐릭터만. 정렬 = (유저, ocid) 오름차순 — 수집(넥슨 콜) 순서 결정성.
     """
     pool = [c for c in characters if realm is None or in_realm(c.world, realm)]
     return [
         Target(
-            guild_id=c.guild_id,
+            guild_id=guild_id,
             discord_user_id=c.discord_user_id,
             nickname=c.maple_nickname,
             ocid=c.ocid,
@@ -832,31 +879,26 @@ def _guild_character_targets(
 
 async def get_all_character_targets(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
+    guild_id: int | None = None,
     realm: Realm | None = None,
 ) -> list[Target]:
-    """경험치 **수집** 대상 해석 — 길드의 등록 캐릭터 전부, 캐릭터당 Target 1개(ADR-0018 결정 5).
+    """경험치 **수집** 대상 해석 — 저장된 캐릭터 전부(뺀 것 제외), 캐릭터당 Target 1개(ADR-0018 결정 5).
 
-    표시 경로(서버 리더보드)는 여전히 `get_targets`(유저별 대표 1명)다 — 이 함수는 매일
-    수집·백필 전용. realm 지정 시 그 realm 캐릭터만(`/경험치` 온디맨드가 그 realm 만 워밍),
-    미지정 = 전 캐릭터(매일 10시 잡).
+    guild_id 없음 = 모든 유저(매일 10시 잡 — 여러 서버에 있어도 유저당 한 번), 있음 = 그 서버의
+    참여자만(`/경험치` 온디맨드). 표시 경로(서버 리더보드)는 `get_targets`(유저별 대표 1명)다.
+    realm 지정 시 그 realm 캐릭터만.
     """
+    stmt = select(UserCharacter).where(UserCharacter.excluded.is_(False))
+    if guild_id is not None:
+        stmt = stmt.where(UserCharacter.discord_user_id.in_(participants(guild_id)))
     async with session_factory() as session:
-        chars = (
-            (
-                await session.execute(
-                    select(Character).where(Character.guild_id == guild_id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-    return _guild_character_targets(chars, realm)
+        chars = (await session.execute(stmt)).scalars().all()
+    return _all_character_targets(chars, realm, guild_id=guild_id)
 
 
 # ── 닉네임 직접 지정 (ADR-0021) ───────────────────────────────────────────────
 #
-# 비교 명령의 `닉네임` 파라미터. 이 서버 등록 캐릭터와 일치하면 그 캐릭터(소유자 태그·비대표 지정),
+# 비교 명령의 `닉네임` 파라미터. 이 서버 참여자의 캐릭터와 일치하면 그 캐릭터(소유자 태그·비대표 지정),
 # 아니면 `/id` 로 해석한 **게스트 대상**(미등록 캐릭터, 비저장, discord_user_id=0).
 
 GUEST_USER_ID = 0  # 게스트 대상 표식 — 디스코드 스노우플레이크에 0 없음
@@ -868,7 +910,7 @@ def is_guest(target: Target) -> bool:
 
 
 def _match_nicknames(
-    characters: Sequence[Character], nicknames: Sequence[str]
+    characters: Sequence[UserCharacter], nicknames: Sequence[str], guild_id: int
 ) -> dict[str, Target]:
     """등록 캐릭터 중 닉 일치(대소문자 무시) → {소문자 닉: Target}(순수함수 — 단위테스트 대상).
 
@@ -881,7 +923,7 @@ def _match_nicknames(
         key = c.maple_nickname.lower()
         if key in wanted and key not in matched:
             matched[key] = Target(
-                guild_id=c.guild_id,
+                guild_id=guild_id,
                 discord_user_id=c.discord_user_id,
                 nickname=c.maple_nickname,
                 ocid=c.ocid,
@@ -891,12 +933,19 @@ def _match_nicknames(
     return matched
 
 
+def _shown_in(guild_id: int) -> ColumnElement[bool]:
+    """이 서버에서 보여 줄 캐릭터인지 — 참여자의 것이고 본인이 빼지 않았다."""
+    return UserCharacter.discord_user_id.in_(
+        participants(guild_id)
+    ) & UserCharacter.excluded.is_(False)
+
+
 async def find_guild_characters_by_nicknames(
     session_factory: async_sessionmaker[AsyncSession],
     guild_id: int,
     nicknames: Sequence[str],
 ) -> dict[str, Target]:
-    """이 서버 등록 캐릭터 중 닉 일치분 → {소문자 닉: Target}. 넥슨 호출 없음."""
+    """이 서버 참여자의 캐릭터 중 닉 일치분 → {소문자 닉: Target}. 넥슨 호출 없음."""
     if not nicknames:
         return {}
     lowered = [n.lower() for n in nicknames]
@@ -904,16 +953,16 @@ async def find_guild_characters_by_nicknames(
         chars = (
             (
                 await session.execute(
-                    select(Character).where(
-                        Character.guild_id == guild_id,
-                        func.lower(Character.maple_nickname).in_(lowered),
+                    select(UserCharacter).where(
+                        _shown_in(guild_id),
+                        func.lower(UserCharacter.maple_nickname).in_(lowered),
                     )
                 )
             )
             .scalars()
             .all()
         )
-    return _match_nicknames(chars, nicknames)
+    return _match_nicknames(chars, nicknames, guild_id)
 
 
 async def search_guild_nicknames(
@@ -923,19 +972,19 @@ async def search_guild_nicknames(
     *,
     limit: int = 25,
 ) -> list[str]:
-    """이 서버 등록 캐릭터 닉네임 부분일치(대소문자 무시) — 닉네임 자동완성용(ADR-0027).
+    """이 서버 참여자의 캐릭터 닉네임 부분일치(대소문자 무시) — 닉네임 자동완성용(ADR-0027).
 
     레벨 높은 순, 상한 25(디스코드 자동완성 상한). 넥슨 호출 없음.
     """
-    stmt = select(Character.maple_nickname).where(Character.guild_id == guild_id)
+    stmt = select(UserCharacter.maple_nickname).where(_shown_in(guild_id))
     if needle:
         stmt = stmt.where(
-            func.lower(Character.maple_nickname).contains(
+            func.lower(UserCharacter.maple_nickname).contains(
                 needle.lower(), autoescape=True
             )
         )
     stmt = stmt.order_by(
-        Character.level.desc().nulls_last(), Character.maple_nickname
+        UserCharacter.level.desc().nulls_last(), UserCharacter.maple_nickname
     ).limit(limit)
     async with session_factory() as session:
         return list((await session.execute(stmt)).scalars().all())
@@ -1011,7 +1060,6 @@ async def refresh_ocid(
 ) -> str | None:
     """닉 → ocid 재조회 후 DB 갱신(handoff §4 lazy 갱신). 성공 시 새 ocid, 실패 시 None.
 
-    대표 캐릭터의 ocid(character PK) 를 갱신하고, 대표 포인터가 옛 ocid 를 가리켰다면 함께 정합한다.
     닉 자체가 사라졌으면(닉 변경) get_ocid 가 NexonAPIError → None 반환.
     """
     try:
@@ -1020,26 +1068,36 @@ async def refresh_ocid(
         return None
     if new_ocid and new_ocid != target.ocid:
         async with session_factory() as session:
-            await session.execute(
-                update(Character)
-                .where(
-                    Character.guild_id == target.guild_id,
-                    Character.discord_user_id == target.discord_user_id,
-                    Character.ocid == target.ocid,
-                )
-                .values(ocid=new_ocid, updated_at=func.now())
-            )
-            await session.execute(
-                update(Registration)
-                .where(
-                    Registration.guild_id == target.guild_id,
-                    Registration.discord_user_id == target.discord_user_id,
-                    Registration.representative_ocid == target.ocid,
-                )
-                .values(representative_ocid=new_ocid, updated_at=func.now())
-            )
+            await move_character(session, target.discord_user_id, target.ocid, new_ocid)
             await session.commit()
     return new_ocid
+
+
+async def move_character(
+    session: AsyncSession, discord_user_id: int, old_ocid: str, new_ocid: str
+) -> None:
+    """캐릭터의 ocid 를 바꾼다. 대표 포인터도 따라간다.
+
+    서버마다 옛 ocid 와 새 ocid 로 따로 등록했던 캐릭터는 이관 뒤 두 행이다. 새 행이 있으면 옛 행을 지우고
+    `pinned` 를 넘긴다.
+    """
+    old = await session.get(UserCharacter, (discord_user_id, old_ocid))
+    new = await session.get(UserCharacter, (discord_user_id, new_ocid))
+    if old is None:
+        return
+    if new is None:
+        old.ocid = new_ocid
+    else:
+        new.pinned = new.pinned or old.pinned
+        await session.delete(old)
+    await session.execute(
+        update(UserProfile)
+        .where(
+            UserProfile.discord_user_id == discord_user_id,
+            UserProfile.representative_ocid == old_ocid,
+        )
+        .values(representative_ocid=new_ocid)
+    )
 
 
 _STALE_OCID = (ErrorClass.INVALID_PARAM, ErrorClass.INVALID_ID)

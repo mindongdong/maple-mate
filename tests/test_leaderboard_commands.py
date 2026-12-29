@@ -20,7 +20,7 @@ from maple_mate.registration.service import Target
 # ── 푸터 라벨 ────────────────────────────────────────────────────────────────
 
 
-async def _noop_backfill(deps, guild_id, targets, days=8, *, dates=None):
+async def _noop_backfill(deps, targets, days=8, *, dates=None):
     return None
 
 
@@ -85,7 +85,7 @@ async def test_leaderboard_command_sends_public_payload(monkeypatch):
 
 
 async def test_leaderboard_command_no_targets_prompts_registration(monkeypatch):
-    """등록자 0명이면 '캐릭터 등록' 안내."""
+    """참여자 0명이면 참여 안내."""
 
     async def fake_build(bot, deps, guild_id, realm=Realm.MAIN, period_days=30):
         return None
@@ -101,7 +101,7 @@ async def test_leaderboard_command_no_targets_prompts_registration(monkeypatch):
     await commands.handle_leaderboard(deps=deps, interaction=interaction)
     [call] = interaction.followup.sent
     assert call["ephemeral"] is True
-    assert "캐릭터를 등록" in (call["embed"].description or "")
+    assert "참여한 사람이 없어요" in (call["embed"].description or "")
 
 
 async def test_leaderboard_command_no_data_data_not_ready(monkeypatch):
@@ -198,7 +198,7 @@ async def test_leaderboard_specified_sends_targets_payload(monkeypatch):
 
 
 async def test_leaderboard_specified_all_missing_prompts(monkeypatch):
-    """지정 유저가 전원 미등록/데이터 없음(payload None) → 안내(ephemeral)."""
+    """지정 유저가 전원 참여 안 함/데이터 없음(payload None) → 안내(ephemeral)."""
 
     async def fake_specified(
         deps, guild_id, user_ids, realm=Realm.MAIN, period_days=30
@@ -213,7 +213,7 @@ async def test_leaderboard_specified_all_missing_prompts(monkeypatch):
     )
     [call] = interaction.followup.sent
     assert call["ephemeral"] is True
-    assert "미등록" in (call["embed"].description or "")
+    assert "참여하지 않았거나" in (call["embed"].description or "")
 
 
 async def test_leaderboard_specified_does_not_use_server_build(monkeypatch):
@@ -249,7 +249,7 @@ async def test_build_payload_returns_none_when_no_snapshots(monkeypatch):
     async def fake_get_targets(sf, guild_id, realm=None):
         return [SimpleNamespace(discord_user_id=10, nickname="손바", ocid="o1")]
 
-    async def fake_latest(sf, guild_id, ocids, on_or_before, realm=None):
+    async def fake_latest(sf, ocids, on_or_before, realm=None):
         return None  # 스냅샷 0건
 
     monkeypatch.setattr(broadcast, "get_targets", fake_get_targets)
@@ -271,10 +271,10 @@ def _single_target_payload_patches(monkeypatch, *, latest: date):
     async def fake_get_targets(sf, guild_id, realm=None):
         return targets
 
-    async def fake_latest(sf, guild_id, ocids, on_or_before, realm=None):
+    async def fake_latest(sf, ocids, on_or_before, realm=None):
         return latest
 
-    async def fake_snapshots_on(sf, guild_id, snap_date, realm=None):
+    async def fake_snapshots_on(sf, ocids, snap_date, realm=None):
         assert snap_date == latest  # 게이트·순위판이 폴백 기준일을 읽는다
         return [
             SimpleNamespace(
@@ -291,7 +291,7 @@ def _single_target_payload_patches(monkeypatch, *, latest: date):
 
     captured: dict = {}
 
-    async def fake_history_progress(sf, guild_id, labels, dates, *, realm=None):
+    async def fake_history_progress(sf, labels, dates, *, realm=None):
         captured["history_ref"] = dates[-1]
         return {label: [(latest, 287.5)] for label in labels.values()}
 
@@ -334,7 +334,7 @@ async def test_payload_face_comes_from_live_basic_and_first_place_cheers(monkeyp
     async def live(deps, tgts):
         return {"o1": (299, 50.0), "o2": (298, None)}  # o3 는 조회 실패
 
-    async def no_history(sf, guild_id, labels, dates, *, realm=None):
+    async def no_history(sf, labels, dates, *, realm=None):
         return {"o1": [(d, 299.0) for d in dates]}
 
     async def character_basic(ocid):
@@ -365,7 +365,7 @@ async def test_mixed_realm_graph_marks_challengers_and_keeps_same_names_apart(
     """`/내캐릭터 경험치`: 닉이 같아도 선이 섞이지 않고 챌린저스가 구분된다."""
     captured = _period_patches(monkeypatch, n=2)
 
-    async def history(sf, guild_id, labels, dates, *, realm=None):
+    async def history(sf, labels, dates, *, realm=None):
         level = {"o1": 299.0, "o2": 210.0}
         return {key: [(d, level[key]) for d in dates] for key in labels.values()}
 
@@ -378,7 +378,6 @@ async def test_mixed_realm_graph_marks_challengers_and_keeps_same_names_apart(
     for realm, marks in ((None, [False, True]), (Realm.CHALLENGERS, [False, False])):
         await broadcast.build_targets_payload(
             deps,
-            1,
             targets,
             labels={"o1": "메이트", "o2": "메이트"},
             title="t",
@@ -415,10 +414,10 @@ async def test_build_payload_caps_graph_to_top_ten(monkeypatch):
     async def fake_get_targets(sf, guild_id, realm=None):
         return targets
 
-    async def fake_latest(sf, guild_id, ocids, on_or_before, realm=None):
+    async def fake_latest(sf, ocids, on_or_before, realm=None):
         return on_or_before  # D-1 스냅샷 존재(폴백 없음)
 
-    async def fake_snapshots_on(sf, guild_id, snap_date, realm=None):
+    async def fake_snapshots_on(sf, ocids, snap_date, realm=None):
         # 레벨 내림차순이 되도록 character_level 을 i 로 부여(유저01 이 최고 레벨).
         return [
             SimpleNamespace(
@@ -434,7 +433,7 @@ async def test_build_payload_caps_graph_to_top_ten(monkeypatch):
     async def fake_live_levels(deps, tgts):
         return {}  # 라이브 실패 → D-1 스냅샷 폴백(결정적 레벨 순서)
 
-    async def fake_history_progress(sf, guild_id, labels, dates, *, realm=None):
+    async def fake_history_progress(sf, labels, dates, *, realm=None):
         return {label: [(date(2026, 6, 13), 290.0)] for label in labels.values()}
 
     captured: dict[str, object] = {}
@@ -475,10 +474,10 @@ def _patch_specified(monkeypatch, targets, snap_users):
         ids = set(user_ids or [])
         return [t for t in targets if t.discord_user_id in ids]
 
-    async def fake_latest(sf, guild_id, ocids, on_or_before, realm=None):
+    async def fake_latest(sf, ocids, on_or_before, realm=None):
         return on_or_before
 
-    async def fake_snapshots_on(sf, guild_id, snap_date, realm=None):
+    async def fake_snapshots_on(sf, ocids, snap_date, realm=None):
         return [
             SimpleNamespace(
                 discord_user_id=t.discord_user_id,
@@ -494,7 +493,7 @@ def _patch_specified(monkeypatch, targets, snap_users):
     async def fake_live_levels(deps, tgts):
         return {}
 
-    async def fake_history_progress(sf, guild_id, labels, dates, *, realm=None):
+    async def fake_history_progress(sf, labels, dates, *, realm=None):
         return {label: [(dates[-1], 275.0)] for label in labels.values()}
 
     def fake_render(entries):
@@ -527,7 +526,7 @@ async def test_build_specified_payload_shows_only_targets_with_note(monkeypatch)
     assert payload is not None
     desc = payload.embed.description or ""
     assert [e.name for e in captured["entries"]] == ["손바"]  # 데이터 있는 1명만
-    assert "2명은 미등록/데이터 없음" in desc  # uid2(데이터 없음) + uid999(미등록)
+    assert "2명은 참여하지 않았거나" in desc  # uid2(데이터 없음) + uid999(참여 안 함)
 
 
 async def test_build_specified_payload_none_when_no_registered(monkeypatch):
@@ -567,10 +566,10 @@ def _period_patches(monkeypatch, n: int):
     async def fake_get_targets(sf, guild_id, realm=None):
         return targets
 
-    async def fake_latest(sf, guild_id, ocids, on_or_before, realm=None):
+    async def fake_latest(sf, ocids, on_or_before, realm=None):
         return date(2026, 10, 5)
 
-    async def fake_snapshots_on(sf, guild_id, snap_date, realm=None):
+    async def fake_snapshots_on(sf, ocids, snap_date, realm=None):
         return [
             SimpleNamespace(
                 discord_user_id=t.discord_user_id,
@@ -585,10 +584,10 @@ def _period_patches(monkeypatch, n: int):
     async def fake_live_levels(deps, tgts):
         return {}
 
-    async def fake_backfill(deps, guild_id, tgts, days=8, *, dates=None):
+    async def fake_backfill(deps, tgts, days=8, *, dates=None):
         captured["backfills"].append(([t.ocid for t in tgts], dates))
 
-    async def fake_history_progress(sf, guild_id, labels, dates, *, realm=None):
+    async def fake_history_progress(sf, labels, dates, *, realm=None):
         captured["dates"] = list(dates)
         return {label: [(d, 280.0) for d in dates] for label in labels.values()}
 

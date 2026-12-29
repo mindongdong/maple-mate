@@ -57,15 +57,6 @@ def _factory(sent: list[str], *, open_channels=()):
 _OPEN = [SimpleNamespace(guild_id=9, channel_id=200)]
 
 
-async def test_only_participants_with_a_key_in_that_guild():
-    sent: list[str] = []
-    await service.member_ids(_factory(sent), 9)
-    assert (
-        "JOIN registration ON registration.guild_id = news_member.guild_id" in sent[0]
-    )
-    assert "registration.api_key_encrypted IS NOT NULL" in sent[0]
-
-
 async def test_members_only_channels_are_never_a_destination():
     sent: list[str] = []
     await service.enabled_channels(_factory(sent))

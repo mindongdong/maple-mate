@@ -1,7 +1,7 @@
 """무인자 팬아웃 경계(ADR-0008 부분개정) 단위테스트.
 
 select_with_self(본인 고정 + 나머지 랜덤·비복원)과 핸들러 배선을 검증한다:
-무인자 = 상한 10(본인 포함) + 푸터 상시 안내 + 본인 부재 시 사유 안내 + (이력류) 키 미등록 숨김 /
+무인자 = 상한 10(본인 포함) + 푸터 상시 안내 + 본인 부재 시 사유 안내 /
 대상 지정 = 기존 동작 유지. 랜덤은 시드 주입(comparison.random 치환)으로 결정적으로 검증한다.
 """
 
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from maple_mate.bot import comparison
+from maple_mate.bot import comparison, texts
 from maple_mate.history import commands as sf_commands
 from maple_mate.history.service import HistoryTarget
 from maple_mate.registration.service import Target, TargetOutcome
@@ -29,15 +29,13 @@ def _target(uid: int, level: int | None, nickname: str | None = None) -> Target:
     )
 
 
-def _history_target(
-    uid: int, level: int | None, *, keyed: bool = True
-) -> HistoryTarget:
+def _history_target(uid: int, level: int | None) -> HistoryTarget:
     return HistoryTarget(
         guild_id=1,
         discord_user_id=uid,
         nickname=f"닉{uid}",
         ocid=f"oc{uid}",
-        api_key_encrypted="enc" if keyed else None,
+        api_key_encrypted="enc",
         level=level,
     )
 
@@ -98,10 +96,7 @@ def test_fanout_note_branches_on_count():
     assert "전원(4명)" in under and "랜덤" not in under
     over = comparison.fanout_note(14)
     assert "14명" in over and "랜덤 10명" in over and "대상 지정" in over
-    keyed_note = comparison.fanout_note(12, noun="키 등록자")
-    assert keyed_note.startswith("키 등록자 12명") and "랜덤 10명" in keyed_note
-    keyed_under = comparison.fanout_note(3, noun="키 등록자")
-    assert keyed_under == "키 등록자 전원(3명)을 비교했어요"
+    assert under == "참여자 전원(4명)을 비교했어요" and over.startswith("참여자 14명")
 
 
 # ── 가짜 상호작용 ────────────────────────────────────────────────────────────
@@ -181,11 +176,8 @@ def _patch_starforce(monkeypatch, targets: list[HistoryTarget]) -> dict:
 
 
 async def test_starforce_unspecified_selects_self_and_caps(monkeypatch):
-    """무인자: 키 미등록 숨김 + 본인 포함 랜덤 10명 + 푸터 안내(ADR-0008 부분개정 결정 1·2·3)."""
-    targets = [
-        _history_target(i, 200 + i) for i in range(12)
-    ]  # 키 등록 12명(본인 uid=1)
-    targets.append(_history_target(99, 280, keyed=False))  # 키 미등록
+    """무인자: 본인 포함 랜덤 10명 + 푸터 안내(ADR-0008 부분개정 결정 1·2·3)."""
+    targets = [_history_target(i, 200 + i) for i in range(12)]  # 본인 uid=1 포함
     captured = _patch_starforce(monkeypatch, targets)
 
     deps = SimpleNamespace(session_factory=object())
@@ -195,17 +187,13 @@ async def test_starforce_unspecified_selects_self_and_caps(monkeypatch):
 
     processed = captured["processed"]
     assert len(processed) == 10  # 상한
-    assert all(t.api_key_encrypted for t in processed)  # 키 미등록은 선정 제외
     assert 1 in [t.discord_user_id for t in processed]  # 실행 본인 무조건 포함
-    assert not any(
-        o.error and "키 미등록" in o.error for o in captured["outcomes"]
-    )  # 숨김 행 없음
-    assert "키 등록자 12명 중" in captured["footer"]  # 상시 안내(잘림)
+    assert "참여자 12명 중" in captured["footer"]  # 상시 안내(잘림)
     assert "랜덤 10명" in captured["footer"]
 
 
-async def test_starforce_unspecified_self_absent_notes_key(monkeypatch):
-    """무인자 + 본인 키 미등록: 조용히 랜덤 10명 + '키 미등록' 사유 안내 한 줄."""
+async def test_starforce_unspecified_self_absent_notes_joining(monkeypatch):
+    """무인자 + 본인이 참여하지 않음: 조용히 랜덤 10명 + 사유 안내 한 줄."""
     targets = [_history_target(i, 200 + i) for i in range(2, 14)]  # 본인(uid=1) 없음
     captured = _patch_starforce(monkeypatch, targets)
 
@@ -215,7 +203,7 @@ async def test_starforce_unspecified_self_absent_notes_key(monkeypatch):
 
     assert len(captured["processed"]) == 10
     assert 1 not in [t.discord_user_id for t in captured["processed"]]
-    assert "API 키 미등록이라 포함되지 않았어요" in captured["footer"]
+    assert texts.SELF_NOT_JOINED in captured["footer"]
     # 공개 결과와 별개로 본인에게만 키 등록 버튼이 간다(ADR-0026).
     prompt = interaction.followup.sent[-1]
     assert prompt["ephemeral"] is True
@@ -233,13 +221,13 @@ async def test_starforce_unspecified_note_when_under_cap(monkeypatch):
     )
 
     assert len(captured["processed"]) == 3
-    assert "키 등록자 전원(3명)" in captured["footer"]  # 전원 비교 안내
+    assert "참여자 전원(3명)" in captured["footer"]  # 전원 비교 안내
     assert "랜덤" not in captured["footer"]
 
 
-async def test_starforce_specified_keeps_no_key_row(monkeypatch):
-    """대상 지정 시엔 '키 미등록' 안내 행 유지(부분 성공 철학 — 결정 3의 예외), 푸터 안내 없음."""
-    targets = [_history_target(1, 260), _history_target(2, 255, keyed=False)]
+async def test_starforce_specified_tells_who_has_not_joined(monkeypatch):
+    """대상 지정 시엔 참여하지 않은 사람의 안내 행(부분 성공 철학), 푸터 안내 없음."""
+    targets = [_history_target(1, 260)]
     captured = _patch_starforce(monkeypatch, targets)
 
     members = [
@@ -252,7 +240,9 @@ async def test_starforce_specified_keeps_no_key_row(monkeypatch):
     )
 
     assert [t.discord_user_id for t in captured["processed"]] == [1]
-    assert any(o.error and "키 미등록" in o.error for o in captured["outcomes"])
+    assert [(o.target.discord_user_id, o.error) for o in captured["outcomes"]] == [
+        (2, texts.NOT_JOINED)
+    ]
     assert "전원" not in captured["footer"] and "랜덤" not in captured["footer"]
 
 
@@ -301,7 +291,7 @@ async def test_union_unspecified_selects_self_and_notes(monkeypatch):
     assert len(fetched["targets"]) == 10  # 넥슨 팬아웃 자체가 10으로 경계
     assert 1 in [t.discord_user_id for t in fetched["targets"]]  # 본인 포함
     [sent] = interaction.followup.sent
-    assert "등록자 12명 중" in sent["embed"].footer.text
+    assert "참여자 12명 중" in sent["embed"].footer.text
     assert "랜덤 10명" in sent["embed"].footer.text
 
 
@@ -315,14 +305,11 @@ async def test_union_unspecified_self_absent_notes(monkeypatch):
 
     assert len(fetched["targets"]) == 10
     [sent, prompt] = interaction.followup.sent
-    assert "미등록이라 포함되지 않았어요" in sent["embed"].footer.text
+    assert texts.SELF_NOT_JOINED in sent["embed"].footer.text
     # 공개 결과와 별개로 본인에게만 등록 버튼이 간다(ADR-0026).
     assert prompt["ephemeral"] is True
-    assert "미등록이라 포함되지 않았어요" in prompt["embed"].description
-    assert [c.label for c in prompt["view"].children] == [
-        "닉네임으로 등록",
-        "API 키로 한 번에",
-    ]
+    assert "참여하지 않아 빠졌어요" in prompt["embed"].description
+    assert [c.label for c in prompt["view"].children] == ["API 키 등록"]
 
 
 async def test_union_unspecified_under_cap_notes_all(monkeypatch):
@@ -335,7 +322,7 @@ async def test_union_unspecified_under_cap_notes_all(monkeypatch):
 
     assert len(fetched["targets"]) == 4
     [sent] = interaction.followup.sent
-    assert "등록자 전원(4명)" in sent["embed"].footer.text  # 전원 비교 안내
+    assert "참여자 전원(4명)" in sent["embed"].footer.text  # 전원 비교 안내
     assert "랜덤" not in sent["embed"].footer.text
 
 
