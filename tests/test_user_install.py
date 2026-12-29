@@ -143,7 +143,7 @@ def test_all_tree_commands_classified(bot):
 def test_user_menus_are_guild_only(bot):
     """유저 우클릭 메뉴(ADR-0028)는 서버 등록자 비교라 길드 설치·길드 컨텍스트 전용."""
     menus = bot.tree.get_commands(type=discord.AppCommandType.user)
-    assert {m.name for m in menus} == {"스펙 보기", "나와 비교"}
+    assert {m.name for m in menus} == {"스펙 보기", "나와 비교", "메이트 설정"}
     for menu in menus:
         assert menu.allowed_installs.user is False, menu.name
         assert menu.allowed_installs.guild is True, menu.name

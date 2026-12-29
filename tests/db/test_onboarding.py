@@ -135,14 +135,17 @@ def test_one_key_then_only_consent_in_the_next_server(user_db):
             await start.handle_component(click)
             return click
 
-        assert (await press(start.OPEN_ID, GUILD)).buttons == [start.KEY_ID]
+        assert (await press(start.OPEN_ID, GUILD)).buttons == [
+            start.KEY_ID,
+            start.SETTINGS_ID,
+        ]
         submitted = await _submit(sf, nexon)
-        assert submitted.buttons == [start.JOIN_ID, start.LATER_ID]
+        assert submitted.buttons == [start.JOIN_ID, start.LATER_ID, start.SETTINGS_ID]
         assert (nexon.verified, nexon.listed) == (1, 1)
         await press(start.JOIN_ID, GUILD)
 
         second = await press(start.OPEN_ID, OTHER_GUILD)
-        assert second.buttons == [start.JOIN_ID, start.LATER_ID]
+        assert second.buttons == [start.JOIN_ID, start.LATER_ID, start.SETTINGS_ID]
         assert (nexon.verified, nexon.listed) == (1, 1)  # 키도 목록도 다시 묻지 않는다
         await press(start.JOIN_ID, OTHER_GUILD)
         await press(start.JOIN_ID, OTHER_GUILD)  # 두 번 눌러도 같다

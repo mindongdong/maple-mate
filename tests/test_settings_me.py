@@ -1,0 +1,587 @@
+"""내 설정 `mm:me:*` (#111). 디스코드와 DB 는 가짜다. 저장되는 값은 `tests/db/test_settings.py` 가 본다."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import discord
+import pytest
+
+from maple_mate.bot import texts
+from maple_mate.bot.core import MapleMateBot
+from maple_mate.news import service as news
+from maple_mate.notification import service as notification
+from maple_mate.registration import commands as registration
+from maple_mate.registration import service
+from maple_mate.registration.key_state import KeyInfo, KeyState
+from maple_mate.registration.service import CharacterInfo
+from maple_mate.scheduler import service as scheduler
+from maple_mate.settings import me
+
+ME, FRIEND, GUILD_ID = 9, 7, 1
+NO_KEY, DEAD_KEY = KeyInfo(KeyState.NONE), KeyInfo(KeyState.INVALID)
+_CLOCK = 1_000_000.0  # 0 은 Cooldown 이 지금 시각으로 바꿔 쓴다
+
+
+class Mine:
+    """누른 사람의 저장된 것. 남의 ID 로 읽거나 쓰면 실패한다. calls = 바꾼 일."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.characters = [
+            CharacterInfo("o1", "핑크빈", 287, True, "스카니아"),
+            CharacterInfo("o2", "별사탕", 276, False, "스카니아"),
+            CharacterInfo("o3", "달팽이", 265, False, "챌린저스3"),
+        ]
+        self.key = KeyInfo(KeyState.READY)
+        self.kinds: set[str] = {"sunday"}
+        self.scheduler = scheduler.Subscription(ME, 21)
+        self.member = SimpleNamespace(enhance_news=True, destroy_news=False)
+        self.saved = True
+        self.stopped = False
+        self.calls: list[tuple] = []
+        self.pictures = 0
+
+        def read(module, name, value):
+            async def fake(sf, *args, **kwargs):
+                assert ME in args and FRIEND not in args, (name, args)
+                return value(kwargs)
+
+            monkeypatch.setattr(module, name, fake)
+
+        def write(module, name):
+            async def fake(sf, *args, **kwargs):
+                assert ME in (*args, *kwargs.values()), (name, args)
+                self.calls.append((name, *(a for a in args if a != ME)))
+                self.calls[-1] += tuple(
+                    kwargs.items() if name == "set_history_news" else ()
+                )
+
+            monkeypatch.setattr(module, name, fake)
+
+        read(
+            service,
+            "get_characters",
+            lambda kw: [
+                c for c in self.characters if kw.get("with_excluded") or not c.excluded
+            ],
+        )
+        read(me, "key_info", lambda kw: self.key)
+        read(me, "key_state", lambda kw: self.key.state)
+        read(service, "has_saved_data", lambda kw: self.saved)
+        read(notification, "dm_kinds", lambda kw: self.kinds)
+        read(scheduler, "get_subscription", lambda kw: self.scheduler)
+        read(news, "is_member", lambda kw: self.member is not None)
+        read(news, "get_member", lambda kw: self.member)
+
+        async def needs_channel(sf, guild_id):
+            return self.stopped
+
+        monkeypatch.setattr(news, "needs_channel", needs_channel)
+        for module, name in (
+            (service, "set_representative"),
+            (service, "reset_representative"),
+            (service, "show_characters"),
+            (service, "delete_user"),
+            (notification, "subscribe_dm"),
+            (notification, "unsubscribe_dm"),
+            (scheduler, "turn_on"),
+            (scheduler, "clear_subscription"),
+            (news, "set_history_news"),
+            (news, "leave"),
+        ):
+            write(module, name)
+
+        async def look(deps, ocid, pose):
+            assert self.click.log, "넥슨을 부르기 전에 먼저 답한다"
+            self.pictures += 1
+            return registration._Look(image=b"png")
+
+        monkeypatch.setattr(registration, "_fetch_look", look)
+        monkeypatch.setattr(
+            registration, "render_character_list", lambda tiles, limit: b"png"
+        )
+        self.told = 0  # 키 통합 안내를 부른 횟수(#109)
+
+        async def show_merge_notice(deps, interaction):
+            assert interaction.log, "화면을 다 보여 준 뒤에 부른다"
+            self.told += 1
+
+        monkeypatch.setattr(me, "show_merge_notice", show_merge_notice)
+        self.click: Press
+
+
+class Press:
+    """내 설정을 누른 가짜 Interaction. log = 디스코드로 나간 답."""
+
+    def __init__(
+        self,
+        custom_id: str | None = None,
+        *values: str,
+        user_id: int = ME,
+        ephemeral: bool = True,
+        manager: bool = False,
+        guild_id: int | None = GUILD_ID,
+        offered: tuple[str, ...] = ("o1", "o2", "o3"),
+        at: float = 0.0,
+    ) -> None:
+        self.log: list[tuple[str, dict]] = []
+        self.type = discord.InteractionType.component
+        self.data = {"custom_id": custom_id, "values": list(values)}
+        self.guild_id = guild_id
+        self.guild = guild_id and SimpleNamespace(
+            id=guild_id, get_channel=lambda _: None
+        )
+        self.user = SimpleNamespace(id=user_id)
+        self.permissions = discord.Permissions(manage_guild=manager)
+        self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
+        deps = SimpleNamespace(session_factory="DB", cipher="키", nexon=None)
+        self.client = SimpleNamespace(deps=deps)
+        menu = SimpleNamespace(
+            custom_id=me.SHOW_ID, options=[SimpleNamespace(value=v) for v in offered]
+        )
+        link = SimpleNamespace(custom_id=None)
+        self.message = custom_id and SimpleNamespace(
+            flags=SimpleNamespace(ephemeral=ephemeral),
+            components=[SimpleNamespace(children=[menu, link])],
+        )
+        self.response = SimpleNamespace(
+            is_done=lambda: bool(self.log),
+            send_message=self._first("send"),
+            edit_message=self._first("change"),
+        )
+
+    def _first(self, name):
+        async def call(**kwargs):
+            assert not self.log, "첫 답은 한 번뿐이다"
+            self.log.append((name, kwargs))
+
+        return call
+
+    async def edit_original_response(self, **kwargs):
+        assert self.log
+        self.log.append(("edit", kwargs))
+
+    @property
+    def text(self) -> str:
+        embed = self.log[-1][1]["embed"]
+        return "\n".join(filter(None, [embed.title, embed.description]))
+
+    @property
+    def items(self) -> list:
+        return self.log[-1][1]["view"].children
+
+    @property
+    def buttons(self) -> dict[str, str]:
+        return {b.label: b.custom_id for b in self.items if hasattr(b, "label")}
+
+    def button(self, label: str) -> discord.ui.Button:
+        [found] = [b for b in self.items if getattr(b, "label", None) == label]
+        return found
+
+
+@pytest.fixture
+def mine(monkeypatch) -> Mine:
+    for cooldown in (me._PICTURE_COOLDOWN, me._LEVEL_COOLDOWN, me._POWER_COOLDOWN):
+        cooldown._buckets.clear()
+    me._looks.clear()
+    return Mine(monkeypatch)
+
+
+async def press(mine: Mine, *args, **kwargs) -> Press:
+    mine.click = Press(*args, **kwargs)
+    await me.handle_component(mine.click)
+    return mine.click
+
+
+# ── 첫 화면 ─────────────────────────────────────────────────────────────────
+
+
+async def test_home_has_four_lines_and_four_buttons(mine):
+    home = await press(mine, me.HOME_ID)
+    assert home.text == (
+        "내 설정\n"
+        "**캐릭터**　대표 핑크빈 Lv.287, 모두 3개\n"
+        "**참여**　이 서버에서 참여 중\n"
+        "**알림**　스케줄러, 썬데이\n"
+        "**API 키**　정상"
+    )
+    assert home.buttons == {
+        "캐릭터": "mm:me:char",
+        "알림": "mm:me:alert",
+        "참여": "mm:me:join",
+        "API 키": "mm:me:key",
+    }
+    assert {b.style for b in home.items} == {discord.ButtonStyle.secondary}
+    assert mine.pictures == 0 and mine.calls == []
+
+
+async def test_home_opens_without_anything_saved(mine):
+    mine.characters, mine.key, mine.kinds = [], NO_KEY, set()
+    mine.scheduler = mine.member = None
+    home = await press(mine, me.HOME_ID)
+    assert re.findall("　(.*)", home.text) == ["없음", "참여 전", "꺼짐", "미등록"]
+
+
+async def test_home_tells_when_the_key_stopped_working(mine):
+    mine.key = DEAD_KEY
+    home = await press(mine, me.HOME_ID)
+    assert "이 서버에서 쉬는 중" in home.text and "다시 등록 필요" in home.text
+
+
+async def test_home_also_tells_that_the_keys_were_merged(mine):
+    await press(mine, me.ALERT_ID)
+    assert mine.told == 0
+    await press(mine, me.HOME_ID)
+    assert mine.told == 1
+
+
+async def test_a_name_with_markup_stays_plain(mine):
+    mine.characters = [CharacterInfo("o1", "**별**", None, True)]
+    assert r"대표 \*\*별\*\*, 모두 1개" in (await press(mine, me.HOME_ID)).text
+
+
+async def test_only_managers_see_the_server_settings(mine):
+    mine.stopped = True
+    member = await press(mine, me.HOME_ID)
+    assert "서버 설정" not in member.buttons
+    assert texts.SERVER_PICK_AGAIN not in member.text
+    manager = await press(mine, me.HOME_ID, manager=True)
+    assert manager.buttons["서버 설정"] == "mm:server:home"
+    assert manager.button("서버 설정").row == 1
+    assert texts.SERVER_PICK_AGAIN in manager.text
+
+
+# ── 본인만, 누른 사람 기준 ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("custom_id", [me.HOME_ID, *me._STEPS])
+async def test_every_answer_is_private_and_keeps_the_public_message(
+    mine, monkeypatch, custom_id
+):
+    async def opened(deps, interaction, *args, ephemeral):
+        await interaction.response.send_message(ephemeral=ephemeral)
+
+    monkeypatch.setattr(me, "handle_my_exp", opened)
+    monkeypatch.setattr(me, "handle_my_spec", opened)
+    clicked = await press(mine, custom_id, "o1", ephemeral=False)
+    how, first = clicked.log[0]
+    assert how == "send" and first["ephemeral"] is True
+    assert {name for name, _ in clicked.log[1:]} <= {"edit"}  # 방금 보낸 메시지
+
+
+async def test_leaving_the_picture_clears_it(mine):
+    clicked = await press(mine, me.ALERT_ID)
+    ((how, message),) = clicked.log
+    assert how == "change" and message["attachments"] == []
+
+
+@pytest.mark.parametrize("picked", [ME, FRIEND, 999], ids=["나", "친구", "봇"])
+async def test_right_click_opens_my_own_settings(mine, picked):
+    bot = MapleMateBot(deps="DEPS", dev_guild_id=None)
+    bot._register_commands()
+    menu = bot.tree.get_command("메이트 설정", type=discord.AppCommandType.user)
+    clicked = Press()
+    await menu.callback(clicked, SimpleNamespace(id=picked))
+    ((how, message),) = clicked.log
+    assert how == "send" and message["ephemeral"] is True
+    assert "핑크빈" in clicked.text
+
+
+@pytest.mark.parametrize("custom_id", ["mm:me:home", "mm:news:board"])
+async def test_the_bot_routes_news_buttons_here(mine, custom_id):
+    clicked = Press(custom_id, ephemeral=False)
+    bot = MapleMateBot(deps=clicked.client.deps, dev_guild_id=None)
+    await bot.on_interaction(clicked)
+    assert clicked.log[0][1]["ephemeral"] is True and "내 설정" in clicked.text
+
+
+@pytest.mark.parametrize("custom_id", [me.HOME_ID, "mm:me:key:delete:yes"])
+async def test_clicks_in_the_bot_dm_are_left_alone(mine, custom_id):
+    clicked = await press(mine, custom_id, guild_id=None)
+    assert clicked.log == [] and mine.calls == []
+
+
+@pytest.mark.parametrize(
+    "custom_id",
+    [
+        "mm:me:alert:news:on",
+        "mm:me:alert:sunday:ON",
+        "mm:me:alert:sch",
+        "mm:me:join:enhance",
+        "mm:me:join:other:off",
+        "mm:me:key:delete:no",
+        "mm:me:",
+    ],
+)
+async def test_an_unknown_value_changes_nothing(mine, custom_id):
+    clicked = await press(mine, custom_id)
+    assert mine.calls == [] and clicked.text.startswith("내 설정\n")
+
+
+async def test_a_failure_can_be_tried_again(mine, monkeypatch):
+    async def broken(*args):
+        raise RuntimeError("DB")
+
+    monkeypatch.setattr(me, "key_info", broken)
+    clicked = await press(mine, me.API_KEY_ID)
+    assert clicked.text == texts.BROKEN
+    assert clicked.buttons == {"다시 시도": me.HOME_ID}
+
+
+# ── 캐릭터 ──────────────────────────────────────────────────────────────────
+
+
+async def test_characters_show_the_picture_and_two_menus(mine):
+    mine.characters[2] = CharacterInfo("o3", "달팽이", 265, False, None, True)
+    opened = await press(mine, me.CHARACTER_ID)
+    assert [how for how, _ in opened.log] == ["change", "edit"]
+    assert texts.START_LOADING in opened.log[0][1]["embed"].description
+    assert opened.text == "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
+    assert [f.filename for f in opened.log[-1][1]["attachments"]] == ["characters.png"]
+    first, shown, *_ = opened.items
+    assert first.placeholder == "대표 캐릭터 바꾸기"
+    assert [o.value for o in first.options] == ["auto", "o1", "o2"]
+    assert (shown.placeholder, shown.min_values) == ("보여 줄 캐릭터", 1)
+    assert [(o.value, o.default) for o in shown.options] == [
+        ("o1", True),
+        ("o2", True),
+        ("o3", False),
+    ]
+    assert list(opened.buttons) == ["내 캐릭터 레벨", "내 캐릭터 전투력", "뒤로"]
+
+
+async def test_menus_hold_the_top_twenty_five(mine):
+    """여러 서버의 등록을 합친 유저는 캐릭터가 더 많을 수 있다."""
+    mine.characters = [
+        CharacterInfo(f"o{i}", f"캐릭{i}", 290 - i, i == 0) for i in range(40)
+    ]
+    first, shown, *_ = (await press(mine, me.CHARACTER_ID)).items
+    assert [o.value for o in first.options] == ["auto", *(f"o{i}" for i in range(24))]
+    assert [o.value for o in shown.options] == [f"o{i}" for i in range(25)]
+    assert shown.max_values == 25
+
+
+async def test_a_picked_representative_is_saved(mine):
+    clicked = await press(mine, me.REPRESENTATIVE_ID, "o2")
+    assert mine.calls == [("set_representative", "o2")]
+    assert clicked.items[0].custom_id == me.REPRESENTATIVE_ID
+    await press(mine, me.REPRESENTATIVE_ID, "auto")
+    assert mine.calls[1:] == [("reset_representative",)]
+
+
+async def test_only_the_characters_that_were_in_the_menu_are_changed(mine):
+    """메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터(o3)는 고르지 않은 것으로 보지 않는다."""
+    await press(mine, me.SHOW_ID, "o1", offered=("o1", "o2"))
+    assert mine.calls == [("show_characters", {"o1", "o2"}, ["o1"])]
+
+
+async def test_pictures_are_not_fetched_again_while_i_am_choosing(mine):
+    await press(mine, me.CHARACTER_ID)
+    assert mine.pictures == 3
+    await press(mine, me.SHOW_ID, "o1", "o2", at=1)
+    again = await press(mine, me.CHARACTER_ID, at=2)
+    assert mine.pictures == 3 and again.items[0].custom_id == me.REPRESENTATIVE_ID
+
+
+async def test_five_seconds_between_picture_downloads(mine):
+    await press(mine, me.CHARACTER_ID)
+    me._looks.clear()
+    soon = await press(mine, me.CHARACTER_ID, at=1)
+    assert "잠시 뒤에 다시 눌러 주세요" in soon.text and mine.pictures == 3
+    assert soon.buttons == {"다시 시도": me.CHARACTER_ID}
+    await press(mine, me.CHARACTER_ID, at=6)
+    assert mine.pictures == 6
+
+
+async def test_without_a_key_and_characters_i_am_led_to_start(mine):
+    mine.characters, mine.key = [], NO_KEY
+    clicked = await press(mine, me.CHARACTER_ID)
+    assert clicked.text == "API 키를 한 번 등록하면 캐릭터를 자동으로 가져와요"
+    assert clicked.buttons == {"시작하기": "mm:start:open", "뒤로": me.HOME_ID}
+
+
+async def test_characters_without_a_key_can_still_be_managed(mine):
+    mine.key = NO_KEY
+    clicked = await press(mine, me.CHARACTER_ID)
+    assert [i.custom_id for i in clicked.items[:2]] == [
+        me.REPRESENTATIVE_ID,
+        me.SHOW_ID,
+    ]
+
+
+async def test_when_everything_is_hidden_i_can_bring_it_back(mine):
+    mine.characters = [CharacterInfo("o1", "핑크빈", 287, False, None, True)]
+    clicked = await press(mine, me.CHARACTER_ID)
+    assert [i.custom_id for i in clicked.items] == [me.SHOW_ID, me.HOME_ID]
+
+
+@pytest.mark.parametrize(
+    ("custom_id", "name"),
+    [(me.LEVEL_ID, "handle_my_exp"), (me.POWER_ID, "handle_my_spec")],
+)
+async def test_my_characters_open_in_a_new_private_message(
+    mine, monkeypatch, custom_id, name
+):
+    opened = []
+
+    async def handler(deps, interaction, *args, ephemeral):
+        opened.append(ephemeral)
+
+    monkeypatch.setattr(me, name, handler)
+    await press(mine, custom_id)
+    soon = await press(mine, custom_id, at=9)
+    assert opened == [True]
+    ((how, message),) = soon.log  # 캐릭터 칸은 그대로 둔다
+    assert how == "send" and message["ephemeral"] is True
+    assert soon.buttons == {"다시 시도": custom_id}
+    await press(mine, custom_id, at=11)
+    assert opened == [True, True]
+
+
+# ── 알림 ────────────────────────────────────────────────────────────────────
+
+
+async def test_alerts_show_what_is_on(mine):
+    clicked = await press(mine, me.ALERT_ID)
+    assert clicked.text == "DM으로 받을 알림\n누르면 켜지고 꺼져요"
+    assert clicked.buttons == {
+        "스케줄러 켜짐": "mm:me:alert:sch:off",
+        "썬데이 켜짐": "mm:me:alert:sunday:off",
+        "공지 꺼짐": "mm:me:alert:notice:on",
+        "뒤로": me.HOME_ID,
+    }
+    green, grey = discord.ButtonStyle.success, discord.ButtonStyle.secondary
+    assert [b.style for b in clicked.items] == [green, green, grey, grey]
+
+
+@pytest.mark.parametrize(
+    ("value", "call"),
+    [
+        ("sch:on", ("turn_on",)),
+        ("sch:off", ("clear_subscription",)),
+        ("sunday:on", ("subscribe_dm", "sunday")),
+        ("sunday:off", ("unsubscribe_dm", "sunday")),
+        ("notice:on", ("subscribe_dm", "notice")),
+        ("notice:off", ("unsubscribe_dm", "notice")),
+    ],
+)
+async def test_each_alert_is_changed_alone(mine, value, call):
+    clicked = await press(mine, f"mm:me:alert:{value}")
+    assert mine.calls == [call]
+    assert clicked.text.startswith("DM으로 받을 알림")
+
+
+async def test_the_scheduler_alert_needs_a_key(mine):
+    mine.key = NO_KEY
+    clicked = await press(mine, "mm:me:alert:sch:on")
+    assert mine.calls == []
+    assert clicked.text == "스케줄러 알림은 API 키가 있어야 받을 수 있어요"
+    assert clicked.buttons == {"시작하기": "mm:start:open", "뒤로": me.ALERT_ID}
+    await press(mine, "mm:me:alert:notice:on")
+    await press(mine, "mm:me:alert:sch:off")
+    assert mine.calls == [("subscribe_dm", "notice"), ("clear_subscription",)]
+
+
+# ── 참여 ────────────────────────────────────────────────────────────────────
+
+
+async def test_enhancement_and_destruction_news_are_separate(mine):
+    clicked = await press(mine, me.JOIN_ID)
+    assert clicked.text == "이 서버의 비교와 소식에 참여하고 있어요"
+    assert clicked.buttons == {
+        "강화 소식 켜짐": "mm:me:join:enhance:off",
+        "파괴 소식 꺼짐": "mm:me:join:destroy:on",
+        "참여 취소": me.LEAVE_ID,
+        "뒤로": me.HOME_ID,
+    }
+    await press(mine, "mm:me:join:enhance:off")
+    await press(mine, "mm:me:join:destroy:on")
+    assert mine.calls == [
+        ("set_history_news", GUILD_ID, ("enhance_news", False)),
+        ("set_history_news", GUILD_ID, ("destroy_news", True)),
+    ]
+
+
+async def test_leaving_and_joining_again(mine):
+    mine.member = None
+    clicked = await press(mine, me.LEAVE_ID)
+    assert mine.calls == [("leave", GUILD_ID)]
+    assert clicked.text == "아직 이 서버에 참여하지 않았어요"
+    assert clicked.buttons == {"참여하기": "mm:start:open", "뒤로": me.HOME_ID}
+
+
+async def test_a_participant_without_a_key_is_told_why_they_are_missing(mine):
+    mine.key = NO_KEY
+    clicked = await press(mine, me.JOIN_ID)
+    assert "지금은 비교와 소식에 나오지 않아요" in clicked.text
+    assert "시작하기" in clicked.buttons and "참여 취소" in clicked.buttons
+
+
+async def test_a_dead_key_leads_to_registering_it_again(mine):
+    """키가 무효면 어느 칸이든 같은 글과 `키 다시 등록` 이 나온다(#109)."""
+    mine.key = DEAD_KEY
+    joined = await press(mine, me.JOIN_ID)
+    assert "지금은 비교와 소식에 나오지 않아요" in joined.text
+    assert joined.buttons["키 다시 등록"] == "mm:start:key"
+    alert = await press(mine, "mm:me:alert:sch:on")
+    mine.characters = []
+    empty = await press(mine, me.CHARACTER_ID)
+    for clicked, back in ((alert, me.ALERT_ID), (empty, me.HOME_ID)):
+        assert clicked.text == texts.KEY_DEAD
+        assert clicked.buttons == {"키 다시 등록": "mm:start:key", "뒤로": back}
+    assert mine.calls == []
+
+
+# ── API 키 ──────────────────────────────────────────────────────────────────
+
+
+async def test_the_key_is_deleted_only_after_confirming(mine):
+    asked = await press(mine, me.DELETE_ID)
+    assert asked.text == (
+        "키를 삭제할까요?\n캐릭터, 알림, 모든 서버의 참여가 함께 삭제돼요"
+    )
+    assert asked.buttons == {"삭제": me.DELETE_YES_ID, "취소": me.API_KEY_ID}
+    assert asked.button("삭제").style is discord.ButtonStyle.danger
+    await press(mine, asked.buttons["취소"])
+    assert mine.calls == []
+    done = await press(mine, asked.buttons["삭제"])
+    assert mine.calls == [("delete_user", "키")]
+    assert done.text == texts.ME_DELETED
+    assert done.buttons == {"시작하기": "mm:start:open"}
+
+
+async def test_the_key_shows_its_state_and_day(mine):
+    # 한국 시각으로는 다음 날이다
+    mine.key = KeyInfo(KeyState.READY, datetime(2020, 12, 19, 16, tzinfo=timezone.utc))
+    clicked = await press(mine, me.API_KEY_ID)
+    assert clicked.text == "API 키\n**상태**　정상\n**등록**　2020년 12월 20일"
+    assert clicked.buttons == {
+        "키 바꾸기": "mm:start:key",
+        "키 삭제": me.DELETE_ID,
+        "뒤로": me.HOME_ID,
+    }
+    assert me._day(datetime.now(timezone.utc)).count("년") == 0
+
+
+async def test_a_dead_key_can_be_registered_again_or_deleted(mine):
+    mine.key = DEAD_KEY
+    clicked = await press(mine, me.API_KEY_ID)
+    assert clicked.text == "API 키\n**상태**　다시 등록 필요"
+    assert clicked.button("키 다시 등록").style is discord.ButtonStyle.primary
+    assert "키 삭제" in clicked.buttons
+
+
+async def test_without_a_key_my_saved_data_can_be_deleted(mine):
+    mine.key = NO_KEY
+    clicked = await press(mine, me.API_KEY_ID)
+    assert clicked.buttons == {
+        "API 키 등록": "mm:start:open",
+        "내 정보 삭제": me.DELETE_ID,
+        "뒤로": me.HOME_ID,
+    }
+    asked = await press(mine, me.DELETE_ID)
+    assert asked.text.startswith("내 정보를 삭제할까요?")
+    mine.saved = False
+    assert "내 정보 삭제" not in (await press(mine, me.API_KEY_ID)).buttons

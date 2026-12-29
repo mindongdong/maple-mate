@@ -84,16 +84,83 @@ WELCOME_NEWS_CHANNEL = "지금은 {channel}에 소식을 올리고 있어요"
 WELCOME_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
 WELCOME_GUIDE = "사용법"
 
-# ── 서버 설정 (#110) ────────────────────────────────────────────────────────
+# ── 서버 설정 (#110, #111) ────────────────────────────────────────────────────────
 
 SERVER_NEWS_PICK = "소식을 올릴 채널 고르기"
+SERVER = "서버 설정"
+SERVER_TITLE = "채널에 올릴 소식"
+SERVER_GUIDE = "채널을 비우면 보내지 않아요"
+SERVER_KINDS = {"news": "서버 소식", "notice": "공지", "sunday": "썬데이"}
+SERVER_PICK = "{kind} 채널"
+SERVER_NONE = "고르지 않음"
+SERVER_PICK_AGAIN = (
+    "참여자만 보던 방식이 없어져 소식이 멈췄어요. 소식을 올릴 채널을 골라 주세요"
+)
 SERVER_NEWS_SAVED = "이제 {channel}에 소식을 올려요"
-SERVER_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 사람만 바꿀 수 있어요"
+SERVER_MANAGER_ONLY = "서버 설정은 서버 관리 권한이 있는 사람만 바꿀 수 있어요"
 SERVER_WRONG_CHANNEL = "이 채널에는 소식을 올릴 수 없어요. 글 채널을 골라 주세요"
 SERVER_NEED_PERMISSIONS = (
     "{channel}에서 메이트에게 권한이 더 필요해요: {missing}\n"
     "권한을 추가한 뒤 다시 골라 주세요"
 )
+
+# ── 내 설정 (#111) ──────────────────────────────────────────────────────────
+
+ME = "내 설정"
+ME_MENU = "메이트 설정"  # 유저 우클릭 메뉴
+ME_BACK = "뒤로"
+ME_ON = "켜짐"
+ME_OFF = "꺼짐"
+
+ME_CHARACTER = "캐릭터"
+ME_CHARACTER_SUMMARY = "대표 {name}, 모두 {count}개"
+ME_CHARACTER_NONE = "없음"
+ME_CHARACTER_NOTE = "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
+ME_CHARACTER_NO_KEY = "API 키를 한 번 등록하면 캐릭터를 자동으로 가져와요"
+ME_CHARACTER_EMPTY = "아직 불러온 캐릭터가 없어요"
+ME_REPRESENTATIVE = "대표 캐릭터 바꾸기"
+ME_REPRESENTATIVE_AUTO = "자동"
+ME_REPRESENTATIVE_AUTO_NOTE = "레벨이 가장 높은 캐릭터"
+ME_SHOW = "보여 줄 캐릭터"
+ME_LEVEL = "내 캐릭터 레벨"
+ME_POWER = "내 캐릭터 전투력"
+ME_POWER_TOP = "레벨이 높은 {count}개만 보여 드려요"
+
+ME_ALERT = "알림"
+ME_ALERT_TITLE = "DM으로 받을 알림"
+ME_ALERT_GUIDE = "누르면 켜지고 꺼져요"
+ME_ALERTS = {"sch": "스케줄러", "sunday": "썬데이", "notice": "공지"}
+ME_ALERT_NEEDS_KEY = "스케줄러 알림은 API 키가 있어야 받을 수 있어요"
+
+ME_JOIN = "참여"
+ME_JOIN_SUMMARY = "이 서버에서 참여 중"
+ME_JOIN_SUMMARY_PAUSED = "이 서버에서 쉬는 중"
+ME_JOIN_SUMMARY_NONE = "참여 전"
+ME_JOINED = "이 서버의 비교와 소식에 참여하고 있어요"
+ME_JOIN_PAUSED = (
+    "쓸 수 있는 API 키가 없어 지금은 비교와 소식에 나오지 않아요."
+    " 키를 등록하면 참여가 그대로 돌아와요"
+)
+ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
+ME_JOIN_NEWS = {"enhance": "강화 소식", "destroy": "파괴 소식"}
+ME_LEAVE = "참여 취소"
+
+ME_KEY = "API 키"
+ME_KEY_OK = "정상"
+ME_KEY_INVALID = "다시 등록 필요"
+ME_KEY_NONE = "미등록"
+ME_KEY_STATE = "상태"
+ME_KEY_REGISTERED = "등록"
+ME_KEY_REGISTER = "API 키 등록"
+ME_KEY_CHANGE = "키 바꾸기"
+ME_KEY_DELETE = "키 삭제"
+ME_KEY_DELETE_TITLE = "키를 삭제할까요?"
+ME_DATA_DELETE = "내 정보 삭제"
+ME_DATA_DELETE_TITLE = "내 정보를 삭제할까요?"
+ME_DELETE_GUIDE = "캐릭터, 알림, 모든 서버의 참여가 함께 삭제돼요"
+ME_DELETE_YES = "삭제"
+ME_DELETE_NO = "취소"
+ME_DELETED = "모두 삭제했어요. 다시 쓰고 싶을 때 언제든 시작할 수 있어요"
 
 # ── 참여하지 않은 서버. `/키등록` 이 있으면 키 등록 버튼이 붙는다 ────────────
 

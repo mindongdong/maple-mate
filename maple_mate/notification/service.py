@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import func
@@ -213,6 +213,52 @@ async def set_sunday_alert(
         await session.commit()
 
 
+_CHANNEL_ALERTS = {
+    KIND_NOTICE: ChannelSettings.notice_alert,
+    KIND_SUNDAY: ChannelSettings.sunday_alert,
+}
+
+
+async def alert_channels(
+    session_factory: async_sessionmaker[AsyncSession], guild_id: int, kind: str
+) -> list[int]:
+    """이 서버에서 그 알림(`KIND_*`)을 켠 채널. 옛 설정이면 여러 곳일 수 있다."""
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(ChannelSettings.channel_id)
+            .where(
+                ChannelSettings.guild_id == guild_id, _CHANNEL_ALERTS[kind].is_(True)
+            )
+            .order_by(ChannelSettings.channel_id)
+        )
+        return list(rows)
+
+
+async def set_alert_channel(
+    session_factory: async_sessionmaker[AsyncSession],
+    guild_id: int,
+    kind: str,
+    channel_id: int | None,
+) -> None:
+    """그 알림을 이 채널 한 곳에만 켠다. None 이면 끈다. 다른 알림의 값은 그대로다(ADR-0034 결정 15)."""
+    alert = _CHANNEL_ALERTS[kind].key
+    async with session_factory() as session:
+        await session.execute(
+            update(ChannelSettings)
+            .where(ChannelSettings.guild_id == guild_id)
+            .values({alert: False})
+        )
+        if channel_id is not None:
+            await session.execute(
+                pg_insert(ChannelSettings)
+                .values(guild_id=guild_id, channel_id=channel_id, **{alert: True})
+                .on_conflict_do_update(
+                    index_elements=["guild_id", "channel_id"], set_={alert: True}
+                )
+            )
+        await session.commit()
+
+
 # ── 개인 DM 구독 (user_notification, ADR-0017·0035) ─────────────────────────
 
 
@@ -247,6 +293,19 @@ async def unsubscribe_dm(
         )
         await session.commit()
     return (result.rowcount or 0) > 0
+
+
+async def dm_kinds(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> set[str]:
+    """이 유저가 켠 개인 DM 알림의 kind."""
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(UserNotification.kind).where(
+                UserNotification.discord_user_id == discord_user_id
+            )
+        )
+        return set(rows)
 
 
 async def dm_subscriber_users(

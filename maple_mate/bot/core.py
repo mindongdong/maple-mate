@@ -129,6 +129,7 @@ class MapleMateBot(discord.Client):
             from ..onboarding.start import handle_component as handle_start
             from ..panel.commands import handle_component as handle_panel
             from ..scheduler.commands import handle_component as handle_scheduler
+            from ..settings.me import handle_component as handle_me
             from ..settings.server import handle_component as handle_server
 
             await register_prompt.handle_component(interaction)
@@ -136,6 +137,7 @@ class MapleMateBot(discord.Client):
             await handle_news(interaction)
             await handle_compare(interaction)
             await handle_start(interaction)
+            await handle_me(interaction)
             await handle_server(interaction)
             await handle_scheduler(interaction)
         elif interaction.type is discord.InteractionType.modal_submit:
@@ -167,6 +169,7 @@ class MapleMateBot(discord.Client):
         from ..panel.commands import setup as setup_panel
         from ..registration.commands import setup as setup_registration
         from ..scheduler.commands import setup as setup_scheduler
+        from ..settings.me import setup as setup_me
         from ..union.commands import setup as setup_union
 
         setup_compare(self)  # /비교
@@ -182,6 +185,7 @@ class MapleMateBot(discord.Client):
         setup_news(self)  # /소식알림 · /소식설정
         setup_guide(self)  # /가이드 (봇 기능 안내 · /핑 흡수)
         setup_panel(self)  # /패널 · 유저 우클릭 메뉴 (명령 입력 없는 진입점)
+        setup_me(self)  # 유저 우클릭 `메이트 설정`
 
     async def on_ready(self) -> None:
         user = self.user

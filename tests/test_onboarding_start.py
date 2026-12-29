@@ -206,7 +206,7 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     server.fill(2)
     guide = await _press(server, start.OPEN_ID)
     assert guide.steps == ["change"]
-    assert labels(guide.result) == ["API 키 입력", "키 발급하러 가기"]
+    assert labels(guide.result) == ["API 키 입력", "키 발급하러 가기", "내 설정"]
 
     asked = await _press(server, start.KEY_ID)
     assert asked.log == [] and isinstance(asked.modals[0], start.KeyModal)
@@ -220,7 +220,11 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     ]
     consent = submitted.result
     assert [f.filename for f in files(consent)] == ["characters.png"]
-    assert custom_ids(consent) == {"참여하기": start.JOIN_ID, "나중에": start.LATER_ID}
+    assert custom_ids(consent) == {
+        "참여하기": start.JOIN_ID,
+        "나중에": start.LATER_ID,
+        "내 설정": "mm:me:home",
+    }
     assert account.joined == []
 
     joined = await _press(server, start.JOIN_ID)

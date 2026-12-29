@@ -157,8 +157,15 @@ flowchart LR
   | `mm:pair:<분야>:<월드>:<ID>:<ID>` | `나와 비교`로 연 둘이 선 카드 |
   | `mm:item:<화면>:<분야>:<월드>:<ID들>:<부위>` | 결정 7에서 정한 사람들의 아이템. 화면은 `compare`나 `pair`이고, 분야와 함께 돌아갈 곳이다. 부위를 메뉴로 고르면 값으로 온다. 네 명이면 ID만 79자라 100자 상한에 맞게 값을 줄인다 |
   | `mm:invite` | 친구 초대하기 |
-  | `mm:me:<칸>` | 내 설정 |
-  | `mm:server:<칸>` | 서버 설정 |
+  | `mm:me:home` | 내 설정. 칸의 `뒤로`도 같다. 표에 없는 `mm:me:` 값도 여기를 연다 |
+  | `mm:me:char`, `mm:me:alert`, `mm:me:join`, `mm:me:key` | 캐릭터, 알림, 참여, API 키 칸 |
+  | `mm:me:char:rep`, `mm:me:char:show` | 대표 캐릭터, 보여 줄 캐릭터 메뉴. 값은 `ocid`이고 대표는 `auto`도 있다 |
+  | `mm:me:char:level`, `mm:me:char:power` | 내 캐릭터끼리의 레벨, 전투력 |
+  | `mm:me:alert:<종류>:<on\|off>` | DM 알림. 종류는 `sch`, `sunday`, `notice`. 누르면 적힌 값이 된다 |
+  | `mm:me:join:<enhance\|destroy>:<on\|off>`, `mm:me:join:leave` | 강화 소식과 파괴 소식, 참여 취소 |
+  | `mm:me:key:delete`, `mm:me:key:delete:yes` | 삭제 확인, 삭제 |
+  | `mm:server:home` | 서버 설정 |
+  | `mm:server:news`, `mm:server:notice`, `mm:server:sunday` | 채널 메뉴. 비우면 그 종류를 끈다 |
 
 - **`나와 비교` 카드와 아이템의 버튼에는 비교하는 사람의 ID를 모두 담는다.** 상대가 눌러도 자기 자신과 비교되지 않는다. 누를 때 그
   사람들이 아직 이 서버의 참여자인지 다시 확인하고, 아니면 안내만 한다.

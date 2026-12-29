@@ -53,10 +53,12 @@ async def test_the_welcome_has_the_channel_menu_and_the_start_button(news):
     )
     assert embed.footer.text == "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
 
-    menu, start, scheduler, guide = message["view"].children
+    menu, start, mine, scheduler, guide = message["view"].children
     assert menu.custom_id == "mm:server:news"
     assert (start.label, start.custom_id) == ("시작하기", "mm:start:open")
     assert start.style is discord.ButtonStyle.primary
+    assert (mine.label, mine.custom_id) == ("내 설정", "mm:me:home")
+    assert mine.style is discord.ButtonStyle.secondary
     assert scheduler.label == "DM에서 스케줄러 열기"
     assert scheduler.custom_id == "mm:sch:open"
     assert scheduler.style is discord.ButtonStyle.secondary
