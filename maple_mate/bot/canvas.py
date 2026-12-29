@@ -79,10 +79,12 @@ _FACE_Y = 154  # 원본에서 얼굴 중심
 
 def _load_fonts(size: int) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
     """(본문 Regular, 헤더/강조 Bold) 폰트. 후보를 순회하고 모두 실패하면 기본 폰트."""
+    # 기본값은 시스템에 libfribidi 가 있는지에 따라 글자 자리가 달라진다 (#98).
+    basic = ImageFont.Layout.BASIC
     for reg_path, reg_idx, bold_path, bold_idx in _FONT_CANDIDATES:
         try:
-            regular = ImageFont.truetype(reg_path, size, index=reg_idx)
-            bold = ImageFont.truetype(bold_path, size, index=bold_idx)
+            regular = ImageFont.truetype(reg_path, size, reg_idx, layout_engine=basic)
+            bold = ImageFont.truetype(bold_path, size, bold_idx, layout_engine=basic)
             return regular, bold
         except OSError:
             continue
@@ -144,14 +146,24 @@ class Canvas:
         )
 
     def printable(self, text: str) -> str:
-        """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다."""
+        """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다.
+
+        글꼴에 있어도 그려지는 것이 없는 글자는 빈칸으로 본다.
+        """
         font = self.font(SIZE_NAME, True)
         missing = bytes(font.getmask("\U0010ffff"))
-        kept = (c for c in text if c == " " or bytes(font.getmask(c)) != missing)
-        return " ".join("".join(kept).split())
+        kept = ""
+        for letter in text:
+            mask = font.getmask(letter)
+            if mask.getbbox() is None:
+                kept += " "
+            elif bytes(mask) != missing:
+                kept += letter
+        return " ".join(kept.split())
 
     def fit(self, text: str, size: int, bold: bool, limit: int) -> str:
-        """폭을 넘으면 말줄임표로 줄인다(긴 서버 별명)."""
+        """그릴 수 있는 글자만 남기고, 폭을 넘으면 말줄임표로 줄인다."""
+        text = self.printable(text)
         if self.width(text, size, bold) <= limit:
             return text
         while text and self.width(text + "…", size, bold) > limit:

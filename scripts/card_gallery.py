@@ -1,20 +1,25 @@
-"""카드 변형과 상태 화면을 한 장에 모은다 (#97). 이름과 수치는 지어낸 값이다.
+"""모든 카드와 상태 화면을 파일로 뽑고 기준 이미지와 견준다 (#97, #98).
+
+이름과 수치는 지어낸 값이고 캐릭터 그림은 `site/scripts/characters/` 에 있는 것만 쓴다.
 
 실행(레포 루트):
-    PYTHONPATH=. uv run python scripts/card_gallery.py
+    PYTHONPATH=. uv run python scripts/card_gallery.py            # .cards/ 에 원본과 gallery.png
+    PYTHONPATH=. uv run python scripts/card_gallery.py --update   # 기준 이미지 tests/cards/ 도
 """
 
 from __future__ import annotations
 
+import argparse
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import discord
-from PIL import Image
+from PIL import Image, ImageChops, ImageSequence
 
 from maple_mate.bot import status
 from maple_mate.bot.canvas import (
+    ACCENT,
     IMG_BG,
     NAME,
     PANEL,
@@ -25,6 +30,11 @@ from maple_mate.bot.canvas import (
     WIDTH,
     Canvas,
 )
+from maple_mate.bot.character_card import (
+    CharacterTile,
+    render_character_list,
+    render_registered,
+)
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
@@ -33,8 +43,10 @@ from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 
 _ROOT = Path(__file__).resolve().parents[1]
-_OUT = _ROOT / "docs/mockups/card-variants/gallery.png"
+OUT = _ROOT / ".cards"
+BASELINES = _ROOT / "tests/cards"
 _CHARACTERS = _ROOT / "site/scripts/characters"
+UPDATE = "의도한 변경이면 `PYTHONPATH=. uv run python scripts/card_gallery.py --update`"
 
 LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
 CHALLENGERS = "챌린저스"
@@ -98,12 +110,33 @@ def _solo(name="단풍이", value="2억 8700만", look="mage", **kwargs) -> byte
     return render_solo(name, "Lv.285 (34%)", "전투력", value, image=image, **kwargs)
 
 
-def _hardest_podium() -> bytes:
+def _news(behind: int, ahead: int, gap: str, caption: str, badge=None) -> bytes:
+    """소식의 두 사람 카드. 점과 격차는 주황, 이름은 흰색이다."""
+    runners = []
+    for place in (behind, ahead):
+        name, *_, look, _ = _FRIENDS[place - 1]
+        value = 288.9 - place * 0.35
+        detail = f"Lv.{int(value)} ({int(value % 1 * 100)}%) · {place}위"
+        dot = place == ahead
+        runners.append(Runner(name, detail, value, _picture(look), accent_dot=dot))
+    return render_race_card(RaceCard(runners, [Gap(gap, True)], caption, badge))
+
+
+def _characters(count: int) -> bytes:
+    """본서버 먼저. 본서버와 챌린저스에 대표가 하나씩 있다."""
+    mains = 2 if count == 3 else 8
+    tiles = [
+        CharacterTile(name, 288 - i * 3, i >= mains, i in (0, mains), _picture(look))
+        for i, (name, *_, look, _) in enumerate(_FRIENDS[:count])
+    ]
+    return render_character_list(tiles, 10)
+
+
+def _hardest_podium(*ranks: int, cells=()) -> bytes:
     stands = [
         Stand(LONG, LONG * 2, BIG, 1, rank, tied=True, accent=rank == 1, mine=True)
-        for rank in (2, 1, 3)
+        for rank in ranks
     ]
-    cells = [RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)]
     return _podium(*stands, cells=cells, badge=f"{CHALLENGERS} · {STALE}")
 
 
@@ -116,6 +149,16 @@ def _hardest_level() -> bytes:
     )
 
 
+def _hardest_news() -> bytes:
+    runners = [Runner(LONG, "Lv.299 (99%) · 19위", 299 + i / 3, None) for i in range(2)]
+    gaps = [Gap("100.5레벨 차", True)]
+    return render_race_card(RaceCard(runners, gaps, "전에는 100.5레벨 차", CHALLENGERS))
+
+
+def _hardest_characters() -> bytes:
+    return render_character_list([CharacterTile(LONG, 300, True, True)] * 10, 10)
+
+
 def _hardest_page() -> bytes:
     cells = [
         RankCell(r, LONG, BIG, None, True, r == 1, r == 100)
@@ -124,13 +167,15 @@ def _hardest_page() -> bytes:
     return render_rank_page("전투력 전체 순위", 120, cells)
 
 
-# 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 전 카드 갤러리(#98)가 이어 쓴다.
+# 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
+# 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "한 명": lambda: _solo(caption="친구가 참여하면 여기에서 함께 비교해요"),
     "한 명, 마지막 값": lambda: _solo(badge=STALE),
     "한 명, 긴 이름과 그림 없음": lambda: _solo(LONG, BIG, None, badge=CHALLENGERS),
     "두 명": lambda: _podium(_stand(2, mine=True), _stand(1)),
     "두 명, 1위 없음": lambda: _podium(_stand(7, top=6), _stand(6, top=6, mine=True)),
+    "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1),
     "두 명, 레벨": lambda: _level(2, 1, me=2, badge=STALE),
     "시상대, 내가 2위": lambda: _podium(_stand(2, mine=True), _stand(1), _stand(3)),
     "시상대, 내가 6위": lambda: _podium(
@@ -155,7 +200,14 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _stand(3, tied=True),
         cells=[_cell(4, value="3억 2400만", rank=3, tied=True, mine=True), _cell(5)],
     ),
-    "시상대, 긴 이름과 그림 없음": _hardest_podium,
+    "시상대, 긴 이름과 그림 없음": lambda: _hardest_podium(
+        2,
+        1,
+        3,
+        cells=[
+            RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)
+        ],
+    ),
     "레벨, 1위 있음": lambda: _level(
         3, 2, 1, me=2, caption="지난 7일 동안 0.4레벨 올랐어요"
     ),
@@ -169,6 +221,16 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], badge=STALE
     ),
     "전체 순위, 긴 이름과 그림 없음": _hardest_page,
+    "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
+    "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
+    "소식, 긴 이름과 그림 없음": _hardest_news,
+    "캐릭터 목록, 3명": lambda: _characters(3),
+    "캐릭터 목록, 10명": lambda: _characters(10),
+    "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,
+    "등록 완료": lambda: render_registered("단풍이", 285, "스카니아", _picture("mage")),
+    "등록 완료, 긴 이름과 그림 없음": lambda: render_registered(
+        LONG, 300, "챌린저스4", None
+    ),
     "빈 상태": lambda: status.empty("API 키를 한 번 등록하면 바로 비교할 수 있어요"),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
     "오류": lambda: status.error("지금은 넥슨 점검 중이라 새로 불러올 수 없어요"),
@@ -196,17 +258,64 @@ def _embed(embed: discord.Embed) -> Image.Image:
     return c.image
 
 
-def sheet(samples: dict[str, Callable[[], bytes | discord.Embed]]) -> Image.Image:
-    """예시를 세 줄로 늘어놓는다. 가장 짧은 줄부터 채운다."""
+def _frames(sample: bytes | discord.Embed) -> list[Image.Image]:
+    if isinstance(sample, discord.Embed):
+        return [_embed(sample)]
+    image = Image.open(io.BytesIO(sample))
+    return [frame.convert("RGB") for frame in ImageSequence.Iterator(image)]
+
+
+def snapshot(sample: bytes | discord.Embed) -> Image.Image:
+    """기준 이미지 — 논리 크기로 줄인 모든 프레임을 위에서 아래로 잇는다."""
+    frames = [frame.reduce(SCALE) for frame in _frames(sample)]
+    width, height = frames[0].size
+    strip = Image.new("RGB", (width, height * len(frames)))
+    for i, frame in enumerate(frames):
+        strip.paste(frame, (0, i * height))
+    return strip.quantize(256)
+
+
+def compare(
+    name: str, before: Image.Image, now: Image.Image, folder: Path = OUT / "diff"
+) -> str | None:
+    """완전히 같으면 None. 다르면 folder 에 `기준 | 지금 | 달라진 곳`을 남기고 알릴 말을 준다."""
+    size = tuple(map(max, before.size, now.size))
+    pictures = [Image.new("RGB", size, IMG_BG) for _ in range(2)]
+    for picture, image in zip(pictures, (before, now), strict=True):
+        picture.paste(image.convert("RGB"))
+    red, green, blue = ImageChops.difference(*pictures).split()
+    difference = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    if before.size == now.size and difference.getbbox() is None:
+        (folder / f"{name}.png").unlink(missing_ok=True)
+        return None
+    # 한 곳이 바뀌면 팔레트가 달라져 나머지도 조금씩 움직인다. 눈에 띄는 곳만 칠한다.
+    changed = difference.point(lambda v: 255 * (v > 8))
+    if changed.getbbox() is None:
+        changed = difference.point(lambda v: 255 * (v > 0))
+    marked = pictures[1].point(lambda v: v // 3)
+    marked.paste(ACCENT, mask=changed)
+    folder.mkdir(parents=True, exist_ok=True)
+    joined = Image.new("RGB", (size[0] * 3, size[1]))
+    for i, picture in enumerate([*pictures, marked]):
+        joined.paste(picture, (i * size[0], 0))
+    joined.save(folder / f"{name}.png")
+
+    if before.size != now.size:
+        what = "크기가 {}x{}에서 {}x{}로 달라졌다".format(*before.size, *now.size)
+    else:
+        x1, y1, x2, y2 = changed.getbbox()
+        count = changed.histogram()[255]
+        what = f"({x1}, {y1})-({x2}, {y2})에서 {count}픽셀이 달라졌다"
+    return f"{name}: {what}. 그림은 {folder / name}.png. {UPDATE}"
+
+
+def sheet(samples: Mapping[str, bytes | discord.Embed]) -> Image.Image:
+    """그린 결과를 세 줄로 늘어놓는다. 가장 짧은 줄부터 채운다."""
     pad, head = 40, 44
     width = WIDTH // SCALE
     placed, bottoms = [], [pad] * 3
-    for name, draw in samples.items():
-        sample = draw()
-        if isinstance(sample, bytes):
-            image = Image.open(io.BytesIO(sample)).convert("RGB")
-        else:
-            image = _embed(sample)
+    for name, sample in samples.items():
+        image = _frames(sample)[0]
         column = bottoms.index(min(bottoms))
         placed.append((name, image, pad + column * (width + pad), bottoms[column]))
         bottoms[column] += head + image.height / SCALE**2 + pad
@@ -219,6 +328,35 @@ def sheet(samples: dict[str, Callable[[], bytes | discord.Embed]]) -> Image.Imag
     return c.image
 
 
+def _emptied(folder: Path) -> Path:
+    """없어진 예시의 그림이 남지 않게 비운 폴더."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in folder.iterdir():
+        if path.suffix in {".png", ".gif"}:
+            path.unlink()
+    return folder
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="모든 카드를 .cards/ 에 뽑는다")
+    parser.add_argument("--update", action="store_true", help="기준 이미지도 새로 쓴다")
+    update = parser.parse_args(argv).update
+    drawn = {name: draw() for name, draw in SAMPLES.items()}
+    out = _emptied(OUT)
+    for name, sample in drawn.items():
+        if isinstance(sample, discord.Embed):
+            _embed(sample).save(out / f"{name}.png")
+        else:
+            suffix = "gif" if sample.startswith(b"GIF") else "png"
+            (out / f"{name}.{suffix}").write_bytes(sample)
+    sheet(drawn).save(out / "gallery.png")
+    print(f"{len(drawn)}장과 gallery.png: {out}")
+    if update:
+        baselines = _emptied(BASELINES)
+        for name, sample in drawn.items():
+            snapshot(sample).save(baselines / f"{name}.png", optimize=True)
+        print(f"기준 이미지: {baselines}")
+
+
 if __name__ == "__main__":
-    sheet(SAMPLES).save(_OUT, optimize=True)
-    print(_OUT)
+    main()

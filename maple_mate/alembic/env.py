@@ -36,7 +36,10 @@ database_url = os.environ.get("DATABASE_URL")
 if database_url:
     # 운영(Render)은 postgresql:// 를 주므로 asyncpg 로 정규화 — async_engine_from_config 가
     # 동기 드라이버(psycopg2, 미설치)로 떨어지지 않게 한다.
-    config.set_main_option("sqlalchemy.url", normalize_db_url(database_url))
+    # 설정 파일 문법에서 % 는 특수 문자라 두 번 쓴다(비밀번호를 인코딩하면 들어간다).
+    config.set_main_option(
+        "sqlalchemy.url", normalize_db_url(database_url).replace("%", "%%")
+    )
 
 target_metadata = Base.metadata
 

@@ -17,7 +17,7 @@ from ..dependencies import Deps
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import prompt as register_prompt
-from . import command_links, emojis
+from . import command_links, emojis, texts
 from .comparison import TooManyTargets
 from .cooldowns import cooldown_embed
 from .embeds import make_embed
@@ -26,10 +26,6 @@ log = logging.getLogger(__name__)
 
 # 디스코드가 연결을 끊고 다시 붙는 일은 평소에도 있다. 이보다 길어야 끊긴 것으로 본다.
 DISCONNECT_GRACE = 60.0
-
-_MSG_OLD_COMMAND = (
-    "없어졌거나 바뀐 명령이에요. 지금 쓸 수 있는 명령은 `/가이드`에서 볼 수 있어요."
-)
 
 
 async def on_app_command_error(
@@ -61,7 +57,7 @@ async def on_app_command_error(
         log.warning("없어졌거나 바뀐 명령 실행: %s", error)
         if interaction.type is discord.InteractionType.application_command:
             await interaction.response.send_message(
-                embed=make_embed("명령 안내", _MSG_OLD_COMMAND), ephemeral=True
+                embed=make_embed("명령 안내", texts.OLD_COMMAND), ephemeral=True
             )
         return
     command = interaction.command.qualified_name if interaction.command else "?"

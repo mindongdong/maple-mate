@@ -159,8 +159,8 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   // ---- 6-2. /키등록 ---- 🎬⑤ (PR2: /tutorial/key-register.mp4)
   {
     chapter: 'API 키',
-    title: '/키등록 으로 붙여넣으면 끝',
-    sub: '입력은 본인에게만 보여요. 키는 암호화해 보관해요.',
+    title: '/키등록 입력창에 붙여넣으면 끝',
+    sub: '입력창은 본인에게만 보여요. 키는 암호화해 보관해요.',
     media: {
       type: 'video',
       src: null, // PR2: '/tutorial/key-register.mp4' + poster '/tutorial/key-register-poster.png'

@@ -96,7 +96,7 @@ async def main() -> None:
     date_iso = (
         sys.argv[1] if len(sys.argv) > 1 else datetime.now(KST).date().isoformat()
     )
-    print(f"date={date_iso}  key={key[:4]}…{key[-4:]}")
+    print(f"date={date_iso}")
 
     async with NexonClient(config.nexon_app_key) as nexon:
         resets = await nexon.potential_history(key, date_iso)

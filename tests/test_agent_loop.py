@@ -390,6 +390,7 @@ def test_waits_for_the_owner():
     "file",
     [
         {"filename": "maple_mate/alembic/versions/x.py", "patch": "+1"},
+        {"filename": "alembic.ini", "patch": "+1"},
         {"filename": "maple_mate/security/crypto.py", "patch": "+1"},
         {
             "filename": "maple_mate/crypto.py",
@@ -427,6 +428,14 @@ def test_waits_for_the_owner():
 )
 def test_sensitive_files_need_the_owner(file):
     assert verdict(files=[file]) == "approval"
+
+
+def test_red_migration_gate_waits_for_the_owner_instead_of_failing():
+    """관문은 승인 뒤에도 빨갛다. CI 실패로 세면 승인 대기까지 가지 못한다 (#138)."""
+    files = [{"filename": "maple_mate/alembic/versions/x.py", "patch": "+1"}]
+    checks = runs(**{"migration-gate": "failure"})
+    assert loop.ci_state(checks, loop.required_jobs(files)) == "success"
+    assert verdict(files=files, checks=checks) == "approval"
 
 
 def test_ordinary_files_do_not_need_the_owner():

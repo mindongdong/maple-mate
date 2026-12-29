@@ -43,7 +43,7 @@ def render_solo(
     c = Canvas(WIDTH, height)
     c.character(load_character(image), 212, _FLOOR, zoom=3.5, half=42, height=80)
     c.box(64, _FLOOR, 360, _FLOOR + 3, 1, LINE)
-    name = c.fit(c.printable(name), SIZE_HERO, True, WIDTH - _TEXT_X - _PAD)
+    name = c.fit(name, SIZE_HERO, True, WIDTH - _TEXT_X - _PAD)
     c.text(_TEXT_X, 84, name, SIZE_HERO, NAME, bold=True, anchor="la")
     c.text(_TEXT_X, 129, detail, SIZE_BODY, TEXT, anchor="la")
     c.text(_TEXT_X, 186, label, SIZE_SMALL, MUTED, anchor="la")

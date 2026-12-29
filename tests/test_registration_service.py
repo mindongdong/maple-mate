@@ -133,6 +133,23 @@ async def test_verify_and_encrypt_api_error_returns_message():
     assert enc is None and "잠시 후" in err
 
 
+@pytest.mark.parametrize(
+    "key", ["", "fake key", "fake\nkey", "가짜키", "fake\x00key", "f" * 201]
+)
+async def test_verify_and_encrypt_rejects_impossible_key_without_a_call(key):
+    nexon = FakeNexon(raise_on_verify=AssertionError("넥슨을 부르면 안 된다"))
+    enc, err = await service.verify_and_encrypt_key(nexon, CIPHER, key)
+    assert enc is None and "무효" in err
+
+
+async def test_verify_and_encrypt_accepts_longest_key():
+    key = "live_" + "f" * 195
+    enc, err = await service.verify_and_encrypt_key(
+        FakeNexon(valid_keys={key: True}), CIPHER, key
+    )
+    assert err is None and CIPHER.decrypt(enc) == key
+
+
 # ── 솔로 비교(/내캐릭터) 캐릭터 타깃 해석 (ADR-0018) ─────────────────────────
 
 

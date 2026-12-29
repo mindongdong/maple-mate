@@ -53,6 +53,17 @@ def test_config_is_frozen():
         cfg.discord_bot_token = "x"  # type: ignore[misc]
 
 
+def test_config_repr_hides_secrets():
+    secrets = {
+        k: f"fake-{k}-value"
+        for k in _VALID
+        if k not in ("ADMIN_CHANNEL_ID", "DEV_GUILD_ID")
+    }
+    shown = repr(Config.from_env({**_VALID, **secrets}))
+    assert "123" in shown
+    assert not [k for k, value in secrets.items() if value in shown]
+
+
 def test_dev_guild_id_absent_is_none():
     # 운영 배포: DEV_GUILD_ID 미설정 → 기동 성공 + None(글로벌 동기화).
     env = {k: v for k, v in _VALID.items() if k != "DEV_GUILD_ID"}
