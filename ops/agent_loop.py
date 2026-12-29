@@ -37,8 +37,17 @@ MAX_ERRORS = 3  # 같은 결과를 옮기다 난 예외
 MAX_CUTS = 5  # 실패로 세지 않는 끊김, 이슈마다
 MAX_TITLE, MAX_RESULT = 256, 60_000  # GitHub의 한도는 제목 256자, 글 65,536자
 SESSION_SECONDS = 8 * 3600
+STALL_SECONDS = 3 * 3600  # 한 이슈에서 이만큼 멈춰 있으면 이슈에 남긴다
 COMMAND_SECONDS = 300  # gh와 git 한 번
 CI_CHECKS, CI_INTERVAL = 120, 30  # 60분
+# 단계마다 쓸 모델. 앞의 모델이 한도에 막히면 다음 것으로 그 단계를 이어 간다
+MODELS = {
+    "plan": ("fable", "opus"),
+    "design": ("opus",),
+    "dev": ("opus",),
+    "review": ("fable", "opus"),
+}
+EFFORT = "high"
 CAP = 85  # 사용률 %. 넘지 않을 선 90에서 돌던 세션이 더 쓸 몫을 뺐다
 KST = timezone(timedelta(hours=9))
 
@@ -761,44 +770,93 @@ def read_windows(lines: Iterable[str]) -> dict[str, tuple[int, float]]:
             info = json.loads(line)["rate_limit_info"]
             windows = {info.get("rateLimitType"): info}
             windows |= info.get("unifiedWindows") or {}
-            for name, window in windows.items():
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        for name, window in windows.items():
+            try:
                 used, reset = window.get("utilization"), window.get("resetsAt")
                 if window.get("status") == "rejected":
                     used = max(used or 0, 1)
                 # overage는 유료 추가 사용량이다. 초기화 시각이 없으면 영영 멈출 수 있어 뺀다
                 if name != "overage" and used is not None and reset is not None:
-                    found[str(name)] = (round(used * 100), float(reset))
-        except (ValueError, TypeError, KeyError, AttributeError):
-            continue
+                    reset = float(reset)
+                    datetime.fromtimestamp(reset, KST)  # 시각이 될 수 없으면 버린다
+                    found[str(name)] = (round(used * 100), reset)
+            except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+                continue
     return found
+
+
+def usage_logs() -> list[tuple[float, dict[str, tuple[int, float]]]]:
+    """사용률이 든 최근 세션 기록 20개의 수정 시각과 창별 값. 새것부터."""
+    found = []
+    logs = [(log.stat().st_mtime, log) for log in (HOME / "logs").glob("*.jsonl")]
+    for at, log in sorted(logs, reverse=True):
+        with log.open(encoding="utf-8", errors="replace") as lines:
+            windows = read_windows(lines)
+        if windows:
+            found.append((at, windows))
+        if len(found) == 20:
+            break
+    return found
+
+
+def usage_read_at() -> float | None:
+    """사용률을 마지막으로 읽은 시각."""
+    return next((at for at, _ in usage_logs()), None)
 
 
 def usage(now: float) -> dict[str, tuple[int, float]]:
     """최근 세션 기록의 창별 사용률. 초기화 시각이 지난 창은 0. 비었으면 읽지 못한 것이다."""
-    logs = sorted((HOME / "logs").glob("*.jsonl"), key=lambda log: log.stat().st_mtime)
     found = {}
-    for log in logs[-20:]:
-        with log.open(encoding="utf-8", errors="replace") as lines:
-            found |= read_windows(lines)
+    for _, windows in reversed(usage_logs()):
+        found |= windows
     return {
         name: (used if reset > now else 0, reset)
         for name, (used, reset) in found.items()
     }
 
 
-def resume_at(windows: dict[str, tuple[int, float]]) -> float | None:
-    """상한에 닿았으면 다시 시작할 시각."""
-    return max((reset for used, reset in windows.values() if used >= CAP), default=None)
+def limits(window: str, model: str) -> bool:
+    """이 창이 이 모델을 막는가. 5시간과 주간은 모든 모델이 함께 쓴다.
+
+    나머지는 모델 하나의 한도다. Fable의 창 이름은 문서에 없어, 모르는 창은 Fable의 것으로
+    본다. 틀려도 Opus로 이어 갈 뿐 멈추지 않는다.
+    """
+    if window in ("five_hour", "seven_day"):
+        return True
+    others = {"seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}
+    return others.get(window, "fable") == model
 
 
-def usage_text(windows: dict[str, tuple[int, float]]) -> str:
+def resume_at(windows: dict[str, tuple[int, float]], model: str) -> float | None:
+    """이 모델이 상한에 닿았으면 다시 쓸 수 있는 시각."""
+    return max(
+        (
+            reset
+            for name, (used, reset) in windows.items()
+            if used >= CAP and limits(name, model)
+        ),
+        default=None,
+    )
+
+
+def usage_text(
+    windows: dict[str, tuple[int, float]], read_at: float | None = None
+) -> str:
     if not windows:
         return "읽지 못했다. 세션은 한 번에 하나만 돈다"
     names = {"five_hour": "5시간", "seven_day": "주간"}
+    names["seven_day_overage_included"] = "Fable 주간"
     text = ", ".join(f"{names.get(n, n)} {used}%" for n, (used, _) in windows.items())
-    if until := resume_at(windows):
+    if read_at:
+        text += f" ({datetime.fromtimestamp(read_at, KST):%m/%d %H:%M}에 읽음)"
+    if until := resume_at(windows, "opus"):
         at = datetime.fromtimestamp(until, KST)
         text += f". {CAP}%에 닿아 {at:%m/%d %H:%M}까지 새 세션을 열지 않는다"
+    elif until := resume_at(windows, "fable"):
+        at = datetime.fromtimestamp(until, KST)
+        text += f". `fable`은 {CAP}%에 닿아 {at:%m/%d %H:%M}까지 `opus`로 한다"
     return text
 
 
@@ -808,8 +866,16 @@ def usage_text(windows: dict[str, tuple[int, float]]) -> str:
 def last_word(comments: list[dict]) -> str:
     """막힌 이유가 적힌 댓글: 루프가 남긴 마지막 질문·승인·실패, 없으면 마지막 댓글."""
     texts = [item["body"] for item in comments if trusted(item)]
-    marked = [t for t in texts if re.match(r"<!-- loop:(?!done)", t)]
+    marked = [t for t in texts if re.match(r"<!-- loop:(?!done|stall|model)", t)]
     return (marked or texts or ["이유를 적은 댓글이 없다"])[-1]
+
+
+def stalled(comments: list[dict]) -> str | None:
+    """루프의 마지막 댓글이 멈춤이면 그 글. 그 뒤에 끝난 단계가 있으면 풀린 것이다."""
+    texts = [item["body"] for item in comments if trusted(item)]
+    marked = (t for t in reversed(texts) if re.match(r"<!-- loop:(?!model)", t))
+    last = next(marked, "")
+    return last if last.startswith("<!-- loop:stall:") else None
 
 
 def quoted(text: str) -> str:
@@ -818,7 +884,10 @@ def quoted(text: str) -> str:
 
 
 def report(
-    issues: list[dict], windows: dict[str, tuple[int, float]], now: datetime
+    issues: list[dict],
+    windows: dict[str, tuple[int, float]],
+    now: datetime,
+    read_at: float | None = None,
 ) -> str:
     """보고에 쓸 사실만 모은다. 다듬는 것은 dev-report 스킬이 한다."""
     # 08:50쯤 만드는 아침 보고 사이에 빠지는 시간이 없게 전날 08:30부터 본다
@@ -839,9 +908,19 @@ def report(
         if issue["state"] != "open" or "blocked" not in labels or not trusted(issue):
             continue
         why = last_word(comments_of(issue["number"]))
-        stopped = re.match(r"<!-- loop:(fail|cut):", why)
+        stopped = re.match(r"<!-- loop:(fail|cut|stall):", why)
         group = approvals if "stage:review" in labels and not stopped else blocked
         group.append(f"{line(issue)}\n{quoted(why)}")
+    for task in ready[:1]:  # 큐를 멈추는 것은 다음 이슈뿐이다
+        if why := stalled(comments_of(task.number)):
+            blocked.append(f"- #{task.number} {task.title}\n{quoted(why)}")
+    numbered = {issue["number"]: issue for issue in issues}
+    switched = []
+    for item in gh(f"issues/comments?since={since}&per_page=100"):
+        mark = re.match(r"<!-- loop:model:(\w+):\d+ -->\n(.*)", item["body"] or "")
+        if mark and trusted(item) and after(item, "created_at"):
+            issue = numbered[int(item["issue_url"].rsplit("/", 1)[1])]
+            switched.append(line(issue, f" · {mark[1]}: {mark[2]}"))
     sections = {
         "머지된 PR": [
             line(item)
@@ -862,7 +941,8 @@ def report(
             if trusted(pr)
         ],
         "막힌 이슈": blocked,
-        "사용률": [usage_text(windows)],
+        "사용률": [usage_text(windows, read_at)],
+        "모델을 바꾼 이슈": switched,
         "다음 이슈": task_lines(ready[:5]) or ["할 이슈가 없다"],
         "고르지 못한 이슈": [
             f"- #{number} {reason}"
@@ -881,7 +961,8 @@ def report(
 
 def session_env() -> dict[str, str]:
     """단계 세션에 넘길 환경 변수. 여기 없는 이름(봇 토큰, 키, DB 주소)은 가지 않는다."""
-    names = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"}
+    # GH_TOKEN은 단계 세션의 context가 쓴다
+    names = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "GH_TOKEN"}
     kept = {
         name: value
         for name, value in os.environ.items()
@@ -915,6 +996,15 @@ def account_problem(end: dict) -> bool:
     )
 
 
+def hit_limit(log: str, model: str) -> bool:
+    """세션이 한도에 닿은 적이 있는가. 풀리면 값이 내려가므로 마지막 값만 보지 않는다."""
+    return any(
+        used >= 100 and limits(name, model)
+        for line in log.splitlines()
+        for name, (used, _) in read_windows([line]).items()
+    )
+
+
 def started(end: dict) -> bool:
     return end.get("num_turns", 0) > 1
 
@@ -936,6 +1026,30 @@ def count_cut(task: Task) -> None:
     cuts.unlink()
 
 
+def note_stall(task: Task) -> None:
+    """이 이슈가 처음 실패한 때를 남기고, 오래 이어지면 이슈에 한 번 쓴다.
+
+    보고는 이 컴퓨터의 파일을 볼 수 없는 클라우드에서도 만들어 댓글로 남긴다. blocked는
+    붙이지 않는다. 로그인이나 서버 문제면 다음 이슈도 차례로 막힌다.
+    """
+    file = HOME / "work" / "stalled"  # 내용은 이슈 번호, 수정 시각은 처음 실패한 때
+    try:
+        if not file.exists() or file.read_text() != str(task.number):
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(str(task.number))
+        since = file.stat().st_mtime
+        if time.time() - since < STALL_SECONDS:
+            return
+        text = (
+            f"**{task.stage} 멈춤**\n\n{datetime.fromtimestamp(since, KST):%m/%d %H:%M}"
+            "부터 이 단계가 오류로 끝나 뒤의 이슈도 기다린다. 계속 다시 해 본다. "
+            "까닭은 맥미니의 `loop.log`에 있다."
+        )
+        say(task.number, "stall", task.stage, str(int(since)), text)
+    except Exception as error:  # 원래 오류를 가리지 않는다
+        print(f"#{task.number}의 멈춤을 남기지 못했다: {error!r}")
+
+
 def tick() -> None:
     """한 단계만 돌리고 끝난다. 다음은 launchd가 다시 부른다."""
     issues, failed = all_issues(), set()
@@ -943,15 +1057,25 @@ def tick() -> None:
         failed = close_merged(issues)
         issues = all_issues()
     ready = [task for task in ready_queue(issues)[0] if task.number not in failed]
-    if not ready:
+    if ready:
+        try:
+            run_stage(ready[0], issues)
+        except (Exception, SystemExit):
+            note_stall(ready[0])
+            raise
+    else:
         print("할 이슈가 없다")
-        return
-    task = ready[0]
+    (HOME / "work" / "stalled").unlink(missing_ok=True)
+
+
+def run_stage(task: Task, issues: list[dict]) -> None:
     work = HOME / "work" / f"{task.number}-{task.stage}"
     result = work / ".loop" / "result.json"
     windows = usage(time.time())
-    if not result.exists() and (until := resume_at(windows)):
-        return pause(until, issues, windows)
+    models = MODELS[task.stage]
+    model = next((m for m in models if not resume_at(windows, m)), None)
+    if not result.exists() and not model:
+        return pause(resume_at(windows, models[-1]), issues, windows)
     git(ROOT, "fetch", "--prune", "origin")
     if not work.exists():  # 있으면 중간에 끊긴 작업이다. 이어서 한다
         git(ROOT, "worktree", "prune")
@@ -960,7 +1084,7 @@ def tick() -> None:
         # 브랜치에 커밋된 결과를 이번 세션의 결과로 잘못 받지 않는다
         git(work, "rm", "-rfq", "--ignore-unmatch", ":(icase).loop")
     if not result.exists():
-        run_session(task, work)
+        run_session(task, work, model)
     try:
         finish_counted(task.number, task.stage, result)
     except Stopped:
@@ -973,22 +1097,31 @@ def tick() -> None:
 
 def pause(until: float, issues: list[dict], windows: dict) -> None:
     """상한에서 새 세션을 열지 않는다. 보고는 멈출 때 한 번만 남긴다. 풀리면 launchd가 이어 간다."""
-    print(usage_text(windows))
+    read_at = usage_read_at()
+    print(usage_text(windows, read_at))
     name = f"stopped-{datetime.fromtimestamp(until, KST):%m%d-%H%M}.md"
     path = HOME / "logs" / name
     if not path.exists():
-        path.write_text(report(issues, windows, datetime.now(KST)), encoding="utf-8")
+        text = report(issues, windows, datetime.now(KST), read_at)
+        path.write_text(text, encoding="utf-8")
 
 
-def run_session(task: Task, work: Path) -> None:
+def run_session(task: Task, work: Path, model: str) -> None:
+    models = MODELS[task.stage]
+    if model != models[0]:  # 보고는 클라우드에서도 만들어 댓글로 남긴다. 하루에 한 번
+        text = f"`{models[0]}`의 한도에 닿아 `{model}`로 이 단계를 이어 간다."
+        say(task.number, "model", task.stage, f"{datetime.now(KST):%Y%m%d}", text)
     logs = HOME / "logs"
     logs.mkdir(exist_ok=True)
-    log = logs / f"{task.number}-{task.stage}-{time.strftime('%m%d-%H%M%S')}.jsonl"
+    name = f"{task.number}-{task.stage}-{model}-{time.strftime('%m%d-%H%M%S')}.jsonl"
+    log = logs / name
     print(f"#{task.number} {task.stage} 시작: {log}", flush=True)
     args = ["claude", "-p", f"/stage-{task.stage} {task.number}"]
+    args += ["--model", model, "--effort", EFFORT]
     args += ["--permission-mode", "auto", "--permission-prompts", "none"]
     args += ["--disallowedTools", *BANNED]
     args += ["--strict-mcp-config", "--output-format", "stream-json", "--verbose"]
+    timed_out = False
     with log.open("w", encoding="utf-8") as out:
         try:
             subprocess.run(
@@ -1001,8 +1134,20 @@ def run_session(task: Task, work: Path) -> None:
             )
         except subprocess.TimeoutExpired:
             print("시간이 지나 끊었다")
-    end = session_end(log.read_text("utf-8", "replace"))
-    if not (work / ".loop" / "result.json").exists() and account_problem(end):
+            timed_out = True
+    text = log.read_text("utf-8", "replace")
+    if (work / ".loop" / "result.json").exists():
+        return
+    if timed_out and hit_limit(text, model):
+        count_cut(task)
+        raise SystemExit(f"한도를 기다리다 시간이 지났다. 다음에 이어서 한다: {log}")
+    end = session_end(text)
+    if account_problem(end):
+        # --fallback-model은 한도에는 듣지 않아 여기서 바꾼다. 함께 쓰는 한도면 바꿔도 같다
+        spare = models[models.index(model) + 1 :]
+        if end.get("api_error_status") == 429 and spare:
+            if not resume_at(usage(time.time()), spare[0]):
+                return run_session(task, work, spare[0])
         # 시작도 못 한 것은 한도나 로그인 탓이라 모든 이슈가 같다. 세면 큐가 다 막힌다
         if started(end):
             count_cut(task)
@@ -1064,7 +1209,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "next":
         print_next()
     elif args.command == "report":
-        print(report(all_issues(), usage(time.time()), datetime.now(KST)))
+        now = datetime.now(KST)
+        print(report(all_issues(), usage(time.time()), now, usage_read_at()))
     elif args.command == "context":
         issue = gh(f"issues/{args.number}")
         print(render_context(issue, comments_of(args.number)))

@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # 개발 보고
 
-1. 최신 `renewal`에서 `uv run --frozen python ops/agent_loop.py report`를 실행한다. 읽기만 한다. GitHub에 쓰지 않는다.
+1. 최신 `epic/ops`에서 `uv run --frozen python ops/agent_loop.py report`를 실행한다. 읽기만 한다. GitHub에 쓰지 않는다.
 2. 막힌 이슈의 질문이 잘려 있거나 무엇을 묻는지 모르겠으면 `uv run --frozen python ops/agent_loop.py context <번호>`로 읽는다.
 3. 아래 순서로 쓴다. 해당이 없는 묶음은 뺀다.
 
@@ -17,6 +17,7 @@ disable-model-invocation: true
 | 답할 질문 | 질문, 고를 수 있는 것, 권하는 것. 뒤에 밀린 이슈가 많은 것부터 |
 | 끝난 일 | 머지된 PR과 닫힌 이슈. 한 일로 묶어 한 줄씩 |
 | 사용률 | 출력 그대로. 읽지 못했으면 읽지 못했다고 쓴다 |
+| 모델을 바꾼 이슈 | 한도 때문에 다른 모델이 이어 한 이슈와 단계 |
 | 다음 이슈 | 앞의 3개. 고르지 못한 이슈는 이유와 함께 |
 
 ## 지킬 것

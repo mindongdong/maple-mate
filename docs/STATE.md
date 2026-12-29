@@ -39,7 +39,7 @@
 | 에픽 | 마일스톤 | 브랜치 | main 병합 | 버전 |
 | --- | --- | --- | --- | --- |
 | 리뉴얼 | 기반, 온보딩, 비교와 화면, 스케줄러, 소식, 사이트와 지표, Railway, 보안, 배포 | `renewal` | 2027-01-10 | 1.0.0 |
-| 무인 운영 | 무인 운영, 넥슨 업데이트 대응 | `epic/ops` (`renewal`에서 딴다. 아직 없다) | 2027-01-13 | 1.1.0 |
+| 무인 운영 | 무인 운영, 넥슨 업데이트 대응 | `epic/ops` (`renewal`에서 땄다) | 2027-01-13 | 1.1.0 |
 | 이후의 에픽 | 에픽마다 새 마일스톤 | `epic/<이름>` | 에픽이 끝날 때 | 1.2.0부터 |
 
 테스트 봇이 따라갈 브랜치는 `renewal`이다. 자동 배포는 아직 없다 (#101).
@@ -61,7 +61,9 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 
 이슈의 `stage:` 라벨을 보고 `plan` → `design` → `dev` → `review` → 머지를 돌린다. 판단과 GitHub 쓰기는 [ops/agent_loop.py](../ops/agent_loop.py), 단계의 일은 [.claude/skills/](../.claude/skills/)의 `stage-*`가 한다. `blocked`를 붙이면 멈추고, 떼면 그 단계부터 이어진다.
 
-지금은 클라우드의 총괄 세션이 돌린다. 맥미니에는 아직 등록하지 않았다 (#162). **한 번에 한 곳에서만 돌린다.** 두 곳에서 돌면 같은 이슈를 함께 잡는다. 같은 클론에서 겹쳐 실행하는 것은 파일 잠금이 막는다.
+단계별 모델: 기획(`plan`)과 검토(`review`)는 `fable`, 디자인(`design`)과 개발(`dev`)은 `opus`, 모두 effort `high`. `fable`의 한도가 차면 그 단계를 `opus`로 이어 가고 보고의 "모델을 바꾼 이슈"에 적는다. 맥미니는 `ops/agent_loop.py`의 `MODELS`를 쓰고, 클라우드는 총괄 세션이 지킨다.
+
+지금은 클라우드의 총괄 세션이 돌린다. 맥미니는 준비 스크립트만 있고 아직 켜지 않았다 (#162). **한 번에 한 곳에서만 돌린다.** 두 곳에서 돌면 같은 이슈를 함께 잡는다. 같은 클론에서 겹쳐 실행하는 것은 파일 잠금이 막는다.
 
 ### 클라우드
 
@@ -76,29 +78,55 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 
 ### 맥미니
 
-켜기 전에 클라우드 쪽을 멈춘다. 전용 클론에는 `.env`를 두지 않는다.
+LaunchDaemon이라 정전 뒤 로그인하지 않아도 소유자 계정으로 돈다. 스크립트는 `epic/ops`에서 받는다. `epic/ops`가 main에 나가면 `ops/agent-loop.sh`가 받는 브랜치를 `main`으로 바꾼다.
 
-```bash
-git clone -b renewal https://github.com/mindongdong/maple-mate.git ~/maple-mate-agent/repo
-cp ~/maple-mate-agent/repo/ops/com.maple-mate.agent-loop.plist ~/Library/LaunchAgents/
-# 켜기
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.maple-mate.agent-loop.plist
-# 끄기. 돌던 세션도 끝난다. 다시 켜면 이어서 한다
-launchctl bootout gui/$(id -u)/com.maple-mate.agent-loop
-```
+**켜기.** 소유자가 한다. 20분쯤 걸린다.
 
-로그는 `~/maple-mate-agent/logs/`에, 돌고 있는 작업은 `~/maple-mate-agent/work/`에 있다. 로그인이나 네트워크 오류는 이슈의 실패로 세지 않고 풀릴 때까지 다시 해 본다. 진행이 없으면 `loop.log`를 본다.
+1. `git`, `uv`, `gh`, `claude`를 설치한다. `claude --version`은 2.1.354 이상이어야 한다
+2. **시스템 설정 > 개인정보 보호 및 보안**에서 FileVault를 끌지 정하고, **사용자 및 그룹**에서 자동 로그인이 꺼져 있는지 본다
+
+   | 설정 | 권하는 값 | 위험 |
+   | --- | --- | --- |
+   | FileVault | 끔 | 끄면 맥을 가져간 사람이 디스크를 읽을 수 있다. 켜 두면 정전 뒤 사람이 암호를 넣어야 시작한다. 업무나 개인 자료가 있으면 켜 두고 직접 푼다 |
+   | 자동 로그인 | 끔 | 켜면 다시 켜기만 해도 누구나 화면을 쓴다. 루프에는 필요 없다 |
+
+3. 토큰 두 개를 만든다. 채팅이나 이슈에 적지 않는다
+   - GitHub의 세분화된 토큰: 레포는 maple-mate 하나, 권한은 Contents·Issues·Pull requests의 읽기와 쓰기, 기한은 1년 이내
+   - Claude: 터미널에서 `claude setup-token`. 1년 뒤에 끝난다
+4. 클라우드의 개발 루프를 멈춘다. 아침 보고는 끄지 않는다
+5. 아래를 실행한다. 전용 클론에는 `.env`를 두지 않는다
+   ```bash
+   git clone -b epic/ops https://github.com/mindongdong/maple-mate.git ~/maple-mate-agent/repo
+   ~/maple-mate-agent/repo/ops/mac.sh install
+   ~/maple-mate-agent/repo/ops/mac.sh check
+   ```
+6. `check`의 안 된 항목을 적힌 대로 고치고, 마지막 사용률을 claude.ai의 설정 > 사용량과 비교한다
+7. 전원 코드를 뺐다 꽂고 로그인하지 않은 채 5분 기다린다. 로그인해서 `~/maple-mate-agent/logs/loop.log`에 그사이의 시각이 있는지 본다
+
+| 할 일 | 명령 |
+| --- | --- |
+| 잠깐 끄기. 돌던 세션도 끝나고, 다시 켜면 이어서 한다. 재시동하면 저절로 켜진다 | `sudo launchctl bootout system/com.maple-mate.agent-loop` |
+| 다시 켜기 | `~/maple-mate-agent/repo/ops/mac.sh install` |
+| 토큰 바꾸기 | `~/maple-mate-agent/tokens`를 지우고 `mac.sh install` |
+| 지우기. 토큰, 전원 설정, 클론은 남고 지우는 방법을 알려 준다 | `~/maple-mate-agent/repo/ops/mac.sh uninstall` |
+
+- 토큰은 `~/maple-mate-agent/tokens`(권한 600)에만 있다. 끝나는 날은 켤 때 여기에 적는다: 아직 없음
+- 로그는 `~/maple-mate-agent/logs/`에, 돌고 있는 작업은 `~/maple-mate-agent/work/`에 있다. 진행이 없으면 `loop.log`를 본다
+- 로그인이나 네트워크 오류는 이슈의 실패로 세지 않고 풀릴 때까지 다시 해 본다. 한 이슈에서 3시간 넘게 이어지면 그 이슈에 댓글을 남기고 보고의 "막힌 이슈"에 나온다
+- GitHub 토큰에 Workflows 권한이 없어 `.github/workflows`를 바꾸는 이슈는 푸시가 거절된다. 클라우드에서 한다
+- 카드가 바뀌는 이슈는 맥에 맡기기 전에 `fonts-nanum` 20200506-1의 `NanumGothic.ttf`와 `NanumGothicBold.ttf`를 `/Library/Fonts`에 두고 `uv run pytest tests/test_card_gallery.py`가 건너뛰지 않고 통과하는지 본다. 아니면 클라우드에서 한다
 
 ### 사용률
 
-- 5시간과 주간 중 높은 쪽이 85%면 새 세션을 열지 않는다(`ops/agent_loop.py`의 `CAP`). 돌던 세션이 더 쓰는 몫을 빼 90% 부근에서 멈추려는 값이다. 초기화되면 저절로 이어진다.
-- 맥미니는 세션 기록의 `rate_limit_event`에서 읽는다. 실제 값과 맞는지는 아직 확인하지 않았다 (#100).
+- 모든 모델이 함께 쓰는 5시간과 주간 중 높은 쪽이 85%면 새 세션을 열지 않는다(`ops/agent_loop.py`의 `CAP`). 돌던 세션이 더 쓰는 몫을 빼 90% 부근에서 멈추려는 값이다. 초기화되면 저절로 이어진다.
+- `fable`의 주간 한도가 85%면 멈추지 않고 `opus`로 한다. claude.ai의 추가 사용량(usage credits)은 꺼 둔다. 켜져 있으면 한도를 넘은 `fable` 사용이 묻지 않고 청구된다.
+- 맥미니는 세션 기록의 `rate_limit_event`에서 읽고 읽은 시각을 함께 적는다. 실제 값과 맞는지는 아직 확인하지 않았다 (#162).
 - 클라우드에는 세션 기록이 없어 총괄 세션이 직접 읽고 지킨다.
 - 읽지 못하면 멈추지 않고 한 번에 한 세션만 돌리며, 보고에 읽지 못했다고 적는다.
 
 ### 보고
 
-`uv run --frozen python ops/agent_loop.py report`가 사실을 모으고 [dev-report](../.claude/skills/dev-report/SKILL.md) 스킬이 글로 다듬는다. 매일 09:00에 총괄 세션이 보낸다. 맥미니는 상한에서 멈출 때 `logs/stopped-<다시 시작할 시각>.md`를 남긴다.
+최신 `epic/ops`의 `uv run --frozen python ops/agent_loop.py report`가 사실을 모으고 [dev-report](../.claude/skills/dev-report/SKILL.md) 스킬이 글로 다듬는다. 매일 09:00에 총괄 세션이 보낸다. 맥미니는 상한에서 멈출 때 `logs/stopped-<다시 시작할 시각>.md`를 남긴다.
 
 ## 낡은 문서
 

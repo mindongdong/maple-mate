@@ -18,9 +18,19 @@ from scripts.card_gallery import BASELINES, SAMPLES, compare, sheet, snapshot
 
 from .card_helpers import OLD_CARDS, texts
 
-# 맥은 글꼴 파일이 다를 수 있어 견주지 않는다. CI 와 클라우드 세션은 항상 본다.
-linux_only = pytest.mark.skipif(
-    sys.platform != "linux", reason="기준은 리눅스에서 만든다"
+
+def packaged_font() -> bool:
+    """기준은 `fonts-nanum` 20200506-1 의 글꼴로 그렸다. 글꼴이 바뀌면 기준도 다시 만든다."""
+    fonts = [Path(font.path).read_bytes() for font in canvas._load_fonts(32)]
+    regular, bold = (hashlib.sha256(font).hexdigest() for font in fonts)
+    return regular.startswith("48a28e97b34fc8e5") and bold.startswith(
+        "454eb3f503f37778"
+    )
+
+
+# 맥은 글꼴 파일이 같을 때만 견준다 (#162). CI 와 클라우드 세션은 항상 본다.
+same_font = pytest.mark.skipif(
+    sys.platform != "linux" and not packaged_font(), reason="기준과 글꼴이 다르다"
 )
 
 
@@ -51,7 +61,7 @@ def test_text_uses_only_token_sizes_and_colors(drawn):
     assert {color for *_, color in written} <= set(tokens.COLOR.values())
 
 
-@linux_only
+@same_font
 def test_sample_matches_the_baseline(drawn):
     name, sample, _ = drawn
     baseline = BASELINES / f"{name}.png"
@@ -65,14 +75,14 @@ def test_every_baseline_has_a_sample():
     assert {path.stem for path in BASELINES.glob("*.png")} == set(SAMPLES)
 
 
-@linux_only
-def test_baselines_come_from_the_packaged_font():
-    """기준은 `fonts-nanum` 20200506-1 의 글꼴로 그렸다. 글꼴이 바뀌면 기준도 다시 만든다."""
-    fonts = [Path(font.path).read_bytes() for font in canvas._load_fonts(32)]
-    regular, bold = (hashlib.sha256(font).hexdigest() for font in fonts)
-    assert regular.startswith("48a28e97b34fc8e5") and bold.startswith(
-        "454eb3f503f37778"
+@same_font
+def test_baselines_come_from_the_packaged_font(monkeypatch):
+    assert packaged_font()
+    regular, _, bold, _ = next(
+        fonts for fonts in canvas._FONT_CANDIDATES if Path(fonts[0]).exists()
     )
+    monkeypatch.setattr(canvas, "_FONT_CANDIDATES", ((bold, 0, regular, 0),))
+    assert not packaged_font()  # 다른 글꼴이면 맥에서 견주지 않는다
 
 
 # ── 대조 ────────────────────────────────────────────────────────────────────
