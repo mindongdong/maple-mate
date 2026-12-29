@@ -39,6 +39,7 @@ from ..notification.models import UserNotification
 from ..scheduler.models import UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from . import legacy
+from .key_state import watch
 from .models import UserCharacter, UserProfile
 from .participants import participants
 from .realm import Realm, in_realm
@@ -53,6 +54,7 @@ MAX_NICKNAME_LENGTH = 12
 _KEY_SHAPE = re.compile(r"[!-~]{1,200}")
 # 넥슨이 받지 않는 키의 안내. 시작하기는 이 값으로 다른 오류와 가른다.
 KEY_REJECTED = "API 키가 무효입니다. 키만 다시 확인해서 `/키등록`으로 등록해 주세요."
+_KEY_DEAD = "API 키가 무효예요. `/키등록`으로 다시 등록해 주세요."
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -623,20 +625,23 @@ async def fetch_account_characters(
     session_factory: async_sessionmaker[AsyncSession],
     discord_user_id: int,
 ) -> tuple[list[AccountCharacter] | None, str | None]:
-    """개인 키로 계정 캐릭터 조회. 성공 (목록, None) / 실패 (None, 사용자 메시지)."""
+    """개인 키로 계정 캐릭터 조회. 성공 (목록, None) / 실패 (None, 사용자 메시지). 무효인 키로는 부르지 않는다."""
     async with session_factory() as session:
         profile = await session.get(UserProfile, discord_user_id)
     if profile is None or profile.api_key_encrypted is None:
         return None, "개인 키가 없어요. `/키등록`으로 먼저 등록해 주세요."
+    if profile.key_invalid_at is not None:
+        return None, _KEY_DEAD
     try:
         api_key = cipher.decrypt(profile.api_key_encrypted)
     except InvalidToken:
         return None, "저장된 키를 읽지 못했어요. `/키등록`으로 다시 등록해 주세요."
     try:
-        raw = await nexon.character_list(api_key)
+        async with watch(session_factory, discord_user_id, profile.api_key_encrypted):
+            raw = await nexon.character_list(api_key)
     except NexonAPIError as exc:
         if exc.error_class is ErrorClass.AUTH_INVALID:
-            return None, "API 키가 무효예요. `/키등록`으로 다시 등록해 주세요."
+            return None, _KEY_DEAD
         log.warning("계정 캐릭터 조회 실패: %s", exc)
         return None, _LIST_FAILED
     account = to_account_characters(raw)

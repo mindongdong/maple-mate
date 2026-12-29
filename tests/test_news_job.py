@@ -19,6 +19,7 @@ from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
 from maple_mate.onboarding import start
 from maple_mate.registration import service as registration
+from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
@@ -780,6 +781,9 @@ async def test_old_join_button_opens_start_and_does_not_join(
     async def no_picture(*args):
         return None
 
+    async def no_key(*args):
+        return KeyState.NONE
+
     async def edit(**kwargs):
         edits.append(kwargs)
 
@@ -788,6 +792,7 @@ async def test_old_join_button_opens_start_and_does_not_join(
         monkeypatch.setattr(people, name, fake)
     monkeypatch.setattr(start.service, "get_characters", characters)
     monkeypatch.setattr(start, "render_list", no_picture)
+    monkeypatch.setattr(start, "key_state", no_key)
     start._OPEN_COOLDOWN._buckets.clear()
     edits: list[dict] = []
     message = _Message(ephemeral=not on_board)

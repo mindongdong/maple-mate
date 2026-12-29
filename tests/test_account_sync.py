@@ -211,7 +211,9 @@ async def _fetch(session, nexon):
 
 
 async def test_fetch_account_characters_paths():
-    reg = SimpleNamespace(api_key_encrypted=_CIPHER.encrypt("my-key"))
+    reg = SimpleNamespace(
+        api_key_encrypted=_CIPHER.encrypt("my-key"), key_invalid_at=None
+    )
     nexon = _Nexon(
         rows=[{"ocid": "o1", "character_name": "본캐", "character_level": 285}]
     )
@@ -230,7 +232,7 @@ async def test_fetch_account_characters_paths():
     limited = _Nexon(error=NexonAPIError("OPENAPI00007", "x", http_status=429))
     assert "잠시 후" in (await _fetch(_Session(reg=reg), limited))[1]
     other_master = KeyCipher(Fernet.generate_key()).encrypt("my-key")
-    unreadable = SimpleNamespace(api_key_encrypted=other_master)
+    unreadable = SimpleNamespace(api_key_encrypted=other_master, key_invalid_at=None)
     nexon = _Nexon()
     assert "읽지 못했어요" in (await _fetch(_Session(reg=unreadable), nexon))[1]
     assert nexon.keys == []  # 복호화 실패면 넥슨 호출 없음

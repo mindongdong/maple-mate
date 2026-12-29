@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
 from ..news.models import NewsMember
+from ..registration.key_state import watch
 from .cache import is_cache_fresh
 from .equipment_level import EXCLUDED_ITEMS, MIN_AGGREGATE_LEVEL
 from .expected_cost import (
@@ -155,7 +156,7 @@ async def get_history_targets(
 async def get_my_history_target(
     session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> HistoryTarget | None:
-    """본인 1대상. 캐릭터가 없으면 None. 키가 없으면 `api_key_encrypted` 가 None 이다."""
+    """본인 1대상. 캐릭터가 없으면 None. 키가 없거나 무효면 `api_key_encrypted` 가 None 이다."""
     targets = await _load_history_targets(session_factory, [discord_user_id])
     return targets[0] if targets else None
 
@@ -211,7 +212,9 @@ async def _load_history_targets(
                 if rep is not None
                 else anchor.maple_nickname,
                 ocid=anchor.ocid,
-                api_key_encrypted=profile.api_key_encrypted,
+                api_key_encrypted=profile.api_key_encrypted
+                if profile.key_invalid_at is None
+                else None,
                 level=rep.level if rep is not None else anchor.level,
             )
         )
@@ -368,7 +371,10 @@ async def fetch_starforce_records(
         if cached is not None:
             records.extend(cached)
             continue
-        page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
+        async with watch(
+            deps.session_factory, target.discord_user_id, target.api_key_encrypted
+        ):
+            page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
         await _store_records(deps.session_factory, account_key, query_date, page, now)
         records.extend(page)
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
+from functools import partial
 
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -16,6 +17,7 @@ from discord import app_commands
 from ..dependencies import Deps
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
+from ..registration import key_state
 from ..registration import prompt as register_prompt
 from ..scheduler.commands import OPEN_COMMAND
 from . import command_links, emojis, texts
@@ -88,6 +90,9 @@ class MapleMateBot(discord.Client):
         self._disconnected_at: float | None = None
 
     async def setup_hook(self) -> None:
+        from ..onboarding.key_notice import send_dead_key
+
+        key_state.on_dead = partial(send_dead_key, self)
         self._register_commands()
         if self._dev_guild_id:
             guild = discord.Object(id=self._dev_guild_id)

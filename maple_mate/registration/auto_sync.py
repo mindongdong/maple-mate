@@ -108,9 +108,10 @@ async def sync_characters(
 
 
 async def run_account_sync_job(bot: discord.Client, deps: Deps) -> None:
-    """매일 08:20 잡: 쓸 수 있는 키가 있는 유저 모두의 캐릭터를 갱신한다. 유저마다 넥슨 1콜, 발송은 없다.
+    """매일 08:20 잡: 쓸 수 있는 키가 있는 유저 모두의 캐릭터를 갱신한다. 유저마다 넥슨 1콜.
 
     참여 여부는 보지 않는다 — 봇 DM 의 스케줄러만 쓰는 사람도 있다. 실패한 유저는 다음 날 다시 한다.
+    키가 죽은 사람은 여기에서 알게 되는 일이 많다. 갱신을 마치면 키 통합 안내를 보낸다(한 번뿐, #109).
     """
     async with deps.session_factory() as session:
         users = await session.scalars(
@@ -134,3 +135,6 @@ async def run_account_sync_job(bot: discord.Client, deps: Deps) -> None:
         except Exception:  # 한 명의 오류가 다음 사람의 갱신을 막지 않는다
             log.exception("캐릭터 갱신 실패 (user=%s)", user_id)
     log.info("캐릭터 갱신: 유저 %d/%d", done, len(user_ids))
+    from ..onboarding.key_notice import send_merge_notices  # 순환 import 회피
+
+    await send_merge_notices(bot, deps)

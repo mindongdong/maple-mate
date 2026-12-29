@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from weakref import WeakValueDictionary
@@ -17,7 +17,8 @@ from ..bot.cooldowns import SPEC_PER
 from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.client import KST, NexonClient
-from ..nexon.errors import ErrorClass, NexonAPIError
+from ..nexon.errors import ErrorClass, is_dead_key
+from ..registration.key_state import watch
 from . import service
 from .service import Homework
 
@@ -65,7 +66,7 @@ async def load(deps: Deps, user_id: int, *, fresh: bool = False) -> Loaded:
             del _loaded[user]
         known = _loaded.get(user_id)
         if known is None or known.source != source or fresh:
-            known = _loaded[user_id] = await _fetch(deps, source)
+            known = _loaded[user_id] = await _fetch(deps, user_id, source)
         return known
 
 
@@ -85,14 +86,10 @@ async def faces(
     return {ocid: got.pictures[ocid, emotion] for ocid, emotion in emotions.items()}
 
 
-async def _fetch(deps: Deps, source: tuple) -> Loaded:
+async def _fetch(deps: Deps, user_id: int, source: tuple) -> Loaded:
     key, wanted = source
-    api_key = deps.cipher.decrypt(key) if wanted else ""
     homeworks, urls = await asyncio.gather(
-        asyncio.gather(
-            *(_homework(deps.nexon, api_key, *character) for character in wanted),
-            return_exceptions=True,
-        ),
+        _homeworks(deps, user_id, key, wanted),
         asyncio.gather(*(_image_url(deps.nexon, ocid) for ocid, _ in wanted)),
     )
     characters, failed = [], []
@@ -107,19 +104,39 @@ async def _fetch(deps: Deps, source: tuple) -> Loaded:
     return Loaded(tuple(characters), tuple(failed), datetime.now(KST), source)
 
 
-async def _homework(
-    nexon: NexonClient, api_key: str, ocid: str, name: str
-) -> Homework | None:
-    """넥슨이 조회 대상이 아니라고 답한 캐릭터는 None."""
+async def _homeworks(
+    deps: Deps, user_id: int, key: str | None, wanted: Sequence[tuple[str, str]]
+) -> list[Homework | Exception | None]:
+    """캐릭터마다 받은 값이나 오류. 넥슨이 조회 대상이 아니라고 답한 캐릭터는 None.
+
+    죽은 키라는 답이 오면 아직 부르지 않은 캐릭터는 부르지 않고, 모두 그 오류로 본다.
+    """
+    if not wanted:
+        return []
+    api_key = deps.cipher.decrypt(key)
+
+    async def ask(ocid: str, name: str) -> Homework | Exception | None:
+        try:
+            async with (
+                watch(deps.session_factory, user_id, key),
+                asyncio.timeout(CHARACTER_LIMIT),
+            ):
+                data = await deps.nexon.scheduler_character_state(api_key, ocid)
+            homework = service.parse_homework(data)
+        except Exception as exc:
+            if is_dead_key(exc):
+                raise
+            if getattr(exc, "error_class", None) in _NOT_COVERED:
+                return None
+            return exc
+        return replace(homework, character_name=homework.character_name or name)
+
     try:
-        async with asyncio.timeout(CHARACTER_LIMIT):
-            data = await nexon.scheduler_character_state(api_key, ocid)
-    except NexonAPIError as exc:
-        if exc.error_class in _NOT_COVERED:
-            return None
-        raise
-    homework = service.parse_homework(data)
-    return replace(homework, character_name=homework.character_name or name)
+        async with asyncio.TaskGroup() as group:
+            asked = [group.create_task(ask(*character)) for character in wanted]
+    except ExceptionGroup as dead:
+        return [dead.exceptions[0]] * len(wanted)
+    return [task.result() for task in asked]
 
 
 async def _image_url(nexon: NexonClient, ocid: str) -> str | None:

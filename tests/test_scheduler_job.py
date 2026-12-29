@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+from maple_mate.registration import key_state
 from maple_mate.scheduler import broadcast
 from maple_mate.scheduler.service import ContentItem, Homework, Subscription
 
@@ -75,6 +76,31 @@ async def test_build_homeworks_skips_4xx_character(monkeypatch):
     hws, error = await broadcast.build_homeworks(deps, 10)
     assert error is None  # 캐릭터별 4xx 는 raise/error 아님(조용히 스킵)
     assert [hw.character_name for hw in hws] == ["정상"]  # bad 캐릭터만 빠짐
+
+
+async def test_build_homeworks_stops_at_a_dead_key(monkeypatch):
+    """다른 캐릭터도 같은 키라 더 부르지 않는다 (#109)."""
+    asked, died = [], []
+
+    async def resolve(sf, u):
+        return "enc", [(f"ocid{i}", "캐릭") for i in range(5)], None
+
+    async def scheduler_character_state(api_key, ocid):
+        asked.append(ocid)
+        raise NexonAPIError("OPENAPI00005", "x", http_status=400)
+
+    async def mark_invalid(sf, user_id, api_key_encrypted):
+        died.append((user_id, api_key_encrypted))
+        return True
+
+    deps = _deps(
+        nexon=SimpleNamespace(scheduler_character_state=scheduler_character_state),
+        cipher=SimpleNamespace(decrypt=lambda enc: "k"),
+    )
+    monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
+    monkeypatch.setattr(key_state, "mark_invalid", mark_invalid)
+    assert await broadcast.build_homeworks(deps, 10) == ([], None)
+    assert asked == ["ocid0"] and died == [(10, "enc")]
 
 
 # ── run_scheduler_reminder_job: 시각 구독 → 구독별 캐릭터당 DM ─────────────────

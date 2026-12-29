@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
+from ..registration.key_state import watch
 from .cache import is_cache_fresh
 from .models import HistoryCache
 
@@ -271,7 +272,10 @@ async def fetch_potential_records(
             deps.session_factory, account_key, CUBE_TYPE, query_date, now
         )
         if cached_cube is None:
-            cached_cube = await deps.nexon.cube_history(api_key, date_iso)
+            async with watch(
+                deps.session_factory, target.discord_user_id, target.api_key_encrypted
+            ):
+                cached_cube = await deps.nexon.cube_history(api_key, date_iso)
             await _store(
                 deps.session_factory,
                 account_key,
@@ -286,7 +290,10 @@ async def fetch_potential_records(
             deps.session_factory, account_key, RESET_TYPE, query_date, now
         )
         if cached_reset is None:
-            cached_reset = await deps.nexon.potential_history(api_key, date_iso)
+            async with watch(
+                deps.session_factory, target.discord_user_id, target.api_key_encrypted
+            ):
+                cached_reset = await deps.nexon.potential_history(api_key, date_iso)
             await _store(
                 deps.session_factory,
                 account_key,
