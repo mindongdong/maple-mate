@@ -29,10 +29,22 @@ class Press:
     """가짜 Interaction. log 에 디스코드로 나간 일을 차례대로 (이름, 인자) 로 남긴다."""
 
     def __init__(
-        self, custom_id=None, *, guild_id=None, user_install=False, at=0.0, blocked=None
+        self,
+        custom_id=None,
+        *,
+        guild_id=None,
+        user_install=False,
+        at=0.0,
+        blocked=None,
+        group_dm=False,
     ) -> None:
         self.log: list[tuple[str, dict]] = []
         self.guild_id = guild_id
+        self.context = discord.app_commands.AppCommandContext(
+            guild=guild_id is not None,
+            dm_channel=guild_id is None and not group_dm,
+            private_channel=group_dm,
+        )
         self.data = {"custom_id": custom_id} if custom_id else {"name": "스케줄러"}
         self.type = (
             discord.InteractionType.component
@@ -210,6 +222,35 @@ async def test_unknown_tab_opens_home(bot, mine, custom_id):
     assert press.last("edit")["embed"].description == HOME_LINES
 
 
+@pytest.mark.parametrize("custom_id", [None, "mm:sch:open", "mm:sch:home"])
+async def test_first_answer_comes_before_any_lookup(bot, mine, monkeypatch, custom_id):
+    """디스코드는 첫 답을 3초만 기다린다. DB와 넥슨은 그 뒤에 부른다."""
+    press = Press(custom_id)
+    seen = []
+
+    async def has_personal_key(session_factory, user_id):
+        seen.append(press.steps)
+        return False
+
+    monkeypatch.setattr(home, "has_personal_key", has_personal_key)
+    if custom_id:
+        await bot.on_interaction(press)
+    else:
+        await bot.tree.get_command("스케줄러").callback(press)
+    assert seen == [["defer" if custom_id == "mm:sch:home" else "send"]]
+
+
+async def test_group_dm_never_shows_the_home(bot, mine):
+    """그룹 DM 도 서버 밖이지만 다른 사람이 함께 본다. 서버처럼 누른 사람의 DM 으로 보낸다."""
+    press = Press("mm:sch:open", group_dm=True)
+    await bot.on_interaction(press)
+    assert press.steps == ["send", "dm", "edit"]
+    assert press.last("send")["ephemeral"] is True
+    back = Press("mm:sch:home", group_dm=True)
+    await bot.on_interaction(back)
+    assert back.log == []
+
+
 async def test_back_to_home_changes_the_pressed_message(bot, mine):
     press = Press("mm:sch:home")
     await bot.on_interaction(press)
@@ -333,36 +374,77 @@ async def test_failure_ends_with_a_retry(bot, mine, custom_id, guild_id, retry):
 # ── 명령 동기화 ─────────────────────────────────────────────────────────────
 
 
-async def _synced(monkeypatch, dev_guild_id):
-    """setup_hook 이 올린 명령. 서버 id(글로벌은 None) → (명령 이름들, 부른 때의 트리)."""
-    bot = MapleMateBot(deps=object(), dev_guild_id=dev_guild_id)
-    uploads: dict = {}
+class Http:
+    """명령을 올리는 요청만 받는 가짜. 명령을 담은 범위(글로벌은 None)마다 이름 → 올린 값."""
 
-    async def sync(*, guild=None):
-        uploads[guild and guild.id] = bot.tree.get_commands(guild=guild)
-        return []
+    def __init__(self, live: set[str]) -> None:
+        self.live: dict = {None: dict.fromkeys(live)}
+
+    def _add(self, scope, payload):
+        self.live.setdefault(scope, {})[payload["name"]] = payload
+        return {
+            "id": 1,
+            "application_id": 1,
+            "version": 1,
+            "description": "",
+            **payload,
+        }
+
+    async def bulk_upsert_global_commands(self, app_id, payload):
+        self.live[None] = {}  # 통째로 바꾼다. 여기에 없는 명령은 지워진다
+        return [self._add(None, p) for p in payload]
+
+    async def bulk_upsert_guild_commands(self, app_id, guild_id, payload):
+        self.live[guild_id] = {}
+        return [self._add(guild_id, p) for p in payload]
+
+    async def upsert_global_command(self, app_id, payload):
+        return self._add(None, payload)
+
+
+async def _synced(monkeypatch, dev_guild_id):
+    """`/비교`와 `/옛명령`이 이미 글로벌에 있는 봇을 띄운다. (올라가 있는 명령, 링크로 넘긴 이름들)."""
+    bot = MapleMateBot(deps=object(), dev_guild_id=dev_guild_id)
+    http = Http({"비교", "옛명령"})
+    linked: list[str] = []
 
     async def no_emojis(client):
         pass
 
-    monkeypatch.setattr(bot.tree, "sync", sync)
+    monkeypatch.setattr(MapleMateBot, "application_id", 1)
+    monkeypatch.setattr(bot, "http", http)
+    monkeypatch.setattr(bot.tree, "_http", http)
     monkeypatch.setattr(core.emojis, "sync", no_emojis)
     monkeypatch.setattr(core, "start_scheduler", lambda bot, deps: object())
-    monkeypatch.setattr(core.command_links, "register", lambda commands: None)
+    monkeypatch.setattr(
+        core.command_links,
+        "register",
+        lambda found: linked.extend(c.name for c in found),
+    )
     await bot.setup_hook()
-    return uploads
+    return http.live, linked
 
 
-async def test_dev_mode_keeps_the_dm_command_global(monkeypatch, bot):
-    uploads = await _synced(monkeypatch, 42)
-    [only] = uploads[None]
-    assert only.name == "스케줄러"
-    assert only.allowed_contexts.guild is False
-    everything = {c.name for c in bot.tree.get_commands()}
-    assert {c.name for c in uploads[42]} == everything - {"스케줄러"}
+def _names(bot) -> set[str]:
+    types = discord.AppCommandType
+    return {
+        c.name
+        for kind in (types.chat_input, types.user, types.message)
+        for c in bot.tree.get_commands(type=kind)
+    }
+
+
+async def test_dev_mode_adds_only_the_dm_command_to_global(monkeypatch, bot):
+    """운영 봇의 토큰으로 띄워도 이미 있는 글로벌 명령을 지우지 않는다."""
+    live, linked = await _synced(monkeypatch, 42)
+    assert set(live[None]) == {"비교", "옛명령", "스케줄러"}
+    assert live[None]["비교"] is None  # 덮어쓰지도 않는다
+    assert live[None]["스케줄러"]["contexts"] == [1]  # 봇 DM
+    assert set(live[42]) == _names(bot) - {"스케줄러"}
+    assert set(linked) == _names(bot)
 
 
 async def test_production_syncs_everything_globally(monkeypatch, bot):
-    uploads = await _synced(monkeypatch, None)
-    assert list(uploads) == [None]
-    assert {c.name for c in uploads[None]} == {c.name for c in bot.tree.get_commands()}
+    live, linked = await _synced(monkeypatch, None)
+    assert list(live) == [None]
+    assert set(live[None]) == set(linked) == _names(bot)

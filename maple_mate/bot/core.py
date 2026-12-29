@@ -92,11 +92,14 @@ class MapleMateBot(discord.Client):
         if self._dev_guild_id:
             guild = discord.Object(id=self._dev_guild_id)
             self.tree.copy_global_to(guild=guild)
-            # 길드 명령은 봇 DM 에 나오지 않는다. 봇 DM 의 명령만 글로벌로 올린다(ADR-0036).
+            # 길드 명령은 봇 DM 에 나오지 않아 봇 DM 의 명령만 글로벌로 올린다(ADR-0036).
+            # 글로벌 sync 는 목록을 통째로 바꿔 그 봇의 다른 명령을 지우므로 하나만 등록한다.
             dm_command = self.tree.remove_command(OPEN_COMMAND, guild=guild)
-            self.tree.clear_commands(guild=None)
-            self.tree.add_command(dm_command)
-            synced = await self.tree.sync(guild=guild) + await self.tree.sync()
+            synced = await self.tree.sync(guild=guild)
+            data = await self.http.upsert_global_command(
+                self.application_id, dm_command.to_dict(self.tree)
+            )
+            synced.append(app_commands.AppCommand(data=data, state=self._connection))
             log.info(
                 "슬래시 커맨드 길드 동기화(dev guild=%s, 봇 DM 명령 포함): %d개",
                 self._dev_guild_id,

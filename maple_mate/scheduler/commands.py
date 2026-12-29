@@ -72,9 +72,14 @@ def settings_button(tab: str, label: str) -> discord.ui.Button:
     return button(label, f"{OPEN_ID}:{tab}")
 
 
+def _in_bot_dm(interaction: discord.Interaction) -> bool:
+    """둘만 보는 봇 DM 인지. 그룹 DM 도 `guild_id` 가 없지만 다른 사람이 함께 본다."""
+    return interaction.guild_id is None and not interaction.context.private_channel
+
+
 async def handle_open(interaction: discord.Interaction, tab: str | None = None) -> None:
     """새 메시지로 홈이나 설정의 한 칸을 연다. 누른 메시지는 그대로 둔다."""
-    in_dm = interaction.guild_id is None
+    in_dm = _in_bot_dm(interaction)
     if tab is None:  # 홈만 넥슨을 부른다
         retry_after = _OPEN_COOLDOWN.retry_after(interaction)
         if retry_after is not None:
@@ -140,7 +145,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
     elif custom_id.startswith(f"{OPEN_ID}:"):
         tab = custom_id.removeprefix(f"{OPEN_ID}:")
         await handle_open(interaction, tab if tab in TABS else None)
-    elif custom_id == HOME_ID and interaction.guild_id is None:
+    elif custom_id == HOME_ID and _in_bot_dm(interaction):
         await _handle_home(interaction)
 
 

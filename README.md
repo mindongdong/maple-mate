@@ -20,7 +20,7 @@ uv run pytest                     # 오프라인 테스트 (live 마커 기본 �
 uv run ruff check . && uv run ruff format --check .   # 린트·포맷 (CI 와 동일)
 ```
 
-로컬 봇 실행은 `.env` 에 `DEV_GUILD_ID` 를 채우면 길드 커맨드가 즉시 동기화된다. 봇 DM에서 쓰는 `/스케줄러`만 글로벌로 올라가고 그 봇의 다른 글로벌 커맨드는 지워지므로 테스트 봇에서만 채운다.
+로컬 봇 실행은 `.env` 에 `DEV_GUILD_ID` 를 채우면 길드 커맨드가 즉시 동기화된다. 봇 DM에서 쓰는 `/스케줄러` 하나만 글로벌로 올라가고 그 봇의 다른 글로벌 커맨드는 그대로 둔다.
 
 CI는 `main`·`renewal`·`epic/*`로 가는 PR과 푸시에서 돈다. 브랜치 보호를 걸지 않으므로 `lint`·`test`·`migrations`·`secrets`가 모두 통과한 PR만 머지한다. 잠금 파일이 바뀌면 `deps`도 통과해야 한다.
 
