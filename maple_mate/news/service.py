@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import case, delete, func, select, update
+from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -34,6 +35,8 @@ from ..union.service import union_latest
 from . import enhance
 from .daily import INSTANT, KINDS, Feat
 from .models import (
+    FIRST_PAIR_KEY,
+    GuildWelcome,
     NewsBest,
     NewsCardDay,
     NewsEnhanceMark,
@@ -127,6 +130,34 @@ async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) ->
         )
         await session.commit()
     await _forget_if_silent(session_factory, guild_id)
+
+
+async def welcome(session_factory: SessionFactory, guild_id: int, user_id: int) -> bool:
+    """환영한 사람으로 적는다. 이 서버에서 처음이면 True. 함께 불러도 한 번만 True 다."""
+    return await _once(
+        session_factory,
+        pg_insert(GuildWelcome)
+        .values(guild_id=guild_id, discord_user_id=user_id)
+        .returning(GuildWelcome.guild_id),
+    )
+
+
+async def mark_first_pair(session_factory: SessionFactory, guild_id: int) -> bool:
+    """첫 비교 카드를 올린 서버로 적는다. 처음이면 True. 봇이 서버에서 나가면 지워진다."""
+    return await _once(
+        session_factory,
+        pg_insert(NoticeState)
+        .values(category=f"{FIRST_PAIR_KEY}{guild_id}")
+        .returning(NoticeState.category),
+    )
+
+
+async def _once(session_factory: SessionFactory, stmt: Insert) -> bool:
+    """행이 새로 들어갔는지."""
+    async with session_factory() as session:
+        new = await session.scalar(stmt.on_conflict_do_nothing())
+        await session.commit()
+    return new is not None
 
 
 # ── 채널 설정 ───────────────────────────────────────────────────────────────

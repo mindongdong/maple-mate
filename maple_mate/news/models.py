@@ -53,6 +53,10 @@ class GuildWelcome(Base):
     )
 
 
+# `notice_state` 의 이름. 뒤에 서버 ID 가 붙고, 행이 있으면 첫 비교 카드를 올린 서버다(#175)
+FIRST_PAIR_KEY = "first-pair:"
+
+
 class NewsState(Base):
     """참여 캐릭터의 직전 확인 값. 행이 없으면 첫 확인이라 소식을 만들지 않는다."""
 

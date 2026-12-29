@@ -1,0 +1,285 @@
+"""새 친구 환영 (#175) — 처음 참여할 때 한 줄, 둘이 되면 첫 비교 카드. 디스코드·넥슨·DB 는 가짜다.
+
+한 번만 적는 SQL 은 `tests/db/test_news_newcomer.py` 가 실제 Postgres 에서 본다.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import discord
+import pytest
+
+from maple_mate.bot import podium_card
+from maple_mate.compare.fields import power
+from maple_mate.news import commands as news_commands
+from maple_mate.news import service
+from maple_mate.onboarding import start
+from maple_mate.registration.realm import Realm
+
+from .compare_helpers import CHANNEL_ID, GUILD_ID, custom_ids
+from .test_onboarding_start import ME, Start, _submit, _text, account  # noqa: F401
+
+LINE, PAIR = "반가워요!", "반가워요! 이제 둘이 비교할 수 있어요"
+
+
+class News:
+    """소식 채널과 환영 기록."""
+
+    def __init__(self, server, monkeypatch) -> None:
+        self.server = server
+        self.channels = [(GUILD_ID, CHANNEL_ID)]
+        self.welcomed: set[tuple[int, int]] = set()
+        self.first_pairs: set[int] = set()
+        self.sent: list[dict] = []
+        self.broken = False
+
+        async def enabled_channels(sf, guild_id=None):
+            return self.channels
+
+        async def welcome(sf, guild_id, user_id):
+            new = (guild_id, user_id) not in self.welcomed
+            self.welcomed.add((guild_id, user_id))
+            return new
+
+        async def mark_first_pair(sf, guild_id):
+            new = guild_id not in self.first_pairs
+            self.first_pairs.add(guild_id)
+            return new
+
+        monkeypatch.setattr(service, "enabled_channels", enabled_channels)
+        monkeypatch.setattr(service, "welcome", welcome)
+        monkeypatch.setattr(service, "mark_first_pair", mark_first_pair)
+
+    def get_channel(self, channel_id):
+        async def send(**kwargs):
+            if self.broken:
+                raise discord.ClientException("막힘")
+            self.sent.append(kwargs)
+
+        return SimpleNamespace(id=channel_id, send=send)
+
+    async def join(self, user_id=ME, name="민지") -> Start:
+        """참여하기를 누른다."""
+        click = Start(self.server, user_id, start.JOIN_ID)
+        click.user.display_name = name
+        click.client.get_channel = self.get_channel
+        await start.handle_component(click)
+        return click
+
+    @property
+    def lines(self) -> list[tuple[str, str, int]]:
+        """(제목, 글, 그림 수)."""
+        return [
+            (m["embeds"][0].title, m["embeds"][0].description, len(m["files"]))
+            for m in self.sent
+        ]
+
+
+@pytest.fixture
+def news(server, account, monkeypatch):  # noqa: F811
+    server.has_key.add(ME)
+    return News(server, monkeypatch)
+
+
+def _leave(server, user_id) -> None:
+    for targets in server.targets.values():
+        targets[:] = [t for t in targets if t.discord_user_id != user_id]
+
+
+def _is_comparison(click) -> bool:
+    return custom_ids(click.result).keys() >= {"전투력", "레벨"}
+
+
+# ── 환영 한 줄 ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("friends", [0, 2, 9])
+async def test_a_newcomer_is_welcomed_with_one_line(server, news, friends):
+    for uid in range(20, 20 + friends):
+        server.join(uid, 1_000_000)
+    await news.join()
+    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    [message] = news.sent
+    assert custom_ids(message) == {
+        "비교하기": "mm:compare:power:-",
+        "내 설정": "mm:me:home",
+    }
+    assert message["embeds"][0].footer.text is None  # 넥슨의 값이 없다
+
+
+async def test_the_name_is_only_letters(server, news):
+    await news.join(name="@everyone **<@1>**")
+    [message] = news.sent
+    title = message["embeds"][0].title
+    assert "@everyone" not in title and r"\*\*\<@" in title
+    allowed = message["allowed_mentions"]
+    assert (allowed.everyone, allowed.users, allowed.roles) == (False, False, False)
+
+
+# ── 첫 비교 카드 ────────────────────────────────────────────────────────────
+
+
+async def test_the_second_person_brings_the_first_card(server, news, monkeypatch):
+    server.fill(1)
+    drawn, calls = [], []
+    render = podium_card.render_podium
+
+    def spy(stands, **kwargs):
+        drawn.append(stands)
+        calls.append(server.nexon.total)
+        return render(stands, **kwargs)
+
+    monkeypatch.setattr(power, "render_podium", spy)
+    assert _is_comparison(await news.join())
+    assert news.lines == [("민지 님이 참여했어요", PAIR, 1)]
+    [message] = news.sent
+    embed, [file] = message["embeds"][0], message["files"]
+    assert embed.image.url == f"attachment://{file.filename}"
+    assert embed.footer.text.endswith("기준 · NEXON Open API")
+    assert len(file.fp.read()) < 1_000_000
+    assert custom_ids(message)["비교하기"] == "mm:compare:power:main"
+    # 내 화면에는 (나)가 있고 채널의 카드에는 없다. 앞선 사람이 오른쪽이다
+    mine, public = drawn
+    assert [stand.mine for stand in mine] == [True, False]
+    assert [stand.mine for stand in public] == [False, False]
+    assert [stand.owner for stand in public] == ["별명9", "별명1"]
+    assert calls == [server.nexon.total] * 2  # 방금 받은 값으로 그린다
+
+
+async def test_the_first_card_is_once_per_server(server, news):
+    server.fill(1)
+    await news.join()
+    _leave(server, 1)
+    server.has_key.add(30)
+    await news.join(30, "하늘")
+    assert news.lines == [
+        ("민지 님이 참여했어요", PAIR, 1),
+        ("하늘 님이 참여했어요", LINE, 0),
+    ]
+
+
+async def _far_apart(server, monkeypatch):
+    server.join(1, 1, world=Realm.CHALLENGERS)
+
+
+async def _unknown_friend(server, monkeypatch):
+    server.nexon.fail[server.join(1, 1)] = "OPENAPI00001"
+
+
+async def _cannot_draw(server, monkeypatch):
+    server.fill(1)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(power, "render_podium", boom)
+
+
+@pytest.mark.parametrize("trouble", [_far_apart, _unknown_friend, _cannot_draw])
+async def test_without_a_card_there_is_still_a_line(server, news, monkeypatch, trouble):
+    await trouble(server, monkeypatch)
+    await news.join()
+    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    assert news.first_pairs == set()  # 다음에 둘이 되면 올릴 수 있다
+
+
+async def test_the_card_does_not_depend_on_my_own_screen(server, news, monkeypatch):
+    """`/비교` 를 방금 써서 내 화면이 간격 안내로 끝나도 채널의 카드는 나온다."""
+    from maple_mate.compare import limits
+
+    server.fill(1)
+
+    def spend(*args):
+        raise limits.TooSoon(5)
+
+    monkeypatch.setattr(limits, "spend", spend)
+    click = await news.join()
+    assert not click.result["attachments"]
+    assert news.lines == [("민지 님이 참여했어요", PAIR, 1)]
+
+
+# ── 한 사람에 한 번 ─────────────────────────────────────────────────────────
+
+
+async def test_pressing_again_or_coming_back_is_quiet(server, news):
+    server.fill(3)
+    await news.join()
+    await news.join()
+    _leave(server, ME)
+    await news.join()
+    assert len(news.sent) == 1
+
+
+async def test_a_new_key_of_a_member_is_quiet(server, news):
+    server.fill(2)
+    server.join(ME, 90_000_000)
+    assert _is_comparison(await _submit(server))
+    assert news.sent == [] and news.welcomed == set()
+
+
+async def test_a_member_who_presses_an_old_button_is_quiet(server, news):
+    server.join(ME, 90_000_000)
+    assert _is_comparison(await news.join())
+    assert news.sent == [] and news.welcomed == set()
+
+
+async def test_someone_who_was_here_before_is_quiet(server, news):
+    news.welcomed.add((GUILD_ID, ME))  # 이관 때 넣은 기록
+    await news.join()
+    assert news.sent == []
+
+
+async def test_leaving_is_quiet(server, news, monkeypatch):
+    server.fill(2)
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(service, "leave", nothing)
+    monkeypatch.setattr(news_commands, "_show_change", nothing)
+    click = Start(server, 1, news_commands.LEAVE_ID)
+    click.client.get_channel = news.get_channel
+    await news_commands.handle_leave(server.deps, click)
+    assert news.sent == [] and news.welcomed == set()
+
+
+# ── 실패해도 참여한 사람의 화면은 그대로 ────────────────────────────────────
+
+
+async def test_no_channel_is_quiet_but_remembered(server, news):
+    server.fill(1)
+    news.channels = []
+    assert _is_comparison(await news.join())
+    news.channels = [(GUILD_ID, CHANNEL_ID)]
+    _leave(server, ME)
+    await news.join()
+    assert news.sent == [] and news.first_pairs == set()
+
+
+@pytest.mark.parametrize("trouble", ["send", "database"])
+async def test_my_screen_survives_trouble_in_the_channel(
+    server,
+    news,
+    monkeypatch,
+    trouble,
+):
+    server.fill(1)
+    if trouble == "send":
+        news.broken = True
+    else:
+        monkeypatch.setattr(service, "welcome", None)
+    click = await news.join()
+    assert _is_comparison(click) and news.sent == []
+
+
+async def test_closing_my_screen_does_not_cancel_the_welcome(server, news, monkeypatch):
+    async def closed(deps, interaction):
+        response = SimpleNamespace(status=404, reason="Not Found")
+        raise discord.NotFound(response, "Unknown Message")
+
+    monkeypatch.setattr(start, "after_join", closed)
+    await news.join()
+    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    assert _text((await news.join()).log[0][1])
+    assert len(news.sent) == 1

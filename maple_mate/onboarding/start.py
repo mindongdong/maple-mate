@@ -298,12 +298,19 @@ async def after_key(
 
 
 async def _join(deps: Deps, interaction: discord.Interaction) -> None:
-    if await stage_of(deps, interaction) is Standing.NO_KEY:  # 그 사이 키를 지웠다
+    from ..news import newcomer  # 비교의 안내도 이 파일을 쓴다
+
+    stage = await stage_of(deps, interaction)
+    if stage is Standing.NO_KEY:  # 그 사이 키를 지웠다
         await _ask_for_key(deps, interaction)
         return
     await _show(interaction, _screen(status.loading(texts.COMPARE_LOADING)))
     await join(deps.session_factory, interaction.guild_id, interaction.user.id)
-    await after_join(deps, interaction)
+    try:
+        await after_join(deps, interaction)
+    finally:  # 본인이 화면을 닫았어도 환영은 한다
+        if stage is Standing.NOT_JOINED:
+            await newcomer.greet(deps, interaction)
 
 
 async def after_join(deps: Deps, interaction: discord.Interaction) -> None:
