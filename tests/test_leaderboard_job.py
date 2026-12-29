@@ -20,32 +20,30 @@ def _deps():
     return SimpleNamespace(session_factory=object(), nexon=SimpleNamespace())
 
 
-def _bot(*guild_ids):
-    """서버 목록만 있는 봇 — 채널을 찾거나 메시지를 보내려 하면 AttributeError 로 실패한다."""
-    return SimpleNamespace(guilds=[SimpleNamespace(id=g) for g in guild_ids])
+def _bot():
+    """채널을 찾거나 메시지를 보내려 하면 AttributeError 로 실패하는 봇."""
+    return SimpleNamespace()
+
+
+def _character(user_id, ocid):
+    return SimpleNamespace(discord_user_id=user_id, ocid=ocid)
 
 
 @pytest.fixture
 def collected(monkeypatch):
-    """서버별 등록 캐릭터와 수집 기록. 서버 0(DM)·3(떠난 서버)에도 등록이 남아 있다."""
-    targets = {
-        0: ["dm"],
-        1: ["본캐", "부캐"],
-        2: ["친구"],
-        3: ["떠난 서버"],
-        4: [],
-    }
+    """저장된 캐릭터 셋과 수집 기록."""
     calls: list = []
 
-    async def get_all_character_targets(sf, guild_id, realm=None):
+    async def get_all_character_targets(sf, guild_id=None, realm=None):
+        assert guild_id is None  # 서버와 상관없이 모든 유저
         assert realm is None  # 각 캐릭터가 자기 realm 으로 저장된다
-        return targets[guild_id]
+        return [_character(10, "본캐"), _character(10, "부캐"), _character(20, "친구")]
 
-    async def backfill(deps, guild_id, targets):
-        calls.append(("backfill", guild_id, targets))
+    async def backfill(deps, targets):
+        calls.append(("backfill", [t.ocid for t in targets]))
 
-    async def fetch_and_store(deps, guild_id, targets, date_iso):
-        calls.append(("fetch", guild_id, targets))
+    async def fetch_and_store(deps, targets, date_iso):
+        calls.append(("fetch", [t.ocid for t in targets]))
         return 0
 
     monkeypatch.setattr(
@@ -56,43 +54,42 @@ def collected(monkeypatch):
     return calls
 
 
-async def test_job_collects_every_character_of_guilds_the_bot_is_in(collected):
+async def test_job_collects_every_character_once(collected):
     # 알림 설정은 읽지 않는다(session_factory 가 object() 라 읽으면 실패한다).
-    await broadcast.run_exp_snapshot_job(_bot(1, 2, 4), _deps())
+    await broadcast.run_exp_snapshot_job(_bot(), _deps())
     assert collected == [
-        ("backfill", 1, ["본캐", "부캐"]),
-        ("fetch", 1, ["본캐", "부캐"]),
-        ("backfill", 2, ["친구"]),
-        ("fetch", 2, ["친구"]),
+        (step, [ocid])
+        for ocid in ("본캐", "부캐", "친구")
+        for step in ("backfill", "fetch")
     ]
 
 
-async def test_one_failing_guild_does_not_stop_the_next(collected, monkeypatch):
-    async def backfill(deps, guild_id, targets):
-        if guild_id == 1:
+async def test_one_failing_character_does_not_stop_the_next(collected, monkeypatch):
+    async def backfill(deps, targets):
+        if targets[0].ocid == "본캐":
             raise RuntimeError("boom")
 
     monkeypatch.setattr(broadcast.service, "backfill", backfill)
-    await broadcast.run_exp_snapshot_job(_bot(1, 2), _deps())
-    assert collected == [("fetch", 2, ["친구"])]
+    await broadcast.run_exp_snapshot_job(_bot(), _deps())
+    assert collected == [("fetch", ["부캐"]), ("fetch", ["친구"])]
 
 
-# ── refresh_guild: 매 실행 멱등 백필 → D-1 적재 ──────────────────────────────
+# ── refresh: 매 실행 멱등 백필 → D-1 적재 ────────────────────────────────────
 
 
-async def test_refresh_guild_always_backfills_then_fetches(monkeypatch):
+async def test_refresh_always_backfills_then_fetches(monkeypatch):
     calls: list[str] = []
 
-    async def backfill(deps, guild_id, targets):
+    async def backfill(deps, targets):
         calls.append("backfill")
 
-    async def fetch_and_store(deps, guild_id, targets, date_iso):
+    async def fetch_and_store(deps, targets, date_iso):
         calls.append("fetch")
         return 2
 
     monkeypatch.setattr(broadcast.service, "backfill", backfill)
     monkeypatch.setattr(broadcast.service, "fetch_and_store", fetch_and_store)
-    skipped = await broadcast.refresh_guild(_deps(), 1, [object()], date(2026, 6, 13))
+    skipped = await broadcast.refresh(_deps(), [object()], date(2026, 6, 13))
     assert calls == ["backfill", "fetch"]  # 게이트 없이 항상 백필 → 적재
     assert skipped == 2
 
@@ -113,7 +110,7 @@ async def test_ensure_guild_data_backfills_realm_gaps(monkeypatch):
 
     backfilled: list[int] = []
 
-    async def backfill(deps, guild_id, targets):
+    async def backfill(deps, targets):
         backfilled.append(len(targets))
 
     monkeypatch.setattr(
@@ -131,7 +128,7 @@ async def test_ensure_guild_data_noop_when_no_targets(monkeypatch):
     async def get_all_character_targets(sf, guild_id, realm=None):
         return []  # 등록 캐릭터 없음
 
-    async def backfill(deps, guild_id, targets):
+    async def backfill(deps, targets):
         backfilled.append(len(targets))
 
     monkeypatch.setattr(

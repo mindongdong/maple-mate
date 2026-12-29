@@ -1,7 +1,8 @@
 """스타포스 이력 기간·페치·캐시·집계 (전달-무관). discord/http 타입 비의존.
 
 - resolve_period: 프리셋/커스텀 → 날짜 목록(30일 상한 클램프·미래 컷). 순수.
-- get_history_targets: 유저별 1대상(개인 키 + 대표 닉 + 앵커 ocid), 입력순서 보존.
+- get_history_targets: 서버 참여자별 1대상(개인 키 + 대표 닉 + 앵커 ocid), 입력순서 보존.
+- get_my_history_target: 본인 1대상. 참여했는지는 보지 않는다.
 - fetch_starforce_records: 날짜별 캐시 판정(이름표 = 키 계정 식별자, ADR-0024) → 미스 시 개인 키 호출
   → upsert → 계정 전체 파싱.
 - aggregate_starforce: (캐릭터, 아이템)별 시작★→최종★ + 운지수·손익메소(레벨 매칭 성공分만).
@@ -14,11 +15,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import Select, delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
+from ..news.models import NewsMember
 from .cache import is_cache_fresh
 from .equipment_level import EXCLUDED_ITEMS, MIN_AGGREGATE_LEVEL
 from .expected_cost import (
@@ -120,7 +122,7 @@ class HistoryTarget:
     개인 키에서 만든 계정 식별자다(ADR-0024 — 캐릭터 삭제·키 교체·앵커 공유에 흔들리지 않음).
     """
 
-    guild_id: int
+    guild_id: int | None  # 오류 기록용. 서버의 비교가 아니면 None
     discord_user_id: int
     nickname: str
     ocid: str
@@ -133,50 +135,86 @@ async def get_history_targets(
     guild_id: int,
     user_ids: Sequence[int] | None = None,
 ) -> list[HistoryTarget]:
-    """등록자(개인 키 포함) 조회 — 유저별 1대상(계정 단위). user_ids 지정 시 입력순서 보존.
+    """서버 참여자 조회 — 유저별 1대상(계정 단위). user_ids 지정 시 그중 참여자만, 입력순서 보존.
 
-    nickname = 대표 닉(표시용), ocid = 앵커(최초 등록 캐릭터). 키 없는 등록자도 반환한다
-    (호출자가 '키 미등록' 행으로 처리). 캐릭터 0개 등록(키만)은 표시 불가라 제외한다.
+    nickname = 대표 닉(표시용), ocid = 앵커(최초 등록 캐릭터). 참여자는 모두 키가 있다. 캐릭터 0개는
+    표시 불가라 제외한다.
     """
-    from ..registration.models import Character, Registration
+    from ..registration.participants import participants
+
+    users = participants(guild_id)
+    if user_ids is not None:
+        users = users.where(NewsMember.discord_user_id.in_(list(user_ids)))
+    targets = await _load_history_targets(session_factory, users, guild_id=guild_id)
+    if user_ids is not None:
+        order = {uid: i for i, uid in enumerate(user_ids)}
+        targets.sort(key=lambda t: order.get(t.discord_user_id, len(order)))
+    return targets
+
+
+async def get_my_history_target(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> HistoryTarget | None:
+    """본인 1대상. 캐릭터가 없으면 None. 키가 없으면 `api_key_encrypted` 가 None 이다."""
+    targets = await _load_history_targets(session_factory, [discord_user_id])
+    return targets[0] if targets else None
+
+
+async def _load_history_targets(
+    session_factory: async_sessionmaker[AsyncSession],
+    users: Select[tuple[int]] | Sequence[int],
+    *,
+    guild_id: int | None = None,
+) -> list[HistoryTarget]:
+    from ..registration.models import UserCharacter, UserProfile
     from ..registration.service import pick_representative
 
     async with session_factory() as session:
-        reg_stmt = select(Registration).where(Registration.guild_id == guild_id)
-        char_stmt = select(Character).where(Character.guild_id == guild_id)
-        if user_ids is not None:
-            ids = list(user_ids)
-            reg_stmt = reg_stmt.where(Registration.discord_user_id.in_(ids))
-            char_stmt = char_stmt.where(Character.discord_user_id.in_(ids))
-        regs = (await session.execute(reg_stmt)).scalars().all()
-        chars = (await session.execute(char_stmt)).scalars().all()
+        profiles = (
+            (
+                await session.execute(
+                    select(UserProfile).where(UserProfile.discord_user_id.in_(users))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        chars = (
+            (
+                await session.execute(
+                    select(UserCharacter).where(
+                        UserCharacter.discord_user_id.in_(users),
+                        UserCharacter.excluded.is_(False),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
 
-    by_user: dict[int, list[Character]] = {}
+    by_user: dict[int, list[UserCharacter]] = {}
     for c in chars:
         by_user.setdefault(c.discord_user_id, []).append(c)
 
     targets: list[HistoryTarget] = []
-    for reg in regs:
-        clist = by_user.get(reg.discord_user_id)
+    for profile in profiles:
+        clist = by_user.get(profile.discord_user_id)
         if not clist:
             continue  # 캐릭터 없는 등록(키만) → 표시 불가
-        rep = pick_representative(clist, reg.representative_ocid)
+        rep = pick_representative(clist, profile.representative_ocid)
         anchor = min(clist, key=lambda c: (c.created_at, c.ocid))  # 안정 앵커
         targets.append(
             HistoryTarget(
-                guild_id=reg.guild_id,
-                discord_user_id=reg.discord_user_id,
+                guild_id=guild_id,
+                discord_user_id=profile.discord_user_id,
                 nickname=rep.maple_nickname
                 if rep is not None
                 else anchor.maple_nickname,
                 ocid=anchor.ocid,
-                api_key_encrypted=reg.api_key_encrypted,
+                api_key_encrypted=profile.api_key_encrypted,
                 level=rep.level if rep is not None else anchor.level,
             )
         )
-    if user_ids is not None:
-        order = {uid: i for i, uid in enumerate(user_ids)}
-        targets.sort(key=lambda t: order.get(t.discord_user_id, len(order)))
     return targets
 
 

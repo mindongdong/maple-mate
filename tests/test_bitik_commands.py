@@ -133,7 +133,7 @@ def test_pickup_text_random_from_pool() -> None:
 
 # ── 본인 대상 해석 (Q1: 본인만, 미등록/키 미등록 ephemeral 안내) ─────────────
 #
-# 멀티 캐릭터: _self_target 은 get_history_targets(계정 단위 대상) + get_targets(대표 ocid)에
+# 멀티 캐릭터: _self_target 은 get_my_history_target(계정 단위 대상) + get_my_target(대표 ocid)에
 # 위임하므로, 그 두 함수를 monkeypatch 해 게이팅 분기만 검증한다(DB 통합은 라이브 확인).
 
 
@@ -149,34 +149,36 @@ def _htarget(api_key: str | None) -> HistoryTarget:
 
 async def test_self_target_unregistered(monkeypatch) -> None:
     async def _none(*a, **k):
-        return []
+        return None
 
-    monkeypatch.setattr(bitik_commands, "get_history_targets", _none)
-    target, rep_ocid, error = await _self_target(lambda: None, 1, 2)
+    monkeypatch.setattr(bitik_commands, "get_my_history_target", _none)
+    target, rep_ocid, error = await _self_target(lambda: None, 2)
     assert target is None and rep_ocid is None
     assert error is not None and "/캐릭터등록" in error
 
 
 async def test_self_target_without_key(monkeypatch) -> None:
     async def _targets(*a, **k):
-        return [_htarget(None)]
+        return _htarget(None)
 
-    monkeypatch.setattr(bitik_commands, "get_history_targets", _targets)
-    target, rep_ocid, error = await _self_target(lambda: None, 1, 2)
+    monkeypatch.setattr(bitik_commands, "get_my_history_target", _targets)
+    target, rep_ocid, error = await _self_target(lambda: None, 2)
     assert target is None and rep_ocid is None
     assert error is not None and "개인 키" in error
 
 
 async def test_self_target_success(monkeypatch) -> None:
     async def _targets(*a, **k):
-        return [_htarget("enc")]
+        return _htarget("enc")
 
     async def _reps(*a, **k):
-        return [Target(guild_id=1, discord_user_id=2, nickname="손바", ocid="rep_ocid")]
+        return Target(
+            guild_id=None, discord_user_id=2, nickname="손바", ocid="rep_ocid"
+        )
 
-    monkeypatch.setattr(bitik_commands, "get_history_targets", _targets)
-    monkeypatch.setattr(bitik_commands, "get_targets", _reps)
-    target, rep_ocid, error = await _self_target(lambda: None, 1, 2)
+    monkeypatch.setattr(bitik_commands, "get_my_history_target", _targets)
+    monkeypatch.setattr(bitik_commands, "get_my_target", _reps)
+    target, rep_ocid, error = await _self_target(lambda: None, 2)
     assert error is None
     assert target is not None and target.nickname == "손바"
     assert rep_ocid == "rep_ocid"  # 아이콘·장착레벨용 대표 ocid
@@ -185,23 +187,21 @@ async def test_self_target_success(monkeypatch) -> None:
 async def test_self_target_challengers_uses_realm_rep(monkeypatch) -> None:
     # 챌린저스 모드 → 닉 필터·아이콘 모두 챌린저스 대표로 교체(결정 6, ADR-0009).
     async def _targets(*a, **k):
-        return [_htarget("enc")]  # 계정 대표(realm 무관) 닉=손바
+        return _htarget("enc")  # 계정 대표(realm 무관) 닉=손바
 
-    async def _reps(sf, guild_id, user_ids, realm):
+    async def _reps(sf, user_id, realm):
         assert realm is Realm.CHALLENGERS
-        return [
-            Target(
-                guild_id=1,
-                discord_user_id=2,
-                nickname="챌캐",
-                ocid="chal_ocid",
-                world="챌린저스3",
-            )
-        ]
+        return Target(
+            guild_id=None,
+            discord_user_id=2,
+            nickname="챌캐",
+            ocid="chal_ocid",
+            world="챌린저스3",
+        )
 
-    monkeypatch.setattr(bitik_commands, "get_history_targets", _targets)
-    monkeypatch.setattr(bitik_commands, "get_targets", _reps)
-    target, rep_ocid, error = await _self_target(lambda: None, 1, 2, Realm.CHALLENGERS)
+    monkeypatch.setattr(bitik_commands, "get_my_history_target", _targets)
+    monkeypatch.setattr(bitik_commands, "get_my_target", _reps)
+    target, rep_ocid, error = await _self_target(lambda: None, 2, Realm.CHALLENGERS)
     assert error is None
     assert target.nickname == "챌캐"  # 닉 필터가 챌린저스 대표로 교체됨
     assert rep_ocid == "chal_ocid"  # 챌린저스 대표 ocid(아이콘)
@@ -210,13 +210,13 @@ async def test_self_target_challengers_uses_realm_rep(monkeypatch) -> None:
 
 async def test_self_target_challengers_no_char_guides(monkeypatch) -> None:
     async def _targets(*a, **k):
-        return [_htarget("enc")]
+        return _htarget("enc")
 
     async def _reps(*a, **k):
-        return []  # 챌린저스 캐릭터 없음
+        return None  # 챌린저스 캐릭터 없음
 
-    monkeypatch.setattr(bitik_commands, "get_history_targets", _targets)
-    monkeypatch.setattr(bitik_commands, "get_targets", _reps)
-    target, rep_ocid, error = await _self_target(lambda: None, 1, 2, Realm.CHALLENGERS)
+    monkeypatch.setattr(bitik_commands, "get_my_history_target", _targets)
+    monkeypatch.setattr(bitik_commands, "get_my_target", _reps)
+    target, rep_ocid, error = await _self_target(lambda: None, 2, Realm.CHALLENGERS)
     assert target is None and rep_ocid is None
     assert error is not None and "챌린저스" in error
