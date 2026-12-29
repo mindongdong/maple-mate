@@ -8,6 +8,7 @@ from datetime import timedelta
 import discord
 
 from ..dependencies import Deps
+from ..scheduler import fetch
 from . import data
 from .context import Player
 
@@ -20,6 +21,7 @@ FIRST = timedelta(minutes=1)  # 봇이 뜨고 첫 바퀴까지
 async def run_warm_job(bot: discord.Client, deps: Deps) -> None:
     """한 사람씩 받는다 — 그사이 들어온 `/비교` 가 넥슨 호출 순서에서 밀리지 않는다."""
     data.forget_old()
+    fetch.forget_old()
     players: dict[str, Player] = {}  # 여러 서버에 있는 캐릭터는 한 번만
     for guild in bot.guilds:
         try:

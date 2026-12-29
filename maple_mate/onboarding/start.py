@@ -27,6 +27,7 @@ from ..registration.auto_sync import sync_characters
 from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_state
 from ..registration.realm import realm_of
+from ..scheduler import fetch
 from .key_notice import KEY_ID, again_button, dead_key, show_merge_notice
 
 log = logging.getLogger(__name__)
@@ -203,11 +204,11 @@ async def _ask_for_key(deps: Deps, interaction: discord.Interaction) -> None:
     """쓸 수 있는 키가 없는 사람(`Standing.NO_KEY`)의 화면."""
     from ..scheduler import home  # 순환 import 회피
 
-    state = await key_state(deps.session_factory, interaction.user.id)
-    if state is KeyState.INVALID:
+    me = interaction.user.id
+    if interaction.guild_id is None:
+        screen = (await home.no_key(deps, me)).edit()
+    elif await key_state(deps.session_factory, me) is KeyState.INVALID:
         screen = _screen(dead_key(), [again_button()])
-    elif interaction.guild_id is None:
-        screen = home.start().edit()
     else:
         screen = key_guide()
     await _show(interaction, screen)
@@ -268,6 +269,7 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
         api_key=_typed_key(interaction),
     )
     if result.ok:
+        fetch.forget(interaction.user.id)
         listed = await _sync(deps, interaction.user.id)
         await after_key(deps, interaction, listed=listed)
     elif result.error == service.KEY_REJECTED:

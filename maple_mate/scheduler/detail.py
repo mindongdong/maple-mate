@@ -79,7 +79,7 @@ def _extra(item: ContentItem | BossItem) -> str:
 async def detail(deps: Deps, user_id: int, ocid: str, *, fresh: bool = False) -> Screen:
     """고른 캐릭터의 남은 것. 내 것이 아니거나 보여 줄 수 없으면 홈. fresh = 넥슨에서 다시 받는다."""
     if not await has_personal_key(deps.session_factory, user_id):
-        return home.start()
+        return await home.no_key(deps, user_id)
     got = await fetch.load(deps, user_id, fresh=fresh)
     saved = await service.get_subscription(deps.session_factory, user_id)
     excluded = saved.excluded if saved else frozenset()

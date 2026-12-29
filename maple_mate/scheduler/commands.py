@@ -19,6 +19,7 @@ from discord import app_commands
 from ..bot import cooldowns, status, texts
 from ..bot.scope import in_bot_dm
 from ..dependencies import Deps
+from ..onboarding.key_notice import show_merge_notice
 from . import detail, home
 from .home import ALERT_ID, CHARACTER_ID, HOME_ID, REFRESH_ID, Screen, button
 
@@ -60,6 +61,7 @@ async def handle_open(interaction: discord.Interaction, tab: str | None = None) 
 
     # DM 에서 다시 시도하면 방금 만든 메시지를 고친다
     await _fill(interaction, draw, HOME_ID if in_dm else OPEN_ID)
+    await show_merge_notice(interaction.client.deps, interaction)  # type: ignore[attr-defined]
 
 
 async def fill_home(interaction: discord.Interaction, content: str | None) -> None:

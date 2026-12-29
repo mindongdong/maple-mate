@@ -403,14 +403,14 @@ def _row(name: str, *left: int, done: int = 0) -> HomeRow:
     return HomeRow(name, name, tuple((b, n) for b, n in pairs if n), done)
 
 
-def _home(*rows: HomeRow) -> bytes:
+def _home(*rows: HomeRow, badge: str | None = None) -> bytes:
     """그림이 있는 직업만 다 끝낸 표정(E09)이 있다. 긴 이름은 그림 없이 그린다."""
     looks, faces = ("archer", "warrior", "arc", "pirate"), {}
     for i, row in enumerate(rows):
         emotion = "E02" if row.count else "E09"
         picture = _CHARACTERS / f"{looks[i % 4]}_A00_{emotion}.png"
         faces[row.ocid] = None if row.name == LONG else picture.read_bytes()
-    return render_scheduler_home(rows, faces, date(2026, 12, 28))
+    return render_scheduler_home(rows, faces, date(2026, 12, 28), badge=badge)
 
 
 _THREE_LEFT = (
@@ -581,6 +581,9 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     ),
     "스케줄러 홈, 1명": lambda: _home(_THREE_LEFT[0]),
     "스케줄러 홈, 3명": lambda: _home(*_THREE_LEFT),
+    "스케줄러 홈, 넥슨 장애": lambda: _home(
+        *_THREE_LEFT, badge="09:40 기준 · 지금 값이 아니에요"
+    ),
     "스케줄러 홈, 10명": lambda: _home_of(10),
     "스케줄러 홈, 25명": lambda: _home_of(25),
     "스케줄러 홈, 다 끝낸 날": lambda: _home(

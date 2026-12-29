@@ -12,6 +12,8 @@ from PIL import Image
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.registration import key_state as registration
+from maple_mate.registration.key_state import KeyState
 from maple_mate.scheduler import commands, detail, fetch, home
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
@@ -67,6 +69,8 @@ def mine(monkeypatch):
     state = SimpleNamespace(
         nexon=nexon,
         has_key=True,
+        invalid=False,  # 키가 무효로 표시됐는지
+        merge_notices=0,
         characters=[("snail", "초록달팽이"), ("star", "별사탕"), ("bean", "핑크빈")],
         subscription=Subscription(ME, 8),
         words=[],
@@ -78,7 +82,17 @@ def mine(monkeypatch):
     }
 
     async def has_personal_key(session_factory, user_id):
-        return state.has_key and user_id == ME
+        return state.has_key and not state.invalid and user_id == ME
+
+    async def key_state(session_factory, user_id):
+        return KeyState.INVALID if state.invalid else KeyState.NONE
+
+    async def mark_invalid(session_factory, user_id, api_key_encrypted):
+        state.invalid = True
+
+    async def show_merge_notice(deps, interaction):
+        assert interaction.steps[-1] == "edit"  # 화면을 다 보여 준 뒤
+        state.merge_notices += 1
 
     async def resolve(session_factory, user_id):
         return "암호문", state.characters, None
@@ -90,11 +104,15 @@ def mine(monkeypatch):
         state.subscription = Subscription(discord_user_id, hour, excluded)
 
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
+    monkeypatch.setattr(home, "key_state", key_state)
+    monkeypatch.setattr(registration, "mark_invalid", mark_invalid)
+    monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(detail, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home.service, "resolve_self_characters", resolve)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
     monkeypatch.setattr(home.service, "set_subscription", set_subscription)
     monkeypatch.setattr(fetch, "_loaded", {})
+    monkeypatch.setattr(fetch, "_today", {})
     commands._REFRESH_COOLDOWN._buckets.clear()
     state.words = card_helpers.texts(monkeypatch)
     return state
@@ -329,6 +347,7 @@ async def test_opening_again_uses_the_values_at_hand(mine, press):
     await press()
     opened = await press("mm:sch:open", at=1)
     assert opened.steps == ["send", "edit"] and _states(mine) == 3
+    assert mine.merge_notices == 1  # 키 통합 안내는 새로 열 때만 (#109)
 
 
 @pytest.mark.parametrize("custom_id", ["mm:me:home", "mm:me:alert"])

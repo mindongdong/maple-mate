@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from maple_mate.bot.names import safe_name
+from maple_mate.bot.names import safe_name, with_topic
 
 
 @pytest.mark.parametrize(
@@ -64,3 +64,21 @@ def test_control_and_direction_characters_are_removed():
 
 def test_joined_emoji_survives():
     assert safe_name("👨‍👩‍👧") == "👨‍👩‍👧"
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("별사탕", "별사탕은"),
+        ("핑크빈이", "핑크빈이는"),
+        ("별사탕12", "별사탕12는"),
+        ("별사탕7", "별사탕7은"),
+        ("별사탕0", "별사탕0은"),
+        ("Star", "Star은(는)"),
+        ("ㅋㅋ", "ㅋㅋ은(는)"),
+        ("별_탕", "별\\_탕은"),
+        ("", "은(는)"),
+    ],
+)
+def test_topic_particle_follows_the_sound(name, said):
+    assert with_topic(name) == said
