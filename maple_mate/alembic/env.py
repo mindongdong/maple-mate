@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import maple_mate.error_log.models  # noqa: E402,F401
 import maple_mate.history.models  # noqa: E402,F401
 import maple_mate.leaderboard.models  # noqa: E402,F401
+import maple_mate.metrics.models  # noqa: E402,F401
 import maple_mate.news.models  # noqa: E402,F401
 import maple_mate.notification.models  # noqa: E402,F401
 

@@ -12,7 +12,11 @@ from maple_mate.api.core import create_app
 def test_public_routes_are_health_and_operator_only():
     app = create_app(SimpleNamespace())
     routes = {(r.path, *sorted(getattr(r, "methods", None) or ())) for r in app.routes}
-    assert routes == {("/health", "GET"), ("/sunday/broadcast", "POST")}
+    assert routes == {
+        ("/health", "GET"),
+        ("/sunday/broadcast", "POST"),
+        ("/usage", "GET"),
+    }
 
 
 def test_api_schema_is_not_served():

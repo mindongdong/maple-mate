@@ -11,6 +11,7 @@ from discord import app_commands
 
 from ..bot.old_buttons import OLD
 from ..dependencies import Deps
+from ..metrics import service as metrics
 from ..onboarding.key_notice import show_merge_notice
 from ..registration.realm import Realm
 from ..settings.notices import show_stops
@@ -76,6 +77,7 @@ async def handle_compare(deps: Deps, interaction: discord.Interaction) -> None:
     await respond.post(interaction, partial(_open, deps, interaction, _compare, _FIRST))
     await show_merge_notice(deps, interaction)
     await show_stops(deps, interaction)
+    await metrics.count(deps.session_factory, metrics.Item.COMPARE)
 
 
 async def fill_compare(deps: Deps, interaction: discord.Interaction) -> None:

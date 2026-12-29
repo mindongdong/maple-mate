@@ -19,6 +19,7 @@ from maple_mate.history import luck, potential_service
 from maple_mate.history import service as history_service
 from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
+from maple_mate.metrics import service as metrics
 from maple_mate.news import service as news
 from maple_mate.nexon.client import KST, NexonClient
 from maple_mate.notification import service as notification
@@ -178,6 +179,7 @@ class Server:
         self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
         self.outsiders: dict[int, tuple[Realm, Target]] = {}  # 참여 전 유저의 대표
         self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
+        self.counted: Counter[str] = Counter()  # 사용 지표(#133)
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈췄는지
         self.dm_stopped: set[int] = set()  # DM 이 막혀 알림이 멈춘 유저
         self.weekly: float | None = None  # 7일 전 진행도
@@ -305,6 +307,7 @@ async def server(monkeypatch):
     limits._busy.clear()
     solo._invited.clear()
     notices._told.clear()
+    metrics._followed.clear()
 
     async def participants(session_factory, guild_id):
         return {world: list(targets) for world, targets in server.targets.items()}
@@ -325,6 +328,9 @@ async def server(monkeypatch):
     async def show_merge_notice(deps, interaction):
         server.merge_notices.append(interaction.steps)
 
+    async def count(session_factory, item, n=1):
+        server.counted[item.value] += n
+
     async def is_stopped(session_factory, guild_id):
         return server.closed and guild_id == GUILD_ID
 
@@ -341,6 +347,7 @@ async def server(monkeypatch):
     monkeypatch.setattr(people, "standing", standing)
     monkeypatch.setattr(gate, "key_state", key_state)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
+    monkeypatch.setattr(metrics, "count", count)
     monkeypatch.setattr(news, "is_stopped", is_stopped)
     monkeypatch.setattr(notification, "dm_stopped", dm_stopped)
     monkeypatch.setattr(people, "my_character", my_character)

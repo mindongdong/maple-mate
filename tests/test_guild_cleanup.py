@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from maple_mate.guilds import cleanup, service
+from maple_mate.metrics import service as metrics
 from maple_mate.onboarding import welcome
 
 from .guild_helpers import BOT, MISSING_ACCESS, NOT_GONE, UNKNOWN_GUILD, make_bot
@@ -36,6 +37,11 @@ def db(monkeypatch):
 
     for function in (mark, marked, forget):
         monkeypatch.setattr(service, function.__name__, function)
+
+    async def count(sf, item):  # 사용 지표는 test_metrics.py 가 본다
+        pass
+
+    monkeypatch.setattr(metrics, "count", count)
     return state
 
 
@@ -142,4 +148,4 @@ async def test_a_broken_db_stops_nothing(caplog):
     await cleanup.joined(bot, bot.deps, HERE)
     await bot.gateway_delete(GONE)
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert len(warnings) == 3 and all("TypeError" in w for w in warnings)
+    assert len(warnings) == 4 and all("TypeError" in w for w in warnings)

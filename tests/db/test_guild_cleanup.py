@@ -99,10 +99,11 @@ def tables(url: str) -> dict[str, set[str]]:
 
 
 def dump(url: str) -> dict[str, list[str]]:
-    """DB 전체. 표 → 행의 글."""
+    """DB 전체. 표 → 행의 글. 퇴장한 횟수를 세는 사용 지표(#133)는 뺀다 — 서버를 알 수 있는 값이 없다."""
     return {
         table: sorted(r for (r,) in fetch(url, f'SELECT t::text FROM "{table}" t'))
         for table in tables(url)
+        if table != "usage_metric"
     }
 
 
