@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>메이트 — 서버 친구들이 같이 쓰는 메이플 비서</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+<link rel="stylesheet" href="site.css">
+<script>
+  document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
+</script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 바로가기</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="logo" href="index.html"><img src="../../../site/public/mascot.png" alt="" width="30" height="30">메이트</a>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="nav" onclick="this.setAttribute('aria-expanded', document.getElementById('nav').classList.toggle('open'))">메뉴</button>
+    <nav class="nav" id="nav" aria-label="쪽">
+      <a href="getting-started.html">시작하기</a>
+      <a href="commands.html">명령과 버튼</a>
+      <a href="privacy.html">개인정보·보안</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<section class="hero">
+  <div class="wrap hero-in">
+    <div class="words">
+      <h1>서버 친구들이 같이 쓰는 메이플 비서</h1>
+      <p>친구들의 메이플 소식을 채널에 먼저 알려 드려요. 궁금할 때는 <code class="cmd">/비교</code> 하나로 한 번에 비교해요.</p>
+      <div class="actions">
+        <a class="btn main" href="https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&amp;scope=bot%20applications.commands&amp;permissions=52224">서버에 초대하기</a>
+        <a class="btn" href="getting-started.html">사용법 보기</a>
+      </div>
+    </div>
+    <figure class="shot">
+      <img class="peek" src="../../../site/public/mascot.png" alt="" width="512" height="512">
+      <a href="cards/compare.png">
+        <picture>
+          <source media="(prefers-reduced-motion: reduce)" srcset="cards/compare.png">
+          <img src="cards/compare.gif" alt="핑크빈이 1위, 돌의정령이 2위, 주황버섯이 3위로 시상대에 선 전투력 비교 카드" width="1560" height="900">
+        </picture>
+      </a>
+      <figcaption><code class="cmd">/비교</code>를 부르면 1·2·3위가 시상대에 서요</figcaption>
+    </figure>
+  </div>
+</section>
+
+<div class="wrap does">
+  <section class="do">
+    <div class="words">
+      <h2>먼저 알려 주는 소식</h2>
+      <p>역전, 추격, 20성 이상 강화 성공, 레전드리 같은 일이 생기면 바로 카드로 올려요.</p>
+      <p>레벨업과 업적은 하루 한 번 모아서 알려 드려요. 소식이 없는 날은 조용해요.</p>
+    </div>
+    <figure class="shot">
+  <a href="cards/news.png"><img src="cards/news.png" alt="핑크빈이 돌의정령을 앞질러 1위가 된 역전 소식 카드" width="1560" height="840" loading="lazy"></a>
+  <figcaption>순위가 바뀐 순간에 올라오는 소식</figcaption>
+</figure>
+  </section>
+  <section class="do">
+    <div class="words">
+      <h2>명령은 <code class="cmd">/비교</code> 하나</h2>
+      <p>전투력, 레벨, 강화 운, 아이템을 버튼으로 바꿔 봐요.</p>
+      <p>참여에 동의한 친구끼리만 비교해요.</p>
+    </div>
+    <figure class="shot">
+  <a href="cards/item.png"><img src="cards/item.png" alt="단풍이와 핑크빈의 무기, 보조무기, 엠블렘을 견준 아이템 카드" width="1560" height="880" loading="lazy"></a>
+  <figcaption>친구가 낀 장비도 나란히 볼 수 있어요</figcaption>
+</figure>
+  </section>
+  <section class="do">
+    <div class="words">
+      <h2>혼자 쓸 때는 스케줄러</h2>
+      <p>봇 DM에서 <code class="cmd">/스케줄러</code>를 부르면 모든 캐릭터의 남은 일일·주간·보스를 한 장으로 보여 줘요.</p>
+      <p>서버가 없어도 쓸 수 있어요.</p>
+      <div class="actions"><a class="btn" href="https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&amp;integration_type=1&amp;scope=applications.commands">내 계정에 추가</a></div>
+    </div>
+    <figure class="shot">
+  <a href="cards/scheduler.png"><img src="cards/scheduler.png" alt="캐릭터 셋의 남은 일일, 주간, 보스 수를 보여 주는 스케줄러 카드" width="1560" height="856" loading="lazy"></a>
+  <figcaption>캐릭터마다 오늘 남은 것이 몇 개인지 보여요</figcaption>
+</figure>
+  </section>
+</div>
+
+<section class="begin">
+  <div class="wrap begin-in">
+    <h2>키 한 번이면 끝나요</h2>
+    <ol class="steps">
+      <li class="step"><span class="num" aria-hidden="true">1</span><h3>서버에 초대해요</h3><p>메이트가 환영 메시지를 올려요.</p></li>
+      <li class="step"><span class="num" aria-hidden="true">2</span><h3>API 키를 등록해요</h3><p>환영 메시지의 <code>시작하기</code>를 눌러요. 캐릭터는 메이트가 알아서 불러와요.</p></li>
+      <li class="step"><span class="num" aria-hidden="true">3</span><h3>참여에 동의해요</h3><p>이제 친구들과 비교하고 소식에 나와요.</p></li>
+    </ol>
+    <div class="actions">
+      <a class="btn" href="getting-started.html">사용법 보기</a>
+      <a class="btn" href="commands.html">명령과 버튼</a>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>메이플스토리 및 관련 자산의 저작권은 넥슨에 있습니다. 데이터는 넥슨 오픈 API를 통해 제공됩니다.</p>
+    <button class="theme" type="button" onclick="document.documentElement.classList.toggle('dark')">밝기 바꾸기</button>
+  </div>
+</footer>
+</body>
+</html>
