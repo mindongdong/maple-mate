@@ -371,14 +371,17 @@ def _items(*places: int, badge=None) -> bytes:
     return render_items(_MAIN_SLOTS, people, badge=badge)
 
 
-def _one_slot() -> bytes:
-    """고른 부위 한 줄."""
-    people = [
-        _wearer(2, _gear("hat_warrior", 21, "레전드리", "에픽")),
-        _wearer(1, _gear("hat_archer", 22, "레전드리", "유니크")),
-        _wearer(3, _gear("hat_thief", 17, "유니크", "에픽")),
-        _wearer(6, _gear("hat_warrior", 0, "레어"), mine=True),
-    ]
+def _one_slot(me: int = 6) -> bytes:
+    """고른 부위 한 줄. 6위는 자기가 부른 카드에만 선다."""
+    worn = {
+        2: _gear("hat_warrior", 21, "레전드리", "에픽"),
+        1: _gear("hat_archer", 22, "레전드리", "유니크"),
+        3: _gear("hat_thief", 17, "유니크", "에픽"),
+        6: _gear("hat_warrior", 0, "레어"),
+    }
+    if me != 6:
+        del worn[6]
+    people = [_wearer(place, gear, mine=place == me) for place, gear in worn.items()]
     return render_items(("모자",), people)
 
 
@@ -638,6 +641,8 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "사이트, 시상대": lambda: _podium(
         _stand(2, mine=True), replace(_stand(1), owner="민지"), _stand(3)
     ),
+    # 소개 그림(scripts/promo_images.py). 위 시상대에서 아이템을 연 카드다
+    "소개, 아이템": lambda: _one_slot(me=2),
 }
 
 
