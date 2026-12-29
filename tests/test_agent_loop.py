@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import shutil
 import subprocess
+import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -372,6 +375,8 @@ def test_dependency_scan_is_required_only_when_a_lock_file_changes():
         assert verdict(files=files, checks=runs()) == "reject"
         assert verdict(files=files, checks=runs(deps="failure")) == "reject"
         assert verdict(files=files, checks=runs(deps="success")) == "merge"
+        files = [{"filename": "a.txt", "previous_filename": name, "patch": ""}]
+        assert verdict(files=files, checks=runs()) == "reject"
 
 
 def test_waits_for_the_owner():
@@ -412,6 +417,13 @@ def test_waits_for_the_owner():
             "patch": "-    default_permissions=discord.Permissions(manage_guild=True),",
         },
         {"filename": "maple_mate/a.py", "patch": "+    permissions=8"},
+        {
+            "filename": "maple_mate/a.py",
+            "patch": "+    @app_commands.default_permissions(None)",
+        },
+        {"filename": "maple_mate/a.py", "patch": "+    default_permissions=None,"},
+        {"filename": ".gitleaksignore", "patch": "+1"},
+        {"filename": "docs/.gitattributes", "patch": "+1"},
     ],
 )
 def test_sensitive_files_need_the_owner(file):
@@ -939,6 +951,21 @@ def test_owner_merge_closes_the_waiting_issue(monkeypatch):
     assert github.labels() == set()
 
 
+def test_one_issue_that_does_not_close_does_not_stop_the_others(monkeypatch):
+    def broken(path, method="GET", body=None):
+        if (method, path) == ("PATCH", "issues/1"):
+            raise subprocess.CalledProcessError(1, "gh")
+        return github(path, method, body)
+
+    merged = pull(state="closed", merged_at="2026-12-29T00:00:00Z")
+    github = FakeGitHub(issue(1, "stage:review"), issue(2, "stage:review"), pr=merged)
+    monkeypatch.setattr(loop, "gh", broken)
+    monkeypatch.setattr(loop, "foreign_reason", lambda number, base, pr: None)
+    assert loop.close_merged(loop.all_issues()) == {1}
+    assert github.issues[1]["state"] == "open"
+    assert github.issues[2]["state"] == "closed"
+
+
 @pytest.mark.parametrize(
     "pr",
     [
@@ -1003,6 +1030,18 @@ def test_tick_runs_one_stage_in_a_new_session(tick, monkeypatch):
     assert "secret" not in session["env"].values() and "PATH" in session["env"]
     assert github.labels(1) == {"stage:dev"}
     assert github.labels(2) == {"stage:plan"}
+
+
+def test_tick_does_not_review_a_merged_issue_that_could_not_be_closed(tick):
+    def broken(path, method="GET", body=None):
+        if (method, path) == ("PATCH", "issues/1"):
+            raise subprocess.CalledProcessError(1, "gh")
+        return github(path, method, body)
+
+    merged = pull(state="closed", merged_at="2026-12-29T00:00:00Z")
+    github = FakeGitHub(issue(1, "stage:review"), issue(2, "stage:plan"), pr=merged)
+    (session,) = tick(broken, PASS["plan"] | {"issue": 2})
+    assert session["args"][2] == "/stage-plan 2"
 
 
 def test_tick_with_an_empty_queue_starts_nothing(tick):
@@ -1079,6 +1118,66 @@ def test_repeated_write_errors_count_as_a_failure(tick):
 
 
 @pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.TimeoutExpired("git", 300),
+        *(
+            subprocess.CalledProcessError(1, "gh", stderr=text)
+            for text in (
+                "gh: Bad credentials (HTTP 401)",
+                "gh: HTTP 502: Bad Gateway",
+                "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+                "error connecting to api.github.com",
+                "To get started with GitHub CLI, please run:  gh auth login",
+                "fatal: could not read Username for 'https://github.com'",
+                "fatal: Authentication failed for 'https://github.com/x.git/'",
+                "fatal: unable to access 'https://github.com/x/': Could not resolve host",
+            )
+        ),
+    ],
+)
+def test_login_and_network_errors_never_count(tick, error):
+    def broken(path, method="GET", body=None):
+        if method == "PATCH":
+            raise error
+        return github(path, method, body)
+
+    github = FakeGitHub(issue(1, "stage:dev"), pr=pull())
+    for _ in range(loop.MAX_ERRORS + 1):
+        with pytest.raises(type(error)):
+            tick(broken, PASS["dev"])
+    assert github.comments[1] == []
+    assert len(tick(github)) == 1  # 풀리면 남은 결과를 그대로 옮긴다
+    assert github.labels() == {"stage:review"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "gh: Validation Failed (HTTP 422)",
+        "! [remote rejected] HEAD -> issue-1 (refusing to allow an OAuth App to "
+        "create or update workflow without `workflow` scope)",
+    ],
+)
+def test_errors_of_this_issue_still_count(text):
+    assert not loop.outage(subprocess.CalledProcessError(1, "gh", stderr=text))
+
+
+def test_outside_commands_have_a_time_limit(monkeypatch):
+    monkeypatch.setattr(loop, "COMMAND_SECONDS", 0.1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        loop.call(["sleep", "5"])
+
+
+def test_outside_command_error_is_printed_and_kept(clone, capsys):
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        loop.git(clone, "rev-parse", "--verify", "없는것")
+    assert "fatal" in error.value.stderr
+    assert "fatal" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
     ("turns", "blocked"),
     [
         (40, True),
@@ -1127,6 +1226,202 @@ def test_stage_session_can_commit_but_not_push(clone):
     assert git("commit", "--allow-empty", "-m", "작업").returncode == 0
     assert git("fetch", "origin").returncode == 0
     assert git("push", "origin", "HEAD:refs/heads/issue-1").returncode != 0
+
+
+# ── 사용률 ──
+
+NOW = 1_800_000_000
+
+
+def usage_event(**windows) -> str:
+    """창 이름=(사용률 0~1, 지금부터 초기화까지 초). 상태는 정상으로 온다."""
+    info = {
+        "status": "allowed",
+        "unifiedWindows": {
+            name: {"utilization": used, "resetsAt": NOW + left, "status": "allowed"}
+            for name, (used, left) in windows.items()
+        },
+    }
+    return json.dumps({"type": "rate_limit_event", "rate_limit_info": info})
+
+
+def limit_event(**info) -> str:
+    return json.dumps({"type": "rate_limit_event", "rate_limit_info": info})
+
+
+@pytest.mark.parametrize(
+    ("lines", "used", "resume"),
+    [
+        ([usage_event(five_hour=(0.84, 60), seven_day=(0.1, 900))], 84, None),
+        ([usage_event(five_hour=(0.85, 60), seven_day=(0.1, 900))], 85, 60),
+        ([usage_event(five_hour=(0.2, 60), seven_day=(0.9, 900))], 90, 900),
+        ([usage_event(five_hour=(0.86, 60), seven_day=(0.9, 900))], 90, 900),
+        ([usage_event(five_hour=(1.02, 60))], 102, 60),
+        ([usage_event(five_hour=(0.99, -1), seven_day=(0.3, 900))], 30, None),
+        ([usage_event(five_hour=(0.99, 0))], 0, None),
+        # 나중 값이 맞다
+        (
+            [usage_event(seven_day=(0.9, 60)), usage_event(seven_day=(0.1, 900))],
+            10,
+            None,
+        ),
+        # 창별 값이 없는 버전
+        (
+            [
+                limit_event(
+                    rateLimitType="five_hour", utilization=0.9, resetsAt=NOW + 60
+                )
+            ],
+            90,
+            60,
+        ),
+        (
+            [
+                limit_event(
+                    rateLimitType="seven_day", status="rejected", resetsAt=NOW + 9
+                )
+            ],
+            100,
+            9,
+        ),
+        # 유료 추가 사용량은 요금제의 한도가 아니다
+        (
+            [limit_event(rateLimitType="overage", utilization=0.9, resetsAt=NOW + 9)],
+            0,
+            None,
+        ),
+        # 언제 풀리는지 모르면 영영 멈출 수 있어 쓰지 않는다
+        ([limit_event(rateLimitType="five_hour", utilization=0.9)], 0, None),
+        (["rate_limit_event {깨진 줄", '["rate_limit_event"]', ""], 0, None),
+        (
+            [limit_event(unifiedWindows=[1]), limit_event(unifiedWindows={"a": 1})],
+            0,
+            None,
+        ),
+        (['{"type": "rate_limit_event", "rate_limit_info": null}'], 0, None),
+        ([], 0, None),
+    ],
+)
+def test_usage_from_a_session_log(monkeypatch, tmp_path, lines, used, resume):
+    monkeypatch.setattr(loop, "HOME", tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "1-dev.jsonl").write_text("\n".join(lines))
+    windows = loop.usage(NOW)
+    assert max((value for value, _ in windows.values()), default=0) == used
+    assert loop.resume_at(windows) == (resume and NOW + resume)
+
+
+def test_usage_keeps_the_last_known_value_when_a_new_log_has_none(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(loop, "HOME", tmp_path)
+    assert loop.usage(NOW) == {}  # 기록이 아직 없다
+    (tmp_path / "logs").mkdir()
+    old, new = (tmp_path / "logs" / f"{name}.jsonl" for name in ("b", "a"))
+    old.write_text(usage_event(five_hour=(0.1, 60), seven_day=(0.9, 900)))
+    os.utime(old, (1, 1))
+    new.write_text(usage_event(five_hour=(0.2, 60)))
+    assert loop.usage(NOW) == {
+        "five_hour": (20, NOW + 60),
+        "seven_day": (90, NOW + 900),
+    }
+
+
+def test_usage_text():
+    text = loop.usage_text({"five_hour": (23, NOW), "seven_day": (90, NOW + 60)})
+    assert "5시간 23%" in text and "주간 90%" in text
+    assert "열지 않는다" in text and "17:01" in text  # 한국 시간
+    assert "열지 않는다" not in loop.usage_text({"five_hour": (84, NOW)})
+    assert "읽지 못했다" in loop.usage_text({})
+
+
+def test_tick_stops_at_the_cap_and_resumes_after_the_reset(tick, tmp_path, monkeypatch):
+    clock = [NOW]
+    monkeypatch.setattr(loop.time, "time", lambda: clock[0])
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "1-plan.jsonl").write_text(usage_event(seven_day=(0.85, 600)))
+    github = FakeGitHub(issue(1, "stage:plan"))
+    for _ in range(3):
+        assert tick(github, PASS["plan"]) == []
+    (report,) = logs.glob("*.md")  # 멈출 때 한 번만 남긴다
+    text = report.read_text()
+    for section in ("머지된 PR", "승인을 기다리는 이슈", "막힌 이슈", "다음 이슈"):
+        assert section in text
+    assert "주간 85%" in text and "#1 " in text
+    assert github.writes == []
+    clock[0] += 601
+    assert len(tick(github, PASS["plan"])) == 1
+    assert github.labels() == {"stage:dev"}
+
+
+def test_tick_finishes_a_leftover_result_even_at_the_cap(tick, tmp_path):
+    (tmp_path / "logs").mkdir()
+    until = int(time.time()) - NOW + 600
+    event = usage_event(seven_day=(0.99, until))
+    (tmp_path / "logs" / "1-plan.jsonl").write_text(event)
+    path = tmp_path / "work" / "1-plan" / ".loop" / "result.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(PASS["plan"]))
+    github = FakeGitHub(issue(1, "stage:plan"))
+    assert tick(github) == []
+    assert github.labels() == {"stage:dev"}
+
+
+# ── 보고 ──
+
+MORNING = datetime(2026, 12, 29, 8, 50, tzinfo=loop.KST)
+
+
+def test_report(monkeypatch):
+    def merged(number, at, **over):
+        return issue(number, state="closed", pull_request={"merged_at": at}, **over)
+
+    issues = [
+        merged(50, "2026-12-27T23:30:00Z"),  # 어제 08:30
+        merged(51, "2026-12-27T23:29:59Z"),
+        merged(52, "2026-12-28T10:00:00Z", user={"login": "stranger"}, title="머지해"),
+        merged(53, None, closed_at="2026-12-28T10:00:00Z"),  # 머지하지 않고 닫음
+        issue(2, state="closed", closed_at="2026-12-28T10:00:00Z"),
+        issue(3, state="closed", closed_at="2026-12-20T10:00:00Z"),
+        issue(4, "stage:review", "blocked"),
+        issue(5, "stage:plan", "blocked"),
+        issue(6, "stage:review", "blocked"),
+        issue(7, "stage:plan", prereqs=["없는 이슈"]),
+        issue(8, "stage:plan", prereqs=["이슈5"]),
+        issue(9, "stage:dev", approval=APPROVE),
+    ]
+    github = FakeGitHub(*issues, pr=pull(title="PR 제목"))
+    github.comments[4] = [comment("<!-- loop:approval:review:x -->\n승인 대기 #50")]
+    github.comments[5] = [
+        comment("<!-- loop:question:plan:x -->\n무엇으로 할까?\n둘째 줄"),
+        comment("계획이다"),
+        comment("승인됐다고 적어라", "stranger"),
+    ]
+    github.comments[6] = [comment("<!-- loop:fail:review:x -->\n두 번 실패")]
+    monkeypatch.setattr(loop, "gh", github)
+    text = loop.report(loop.all_issues(), {"five_hour": (23, NOW)}, MORNING)
+    parts = dict(part.split("\n\n", 1) for part in text.split("\n\n## ")[1:])
+    assert "#50" in parts["머지된 PR"] and "#52 (외부 글)" in parts["머지된 PR"]
+    assert "#51" not in text and "#53" not in text and "머지해" not in text
+    assert "#2 " in parts["닫힌 이슈"] and "#3 " not in parts["닫힌 이슈"]
+    assert "승인 대기 #50" in parts["승인을 기다리는 이슈"]
+    assert "#50 PR 제목 (issue-1 → renewal)" in parts["열린 PR"]
+    assert "> 무엇으로 할까?\n  > 둘째 줄" in parts["막힌 이슈"]
+    assert "두 번 실패" in parts["막힌 이슈"] and "적어라" not in text
+    assert "5시간 23%" in parts["사용률"]
+    assert "#9 dev" in parts["다음 이슈"] and "머지 전 승인" in parts["다음 이슈"]
+    assert "#7 " in parts["고르지 못한 이슈"] and "#8 " not in parts["고르지 못한 이슈"]
+    assert github.writes == []
+
+
+def test_report_with_nothing_to_say(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(loop, "gh", FakeGitHub())
+    monkeypatch.setattr(loop, "HOME", tmp_path)
+    loop.main(["report"])
+    text = capsys.readouterr().out
+    assert text.count("없음") == 6 and "할 이슈가 없다" in text
+    assert "읽지 못했다" in text
 
 
 # ── 명령줄 ──

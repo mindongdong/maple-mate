@@ -2,7 +2,7 @@
 
 - **상태:** 채택 (Accepted)
 - **일자:** 2026-12-28
-- **관련 문서:** [작업지시서](../server-news-work-order.md)(규칙·문구·카드 규격의 정본), [ADR-0004](0004-per-key-throttle-buckets.md)(앱 키 호출 간격), [ADR-0009](0009-challengers-realm-model.md)(realm 분리), [ADR-0017](0017-notification-unification-and-dm-subscription.md)(알림 토글), [ADR-0026](0026-register-buttons-and-command-links.md)(고정 custom_id 버튼), [ADR-0030](0030-character-motion-gif.md)(캐릭터 동작 이미지)
+- **관련 문서:** [작업지시서](../server-news-work-order.md)(규칙·카드 규격의 정본. 문구는 [texts.py](../../maple_mate/bot/texts.py)), [ADR-0004](0004-per-key-throttle-buckets.md)(앱 키 호출 간격), [ADR-0009](0009-challengers-realm-model.md)(realm 분리), [ADR-0017](0017-notification-unification-and-dm-subscription.md)(알림 토글), [ADR-0026](0026-register-buttons-and-command-links.md)(고정 custom_id 버튼), [ADR-0030](0030-character-motion-gif.md)(캐릭터 동작 이미지)
 
 ## 맥락 (Context)
 

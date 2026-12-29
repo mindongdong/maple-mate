@@ -41,7 +41,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-      # 표 이미지 렌더링 테스트용 한글 폰트 (table_image._FONT_CANDIDATES 리눅스 경로)
+      # 표 이미지 렌더링 테스트용 한글 폰트 (canvas._FONT_CANDIDATES 리눅스 경로)
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
       - run: uv sync --frozen
       # live 마커는 pyproject addopts(-m 'not live')로 기본 제외 — 오프라인 실행
@@ -102,7 +102,8 @@ jobs:
       - name: 이 브랜치의 기록 전체
         run: >-
           docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
-          git /repo --log-opts=HEAD --config /repo/.github/gitleaks.toml --redact -v
+          git /repo --log-opts=HEAD --config /repo/.github/gitleaks.toml
+          --ignore-gitleaks-allow --redact -v
 
   # PR에서만 돈다. 새 취약점이 공개된 날 main의 CI가 빨개져 배포를 막지 않게 한다
   deps:

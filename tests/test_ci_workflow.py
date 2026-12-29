@@ -46,6 +46,21 @@ def test_secrets_run_on_every_event_and_deps_only_on_pull_requests():
     assert CI["jobs"]["deps"]["if"] == "github.event_name == 'pull_request'"
 
 
+@pytest.mark.parametrize("name", ["secrets", "deps"])
+def test_security_scans_cannot_fail_quietly(name):
+    job = CI["jobs"][name]
+    assert not any("continue-on-error" in part for part in (job, *job["steps"]))
+
+
+def test_secret_scan_does_not_take_exceptions_from_the_scanned_files():
+    (history,) = [
+        step["run"]
+        for step in CI["jobs"]["secrets"]["steps"]
+        if "git /repo" in step.get("run", "")
+    ]
+    assert "--ignore-gitleaks-allow" in history
+
+
 def secret_rules() -> dict[str, str]:
     config = tomllib.loads((GITHUB / "gitleaks.toml").read_text(encoding="utf-8"))
     assert config["extend"]["useDefault"] is True

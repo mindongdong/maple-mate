@@ -18,6 +18,7 @@ from discord import app_commands
 
 from maple_mate.bot import cooldowns
 from maple_mate.bot.core import MapleMateBot, on_app_command_error
+from maple_mate.bot.tokens import COLOR
 
 # 0 epoch 은 discord.py Cooldown 의 `current or time.time()` 폴백에 걸린다 → 0 아닌 기준점.
 _BASE = 1_000_000.0
@@ -147,7 +148,11 @@ async def test_cooldown_error_sends_ephemeral_with_live_countdown():
     await on_app_command_error(interaction, _cooldown_error(11.2))
     [sent] = interaction.response.sent
     assert sent["ephemeral"] is True
-    [ready_at] = re.findall(r"<t:(\d+):R>", sent["embed"].description)
+    embed = sent["embed"]
+    [ready_at] = re.findall(r"<t:(\d+):R>", embed.description)
+    # 불러오는 중 화면(PRODUCT.md) — 메이트 이모지와 회색 줄, 제목 없이 한 줄
+    assert embed.description == f"⏳ 잠시 뒤에 다시 눌러 주세요 (<t:{ready_at}:R>)"
+    assert embed.title is None and embed.color.to_rgb() == COLOR["neutral"]
     assert before + 11.2 <= int(ready_at) <= time.time() + 11.2 + 1
 
 

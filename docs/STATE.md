@@ -72,6 +72,8 @@ gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=1
 3. 새 세션에 폴더와 이슈 번호를 주고 `.claude/skills/stage-<단계>/SKILL.md`를 읽고 따르게 한다.
 4. `uv run --frozen python ops/agent_loop.py finish <번호> <단계> <폴더>/.loop/result.json`. CI를 최대 60분 기다린다. 끊기면 같은 명령을 다시 실행한다. "이 결과는 쓰지 않는다"로 끝나면 이슈가 바뀐 것이다. 폴더를 지우고 처음부터 다시 한다.
 
+앞 단계의 `finish`가 끝난 뒤에 다음 단계의 세션을 연다. 먼저 열면 라벨이 바뀌기 전에 쓴 결과라 거절된다.
+
 ### 맥미니
 
 켜기 전에 클라우드 쪽을 멈춘다. 전용 클론에는 `.env`를 두지 않는다.
@@ -85,7 +87,18 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.maple-mate.agent-loo
 launchctl bootout gui/$(id -u)/com.maple-mate.agent-loop
 ```
 
-로그는 `~/maple-mate-agent/logs/`에, 돌고 있는 작업은 `~/maple-mate-agent/work/`에 있다.
+로그는 `~/maple-mate-agent/logs/`에, 돌고 있는 작업은 `~/maple-mate-agent/work/`에 있다. 로그인이나 네트워크 오류는 이슈의 실패로 세지 않고 풀릴 때까지 다시 해 본다. 진행이 없으면 `loop.log`를 본다.
+
+### 사용률
+
+- 5시간과 주간 중 높은 쪽이 85%면 새 세션을 열지 않는다(`ops/agent_loop.py`의 `CAP`). 돌던 세션이 더 쓰는 몫을 빼 90% 부근에서 멈추려는 값이다. 초기화되면 저절로 이어진다.
+- 맥미니는 세션 기록의 `rate_limit_event`에서 읽는다. 실제 값과 맞는지는 아직 확인하지 않았다 (#100).
+- 클라우드에는 세션 기록이 없어 총괄 세션이 직접 읽고 지킨다.
+- 읽지 못하면 멈추지 않고 한 번에 한 세션만 돌리며, 보고에 읽지 못했다고 적는다.
+
+### 보고
+
+`uv run --frozen python ops/agent_loop.py report`가 사실을 모으고 [dev-report](../.claude/skills/dev-report/SKILL.md) 스킬이 글로 다듬는다. 매일 09:00에 총괄 세션이 보낸다. 맥미니는 상한에서 멈출 때 `logs/stopped-<다시 시작할 시각>.md`를 남긴다.
 
 ## 낡은 문서
 
