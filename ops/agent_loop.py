@@ -372,6 +372,25 @@ SENSITIVE = re.compile(
     r"|^-.*default_permissions|^\+.*default_permissions\W*None",
     re.M | re.I,
 )
+# 규칙, 시작 명령, 빌드, 의존성. 어느 폴더에 있든 본다 (#150)
+OWNER_FILES = {
+    "CLAUDE.md",
+    "Dockerfile",
+    "railway.json",
+    "render.yaml",
+    "pyproject.toml",
+    "uv.lock",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore",
+    ".gitignore",
+}
+# 레포에 없지만 생기면 규칙이나 배포 설정으로 읽힌다
+OWNER_IF_ADDED = {"CLAUDE.local.md", "railway.toml"}
+OWNER_FILE = re.compile(
+    rf"(^|[ /])({'|'.join(map(re.escape, sorted(OWNER_FILES | OWNER_IF_ADDED)))})( |$)",
+    re.I,
+)
 
 
 def owner_reason(pr: dict, files: list[dict]) -> str | None:
@@ -388,6 +407,8 @@ def owner_reason(pr: dict, files: list[dict]) -> str | None:
             return f"CI나 에이전트 루프: {file['filename']}"
         if re.search(r"(^|[ /])\.git(leaksignore|attributes)( |$)", names, re.I):
             return f"비밀 스캔의 범위: {file['filename']}"
+        if OWNER_FILE.search(names):
+            return f"규칙, 빌드, 의존성: {file['filename']}"
         if not CODE.search(file["filename"]):
             continue
         if "patch" not in file:
