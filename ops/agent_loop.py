@@ -13,6 +13,7 @@ GitHub에 쓰는 것은 finish와 tick뿐이다. 단계 세션은 쓰지 않고 
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import json
@@ -39,6 +40,13 @@ MAX_TITLE, MAX_RESULT = 256, 60_000  # GitHub의 한도는 제목 256자, 글 65
 SESSION_SECONDS = 8 * 3600
 COMMAND_SECONDS = 300  # gh와 git 한 번
 CI_CHECKS, CI_INTERVAL = 120, 30  # 60분
+# 긴급 수정 (#158). 라벨이 있는 이슈만 main으로 간다
+HOTFIX, FROM_CS = "hotfix", "from-cs"
+# 소유자가 켰는지 보는 곳. 잡은 저장소 변수가 on일 때만 돈다
+INCIDENT, SWITCH_HOURS = "incident.yml", 3
+MERGE_JOB = "hotfix-merge"  # 변수는 OPS_HOTFIX_MERGE. 없으면 main에 병합하지 않는다
+CONTRACT = "nexon-contract.yml"  # 계약 테스트(#165)
+SMOKE = ("smoke",)  # 테스트 봇이 커밋에 남기는 체크(#101)
 CAP = 85  # 사용률 %. 넘지 않을 선 90에서 돌던 세션이 더 쓸 몫을 뺐다
 KST = timezone(timedelta(hours=9))
 
@@ -48,7 +56,7 @@ HOME = ROOT.parent  # 맥미니에서 work/와 logs/가 놓이는 곳
 # 단계 세션이 실수로 GitHub나 Railway에 쓰지 않게 한다. 푸시는 session_env도 막는다
 NO_COMMANDS = (
     "git push|railway|gh pr|gh issue|gh label|gh release"
-    "|gh repo|gh workflow|gh secret|gh auth"
+    "|gh repo|gh workflow|gh secret|gh variable|gh auth"
 )
 NO_API_FLAGS = "-X|--method|--input|-f |-F |field"
 BANNED = [f"Bash({command}:*)" for command in NO_COMMANDS.split("|")]
@@ -116,6 +124,38 @@ def gh(path: str, method: str = "GET", body: dict | None = None, repo: str = REP
     return data[0]
 
 
+def dispatch(workflow: str, ref: str, inputs: dict | None = None) -> None:
+    """워크플로 손 실행. 답의 본문이 없어 gh()로 부르지 않는다."""
+    path = f"repos/{REPO}/actions/workflows/{workflow}/dispatches"
+    body = json.dumps({"ref": ref, "inputs": inputs or {}})
+    call(["gh", "api", path, "--method", "POST", "--input", "-"], body)
+
+
+def switched_on(job: str) -> bool:
+    """소유자가 저장소 변수로 켰는가. 읽지 못하면 꺼진 것이다.
+
+    세션은 변수를 읽지도 바꾸지도 못한다. 그래서 변수가 on일 때만 도는 잡이 `Incident` 워크플로의
+    마지막 실행에서 돌았는지를 본다. 포크 PR의 실행도 포크의 브랜치 이름으로 `branch=main`에 온다.
+    그래서 이 레포에서 예약이나 손으로 돈 것만 센다. 새 실행에 밀려 취소된 것은 잡이 돌지 않아 뺀다.
+    """
+    since = datetime.now(UTC) - timedelta(hours=SWITCH_HOURS)
+    query = f"branch=main&status=completed&created=%3E%3D{since:%Y-%m-%dT%H:%M:%SZ}"
+    try:
+        found = gh(f"actions/workflows/{INCIDENT}/runs?{query}&per_page=100")
+        ours = [
+            run
+            for run in found["workflow_runs"]
+            if run["event"] in ("schedule", "workflow_dispatch")
+            and (run["head_repository"] or {}).get("full_name") == REPO
+            and run["conclusion"] != "cancelled"
+        ]
+        last = max(ours, key=lambda run: run["created_at"])
+        jobs = gh(f"actions/runs/{last['id']}/jobs?per_page=100")["jobs"]
+    except (subprocess.SubprocessError, ValueError):  # 실행이 없어도 ValueError다
+        return False
+    return any(j["name"] == job and j["conclusion"] == "success" for j in jobs)
+
+
 def git(cwd: Path, *args: str) -> str:
     return call(["git", "-C", str(cwd), *args]).strip()
 
@@ -136,10 +176,16 @@ def body_of(issue: dict) -> str:
 
 
 def target_branch(issue: dict) -> str | None:
-    """머지할 에픽 브랜치. 마일스톤 설명의 "(renewal → main …)"에서 읽는다."""
+    """머지할 에픽 브랜치. 마일스톤 설명의 "(renewal → main …)"에서 읽는다. 긴급 수정만 main이다."""
+    if HOTFIX in label_names(issue):
+        return "main"
     description = (issue["milestone"] or {}).get("description") or ""
     found = re.search(r"\((renewal|epic/[a-z0-9-]+) → main ", description)
     return found[1] if found else None
+
+
+def branch_of(number: int, base: str) -> str:
+    return f"hotfix/{number}" if base == "main" else f"issue-{number}"
 
 
 def approval(issue: dict) -> str:
@@ -219,6 +265,8 @@ def issue_problem(issue: dict) -> str | None:
         return f"단계 라벨을 알 수 없음: {', '.join(stages)}"
     if approval(issue) == "owner":
         return "소유자가 직접 하는 이슈"
+    if HOTFIX in labels and (FROM_CS in labels or f"<!-- {FROM_CS}:" in body_of(issue)):
+        return "문의에서 온 이슈는 긴급 수정으로 보내지 않는다"
     if not target_branch(issue):
         return "머지할 에픽 브랜치를 알 수 없음"
     return None
@@ -232,14 +280,22 @@ def to_task(issue: dict) -> Task:
         stage=stage,
         base=target_branch(issue),
         approval=approval(issue),
-        due=issue["milestone"]["due_on"] or "9999",
+        due=(issue["milestone"] or {}).get("due_on") or "9999",
     )
+
+
+UNTRUSTED_LABEL = "단계나 긴급 수정 라벨을 믿는 계정이 붙이지 않음"
+
+
+def deciding(task: Task) -> list[str]:
+    """믿는 계정이 붙였어야 하는 라벨."""
+    return [f"stage:{task.stage}"] + ([HOTFIX] if task.base == "main" else [])
 
 
 def queue(
     issues: list[dict], labeler: Callable[[int, str], str | None]
 ) -> tuple[list[Task], list[tuple[int, str]]]:
-    """마일스톤 기한, 번호 순의 할 일과 건너뛴 이슈의 이유."""
+    """긴급 수정 먼저, 마일스톤 기한, 번호 순의 할 일과 건너뛴 이슈의 이유."""
     issues = [issue for issue in issues if "pull_request" not in issue]
     known = {issue["number"]: issue for issue in issues if trusted(issue)}
     ready, skipped = [], []
@@ -250,12 +306,13 @@ def queue(
         problem = issue_problem(issue) or ", ".join(open_prereqs(issue, known))
         if not problem:
             task = to_task(issue)
-            if labeler(task.number, f"stage:{task.stage}") in TRUSTED:
+            if all(labeler(task.number, name) in TRUSTED for name in deciding(task)):
                 ready.append(task)
                 continue
-            problem = "단계 라벨을 믿는 계정이 붙이지 않음"
+            problem = UNTRUSTED_LABEL
         skipped.append((issue["number"], problem))
-    return sorted(ready, key=lambda t: (t.due, t.number)), sorted(skipped)
+    order = sorted(ready, key=lambda t: (t.base != "main", t.due, t.number))
+    return order, sorted(skipped)
 
 
 def labeled_by(events: list[dict], label: str) -> str | None:
@@ -351,14 +408,14 @@ def ci_state(check_runs: list[dict], jobs: tuple[str, ...] = JOBS) -> str:
 
 
 def foreign_reason(number: int, base: str, pr: dict) -> str | None:
-    """우리가 이 이슈로 연 PR이 아니면 그 이유."""
-    if base == "main" or pr["base"]["ref"] != base:
-        return f"대상 브랜치가 {base}가 아니거나 main이다"
+    """우리가 이 이슈로 연 PR이 아니면 그 이유. base가 main이면 hotfix/<n>만 우리 것이다."""
+    if pr["base"]["ref"] != base:
+        return f"대상 브랜치가 {base}가 아니다"
     if not trusted(pr):
         return "믿는 계정이 연 PR이 아니다"
     if (pr["head"]["repo"] or {}).get("full_name") != REPO:
         return "포크에서 온 PR이다"
-    if pr["head"]["ref"] != f"issue-{number}":
+    if pr["head"]["ref"] != branch_of(number, base):
         return "이 이슈의 브랜치가 아니다"
     return None
 
@@ -418,6 +475,105 @@ def owner_reason(pr: dict, files: list[dict]) -> str | None:
     return None
 
 
+# 긴급 수정이 소유자 없이 바꿀 수 있는 곳 (#158)
+HOTFIX_FILE = re.compile(r"(maple_mate|tests|docs/api)/")
+VERSION_FILES = {"pyproject.toml", "uv.lock"}  # 버전 줄만
+# 저장된 데이터를 쓰거나 지우는 줄. 무엇을 바꾸는지는 기계가 알 수 없어 소유자가 본다.
+# 화면이나 dict의 `embed.title = …`, `seen.update(…)`도 걸린다. 넓은 쪽으로 틀린다
+WRITES = re.compile(
+    r"^[+-].*((?<![\w.])(sa\.)?(delete|update|\w*insert|text)\("
+    r"|\.(delete|update|merge|add_all|on_conflict_do_\w+)\(|session\.add\("
+    r"|\.values\((?!\))|\bsetattr\()"
+    # `row.값 = …`. self에 바로 넣는 것은 뺀다
+    r"|^[+-][ \t]*(?!self\.\w+(?![.\w]))[\w.\[\]()]*\.\w+(\[[^\]\n]*\])?"
+    r"[ \t]*[-+*/|&]*=(?!=)",
+    re.M,
+)
+# 줄의 모양과 관계없이 소유자가 보는 곳: 저장하는 표, 키와 캐릭터를 등록하고 지우는 곳
+STORED = re.compile(r"maple_mate/(registration/|(.*/)?models\.py$)")
+
+
+def hotfix_files(pr: dict, files: list[dict], old: str, new: str) -> str | None:
+    """긴급 수정이 바꿀 수 없는 것을 바꿨으면 그 이유. old, new는 버전."""
+    if len(files) != pr["changed_files"]:
+        return "바뀐 파일을 모두 읽지 못했다"
+    rest = []
+    for file in files:
+        name = file["filename"]
+        if name not in VERSION_FILES:
+            rest.append(file)
+            continue
+        lines = [x for x in file.get("patch", "").split("\n") if x[:1] in ("+", "-")]
+        if lines != [f'-version = "{old}"', f'+version = "{new}"']:
+            return f"버전 말고 다른 줄이 바뀌었다: {name}"
+    if reason := owner_reason({"changed_files": len(rest)}, rest):
+        return reason
+    for file in rest:
+        name = file["filename"]
+        for each in filter(None, (name, file.get("previous_filename"))):
+            if not HOTFIX_FILE.match(each):
+                return f"긴급 수정이 바꿀 수 있는 곳이 아니다: {each}"
+            if STORED.match(each):
+                return f"저장된 데이터를 다루는 곳이 바뀐다: {each}"
+        if name.startswith("maple_mate/") and WRITES.search(file.get("patch", "")):
+            return f"저장된 데이터를 쓰는 줄이 바뀐 것일 수 있다: {name}"
+    return None
+
+
+def version_at(ref: str) -> str:
+    """그 커밋의 버전. 읽을 수 없으면 빈 글."""
+    content = gh(f"contents/pyproject.toml?ref={ref}")["content"]
+    text = base64.b64decode(content).decode()
+    found = re.search(r'^version = "(\d+\.\d+\.\d+)"$', text, re.M)
+    return found[1] if found else ""
+
+
+def patch_bump(old: str, new: str) -> bool:
+    """1.0.0 → 1.0.1처럼 끝자리만 올랐는가."""
+    if not old or not new:
+        return False
+    before, after = old.split("."), new.split(".")
+    return before[:2] == after[:2] and int(after[2]) > int(before[2])
+
+
+def contract_passed(sha: str) -> bool:
+    """이 커밋에서 돌린 계약 테스트가 깨진 것 없이 하나라도 통과했는가.
+
+    넥슨 점검 중에는 모두 `확인 못 함`이어도 실행은 초록이다. 그래서 로그의 마지막 줄을 센다.
+    """
+    try:
+        runs = gh(f"actions/workflows/{CONTRACT}/runs?head_sha={sha}&status=success")
+        for run in runs["workflow_runs"]:
+            if run["head_sha"] != sha:
+                continue
+            for job in gh(f"actions/runs/{run['id']}/jobs")["jobs"]:
+                log = call(["gh", "api", f"repos/{REPO}/actions/jobs/{job['id']}/logs"])
+                found = re.findall(r"통과 (\d+) · 깨짐 (\d+) · 확인 못 함 \d+", log)
+                if found and int(found[-1][0]) and not int(found[-1][1]):
+                    return True
+    except subprocess.CalledProcessError as error:
+        if outage(error):
+            raise
+    return False  # 워크플로가 아직 없어도 여기로 온다
+
+
+def hotfix_gate(pr: dict, files: list[dict], sha: str) -> str:
+    """main에 병합할 수 없는 이유를 모두. 빈 글이면 열렸다. CI와 충돌은 merge_verdict가 본다."""
+    old, new = version_at("main"), version_at(sha)
+    reasons = [hotfix_files(pr, files, old, new)]
+    if not patch_bump(old, new):
+        reasons.append("버전의 끝자리가 main보다 오르지 않았다")
+    if gh(f"compare/main...{sha}")["behind_by"]:
+        reasons.append("그사이 main이 바뀌어 확인한 것과 배포될 것이 다르다")
+    if not contract_passed(sha):
+        reasons.append("이 커밋의 계약 테스트 통과가 없다")
+    if ci_state(check_runs_of(sha), SMOKE) != "success":
+        reasons.append("이 커밋의 테스트 봇 스모크 통과가 없다")
+    if not switched_on(MERGE_JOB):
+        reasons.append("자동 병합이 꺼져 있다(`OPS_HOTFIX_MERGE`)")
+    return "; ".join(filter(None, reasons))
+
+
 def is_loop_file(name: str) -> bool:
     """단계 결과가 놓이는 .loop/인가. 맥은 대소문자를 가리지 않는다."""
     return name.split("/")[0].lower() == ".loop"
@@ -430,8 +586,12 @@ def merge_verdict(
     check_runs: list[dict],
     reviewed: str,
     needs_approval: str,
+    gate: str = "main 병합의 관문을 보지 않았다",
 ) -> tuple[str, str]:
-    """검토를 통과한 PR을 어떻게 할지: merge | approval | reject | blocked와 이유."""
+    """검토를 통과한 PR을 어떻게 할지: merge | approval | reject | blocked와 이유.
+
+    gate는 main으로 가는 긴급 수정에만 쓴다. 비어 있을 때만 병합한다.
+    """
     if reason := foreign_reason(task.number, task.base, pr):
         return "blocked", reason
     if pr["state"] != "open" or pr["draft"]:
@@ -447,7 +607,8 @@ def merge_verdict(
         return "reject", f"{task.base}와 충돌하는지 확인되지 않았거나 충돌한다"
     if task.approval != "auto":
         return "approval", "이슈에 머지 전 승인이 필요하다고 적혀 있다"
-    if reason := needs_approval.strip() or owner_reason(pr, files):
+    more = gate if task.base == "main" else owner_reason(pr, files)
+    if reason := needs_approval.strip() or more:
         return "approval", reason
     return "merge", ""
 
@@ -539,27 +700,28 @@ def set_stage(number: int, stage: str | None, blocked: bool = False) -> None:
     print(f"#{number} → {', '.join(labels) or '라벨 없음'}")
 
 
-def remote_branch(cwd: Path, number: int) -> str:
+def remote_branch(cwd: Path, task: Task) -> str:
     """원격 작업 브랜치의 커밋. 없으면 빈 문자열."""
-    ref = f"refs/remotes/origin/issue-{number}"
+    ref = f"refs/remotes/origin/{branch_of(task.number, task.base)}"
     return git(cwd, "for-each-ref", "--format=%(objectname)", ref)
 
 
 def push_branch(cwd: Path, task: Task) -> str | None:
-    """HEAD를 issue-<n>에 올린다. 덮어쓰지 않는다. 올릴 수 없으면 이유를 돌려준다."""
+    """HEAD를 작업 브랜치에 올린다. 덮어쓰지 않는다. 올릴 수 없으면 이유를 돌려준다."""
     git(cwd, "fetch", "--prune", "origin")
     if git(cwd, "rev-list", "--count", f"origin/{task.base}..HEAD") == "0":
         return "커밋이 없다"
-    remote = remote_branch(cwd, task.number)
+    remote = remote_branch(cwd, task)
     if remote and git(cwd, "rev-list", "--count", f"HEAD..{remote}") != "0":
         return "원격 작업 브랜치의 커밋을 담고 있지 않다"
-    git(cwd, "push", "origin", f"HEAD:refs/heads/issue-{task.number}")
+    branch = branch_of(task.number, task.base)
+    git(cwd, "push", "origin", f"HEAD:refs/heads/{branch}")
     return None
 
 
-def find_pr(number: int) -> dict | None:
-    """issue-<n>에서 가장 최근에 연 PR."""
-    head = f"{REPO.split('/')[0]}:issue-{number}"
+def find_pr(number: int, base: str) -> dict | None:
+    """작업 브랜치에서 가장 최근에 연 PR."""
+    head = f"{REPO.split('/')[0]}:{branch_of(number, base)}"
     found = gh(f"pulls?head={head}&state=all&per_page=100")
     return found[0] if found else None
 
@@ -607,8 +769,10 @@ def current_issue(number: int, stage: str, path: Path) -> dict:
     problem = issue_problem(issue)
     if not problem and to_task(issue).stage != stage:
         problem = f"지금 단계가 {stage}가 아님"
-    if not problem and labeled_by(events, f"stage:{stage}") not in TRUSTED:
-        problem = "단계 라벨을 믿는 계정이 붙이지 않음"
+    if not problem and any(
+        labeled_by(events, name) not in TRUSTED for name in deciding(to_task(issue))
+    ):
+        problem = UNTRUSTED_LABEL
     if not problem and path.is_file():
         written = time.gmtime(path.stat().st_mtime)
         if max(changed) > time.strftime("%Y-%m-%dT%H:%M:%SZ", written):
@@ -679,13 +843,14 @@ def finish(number: int, stage: str, path: Path) -> None:
     if stage == "design":
         if problem := push_branch(cwd, task):
             return fail(number, stage, run, problem)
-        say(number, "done", stage, run, f"{text}\n\n브랜치: `issue-{number}`")
+        branch = branch_of(number, task.base)
+        say(number, "done", stage, run, f"{text}\n\n브랜치: `{branch}`")
         return set_stage(number, "dev")
 
     if stage == "dev":
         if problem := push_branch(cwd, task):
             return fail(number, stage, run, problem)
-        pr = find_pr(number)
+        pr = find_pr(number, task.base)
         content = {
             "title": data["pr"]["title"],
             "body": f"{data['pr']['body']}\n\n이슈: #{number}",
@@ -693,8 +858,10 @@ def finish(number: int, stage: str, path: Path) -> None:
         if pr and pr["state"] == "open":
             gh(f"pulls/{pr['number']}", "PATCH", content)
         else:
-            head = {"head": f"issue-{number}", "base": task.base}
+            head = {"head": branch_of(number, task.base), "base": task.base}
             pr = gh("pulls", "POST", content | head)
+        if task.base == "main":
+            start_contract(branch_of(number, task.base))
         problem = wait_ci(pr["number"], git(cwd, "rev-parse", "HEAD"))
         current_issue(number, stage, path)
         if problem:
@@ -708,7 +875,7 @@ def finish(number: int, stage: str, path: Path) -> None:
         text += f"\n\n**보안 체크**\n\n{rows}"
     if data["result"] == "reject":
         return fail(number, stage, run, text, maker)
-    pr = find_pr(number)
+    pr = find_pr(number, task.base)
     if not pr:
         return fail(number, stage, run, "검토할 PR이 없다", maker)
     reviewed = git(cwd, "rev-parse", "HEAD")
@@ -719,25 +886,60 @@ def finish(number: int, stage: str, path: Path) -> None:
     files = gh(f"pulls/{pr['number']}/files?per_page=100")
     checks = check_runs_of(reviewed)
     issue = current_issue(number, stage, path)
-    action, reason = merge_verdict(
-        to_task(issue), pr, files, checks, reviewed, data["needs_approval"]
-    )
+    needs = data["needs_approval"]
+    verdict = [to_task(issue), pr, files, checks, reviewed, needs]
+    if task.base == "main":
+        verdict.append(hotfix_gate(pr, files, reviewed))
+    action, reason = merge_verdict(*verdict)
     if action == "reject":
         return fail(number, stage, run, f"{text}\n\n머지하지 않음: {reason}", maker)
     if action == "blocked":
         return wait_for_owner("question", f"{text}\n\n머지하지 않음: {reason}")
     if action == "approval":
-        ask = f"**승인 대기** #{pr['number']}: {reason}\n\n직접 머지하거나 총괄에게 말해 주세요."
+        how = "직접 머지하거나 총괄에게 말해 주세요."
+        if task.base == "main":  # CLAUDE.md의 예외 절
+            how = "소유자가 보고 직접 병합해 주세요. 세션은 main에 병합하지 않습니다."
+        ask = f"**승인 대기** #{pr['number']}: {reason}\n\n{how}"
         return wait_for_owner("approval", f"{text}\n\n{ask}")
     say(number, "done", stage, run, text)
-    merge = {"merge_method": "squash", "sha": reviewed}
+    method = "merge" if task.base == "main" else "squash"
+    merge = {"merge_method": method, "sha": reviewed}
     gh(f"pulls/{pr['number']}/merge", "PUT", merge)
     close_issue(issue, pr)
+
+
+def start_contract(branch: str) -> None:
+    """작업 브랜치에서 계약 테스트를 부른다. 부르지 못해도 PR은 간다. 관문이 열리지 않을 뿐이다."""
+    try:
+        dispatch(CONTRACT, branch)
+    except subprocess.CalledProcessError as error:
+        if outage(error):
+            raise
+        print("계약 테스트를 부르지 못했다")
+
+
+def release(pr: dict) -> str:
+    """main에 병합된 긴급 수정의 태그와 릴리즈. 댓글에 붙일 말을 돌려준다.
+
+    배포는 이미 됐다. 만들지 못해도(이미 있거나 권한이 없거나) 이슈는 닫는다.
+    """
+    sha = gh(f"pulls/{pr['number']}")["merge_commit_sha"]
+    tag = f"v{version_at(sha)}"
+    new = {"tag_name": tag, "target_commitish": sha, "generate_release_notes": True}
+    try:
+        gh("releases", "POST", new)
+    except subprocess.CalledProcessError as error:
+        if outage(error):
+            raise
+        return f" 릴리즈 `{tag}`는 만들지 못했다. 이미 있는지 본다."
+    return f" 릴리즈 `{tag}`를 만들었다."
 
 
 def close_issue(issue: dict, pr: dict) -> None:
     number = issue["number"]
     text = f"#{pr['number']}을 `{pr['base']['ref']}`에 머지했다."
+    if pr["base"]["ref"] == "main":
+        text += release(pr)
     say(number, "done", "merge", str(pr["number"]), text)
     done = {"state": "closed", "state_reason": "completed"}
     gh(f"issues/{number}", "PATCH", done)
@@ -753,7 +955,7 @@ def merged_waiting(issues: list[dict]) -> list[tuple[dict, dict]]:
         base = target_branch(issue)
         if issue["state"] != "open" or not trusted(issue) or not base:
             continue
-        pr = find_pr(issue["number"])
+        pr = find_pr(issue["number"], base)
         if pr and pr["merged_at"] and not foreign_reason(issue["number"], base, pr):
             found.append((issue, pr))
     return found
@@ -978,7 +1180,7 @@ def tick() -> None:
     git(ROOT, "fetch", "--prune", "origin")
     if not work.exists():  # 있으면 중간에 끊긴 작업이다. 이어서 한다
         git(ROOT, "worktree", "prune")
-        start = remote_branch(ROOT, task.number) or f"origin/{task.base}"
+        start = remote_branch(ROOT, task) or f"origin/{task.base}"
         git(ROOT, "worktree", "add", "--detach", str(work), start)
         # 브랜치에 커밋된 결과를 이번 세션의 결과로 잘못 받지 않는다
         git(work, "rm", "-rfq", "--ignore-unmatch", ":(icase).loop")

@@ -1,0 +1,45 @@
+name: Ops switch
+
+# 기능을 끄거나 켜고 운영 서버 공지 채널에 정해 둔 문구를 올린다 (#158). 손 실행만 받는다.
+# 고르는 값뿐이라 여기로 다른 글을 올릴 수 없다. 토큰으로는 스위치만 바뀐다
+on:
+  workflow_dispatch:
+    inputs:
+      feature:
+        description: 스위치. bot은 봇 전체가 멈췄을 때이고 공지만 한다
+        type: choice
+        required: true
+        options: [compare, scheduler, start, news, notice, sunday, reminder, cs, bot]
+      turn:
+        description: 끄기나 켜기
+        type: choice
+        options: [끄기, 켜기]
+      reason:
+        description: 끄는 이유
+        type: choice
+        options: [장애, 넥슨 업데이트]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ops-switch
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    if: github.repository == 'mindongdong/maple-mate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 -m ops.switch
+        env:
+          FEATURE: ${{ inputs.feature }}
+          TURN: ${{ inputs.turn }}
+          REASON: ${{ inputs.reason }}
+          OPS_HEALTH_URL: ${{ secrets.OPS_HEALTH_URL }}
+          OPS_SWITCH_TOKEN: ${{ secrets.OPS_SWITCH_TOKEN }}
+          OPS_NOTICE_WEBHOOK: ${{ secrets.OPS_NOTICE_WEBHOOK }}

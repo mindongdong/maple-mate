@@ -25,11 +25,22 @@ _failures: dict[str, tuple[float, int]] = {}
 
 
 async def verify_operator_token(request: Request) -> None:
-    """Authorization: Bearer <token> 를 operator_token 과 상수시간 비교. 실패 시 401.
+    """운영자 토큰만 받는다."""
+    _verify(request, request.app.state.deps.config.operator_token)
+
+
+async def verify_switch_token(request: Request) -> None:
+    """운영자 토큰이나 스위치 전용 토큰(#158). 뒤의 것은 `/ops/switches` 만 연다. 비어 있으면 없는 것이다."""
+    config = request.app.state.deps.config
+    _verify(request, config.operator_token, *filter(None, [config.switch_token]))
+
+
+def _verify(request: Request, *expected: str) -> None:
+    """Authorization: Bearer <token> 를 expected 와 상수시간 비교. 실패 시 401.
 
     FastAPI 의존성(Depends)으로 라우트에 부착. 누락·형식오류·불일치 모두 동일 401
-    (유효 토큰 존재 노출 차단, #5). expected 는 config fail-fast 로 항상 비어있지 않다.
-    실패가 쌓여 잠긴 주소는 토큰이 맞아도 429. 기록을 이벤트 루프에서만 고치도록 async 다.
+    (유효 토큰 존재 노출 차단, #5). expected 는 비어 있지 않아야 한다. 하나가 맞아도 모두 비교한다.
+    실패가 쌓여 잠긴 주소는 토큰이 맞아도 429. 기록을 이벤트 루프에서만 고치도록 부르는 쪽이 async 다.
     """
     now = time.monotonic()
     # X-Real-IP 는 Railway 입구가 덮어쓴다. 없으면(로컬) 접속 주소.
@@ -45,10 +56,10 @@ async def verify_operator_token(request: Request) -> None:
         )
 
     header = request.headers.get("Authorization", "")
-    expected = request.app.state.deps.config.operator_token
     token = header[7:] if header.startswith("Bearer ") else ""
     # Starlette 는 헤더를 latin-1 로 푼다. 받은 바이트로 되돌려 비교한다.
-    if token and secrets.compare_digest(token.encode("latin-1"), expected.encode()):
+    given = token.encode("latin-1")
+    if token and any([secrets.compare_digest(given, e.encode()) for e in expected]):
         return
 
     for old in [a for a, (t, _) in _failures.items() if now - t >= WINDOW_S]:

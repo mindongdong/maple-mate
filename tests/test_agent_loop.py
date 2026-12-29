@@ -5,6 +5,7 @@ GitHub, git, claude는 부르지 않는다. 쓰기는 FakeGitHub에 남은 기�
 
 from __future__ import annotations
 
+import base64
 import fcntl
 import json
 import os
@@ -351,12 +352,14 @@ def test_never_merges_a_pull_request_that_is_not_ours(bad):
     assert verdict(pull(**bad)) == "blocked"
 
 
-def test_never_merges_into_main_even_if_the_target_says_so():
+def test_only_a_hotfix_branch_goes_to_main():
+    """관문이 열려 있어도 여느 작업 브랜치는 main에 병합하지 않는다."""
     task = loop.Task(1, "t", "review", "main", "auto", "")
-    result = loop.merge_verdict(
-        task, pull(base={"ref": "main"}), FILES, runs(), SHA, ""
-    )
-    assert result[0] == "blocked"
+    given = FILES, runs(), SHA, ""
+    ordinary = pull(base={"ref": "main"})
+    assert ordinary["head"]["ref"] == "issue-1"
+    assert loop.merge_verdict(task, ordinary, *given, gate="")[0] == "blocked"
+    assert loop.merge_verdict(task, hotfix_pull(), *given, gate="")[0] == "merge"
 
 
 def test_goes_back_to_dev_when_ci_sha_or_conflict_is_wrong():
@@ -566,6 +569,8 @@ class FakeGitHub:
         self.labeler = OWNER
         self.events: list[dict] = []  # 이슈에 지금 붙은 라벨 말고 더 있는 기록
         self.writes: list[tuple[str, str]] = []
+        self.more: dict[str, dict] = {}  # 그 밖의 경로의 답
+        self.incident_runs: list[dict] = []
         self.clock = 0
 
     def __call__(self, path: str, method: str = "GET", body: dict | None = None):
@@ -573,6 +578,10 @@ class FakeGitHub:
             self.writes.append((method, path))
         route, _, query = path.partition("?")
         parts = route.split("/")
+        if path in self.more:
+            return self.more[path]
+        if path.startswith("actions/workflows/incident.yml/runs?branch=main&"):
+            return {"workflow_runs": self.incident_runs}
         if parts[0] == "commits":
             return {"check_runs": self.runs}
         if parts[0] == "pulls":
@@ -605,14 +614,18 @@ class FakeGitHub:
 
     def _pulls(self, parts, method, body, query):
         if parts[1:] == ["merge"]:
-            assert body == {"merge_method": "squash", "sha": self.pr["head"]["sha"]}
+            method = "merge" if self.pr["base"]["ref"] == "main" else "squash"
+            assert body == {"merge_method": method, "sha": self.pr["head"]["sha"]}
             self.pr |= {"merged_at": "2026-12-29T00:00:00Z", "state": "closed"}
             return {"merged": True}
         if parts[1:] == ["files"]:
             return self.files
         if method == "POST":
-            assert body["base"] == "renewal" and body["head"] == "issue-1"
-            self.pr = pull()
+            assert (body["base"], body["head"]) in (
+                ("renewal", "issue-1"),
+                ("main", "hotfix/1"),
+            )
+            self.pr = pull() if body["base"] == "renewal" else hotfix_pull()
             return self.pr
         elif method == "PATCH":
             self.pr |= body
@@ -1002,6 +1015,324 @@ def test_unmerged_or_foreign_pull_request_does_not_close(monkeypatch, pr):
     monkeypatch.setattr(loop, "gh", github)
     loop.close_merged(loop.all_issues())
     assert github.writes == []
+
+
+# ── 긴급 수정 (#158) ──
+
+
+def hotfix(number: int = 1, *labels: str, **over) -> dict:
+    return issue(number, "hotfix", *labels, **{"milestone": None} | over)
+
+
+def hotfix_pull(**over) -> dict:
+    head = {"ref": "hotfix/1", "sha": SHA, "repo": {"full_name": loop.REPO}}
+    more = {"changed_files": 3, "merge_commit_sha": "m" * 40}
+    return pull(**{"base": {"ref": "main"}, "head": head} | more | over)
+
+
+VERSION = '@@ -1 +1 @@\n name = "maple-mate"\n-version = "1.0.0"\n+version = "1.0.1"'
+HOTFIX_FILES = [
+    *FILES,
+    {"filename": "pyproject.toml", "patch": VERSION},
+    {"filename": "uv.lock", "patch": VERSION},
+]
+
+
+def test_hotfix_goes_first_and_to_main():
+    issues = [issue(2, "stage:review"), hotfix(9, "stage:dev")]
+    ready, _ = loop.queue(issues, lambda number, label: OWNER)
+    assert [(t.number, t.base) for t in ready] == [(9, "main"), (2, "renewal")]
+    assert loop.branch_of(9, "main") == "hotfix/9"
+    assert "머지할 브랜치: main" in loop.render_context(issues[1], [])
+
+
+def test_hotfix_label_must_be_from_a_trusted_account():
+    def labeler(number, label):
+        return "stranger" if label == "hotfix" else OWNER
+
+    assert numbers([hotfix(1, "stage:dev")], labeler) == []
+    assert numbers([issue(1, "stage:dev")], labeler) == [1]
+
+
+def test_inquiries_never_take_the_hotfix_road():
+    body = "<!-- from-cs:비교:오지 않음 -->\n- 사람 승인: 필요 없다"
+    assert numbers([hotfix(1, "stage:dev", "from-cs")]) == []
+    assert numbers([hotfix(1, "stage:dev", body=body)]) == []  # 라벨을 떼도
+    assert numbers([issue(1, "stage:dev", "from-cs")]) == [1]
+
+
+def incident_run(number: int, hour: int, **over) -> dict:
+    return {
+        "id": number,
+        "created_at": f"2027-01-15T{hour}:00:00Z",
+        "event": "schedule",
+        "head_repository": {"full_name": loop.REPO},
+        "conclusion": "success",
+        **over,
+    }
+
+
+def switch_jobs(merge: str) -> dict:
+    report = {"name": "report", "conclusion": "success"}
+    return {"jobs": [report, {"name": "hotfix-merge", "conclusion": merge}]}
+
+
+def version_file(text: str) -> dict:
+    data = f'[project]\nname = "maple-mate"\nversion = "{text}"\n'
+    return {"content": base64.b64encode(data.encode()).decode()}
+
+
+@pytest.fixture
+def ready_hotfix(monkeypatch):
+    """관문이 모두 열린 긴급 수정. 하나씩 어긋나게 해 본다."""
+    monkeypatch.setattr(loop, "dispatch", lambda *a: ready.dispatched.append(a))
+    log = "2026-12-29T00:00:00Z 통과 23 · 깨짐 0 · 확인 못 함 1\n"
+    monkeypatch.setattr(loop, "call", lambda args, text=None: ready.log)
+    ready = FakeGitHub(hotfix(1, "stage:review"), pr=hotfix_pull())
+    ready.log, ready.dispatched = log, []
+    ready.files = HOTFIX_FILES
+    ready.runs = runs(deps="success", smoke="success")
+    contract = f"actions/workflows/nexon-contract.yml/runs?head_sha={SHA}"
+    ready.contract = f"{contract}&status=success"
+    ready.more = {
+        "contents/pyproject.toml?ref=main": version_file("1.0.0"),
+        f"contents/pyproject.toml?ref={SHA}": version_file("1.0.1"),
+        f"contents/pyproject.toml?ref={'m' * 40}": version_file("1.0.1"),
+        f"compare/main...{SHA}": {"behind_by": 0},
+        ready.contract: {"workflow_runs": [{"id": 5, "head_sha": SHA}]},
+        "actions/runs/5/jobs": {"jobs": [{"id": 6}]},
+        "releases": {},
+        "actions/runs/7/jobs?per_page=100": switch_jobs("success"),
+        "actions/runs/8/jobs?per_page=100": switch_jobs("skipped"),
+    }
+    ready.incident_runs = [incident_run(7, 10)]
+    return ready
+
+
+def test_hotfix_merges_when_every_gate_is_open(finish, ready_hotfix):
+    finish(ready_hotfix, "review", PASS["review"])
+    writes = ready_hotfix.writes
+    assert ("PUT", "pulls/50/merge") in writes and ("POST", "releases") in writes
+    assert ready_hotfix.issues[1]["state"] == "closed"
+    assert "v1.0.1" in ready_hotfix.comments[1][-1]["body"]
+
+
+FORK = {"head_repository": {"full_name": "stranger/maple-mate"}}
+
+
+@pytest.mark.parametrize(
+    "foreign",
+    [
+        {"event": "pull_request"},
+        {"event": "pull_request"} | FORK,
+        {"event": "push"},
+        {"event": "workflow_run"},
+        FORK,
+        {"head_repository": None},  # 포크를 지웠다
+    ],
+)
+def test_switches_are_read_only_from_our_own_runs(monkeypatch, ready_hotfix, foreign):
+    """포크 PR의 실행도 포크의 브랜치 이름이 main이면 같은 목록에 온다."""
+    monkeypatch.setattr(loop, "gh", ready_hotfix)
+    ready_hotfix.incident_runs = [incident_run(7, 11, **foreign)]
+    assert not loop.switched_on("hotfix-merge") and not loop.switched_on("report")
+    # 우리 실행에서는 꺼져 있다. 남의 실행이 더 최근이어도 그대로다
+    ready_hotfix.incident_runs.append(incident_run(8, 10))
+    assert not loop.switched_on("hotfix-merge")
+    # 거꾸로 남의 실행이 켜진 것을 꺼진 것으로 만들지도 못한다
+    ready_hotfix.incident_runs = [incident_run(8, 11, **foreign), incident_run(7, 10)]
+    assert loop.switched_on("hotfix-merge")
+
+
+def test_a_run_by_hand_counts(monkeypatch, ready_hotfix):
+    monkeypatch.setattr(loop, "gh", ready_hotfix)
+    ready_hotfix.incident_runs = [incident_run(7, 11, event="workflow_dispatch")]
+    assert loop.switched_on("hotfix-merge")
+
+
+def test_a_cancelled_run_says_nothing_about_the_switch(monkeypatch, ready_hotfix):
+    """장애가 길면 기다리던 실행이 새 실행에 밀려 취소된다."""
+    monkeypatch.setattr(loop, "gh", ready_hotfix)
+    cancelled = incident_run(8, 11, conclusion="cancelled")
+    ready_hotfix.incident_runs = [cancelled, incident_run(7, 10)]
+    assert loop.switched_on("hotfix-merge")
+    ready_hotfix.incident_runs = [cancelled]
+    assert not loop.switched_on("hotfix-merge")
+    # 끄면 모든 잡을 건너뛴 실행이 남는다. 이것은 센다
+    skipped = incident_run(8, 11, conclusion="skipped")
+    ready_hotfix.incident_runs = [skipped, incident_run(7, 10)]
+    assert not loop.switched_on("hotfix-merge")
+
+
+def with_file(name: str, patch: str = "+x = 1", **over):
+    def change(github):
+        github.files = [
+            {"filename": name, "patch": patch, **over},
+            *HOTFIX_FILES[1:],
+        ]
+
+    return change
+
+
+def with_answer(path: str, answer: dict):
+    return lambda github: github.more.update({path: answer})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda g: g.incident_runs.clear(),  # 돈 적이 없거나 오래됐다
+        lambda g: g.incident_runs.append(incident_run(8, 11)),  # 그 뒤에 껐다
+        with_answer("contents/pyproject.toml?ref=main", version_file("1.0.1")),
+        with_answer("contents/pyproject.toml?ref=main", version_file("0.9.0")),
+        with_answer("contents/pyproject.toml?ref=main", {"content": ""}),
+        with_answer(f"compare/main...{SHA}", {"behind_by": 1}),
+        lambda g: g.more.update({g.contract: {"workflow_runs": []}}),
+        lambda g: g.more.update(
+            {g.contract: {"workflow_runs": [{"id": 5, "head_sha": "b" * 40}]}}
+        ),
+        lambda g: setattr(g, "log", "통과 0 · 깨짐 0 · 확인 못 함 24"),
+        lambda g: setattr(g, "log", "통과 23 · 깨짐 1 · 확인 못 함 0"),
+        lambda g: setattr(g, "log", ""),
+        lambda g: setattr(g, "runs", runs(deps="success")),  # 스모크가 없다
+        lambda g: setattr(g, "runs", runs(deps="success", smoke="failure")),
+        lambda g: g.pr.update(changed_files=4),  # 다 읽지 못했다
+        with_file("maple_mate/alembic/versions/x.py"),
+        with_file("maple_mate/security/auth.py"),
+        with_file(".github/workflows/ci.yml"),
+        with_file("ops/agent_loop.py"),
+        with_file("CLAUDE.md"),
+        with_file("site/lib/site.ts"),
+        with_file("scripts/a.py"),
+        with_file("Maple_mate/a.py"),
+        with_file("tests/a.py", previous_filename="scripts/a.py"),
+        with_file("maple_mate/bot/core.py", "+intents.message_content = True"),
+        with_file("maple_mate/account/models.py"),
+        with_file("maple_mate/a.py", "+    await s.execute(delete(User))"),
+        with_file("maple_mate/a.py", "+    await s.execute(sa.update(User))"),
+        with_file("maple_mate/a.py", "+    pg_insert(User).values(x=1)"),
+        with_file("maple_mate/a.py", "-    session.add(row)"),
+        with_file("maple_mate/a.py", '+    text("DELETE FROM users")'),
+        with_file("maple_mate/a.py", "+    character.excluded = True"),
+        with_file("maple_mate/a.py", "-    profile.representative_ocid = None"),
+        with_file("maple_mate/a.py", "+    row.count += 1"),
+        with_file("maple_mate/a.py", '+    rows[0].data["x"] = 1'),
+        with_file("maple_mate/a.py", '+    setattr(row, "ocid", x)'),
+        with_file("maple_mate/a.py", "+    await db.delete(old)"),
+        with_file("maple_mate/a.py", "+    stmt = User.__table__.update()"),
+        with_file("maple_mate/a.py", "+    db.add_all(rows)"),
+        with_file("maple_mate/a.py", "+    await db.merge(row)"),
+        with_file("maple_mate/a.py", "+        .values(excluded=True)"),
+        with_file("maple_mate/registration/realm.py"),
+        with_file("maple_mate/a.py", previous_filename="maple_mate/registration/a.py"),
+        lambda g: setattr(
+            g,
+            "files",
+            [
+                *FILES,
+                {"filename": "pyproject.toml", "patch": VERSION},
+                {"filename": "uv.lock", "patch": VERSION + '\n+url = "x"'},
+            ],
+        ),
+    ],
+)
+def test_hotfix_waits_for_the_owner_when_one_gate_is_shut(finish, ready_hotfix, change):
+    change(ready_hotfix)
+    finish(ready_hotfix, "review", PASS["review"])
+    assert ("PUT", "pulls/50/merge") not in ready_hotfix.writes
+    assert ready_hotfix.labels() == {"hotfix", "stage:review", "blocked"}
+    said = ready_hotfix.comments[1][-1]["body"]
+    assert "승인 대기" in said and "소유자가 보고 직접 병합" in said
+    assert "총괄에게" not in said  # 세션이 손으로 main에 병합하지 않는다
+
+
+@pytest.mark.parametrize("missing", ["incident.yml", "nexon-contract.yml"])
+def test_unreadable_answers_keep_the_gate_shut(monkeypatch, ready_hotfix, missing):
+    """워크플로가 아직 main에 없으면."""
+
+    def gh(path, method="GET", body=None):
+        if path.startswith(f"actions/workflows/{missing}/"):
+            raise subprocess.CalledProcessError(1, "gh", stderr="Not Found (HTTP 404)")
+        return ready_hotfix(path, method, body)
+
+    monkeypatch.setattr(loop, "gh", gh)
+    assert loop.hotfix_gate(ready_hotfix.pr, HOTFIX_FILES, SHA)
+
+
+def test_ordinary_edits_are_not_taken_for_data_writes(monkeypatch, ready_hotfix):
+    lines = (
+        "+    seen.add(x)",
+        "+    embed.insert(0)",
+        "+    self.shown = a",
+        "+    if row.ocid == x and row.level >= 1:",
+        "+    name = row.name",
+        "+    for v in known.values():",
+        "+    call(",
+        "+        level=row.level,",
+        "+",
+        " (delete(x)",
+        " row.ocid = x",
+    )
+    patch = "\n".join(lines)
+    with_file("maple_mate/a.py", patch)(ready_hotfix)
+    monkeypatch.setattr(loop, "gh", ready_hotfix)
+    assert loop.hotfix_gate(ready_hotfix.pr, ready_hotfix.files, SHA) == ""
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"head": {"ref": "issue-1", "sha": SHA, "repo": {"full_name": loop.REPO}}},
+        {"head": {"ref": "hotfix/1", "sha": SHA, "repo": {"full_name": "s/maple"}}},
+        {"user": {"login": "stranger"}},
+        {"base": {"ref": "renewal"}},
+    ],
+)
+def test_hotfix_never_merges_a_foreign_pull_request(finish, ready_hotfix, bad):
+    ready_hotfix.pr |= bad
+    finish(ready_hotfix, "review", PASS["review"])
+    assert ("PUT", "pulls/50/merge") not in ready_hotfix.writes
+
+
+def test_hotfix_gate_is_shut_by_default():
+    task = loop.Task(1, "t", "review", "main", "auto", "")
+    given = task, hotfix_pull(), HOTFIX_FILES, runs(deps="success"), SHA, ""
+    assert loop.merge_verdict(*given)[0] == "approval"
+    assert loop.merge_verdict(*given, gate="")[0] == "merge"
+
+
+def test_hotfix_dev_calls_the_contract_test_on_its_branch(finish, ready_hotfix):
+    ready_hotfix.issues[1]["labels"] = [{"name": "hotfix"}, {"name": "stage:dev"}]
+    ready_hotfix.pr = None
+    finish(ready_hotfix, "dev", PASS["dev"])
+    assert ("push", "origin", "HEAD:refs/heads/hotfix/1") in finish.git
+    assert ready_hotfix.dispatched == [("nexon-contract.yml", "hotfix/1")]
+    assert ready_hotfix.labels() == {"hotfix", "stage:review"}
+
+
+def test_only_hotfixes_read_the_gate(finish, monkeypatch):
+    monkeypatch.setattr(loop, "hotfix_gate", lambda *a: pytest.fail("읽지 않는다"))
+    github = FakeGitHub(issue(1, "stage:review"), pr=pull())
+    finish(github, "review", PASS["review"])
+    assert ("POST", "releases") not in github.writes
+
+
+def test_owner_merge_of_a_hotfix_makes_the_release(monkeypatch, ready_hotfix):
+    ready_hotfix.issues[1]["labels"].append({"name": "blocked"})
+    ready_hotfix.pr |= {"state": "closed", "merged_at": "2026-12-29T00:00:00Z"}
+    monkeypatch.setattr(loop, "gh", ready_hotfix)
+    loop.close_merged(loop.all_issues())
+    assert ("POST", "releases") in ready_hotfix.writes
+    assert ready_hotfix.issues[1]["state"] == "closed"
+
+
+def test_dispatch_sends_only_the_given_values(monkeypatch):
+    sent = []
+    monkeypatch.setattr(loop, "call", lambda args, text: sent.append((args, text)))
+    loop.dispatch("ops-switch.yml", "main", {"turn": "끄기; rm"})
+    ((args, text),) = sent
+    assert args[2].endswith("/actions/workflows/ops-switch.yml/dispatches")
+    assert json.loads(text) == {"ref": "main", "inputs": {"turn": "끄기; rm"}}
 
 
 # ── 맥미니 한 번 돌기 ──

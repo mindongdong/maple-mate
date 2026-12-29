@@ -1,4 +1,4 @@
-"""기능 스위치를 보고 바꾸는 경로 `/ops/switches` (#156). 운영자 토큰이 있어야 한다."""
+"""기능 스위치를 보고 바꾸는 경로 `/ops/switches` (#156). 운영자 토큰이나 스위치 토큰(#158)이 있어야 한다."""
 
 from __future__ import annotations
 
@@ -8,12 +8,10 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import switches
-from ..security.auth import verify_operator_token
+from ..security.auth import verify_switch_token
 from .body import read_body
 
-router = APIRouter(
-    prefix="/ops/switches", dependencies=[Depends(verify_operator_token)]
-)
+router = APIRouter(prefix="/ops/switches", dependencies=[Depends(verify_switch_token)])
 
 _MAX_BODY_BYTES = 1024
 
