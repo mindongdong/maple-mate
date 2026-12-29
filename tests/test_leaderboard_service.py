@@ -51,41 +51,41 @@ def _snap(
 
 def test_build_rows_same_level_same_exp_rate_keeps_input_order():
     # 통일 키 = (레벨, 레벨내 exp%)뿐 — 동레벨·exp% 동일(None)이면 입력 순서 유지(안정 정렬).
-    labels = {"oc10": "손바", "oc20": "라딘라면"}
+    labels = {"oc10": "단풍이", "oc20": "주황버섯"}
     today = [_snap(10), _snap(20)]  # 둘 다 Lv.287, exp_rate None
     rows, excluded = build_rows(today, labels=labels)
     assert excluded == 0
     assert [r.rank for r in rows] == [1, 2]
-    assert rows[0].nickname == "손바"
-    assert rows[1].nickname == "라딘라면"
+    assert rows[0].nickname == "단풍이"
+    assert rows[1].nickname == "주황버섯"
 
 
 def test_build_rows_ranks_by_level_first():
     # 레벨이 1차 키 — 챌린저스 버닝(레벨 부스트)에서도 레벨 높은 쪽이 1위(ADR-0011).
-    labels = {"oc10": "중망레테", "oc20": "힘찬하악질"}
+    labels = {"oc10": "리본돼지", "oc20": "와일드보어"}
     today = [
         _snap(10, level=276, exp_rate=41.1),
         _snap(20, level=272, exp_rate=71.5),
     ]
     rows, _ = build_rows(today, labels=labels)
-    assert [r.nickname for r in rows] == ["중망레테", "힘찬하악질"]  # 레벨 우선
+    assert [r.nickname for r in rows] == ["리본돼지", "와일드보어"]  # 레벨 우선
     assert [r.rank for r in rows] == [1, 2]
 
 
 def test_build_rows_same_level_ranks_by_exp_rate():
     # 같은 레벨이면 exp%(레벨 내 진행)가 2차 키(그래프 progress 와 일치).
-    labels = {"oc10": "무기콤보", "oc20": "힘찬하악질"}
+    labels = {"oc10": "돌의정령", "oc20": "와일드보어"}
     today = [
         _snap(10, level=272, exp_rate=9.4),
         _snap(20, level=272, exp_rate=71.5),
     ]
     rows, _ = build_rows(today, labels=labels)
-    assert [r.nickname for r in rows] == ["힘찬하악질", "무기콤보"]
+    assert [r.nickname for r in rows] == ["와일드보어", "돌의정령"]
 
 
 def test_build_rows_excludes_missing_snapshots():
     # 캐릭터 3개 중 오늘 스냅샷 있는 2개만 행, 미준비 1개는 excluded 카운트.
-    labels = {"oc10": "손바", "oc20": "라딘라면", "oc30": "미준비유저"}
+    labels = {"oc10": "단풍이", "oc20": "주황버섯", "oc30": "미준비유저"}
     today = [_snap(10), _snap(20)]
     rows, excluded = build_rows(today, labels=labels)
     assert len(rows) == 2
@@ -93,7 +93,7 @@ def test_build_rows_excludes_missing_snapshots():
 
 
 def test_build_rows_carries_level():
-    labels = {"oc10": "손바"}
+    labels = {"oc10": "단풍이"}
     rows, _ = build_rows([_snap(10, level=287)], labels=labels)
     assert rows[0].level == 287
     assert rows[0].exp_rate is None  # 스냅샷에 exp% 없으면 None
@@ -101,12 +101,12 @@ def test_build_rows_carries_level():
 
 def test_build_rows_passes_exp_rate_through():
     # 스냅샷 exp_rate 가 LeaderRow 로 그대로 전달돼야 한다.
-    labels = {"oc10": "손바", "oc20": "라딘라면"}
+    labels = {"oc10": "단풍이", "oc20": "주황버섯"}
     today = [_snap(10, exp_rate=45.23), _snap(20)]
     rows, _ = build_rows(today, labels=labels)
     by_nick = {r.nickname: r.exp_rate for r in rows}
-    assert by_nick["손바"] == 45.23
-    assert by_nick["라딘라면"] is None  # 결손 행은 None 유지
+    assert by_nick["단풍이"] == 45.23
+    assert by_nick["주황버섯"] is None  # 결손 행은 None 유지
 
 
 def test_build_rows_same_user_two_characters_coexist():
@@ -170,18 +170,18 @@ def test_with_live_levels_keeps_d1_when_live_missing():
 
 def test_append_live_point_adds_today_progress():
     today = date(2026, 6, 24)
-    series = {"손바": [(date(2026, 6, 23), 287.7)]}
+    series = {"단풍이": [(date(2026, 6, 23), 287.7)]}
     out = service.append_live_point(
-        series, {"oc10": "손바"}, {"oc10": (287, 80.0)}, today
+        series, {"oc10": "단풍이"}, {"oc10": (287, 80.0)}, today
     )
-    assert out["손바"][-1] == (today, 287.8)  # 287 + 80/100
+    assert out["단풍이"][-1] == (today, 287.8)  # 287 + 80/100
 
 
 def test_append_live_point_none_when_live_missing():
     today = date(2026, 6, 24)
-    series = {"손바": [(date(2026, 6, 23), 287.7)]}
-    out = service.append_live_point(series, {"oc10": "손바"}, {}, today)
-    assert out["손바"][-1] == (today, None)  # 라이브 없으면 선 끊김
+    series = {"단풍이": [(date(2026, 6, 23), 287.7)]}
+    out = service.append_live_point(series, {"oc10": "단풍이"}, {}, today)
+    assert out["단풍이"][-1] == (today, None)  # 라이브 없으면 선 끊김
 
 
 # ── history_progress: 캐릭터별 7일 진행도(레벨+exp%) 시계열 ───────────────────
@@ -207,7 +207,7 @@ def _factory_for_rows(rows):
 
 
 async def test_history_progress_computes_level_plus_exp_rate():
-    labels = {"oc10": "손바"}
+    labels = {"oc10": "단풍이"}
     today = date(2026, 6, 13)  # 기준일(어제) = 그래프 오른쪽 끝, 표시 구간 06/07..06/13
     # rows = (ocid, date, character_level, exp_rate). 스파이크 Lv287 재현, exp% 는 float-정확값.
     rows = [
@@ -216,7 +216,7 @@ async def test_history_progress_computes_level_plus_exp_rate():
         ("oc10", date(2026, 6, 13), 288, 25.0),  # progress = 288.25 (레벨업 후)
     ]
     series = await history_progress(_factory_for_rows(rows), labels, _week(today))
-    points = dict(series["손바"])
+    points = dict(series["단풍이"])
     assert points[date(2026, 6, 11)] == 287.5
     assert points[date(2026, 6, 12)] == 287.75
     assert points[date(2026, 6, 13)] == 288.25
@@ -225,7 +225,7 @@ async def test_history_progress_computes_level_plus_exp_rate():
 
 async def test_history_progress_none_when_exp_rate_missing():
     # exp_rate 결손이면 그날 progress 미산출(None) — 백필 결손·basic 실패 케이스.
-    labels = {"oc10": "손바"}
+    labels = {"oc10": "단풍이"}
     rows = [
         ("oc10", date(2026, 6, 12), 287, None),  # exp_rate 없음 → None
         ("oc10", date(2026, 6, 13), 287, 50.0),  # 정상 → 287.5
@@ -233,19 +233,19 @@ async def test_history_progress_none_when_exp_rate_missing():
     series = await history_progress(
         _factory_for_rows(rows), labels, _week(date(2026, 6, 13))
     )
-    points = dict(series["손바"])
+    points = dict(series["단풍이"])
     assert points[date(2026, 6, 12)] is None
     assert points[date(2026, 6, 13)] == 287.5
 
 
 async def test_history_progress_includes_all_characters_even_without_data():
-    labels = {"oc10": "손바", "oc20": "라딘라면"}
+    labels = {"oc10": "단풍이", "oc20": "주황버섯"}
     series = await history_progress(
         _factory_for_rows([]), labels, _week(date(2026, 6, 13))
     )
-    assert set(series.keys()) == {"손바", "라딘라면"}
+    assert set(series.keys()) == {"단풍이", "주황버섯"}
     # 데이터 없는 캐릭터는 전 구간 None(빈 데이터 가드).
-    assert all(v is None for _, v in series["손바"])
+    assert all(v is None for _, v in series["단풍이"])
 
 
 async def test_history_progress_same_user_two_characters_separate_series():
@@ -678,15 +678,15 @@ def test_sample_dates_anchor_stable_when_ref_moves():
 
 
 async def test_history_progress_queries_only_given_sample_dates():
-    labels = {"oc10": "손바"}
+    labels = {"oc10": "단풍이"}
     dates = [date(2026, 9, 28), date(2026, 10, 1), date(2026, 10, 5)]
     rows = [
         ("oc10", date(2026, 9, 28), 289, 4.0),
         ("oc10", date(2026, 10, 5), 290, 85.0),
     ]
     series = await history_progress(_factory_for_rows(rows), labels, dates)
-    assert [d for d, _ in series["손바"]] == dates  # 샘플 날짜만, 그 순서로
-    assert dict(series["손바"])[date(2026, 10, 1)] is None
+    assert [d for d, _ in series["단풍이"]] == dates  # 샘플 날짜만, 그 순서로
+    assert dict(series["단풍이"])[date(2026, 10, 1)] is None
 
 
 async def test_backfill_with_explicit_dates_fetches_only_those_days():

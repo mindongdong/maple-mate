@@ -43,12 +43,12 @@ async def test_build_payload_returns_none_when_no_snapshots(monkeypatch):
         return None  # 스냅샷 0건
 
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
-    assert await _build([_target(10, "손바", "o1")]) is None
+    assert await _build([_target(10, "단풍이", "o1")]) is None
 
 
 def _single_target_payload_patches(monkeypatch, *, latest: date):
     """1명 등록 + 기준일 latest 스냅샷 → payload 생성 경로의 공통 페이크 배선."""
-    targets = [_target(10, "손바", "o1")]
+    targets = [_target(10, "단풍이", "o1")]
 
     async def fake_latest(sf, ocids, on_or_before, realm=None):
         return latest
@@ -99,7 +99,7 @@ async def test_build_payload_single_registrant_renders(monkeypatch):
     assert payload is not None
     assert payload.embed.description is None  # 순위는 그림에만
     [entry] = captured["entries"]
-    assert (entry.name, entry.level, entry.percent) == ("손바", 287, 50)
+    assert (entry.name, entry.level, entry.percent) == ("단풍이", 287, 50)
     assert entry.face is None  # 라이브 조회 실패 → 실루엣
 
 

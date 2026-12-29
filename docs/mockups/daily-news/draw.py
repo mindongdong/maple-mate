@@ -165,7 +165,7 @@ FIVE = [
 ]
 TWELVE = [
     Star("민지", "archer", ("Lv.288",)),
-    Star("수찬", "thief", ("Lv.287",)),
+    Star("서준", "thief", ("Lv.287",)),
     Star("하늘", "warrior", ("Lv.286", "전투력 5억")),
     Star("유나", "mage", ("Lv.285",)),
     Star("태오", "pirate", MANY.feats),

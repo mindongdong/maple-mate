@@ -23,7 +23,7 @@ def test_invisible_name_is_empty(name):
         ("가\u3164나", "가 나"),
         ("가\n나", "가 나"),
         ("가" + "\u0301" * 9 + "나", "가나"),
-        ("🔥수찬🔥 K", "수찬 K"),
+        ("🔥서준🔥 K", "서준 K"),
     ],
 )
 def test_odd_letters_leave_one_line(name, shown):
@@ -32,7 +32,7 @@ def test_odd_letters_leave_one_line(name, shown):
     assert canvas.fit(name, SIZE_BODY, True, 100) == shown
 
 
-@pytest.mark.parametrize("name", ["단풍이", "WWMM12", "ㅋㅋㅎㅏ", "수찬 (부캐)"])
+@pytest.mark.parametrize("name", ["단풍이", "WWMM12", "ㅋㅋㅎㅏ", "서준 (부캐)"])
 def test_ordinary_name_is_unchanged(name):
     canvas = Canvas(1, 1)
     assert canvas.printable(name) == name

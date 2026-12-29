@@ -55,10 +55,15 @@ def test_only_the_two_commands_are_taught():
     assert {name for _, name in names} == {"비교", "스케줄러"}, names
 
 
-@pytest.mark.parametrize("word", ["숙제", "분발", "조심하세요", "수찬", "동민", "진혁"])
+@pytest.mark.parametrize("word", ["숙제", "분발", "조심하세요"])
 def test_words_we_do_not_use(word):
-    """이름 셋은 실제 유저의 이름으로 보여 예시에도 쓰지 않는다."""
     assert [path for path, text in TEXTS.items() if word in text] == []
+
+
+def test_no_person_is_named():
+    """예시는 지어낸 캐릭터로만 든다. 사람을 부르는 글은 없다."""
+    called = {(path, m) for path, t in TEXTS.items() for m in re.findall(r"\S+ 님", t)}
+    assert called == set()
 
 
 @pytest.mark.parametrize(

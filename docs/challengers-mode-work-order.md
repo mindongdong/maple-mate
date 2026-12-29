@@ -23,7 +23,7 @@
 
 **realm = `world_name` 접두 `챌린저스`. 모드 = 명령별 무상태 파라미터. 분리는 "대상 집합·발송 빌드" 단계에서만, 데이터 적재는 realm 무관.**
 
-라이브 프로브(제공 닉 `힘찬하악질`·`제주도정민규`·`중망레테`, 전부 `챌린저스3`·Lv.260)로 확정한 사실:
+라이브 프로브(제공 닉 `와일드보어`·`스톤골렘`·`리본돼지`, 전부 `챌린저스3`·Lv.260)로 확정한 사실:
 - 챌린저스 캐릭터는 **기존 `id`→`character/*` 흐름 그대로** 조회된다. 별도 API 네임스페이스 없음. realm 신호는 `world_name` 의 `챌린저스` 접두뿐.
 - `ranking/overall` 은 챌린저스에 대해 **200 + 빈 배열**(에러 아님). 서버가 6/18 신설이라 누적 랭킹 미생성 — 시간이 지나면 채워진다. 도메인의 **"랭킹 미등재"(Not ranked)** 상태로 자연 흡수된다(ADR-0005).
 - `history/starforce` 레코드엔 **`world_name` 이 있으나**(`docs/api/history.md:324·422`), `history/cube`·`history/potential` 레코드엔 **없다**. → 이력류 realm 분리는 명령별로 신호가 다르다(비대칭, ADR-0009).
@@ -94,7 +94,7 @@ Character (변경)
 ### 1단계 — 기반: world 컬럼 + realm 술어
 - alembic 리비전(`character.world` nullable). `is_challengers` 술어 + 단위 테스트.
 - `register_character` 가 등록 시 `world` 저장(`character/service.py` 이미 읽는 값 배선).
-- `/캐릭터목록` 에 realm 표시(예: `힘찬하악질 (Lv.260, 챌린저스3)`).
+- `/캐릭터목록` 에 realm 표시(예: `와일드보어 (Lv.260, 챌린저스3)`).
 - **검증:** 마이그레이션 up/down 실DB 가역성. 3개 테스트 닉 등록 → `world` 저장 확인.
 
 ### 2단계 — 모드 인프라: 파라미터 + realm 인지 해석

@@ -54,7 +54,7 @@ def test_image_message_wraps_prerendered_png_with_failures():
         "내 캐릭터 전투력",
         b"\x89PNG\r\n\x1a\n fake png bytes",
         footer="최신 기준",
-        outcomes=[_outcome("손바"), _outcome("실패자", ok=False, error="닉 변경?")],
+        outcomes=[_outcome("단풍이"), _outcome("실패자", ok=False, error="닉 변경?")],
         filename="spec.gif",
     )
     assert file.filename == "spec.gif"

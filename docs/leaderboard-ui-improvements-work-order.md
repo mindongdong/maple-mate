@@ -54,7 +54,7 @@
 | F3-a | 형식 | multi-user 라인 유지. 전원 0 출발 → 부채꼴. 기울기=그라인드 속도, 끝점=7일 총 진행량. |
 | F3-b | 레벨업 처리 | 연속값이라 **톱니/리셋 없음** → `Lv↑` 마커 불필요(이전 라운드 파생결정 폐기). |
 | F3-c | y축 스케일 | `0 → 최대 진행량`(여백 포함) 자동. 별도 줌 트릭 불필요(전원 0 출발이라 자연 분리). |
-| F3-d | 범례 | 색 칩 + 닉 + **유저별 일평균 %/일**(예: `손바 · 평균 1.3%/일`). |
+| F3-d | 범례 | 색 칩 + 닉 + **유저별 일평균 %/일**(예: `단풍이 · 평균 1.3%/일`). |
 | F3-e | 제목 | "최근 7일 경험치 진행량 (7일 전 대비)". |
 | D1 | 데이터 | 그래프엔 일별 `(레벨, exp%)` 필요 → **백필이 날마다 character/basic 도 수집**(아래 §3-1). 매일 잡은 이미 D-1 basic 수집 중(변화 없음). |
 
@@ -99,7 +99,7 @@
 
 ## 5. 검증 / 미리보기
 
-- 실데이터 미리보기 스크립트 [spike/preview_leaderboard.py](../spike/preview_leaderboard.py)(gitignore) 가 실제 렌더 함수를 호출해 `/tmp/leaderboard_*.png` 생성. 이번 변경 후 **이 스크립트도 신규 `render_progress_graph` + `history_progress` 형태로 갱신**해 재생성(`PYTHONPATH=. .venv/bin/python spike/preview_leaderboard.py`). 손바·라딘라면(spike/.env) 실데이터로 표 4컬럼·진행량 그래프 눈 확인.
+- 실데이터 미리보기 스크립트 [spike/preview_leaderboard.py](../spike/preview_leaderboard.py)(gitignore) 가 실제 렌더 함수를 호출해 `/tmp/leaderboard_*.png` 생성. 이번 변경 후 **이 스크립트도 신규 `render_progress_graph` + `history_progress` 형태로 갱신**해 재생성(`PYTHONPATH=. .venv/bin/python spike/preview_leaderboard.py`). 단풍이·주황버섯(spike/.env) 실데이터로 표 4컬럼·진행량 그래프 눈 확인.
 - 라이브: 배포 후 `/경험치` 로 디스코드 실제 출력 1회 확인(등재 2명 이상 전제).
 
 ## 6. 잔류 / 주의

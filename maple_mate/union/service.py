@@ -12,7 +12,7 @@ async def union_latest(nexon: NexonClient, ocid: str, now: datetime) -> dict:
     """user/union 최신값을 **명시적 D-1(KST)** 로 가져온다(미준비면 D-2 폴백).
 
     ⚠️ 넥슨이 user/union 의 date 무지정(=최신) 호출을 2026-06 업데이트 이후 일부 캐릭터에
-    대해 200 + 전부 null 로 회귀시켰다(실측: 손바·라딘라면). date 를 명시하면 정상 반환되므로
+    대해 200 + 전부 null 로 회귀시켰다(실측: 단풍이·주황버섯). date 를 명시하면 정상 반환되므로
     항상 D-1 을 넘긴다. 오늘/미래 date 는 OPENAPI00004 로 거부되고(전일 데이터는 익일 02시부터),
     새벽 0~2시엔 D-1 이 아직 미생성일 수 있어 그 경우 D-2 로 1회 폴백한다.
 

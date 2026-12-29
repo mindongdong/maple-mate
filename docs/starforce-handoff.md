@@ -70,7 +70,7 @@ PNG 표로 비교한다(운빨 내림차순, 최상위 강조). 부분 성공(�
 - **실행**: `uv run python -m maple_mate` (discord 봇 + uvicorn :8080 동시). `.env` 필수 키 채워져 있음.
 - **DB**: docker `maple-mate-db`(postgres:16, host 5433). `DATABASE_URL` in `.env`. **마이그레이션 수동**: `uv run alembic upgrade head`(현재 head `1215f787176d` = learned_equipment_level).
 - **테스트**: `uv run pytest`(283 passed, 1 deselected=라이브). `uvx ruff check maple_mate/`.
-- **등록 현황**(guild `1511938398942662787`, `DEV_GUILD_ID`와 일치→즉시 동기화): 키 등록자 4명 — 손바·점프투파이썬·라딘라면·네벨루크. 4명 모두 365일 starforce 캐시 적재됨.
+- **등록 현황**(guild `900000000000000011`, `DEV_GUILD_ID`와 일치→즉시 동기화): 키 등록자 4명 — 단풍이·핑크빈·주황버섯·초록달팽이. 4명 모두 365일 starforce 캐시 적재됨.
 - **검증 팁**: 날짜당 1콜이라 콜드 1년은 느림(개인 단위 권장). 표 렌더만 눈으로 보려면 `_build_table`에 합성 `StarforceSummary` 넣어 PNG 저장(net = total−expected, 음수=이득).
 - ⚠️ 진단 스크립트 `/tmp/sf_diag.py`는 stale(제거된 `luck_score` import) — 참고 말 것.
 

@@ -26,7 +26,7 @@ ELEVEN = datetime(2027, 1, 8, 11, 0, tzinfo=KST)
 TEN = datetime(2027, 1, 9, 10, 0, tzinfo=KST)  # 다음 일일 소식
 QUARTER, DAY = timedelta(minutes=15), timedelta(days=1)
 PEOPLE = dict(
-    enumerate("민지 하늘 지우 서연 수찬 도윤 예린 준서 하은 지호 유나 현우".split(), 1)
+    enumerate("민지 하늘 지우 서연 서준 도윤 예린 준서 하은 지호 유나 현우".split(), 1)
 )
 
 
@@ -358,7 +358,7 @@ async def test_my_mind_can_change_before_ten(town, monkeypatch, change, left):
 async def test_a_friend_who_left_is_not_named_in_someone_elses_news(town, monkeypatch):
     many = town(12)
     now = await many.fill()
-    many.nexon.level |= {"o3": 260.0, "o5": 248.0}  # 지우는 둘, 수찬은 서연만 앞지른다
+    many.nexon.level |= {"o3": 260.0, "o5": 248.0}  # 지우는 둘, 서준은 서연만 앞지른다
     many.nexon.level["o5"] = 247.2
     assert await many.news(now) == []
     [first, second] = many.pending

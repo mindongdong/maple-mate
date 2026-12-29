@@ -21,7 +21,7 @@ from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
-NAMES = {1: "동민", 2: "수찬", 3: "진혁"}
+NAMES = {1: "예린", 2: "서준", 3: "지훈"}
 
 
 _fetch_current = service.fetch_current  # _Store 가 가짜로 바꾸기 전의 것
@@ -176,7 +176,7 @@ async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     events, scene, overnight, _ = built[0]
     assert [e.actor for e in events] == ["o2"]
     assert scene.caption == "67일 만에 바뀐 순위"
-    assert scene.names == {"o1": "동민", "o2": "수찬"}
+    assert scene.names == {"o1": "예린", "o2": "서준"}
     assert overnight is False
     # 같은 값으로 다시 확인하면(봇 재시작 포함) 되풀이하지 않는다.
     assert await _check() is None
@@ -200,7 +200,7 @@ async def test_realms_never_mix(store, built):
 
 async def test_departed_member_is_dropped(store, built):
     store.members = [1, 2, 3]
-    await _check(guild=_guild({1: "동민", 3: "진혁"}))
+    await _check(guild=_guild({1: "예린", 3: "지훈"}))
     assert store.pruned == [(Realm.MAIN, ["o1", "o3"])]
 
 
@@ -261,7 +261,7 @@ async def test_participant_without_a_key_is_left_out(store, built):
     store.members, store.keys = [1, 2, 3], {1, 2}
     await _check()
     assert store.pruned == [(Realm.MAIN, ["o1", "o2"])]
-    # 키를 등록하면 다시 나온다. 그 첫 확인은 조용하다(진혁이 맨 앞으로 들어와도).
+    # 키를 등록하면 다시 나온다. 그 첫 확인은 조용하다(지훈이 맨 앞으로 들어와도).
     store.keys.add(3)
     store.progress["o3"] = 290.0
     assert await _check() is None
@@ -534,7 +534,7 @@ async def test_same_overtake_goes_to_every_server_with_its_own_names(servers, bu
     assert await servers.run() == {9: 1, 10: 1}
     assert [e.actor for events, *_ in built for e in events] == ["o2", "o2"]
     assert [scene.names for _, scene, *_ in built] == [
-        {"o1": "동민", "o2": "수찬"},
+        {"o1": "예린", "o2": "서준"},
         {"o1": "탱커", "o2": "힐러"},
     ]
     assert servers.nexon.calls == [("o1", None), ("o2", None)]
@@ -578,7 +578,7 @@ async def test_a_character_in_each_realm_is_fetched_once_each(servers, built):
 
 
 async def test_a_friend_appears_only_where_they_joined(servers, built):
-    # 진혁(3)은 두 서버의 멤버지만 서버 9에만 참여했다. 두 서버 모두에서 맨 앞으로 나선다.
+    # 지훈(3)은 두 서버의 멤버지만 서버 9에만 참여했다. 두 서버 모두에서 맨 앞으로 나선다.
     servers.joined[9] = [1, 2, 3]
     servers.entries[9, Realm.MAIN]["o3"] = _entry(287.0)
     servers.nexon.progress["o3"] = 288.9
