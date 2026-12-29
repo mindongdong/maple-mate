@@ -57,6 +57,11 @@ NOTICE_MINUTE = "0,30"
 # 운영 요약: 매일 09:00 KST.
 OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE = 9, 0
 
+# 계정 갱신: 매일 08:20 KST(#108). 경험치 기록보다 먼저 돌아 새 캐릭터가 그날부터 잡힌다. 다른 잡의 분과
+# 08:00(소식의 하루가 바뀌는 때)을 피한다. 놓친 날은 1시간까지만 따라잡고 다음 날 한다.
+ACCOUNT_SYNC_HOUR, ACCOUNT_SYNC_MINUTE = 8, 20
+ACCOUNT_SYNC_MISFIRE_GRACE = 3600
+
 # 경험치 기록: 매일 10:00 KST(작업지시서 #7). 발송은 없다. 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
 # 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
@@ -622,6 +627,20 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
+    from ..registration.auto_sync import run_account_sync_job  # 순환 import 회피
+
+    scheduler.add_job(
+        _run_once,
+        trigger=CronTrigger(
+            hour=ACCOUNT_SYNC_HOUR, minute=ACCOUNT_SYNC_MINUTE, timezone=KST_ZONE
+        ),
+        args=["account_sync", run_account_sync_job, bot, deps],
+        id="account_sync",
+        name="계정 갱신",
+        misfire_grace_time=ACCOUNT_SYNC_MISFIRE_GRACE,
+        coalesce=True,
+        max_instances=1,
+    )
     from ..compare import warm  # 순환 import 회피
 
     scheduler.add_job(
@@ -638,9 +657,11 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     )
     scheduler.start()
     log.info(
-        "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
+        "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
         SUNDAY_HOUR,
         SUNDAY_MINUTE,
+        ACCOUNT_SYNC_HOUR,
+        ACCOUNT_SYNC_MINUTE,
         EXP_HOUR,
         EXP_MINUTE,
         SCHEDULER_REMINDER_MINUTE,

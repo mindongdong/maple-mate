@@ -187,7 +187,7 @@ async def test_job_never_recorded_waits_then_becomes_late(jobs):
 
 async def test_jobs_are_unknown_when_the_db_cannot_be_read(jobs):
     states = jobs(None, _kst(1, 0, 0), _kst(28, 9, 0))
-    assert len(states) == 7
+    assert len(states) == 8
     assert {tuple(s.values()) for s in states.values()} == {("unknown", None)}
 
 

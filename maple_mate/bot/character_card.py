@@ -43,7 +43,7 @@ def _level(level: int | None) -> str:
 
 
 def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
-    """등록 캐릭터 1~10명 → PNG. 한 줄에 5명, 3명 이하면 크게."""
+    """등록 캐릭터 → PNG. 한 줄에 5명, 3명 이하면 크게. limit 을 넘으면(챌린저스 1개, 옛 등록) 개수만 적는다."""
     large = len(tiles) <= 3
     columns = 3 if large else _PER_ROW
     zoom = 3 if large else 2
@@ -53,7 +53,8 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
     rows = -(-len(tiles) // columns)
     c = Canvas(_W, _HEADER + rows * (tile_h + _GAP) - _GAP + _PAD)
 
-    c.heading(22, "내 캐릭터", f"{len(tiles)} / {limit}")
+    count = f"{len(tiles)} / {limit}" if len(tiles) <= limit else f"{len(tiles)}개"
+    c.heading(22, "내 캐릭터", count)
 
     for i, tile in enumerate(tiles):
         x = _PAD + (i % columns) * (tile_w + _GAP)
