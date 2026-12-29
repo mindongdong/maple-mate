@@ -6,6 +6,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from ..context import Context
 from . import level, luck, power
 
 FIELDS = {field.KEY: field for field in (power, level, luck)}
+
+
+def enter(ctx: Context, key: str) -> Context:
+    """이 분야를 보는 ctx."""
+    ctx = replace(ctx, field=key)
+    return luck.merge_worlds(ctx) if key == luck.KEY else ctx

@@ -19,7 +19,7 @@ from pathlib import Path
 import discord
 from PIL import Image, ImageChops, ImageSequence
 
-from maple_mate.bot import status
+from maple_mate.bot import status, texts
 from maple_mate.bot.canvas import (
     ACCENT,
     IMG_BG,
@@ -44,6 +44,7 @@ from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
+from maple_mate.compare.fields import luck
 
 _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
@@ -198,6 +199,41 @@ def _hardest_page() -> bytes:
     return render_rank_page("전투력 전체 순위", 120, cells)
 
 
+def _lucky(place: int, top: int, tierups: int = 0, **kwargs) -> Stand:
+    """top = `상위 N%` 의 N."""
+    stand = _stand(place, value=luck.label(100 - top), **kwargs)
+    owner = _tierups(tierups, stand.owner)
+    return replace(stand, owner=owner, ratio=1 - top / 100)
+
+
+def _tierups(count: int, owner: str) -> str:
+    return texts.LUCK_TIERUPS.format(count=count, owner=owner) if count else owner
+
+
+def _luck(*stands: Stand, cells=()) -> bytes:
+    return _podium(*stands, cells=cells, badge=texts.LUCK_BADGE)
+
+
+def _hardest_luck() -> bytes:
+    """양 끝의 값과 두 자리 등업."""
+    stands = [
+        Stand(LONG, _tierups(12, LONG), luck.label(100 - top), 1 - top / 100, rank)
+        for rank, top in ((2, 99), (1, 0), (3, 100))
+    ]
+    stands[1] = replace(stands[1], accent=True, mine=True)
+    cells = [
+        RankCell(r, LONG, luck.label(0), None, True, mine=r == 100) for r in (99, 100)
+    ]
+    return _podium(*stands, cells=cells, badge=f"{texts.LUCK_BADGE} · {STALE}")
+
+
+def _solo_luck(name: str, owner: str, top: int, look: str | None) -> bytes:
+    image = _picture(look) if look else None
+    value = luck.label(100 - top)
+    badge = texts.LUCK_BADGE
+    return render_solo(name, owner, texts.LUCK_LABEL, value, image=image, badge=badge)
+
+
 _MAIN_SLOTS = ("무기", "보조무기", "엠블렘")
 
 
@@ -305,6 +341,23 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         cells=[
             RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)
         ],
+    ),
+    "강화 운, 세 명": lambda: _luck(
+        _lucky(2, 21), _lucky(1, 8, 2), _lucky(3, 91, 1, mine=True)
+    ),
+    "강화 운, 내가 6위": lambda: _luck(
+        _lucky(2, 8, rank=1, tied=True, accent=True),
+        _lucky(1, 8, 2, tied=True),
+        _lucky(3, 34, 1),
+        cells=[
+            _cell(i, value=luck.label(100 - top), mine=i == 6)
+            for i, top in ((5, 52), (6, 61), (7, 78))
+        ],
+    ),
+    "강화 운, 긴 이름과 그림 없음": _hardest_luck,
+    "강화 운, 한 명": lambda: _solo_luck("단풍이", _tierups(1, "민지"), 34, "mage"),
+    "강화 운, 한 명 긴 이름과 그림 없음": lambda: _solo_luck(
+        LONG, _tierups(12, LONG * 2), 100, None
     ),
     "레벨, 1위 있음": lambda: _level(
         3, 2, 1, me=2, caption="지난 7일 동안 0.4레벨 올랐어요"

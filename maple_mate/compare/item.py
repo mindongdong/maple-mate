@@ -20,7 +20,7 @@ from ..nexon.client import NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration.realm import Realm
 from . import data, ids
-from .context import Context, Player, Screen
+from .context import Context, Notice, Player, Screen
 from .fields import FIELDS
 
 _MAIN, _PICK = "main", "pick"
@@ -51,7 +51,7 @@ SLOTS: dict[str, tuple[str, ...]] = {
 }
 
 
-def button(ctx: Context, screen: Screen) -> discord.ui.Button | None:
+def button(ctx: Context, screen: Screen | Notice) -> discord.ui.Button | None:
     """비교할 사람은 `screen.cast` 다."""
     users = [p.discord_user_id for p in screen.cast]
     # 둘이 선 카드에서 한 명의 값이 없어도, 돌아가려면 두 사람이 다 있어야 한다.

@@ -43,3 +43,13 @@ def test_long_name_stays_inside(monkeypatch):
     card = opened(render_solo("WWMMWWMMWWMM🍁", *_ME[1:], image=PICTURE))
     assert drawn[0][0].endswith("…")
     assert painted(card, TEXT, (770, 0, 780, 328)) is None
+
+
+def test_long_detail_stays_inside(monkeypatch):
+    """강화 운은 이름 아래에 서버 별명을 적는다. 32자까지 온다."""
+    drawn = texts(monkeypatch)
+    detail = f"잠재 등업 12번 · {'W' * 32}"
+    card = opened(render_solo("단풍이", detail, *_ME[2:], image=PICTURE))
+    [line] = [value for value, *_ in drawn if value.startswith("잠재 등업 12번")]
+    assert line.endswith("…")
+    assert painted(card, TEXT, (757, 0, 780, 328)) is None

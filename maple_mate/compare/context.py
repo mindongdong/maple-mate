@@ -31,6 +31,7 @@ class Context:
     world: Realm
     field: str = "power"
     only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
+    note: str | None = None  # 월드 대신 카드에 붙이는 표시
 
     @property
     def me(self) -> int:
@@ -47,8 +48,10 @@ class Context:
 
     @property
     def badge(self) -> str | None:
-        """카드에 붙이는 월드 표시."""
-        return self.world.value if self.world is Realm.CHALLENGERS else None
+        """카드 맨 아래의 표시."""
+        if self.note or self.world is not Realm.CHALLENGERS:
+            return self.note
+        return self.world.value
 
 
 @dataclass(frozen=True)
@@ -69,3 +72,4 @@ class Notice:
 
     embed: discord.Embed
     buttons: Sequence[discord.ui.Button] = ()
+    cast: Sequence[Player] = ()  # `아이템` 이 비교할 사람

@@ -77,7 +77,7 @@ async def click(interaction: discord.Interaction, draw: Draw) -> None:
             await interaction.edit_original_response(**message)
 
 
-def buttons(ctx: Context, screen: Screen) -> list[discord.ui.Button]:
+def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
     """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 전체 순위와 월드."""
 
     def made() -> Iterator[discord.ui.Button | None]:
@@ -93,7 +93,8 @@ def buttons(ctx: Context, screen: Screen) -> list[discord.ui.Button]:
                         primary=field.KEY == ctx.field,
                     )
             yield item.button(ctx, screen)
-        yield rank.button(ctx)
+        if isinstance(screen, Screen):
+            yield rank.button(ctx)
         [other] = ctx.people.keys() - {ctx.world}
         if FIELDS[ctx.field].WORLDS and ctx.people[other]:
             yield _button(other.value, ids.compare_id(ctx.field, other), row=1)
