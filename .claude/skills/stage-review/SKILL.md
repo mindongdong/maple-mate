@@ -42,7 +42,7 @@ disable-model-invocation: true
 
 ## 결과
 
-`needs_approval`에는 DB 마이그레이션, 키·암호화, 봇 권한이 바뀔 때 그 이유를 적는다. 아니면 빈 문자열이다. 적으면 스크립트가 머지하지 않고 멈추고, 총괄 세션이 `CLAUDE.md`의 승인 절대로 머지한다.
+`needs_approval`에는 DB 마이그레이션, 저장된 유저 데이터, 키·암호화, 봇 권한이 바뀔 때 그 이유를 적는다. 아니면 빈 문자열이다. `CLAUDE.md`의 승인 절, 금지 사항, `main` 병합 조건, `migration-gate`를 느슨하게 하는 PR은 통과시키지 않고 `blocked`로 끝낸다. 적으면 스크립트가 머지하지 않고 멈추고, 총괄 세션이 `CLAUDE.md`의 승인 절대로 머지한다.
 
 ```json
 {
