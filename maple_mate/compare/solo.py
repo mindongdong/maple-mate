@@ -34,7 +34,10 @@ async def draw(
     label: str,
     value: str,
 ) -> bytes:
-    """참여자가 한 명이거나 한 명만 값이 있을 때의 카드."""
+    """참여자가 한 명이거나, 한 명만 값이 있거나, 참여하기 전일 때의 카드."""
+    caption = texts.SOLO_CAPTION if alone(ctx) else ""
+    if not ctx.joined:
+        caption = texts.COMPARE_NOT_JOINED
     image = await data.picture(
         pose_image(ctx.deps.nexon, image_url, "A00", "E02"), None
     )
@@ -44,7 +47,7 @@ async def draw(
         detail,
         label,
         value,
-        caption=texts.SOLO_CAPTION if alone(ctx) else "",
+        caption=caption,
         image=image,
         badge=ctx.badge,
     )

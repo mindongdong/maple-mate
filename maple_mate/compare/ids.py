@@ -11,6 +11,8 @@ from collections.abc import Iterable
 from ..registration.realm import Realm
 
 _FIELDS = ("power", "level", "luck")
+_SCREENS = ("compare", "rank", "pair", "item")
+_RETRY = "retry"
 _WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
 _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
 
@@ -37,14 +39,24 @@ def rank_id(field: str, world: Realm | None, page: int) -> str:
 def item_id(
     screen: str, field: str, world: Realm | None, user_ids: Iterable[int], slot: str
 ) -> str:
-    """screen 은 돌아갈 화면(`compare`, `pair`). 네 명이면 slot 은 17자까지 든다."""
+    """screen 은 돌아갈 화면(`compare`, `pair`). 네 명이면 slot 은 11자까지 든다(`retry_id`)."""
     users = pack_users(user_ids)
     return f"mm:item:{screen}:{field}:{_WORLD_CODES[world]}:{users}:{slot}"
 
 
+def retry_id(custom_id: str) -> str:
+    """`다시 시도`. 여는 화면은 같고 id 만 달라, 같은 화면의 버튼과 한 메시지에 함께 놓인다."""
+    screen, values = split(custom_id) or ("", [])
+    if screen not in _SCREENS:
+        return custom_id
+    return ":".join(["mm", _RETRY, screen, *values])
+
+
 def split(custom_id: str) -> tuple[str, list[str]] | None:
-    """`mm:<화면>:<값>…` → (화면, 값들)."""
+    """`mm:<화면>:<값>…` 이나 `mm:retry:<화면>:<값>…` → (화면, 값들)."""
     prefix, *rest = custom_id.split(":")
+    if rest[:1] == [_RETRY]:
+        rest = rest[1:]
     return (rest[0], rest[1:]) if prefix == "mm" and rest else None
 
 

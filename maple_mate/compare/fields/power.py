@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
@@ -22,6 +23,7 @@ WORLDS = True
 
 async def build(ctx: Context) -> Screen:
     loaded = await data.load(ctx, KEY, SPEC_PER)
+    ctx = replace(ctx, stale=loaded.stale)
     places = cast.rank({p: power.value for p, power in loaded.values.items()})
     if ctx.only:
         stands, cells = cast.pair(places, ctx.only), []
@@ -41,6 +43,7 @@ async def build(ctx: Context) -> Screen:
         cast=[p.player for p in (*stands, *mine)],
         missing=loaded.missing,
         as_of=loaded.as_of,
+        outage=loaded.outage,
     )
 
 

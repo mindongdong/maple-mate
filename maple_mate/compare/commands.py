@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 
 from ..dependencies import Deps
+from ..onboarding.key_notice import show_merge_notice
 from ..registration.realm import Realm
 from . import data, gate, ids, item, pair, rank, respond, solo
 from .context import Context, Notice, Screen
@@ -69,6 +70,7 @@ def _my_world(people, me: int) -> Realm:
 
 async def handle_compare(deps: Deps, interaction: discord.Interaction) -> None:
     await respond.post(interaction, partial(_open, deps, interaction, _compare, _FIRST))
+    await show_merge_notice(deps, interaction)
 
 
 async def fill_compare(deps: Deps, interaction: discord.Interaction) -> None:

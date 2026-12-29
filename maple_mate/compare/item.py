@@ -68,7 +68,7 @@ def button(ctx: Context, screen: Screen | Notice) -> discord.ui.Button | None:
     return discord.ui.Button(label=texts.COMPARE_ITEM, custom_id=custom_id, row=0)
 
 
-async def show(ctx: Context, values: list[str]) -> Screen | None:
+async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     """`mm:item:<화면>:<분야>:<월드>:<ID들>:<부위>`"""
     if len(values) != 5:
         return None
@@ -93,20 +93,26 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
     # 이 사람들만 받는다. 월드를 나누지 않는 분야면 월드 표시도 없다.
     realm = world or Realm.MAIN
     ctx = replace(ctx, field=field, world=realm, people={realm: players})
-    loaded = await data.load(ctx, "item", SPEC_PER)
-    shown = [p for p in players if p in loaded.values]
     if screen == "pair":
         back = ids.pair_id(field, world, users)
     else:
         back = ids.compare_id(field, world)
+    go_back = discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=back)
+    try:
+        loaded = await data.load(ctx, "item", SPEC_PER)
+    except data.Nothing as exc:
+        return replace(exc.notice, buttons=[go_back])
+    ctx = replace(ctx, stale=loaded.stale)
+    shown = [p for p in players if p in loaded.values]
     return Screen(
         await _draw(ctx, loaded, shown, SLOTS[slot]),
         cast=shown,
         missing=loaded.missing,
         as_of=loaded.as_of,
+        outage=loaded.outage,
         buttons=[
             _menu(ids.item_id(screen, field, world, users, _PICK), slot),
-            discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=back),
+            go_back,
         ],
     )
 
@@ -151,7 +157,7 @@ async def _wearer(
 ) -> Wearer:
     nexon = ctx.deps.nexon
     face, *gears = await asyncio.gather(
-        data.picture(_face(ctx, player), None),
+        _face(ctx, player),
         *(_gear(nexon, worn.get(slot)) for slot in slots),
     )
     mine = player.discord_user_id == ctx.me
@@ -159,10 +165,8 @@ async def _wearer(
 
 
 async def _face(ctx: Context, player: Player) -> bytes | None:
-    """그림 주소는 레벨과 함께 온다. 카드를 그리며 받아 둔 것이 있으면 넥슨을 부르지 않는다."""
-    got = await data.refresh(ctx.deps, player, "level")
-    url = getattr(got.value, "image_url", None)
-    return await pose_image(ctx.deps.nexon, url, "A00", "E02")
+    url = await data.image_url(ctx.deps, player)
+    return await data.picture(pose_image(ctx.deps.nexon, url, "A00", "E02"), None)
 
 
 async def _gear(nexon: NexonClient, item: ItemSlotView | None) -> Gear | None:

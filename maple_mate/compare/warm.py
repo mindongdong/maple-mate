@@ -15,8 +15,6 @@ log = logging.getLogger(__name__)
 
 EVERY = timedelta(minutes=30)
 FIRST = timedelta(minutes=1)  # 봇이 뜨고 첫 바퀴까지
-# 앱 키로 더 불러도 소용없는 상태(`NexonClient.app_key_result`)
-_STOP = {"maintenance", "rejected", "limited"}
 
 
 async def run_warm_job(bot: discord.Client, deps: Deps) -> None:
@@ -34,6 +32,6 @@ async def run_warm_job(bot: discord.Client, deps: Deps) -> None:
         # 다음 바퀴까지 낡지 않을 값은 건너뛴다.
         await data.refresh(deps, player, "power", max_age=data.FRESH - EVERY)
         state, _ = deps.nexon.app_key_result or ("ok", None)
-        if state in _STOP:
+        if state in data.BLOCKED:
             log.warning("미리 받기 중단: 앱 키 상태 %s", state)
             return
