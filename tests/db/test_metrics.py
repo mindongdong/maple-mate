@@ -44,6 +44,7 @@ def test_the_revision_only_adds_one_table_of_three_columns(user_db):
         run = alembic(user_db, *args)
         assert run.returncode == 0, run.stderr
 
+    move("downgrade", "f7c2a5d9e483")  # 그 뒤의 리비전은 보지 않는다
     add_profile(user_db, ME)
     after = set(fetch(user_db, COLUMNS))
     kept = fetch(user_db, "SELECT * FROM user_profile")
@@ -51,9 +52,10 @@ def test_the_revision_only_adds_one_table_of_three_columns(user_db):
     before = set(fetch(user_db, COLUMNS))
     columns = {("usage_metric", name) for name in ("day", "item", "count")}
     assert after - before == columns and before < after
-    move("upgrade", "head")
+    move("upgrade", "f7c2a5d9e483")
     assert set(fetch(user_db, COLUMNS)) == after
     assert fetch(user_db, "SELECT * FROM user_profile") == kept
+    move("upgrade", "head")
     move("check")
 
 

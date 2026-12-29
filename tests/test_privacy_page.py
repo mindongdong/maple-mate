@@ -71,7 +71,9 @@ TABLES = {
         "api_key_encrypted key_registered_at key_invalid_at key_merge_notice representative_ocid",
     ),
     "user_character": Stored(
-        ME, ("캐릭터",), "ocid maple_nickname level world pinned excluded created_at"
+        ME,
+        ("캐릭터",),
+        "ocid maple_nickname level world pinned excluded missed_on created_at",
     ),
     "user_exp_snapshot": Stored(
         ME,
@@ -210,6 +212,15 @@ def test_the_number_of_saved_characters_is_real():
     section = _section(ME)
     assert f"레벨이 높은 {MAX_CHARACTERS_PER_USER}개" in section
     assert f"한 사람에 {MAX_SAVED_CHARACTERS}개가 되면 더 넣지 않아요" in section
+
+
+def test_the_page_tells_when_a_character_leaves():
+    """규칙은 `auto_sync._leaving`, 실제로 지우는 것은 `tests/db/test_auto_sync.py` 가 본다."""
+    section = _section(ME)
+    assert "다른 날 두 번 이어서 빠졌을 때 자동으로 지워요" in section
+    for kept in ("직접 등록한", "대표로 고른", "내 설정에서 뺀"):
+        assert f"{kept} 캐릭터" in section
+    assert "다른 날 두 번 이어서" in _rows("period")["자동으로 저장한 캐릭터"]
 
 
 COUNTED = {

@@ -8,9 +8,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, func, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Integer,
+    String,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
@@ -60,6 +69,8 @@ class UserCharacter(Base):
     excluded: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # 매일 갱신에서 저장할 순위에 한 번 들지 못한 날(KST). 다른 날에 이어서 또 들지 못하면 행을 지운다 (#108).
+    missed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # 자동 대표의 동률과 이력의 기준 캐릭터를 정한다.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

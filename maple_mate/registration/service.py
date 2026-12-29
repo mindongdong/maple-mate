@@ -310,9 +310,7 @@ async def set_representative(
 ) -> str | None:
     """대표 캐릭터 수동 지정. ocid 가 본인 캐릭터면 그 닉네임 반환, 아니면 None(설정 안 함)."""
     async with session_factory() as session:
-        char = await session.get(UserCharacter, (discord_user_id, ocid))
-        if char is None or char.excluded:
-            return None
+        # 프로필을 먼저 잠근다. 매일 갱신이 그 사이 지운 캐릭터를 가리키지 않게
         await session.execute(
             pg_insert(UserProfile)
             .values(discord_user_id=discord_user_id, representative_ocid=ocid)
@@ -320,6 +318,9 @@ async def set_representative(
                 index_elements=["discord_user_id"], set_={"representative_ocid": ocid}
             )
         )
+        char = await session.get(UserCharacter, (discord_user_id, ocid))
+        if char is None or char.excluded:
+            return None  # 커밋하지 않아 지정도 취소된다
         await session.commit()
         return char.maple_nickname
 
@@ -403,6 +404,8 @@ async def show_characters(
         if not chosen or not chosen <= menu.keys():
             return False
         for ocid, character in menu.items():
+            if character.excluded and ocid in chosen:
+                character.missed_on = None  # 다시 넣으면 처음부터 센다 (#108)
             character.excluded = ocid not in chosen
         if profile is not None and profile.representative_ocid in menu.keys() - chosen:
             profile.representative_ocid = None
@@ -521,6 +524,7 @@ class AccountCharacter:
     world: str | None
     job: str | None
     level: int | None
+    mixed_level: bool = False  # 같은 ocid 가 다른 레벨로 또 왔다
 
     def filled(self, *, level: int | None, world: str | None) -> AccountCharacter:
         """목록에서 못 읽은 레벨과 월드를 저장된 값으로 채운다. 저장된 값을 지우지 않는다."""
@@ -543,7 +547,8 @@ def _listed_level(value: Any) -> int | None:
 
 
 def to_account_characters(raw: Sequence[Any]) -> list[AccountCharacter] | None:
-    """`character/list` 항목 → AccountCharacter(순수). 같은 ocid 가 또 오면 처음 것만 쓴다.
+    """`character/list` 항목 → AccountCharacter(순수). 같은 ocid 가 또 오면 처음 것만 쓰고,
+    레벨이 다르면 `mixed_level` 로 표시한다.
 
     ocid 나 이름이 없거나 글자가 아닌 항목이 하나라도 있으면 None — 깨진 목록은 믿지 않는다 (#109).
     """
@@ -561,7 +566,9 @@ def to_account_characters(raw: Sequence[Any]) -> list[AccountCharacter] | None:
             job=item.get("character_class"),
             level=_listed_level(item.get("character_level")),
         )
-        out.setdefault(ocid, character)
+        first = out.setdefault(ocid, character)
+        if first.level != character.level:
+            out[ocid] = replace(first, mixed_level=True)
     return list(out.values())
 
 
