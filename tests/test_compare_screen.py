@@ -130,7 +130,7 @@ async def test_two_people_and_one_person(server, monkeypatch):
     words = _written(monkeypatch)
     click = await _run(server, 2)
     assert "별명2 (나)" in words
-    assert labels(click.result, 0) == ["전투력", "레벨"]
+    assert labels(click.result, 0) == ["전투력", "레벨", "아이템"]
     server.targets[Realm.MAIN].pop()
     alone = await _run(server, 1)
     assert files(alone.result)[0].filename == "compare.png"
@@ -182,6 +182,7 @@ async def test_field_buttons(server):
     assert custom_ids(click.result) == {
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
+        "아이템": "mm:item:compare:power:main:2.1.3:main",
     }
     primary = [
         b.label
@@ -285,6 +286,7 @@ async def test_world_button(server, monkeypatch):
     assert custom_ids(click.result) == {
         "전투력": "mm:compare:power:chal",
         "레벨": "mm:compare:level:chal",
+        "아이템": "mm:item:compare:power:chal:1.2:main",
         "본서버": "mm:compare:power:main",
     }
     # 내 캐릭터가 없는 쪽은 나 없이 순위만 나오고, 챌린저스 표시가 붙는다.
@@ -400,7 +402,7 @@ async def test_only_one_person_left_gets_the_solo_card(server, monkeypatch):
         click = await _press(server, 1, f"mm:compare:{field}:main", opened_by=1)
         assert files(click.result)[0].filename == "compare.png"
         assert "캐릭1" in words
-        assert labels(click.result, 0) == ["전투력", "레벨"]
+        assert labels(click.result, 0) == ["전투력", "레벨", "아이템"]
 
 
 async def test_nothing_is_posted_when_everyone_fails(server):

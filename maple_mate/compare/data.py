@@ -18,6 +18,8 @@ import discord
 
 from ..bot.cooldowns import SPEC_PER
 from ..bot.status import Missing
+from ..character.equipment_slots import SLOT_CHOICES
+from ..character.item import ItemSlotView, find_slot_item, parse_item
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
 from ..news.rules import Entry
@@ -60,8 +62,11 @@ class Level:
         return self.entry.progress
 
 
+Worn = Mapping[str, ItemSlotView]  # 부위 → 지금 낀 장비. 끼지 않은 부위는 없다
+
+
 class Got(NamedTuple):
-    value: Any  # Power 나 Level. 받지 못했으면 Missing
+    value: Any  # Power, Level, Worn. 받지 못했으면 Missing
     at: datetime
 
 
@@ -161,8 +166,10 @@ def _known(kind: str, ocid: str, max_age: timedelta = FRESH) -> Got | None:
     return None
 
 
-async def _fetch(deps: Deps, player: Player, kind: str) -> Power | Level | Missing:
-    async def fetch(ocid: str) -> Power | Level | Missing:
+async def _fetch(
+    deps: Deps, player: Player, kind: str
+) -> Power | Level | Worn | Missing:
+    async def fetch(ocid: str) -> Power | Level | Worn | Missing:
         try:
             return await _FETCH[kind](deps, ocid)
         except NexonAPIError as exc:
@@ -211,4 +218,18 @@ async def _level(deps: Deps, ocid: str) -> Level | Missing:
     return Level(entry, basic.get("character_image"))
 
 
-_FETCH = {"power": _power, "level": _level}
+async def _worn(deps: Deps, ocid: str) -> Worn:
+    nexon = deps.nexon
+    nexon.forget(ocid)
+    try:
+        equipment = await nexon.character_item_equipment(ocid)
+    finally:
+        nexon.forget(ocid)  # 응답이 한 명에 약 0.7MB
+    return {
+        slot: parse_item(raw, slot)
+        for slot in SLOT_CHOICES
+        if (raw := find_slot_item(equipment, slot)) is not None
+    }
+
+
+_FETCH = {"power": _power, "level": _level, "item": _worn}

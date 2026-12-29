@@ -97,11 +97,14 @@ async def test_field_buttons_are_the_same_as_with_three(server, monkeypatch):
     three = await _compare(server, 1, at=60)
     versus = await _versus(server, 1, 3)
     assert labels(two.result) == labels(three.result) == labels(versus.result)
-    assert custom_ids(two.result) == custom_ids(three.result)
+    ids_of_two, ids_of_three = custom_ids(two.result), custom_ids(three.result)
+    del ids_of_two["아이템"], ids_of_three["아이템"]  # 카드에 선 사람이 다르다
+    assert ids_of_two == ids_of_three
     assert custom_ids(versus.result) == {
         "전투력": "mm:pair:power:main:1.3",
         "레벨": "mm:pair:level:main:1.3",
         "강화 운": "mm:pair:luck:-:1.3",
+        "아이템": "mm:item:pair:power:main:3.1:main",
     }
     for click in (three, versus):
         styles = {b.label: b.style for b in click.result["view"].children}
@@ -185,7 +188,7 @@ async def test_versus_worlds(server, drawn, monkeypatch):
 
     monkeypatch.setattr(luck, "build", build, raising=False)
     lucky = await _press(server, 1, "mm:pair:luck:-:1.2", opened_by=1)
-    assert labels(lucky.result) == ["전투력", "레벨", "강화 운"]
+    assert labels(lucky.result) == ["전투력", "레벨", "강화 운", "아이템"]
 
 
 async def test_versus_opens_the_world_we_share(server, drawn):
@@ -194,7 +197,7 @@ async def test_versus_opens_the_world_we_share(server, drawn):
     server.join(9, 9_000, 282.0, CHAL)
     click = await _versus(server, 1, 9)
     assert drawn.names == ["캐릭1", "캐릭9"] and "챌린저스" in drawn.words
-    assert labels(click.result) == ["전투력", "레벨"]
+    assert labels(click.result) == ["전투력", "레벨", "아이템"]
     # 같은 월드의 캐릭터가 없으면 안내로 끝난다.
     server.members[9] = "**별**"
     click = await _versus(server, 2, 9)

@@ -34,6 +34,14 @@ def rank_id(field: str, world: Realm | None, page: int) -> str:
     return f"mm:rank:{field}:{_WORLD_CODES[world]}:{page}"
 
 
+def item_id(
+    screen: str, field: str, world: Realm | None, user_ids: Iterable[int], slot: str
+) -> str:
+    """screen 은 돌아갈 화면(`compare`, `pair`). 네 명이면 slot 은 17자까지 든다."""
+    users = pack_users(user_ids)
+    return f"mm:item:{screen}:{field}:{_WORLD_CODES[world]}:{users}:{slot}"
+
+
 def split(custom_id: str) -> tuple[str, list[str]] | None:
     """`mm:<화면>:<값>…` → (화면, 값들)."""
     prefix, *rest = custom_id.split(":")
