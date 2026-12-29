@@ -2,6 +2,8 @@ import pytest
 
 from maple_mate.registration import realm
 
+from .compare_helpers import server  # noqa: F401  /비교 테스트의 가짜 서버
+
 
 @pytest.fixture
 def challengers_enabled(monkeypatch):
