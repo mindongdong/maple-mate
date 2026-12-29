@@ -21,7 +21,6 @@ from ..compare import data as compare_data
 from ..compare.context import Player
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..notification.scheduler import _resolve_channel
 from ..registration.participants import participant_ids
 from ..registration.realm import Realm, is_challengers
 from ..registration.service import Target, get_targets
@@ -59,6 +58,8 @@ _CHUNK_TIMEOUT = 30.0
 # 모두의 조회가 실패한 서버 → 일부만 복구됐을 때 나머지를 이미 한 번 기다렸는지.
 # 재시작으로 잊어도 소식은 빠지거나 겹치지 않는다 — 직전 값이 DB 에 그대로 있다.
 _outages: dict[int, bool] = {}
+# 디스코드 오류 코드: 채널 없음, 볼 수 없음, 권한 없음. 다시 보내도 같아 그 채널의 소식을 멈춘다(#131).
+_CLOSED_CODES = (10003, 50001, 50013)
 
 
 def member_names(guild: discord.Guild, user_ids: Sequence[int]) -> dict[int, str]:
@@ -338,7 +339,6 @@ async def find_enhanced(
     found = await service.fetch_feats(deps, users, now)
     news: dict[int, list[Enhanced]] = {}
     for guild_id, by_user in names.items() if found else ():
-        on = await service.enhance_switches(sf, guild_id)  # 받는 사이에 껐을 수 있다
         news[guild_id] = [
             Enhanced(
                 name=name,
@@ -346,12 +346,43 @@ async def find_enhanced(
                 ocid=target.ocid,
                 realm=Realm.CHALLENGERS if is_challengers(target.world) else Realm.MAIN,
                 feat=feat,
+                user_id=uid,
             )
             for uid, name in by_user.items()
             for target, feat in found.get(uid, ())
-            if uid in on and on[uid].allow(feat.kind)
         ]
     return news
+
+
+async def still_here(
+    bot: discord.Client, deps: Deps, plan: GuildPlan, check: Check
+) -> tuple[GuildPlan, Check] | None:
+    """넥슨을 기다리는 사이 참여를 취소했거나 서버를 떠났거나 소식을 끈 사람을 이번 회차에서 뺀다(#131).
+
+    보내기 직전에 부른다. 그 사이 들어온 사람은 다음 회차부터다. 멤버 목록을 볼 수 없으면 None.
+    """
+    guild = bot.get_guild(plan.guild_id)
+    if guild is None or not await _members_ready(guild):
+        return None
+    realms = []
+    for before in plan.realms:
+        now = await plan_realm(deps, guild, before.realm)
+        if now is None:
+            continue
+        names = {ocid: n for ocid, n in now.names.items() if ocid in before.names}
+        targets = [t for t in now.targets if t.ocid in names]
+        realms.append(RealmPlan(before.realm, names, targets))
+
+    enhanced = check.enhanced.get(guild.id, ())
+    if enhanced:
+        on = await service.enhance_switches(deps.session_factory, guild.id)
+        here = member_names(guild, list(on))
+        enhanced = [
+            e
+            for e in enhanced
+            if e.user_id in here and on[e.user_id].allow(e.feat.kind)
+        ]
+    return replace(plan, realms=realms), replace(check, enhanced={guild.id: enhanced})
 
 
 # ── 발송 ────────────────────────────────────────────────────────────────────
@@ -359,31 +390,66 @@ async def find_enhanced(
 
 async def _send(
     bot: discord.Client,
+    deps: Deps,
     channels: Sequence[tuple[int, int]],
     messages: Sequence[Message],
 ) -> int:
-    from .commands import message_view  # 순환 import 회피
-
+    """보낸 채널 수. 보낼 수 없는 채널은 멈추고, 일시 오류면 이번만 건너뛴다. 다시 보내지는 않는다."""
     sent = 0
     for guild_id, channel_id in channels:
         try:
-            channel = await _resolve_channel(bot, guild_id, channel_id)
-            if channel is None:
-                continue
-            await channel.send(
-                embeds=[message.embed for message in messages],
-                files=[file for message in messages for file in message.to_files()],
-                view=message_view(messages[0].compare),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-            sent += 1
+            if await _post(bot, channel_id, messages):
+                sent += 1
+            else:
+                log.info("소식을 멈춤 (guild=%s channel=%s)", guild_id, channel_id)
+                await service.stop_channel(deps.session_factory, guild_id, channel_id)
         except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
             log.warning("소식 발송 실패 (channel=%s): %s", channel_id, exc)
     return sent
 
 
+async def _post(
+    bot: discord.Client, channel_id: int, messages: Sequence[Message]
+) -> bool:
+    """채널에 올렸으면 True, 채널이 없거나 권한이 없으면 False. 그 밖의 오류는 예외 그대로."""
+    from .commands import message_view  # 순환 import 회피
+
+    try:
+        channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+        if not _can_post(channel):
+            return False
+        await channel.send(
+            embeds=[message.embed for message in messages],
+            files=[file for message in messages for file in message.to_files()],
+            view=message_view(messages[0].compare),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except (discord.NotFound, discord.Forbidden) as exc:
+        if exc.code in _CLOSED_CODES:
+            return False
+        raise
+    return True
+
+
+def _can_post(channel: discord.abc.Messageable) -> bool:
+    """필요한 권한이 다 있는지. 링크 첨부만 없으면 오류 없이 글이 비어 나가므로 보내기 전에 본다."""
+    from ..settings.server import SEND_PERMISSIONS, missing_permissions  # 순환 import
+
+    me = getattr(getattr(channel, "guild", None), "me", None)
+    if me is None:  # 봇의 역할을 아직 모른다. 보내 보면 안다
+        return True
+    needed = set(SEND_PERMISSIONS)
+    if isinstance(channel, discord.Thread):  # 스레드는 다른 권한으로 쓴다
+        needed.discard("send_messages")
+    return not missing_permissions(channel, me, needed)
+
+
 async def _members_ready(guild: discord.Guild) -> bool:
     """멤버 목록이 갖춰졌는지. 없으면 한 번 받아 온다 — 비어 있으면 전원이 떠난 것처럼 보인다."""
+    if getattr(
+        guild, "unavailable", False
+    ):  # 디스코드 장애. 오류로 채널을 멈추지 않게 쉰다
+        return False
     if guild.chunked:
         return True
     try:
@@ -486,7 +552,7 @@ async def run_daily(
                 continue  # 줄이 남아 다음 일일 소식에 합쳐진다
             messages = await _daily_messages(deps, guild, current, bests, check.now)
             if messages:
-                sent += await _send(bot, places, messages)
+                sent += await _send(bot, deps, places, messages)
         except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
             log.exception("일일 소식 실패 (guild=%s)", guild_id)
     log.info("일일 소식: 캐릭터 %d · 발송 %d", len(values), sent)
@@ -594,8 +660,13 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     check = Check(now, current, enhanced=enhanced)
     sent = 0
     for plan in plans:
-        if messages := await check_guild(deps, plan, check):
-            sent += await _send(bot, plan.channels, messages)
+        try:
+            still = await still_here(bot, deps, plan, check)
+        except Exception:  # 다음 회차에 다시 본다
+            log.exception("소식 대상 다시 읽기 실패 (guild=%s)", plan.guild_id)
+            continue
+        if still and (messages := await check_guild(deps, *still)):
+            sent += await _send(bot, deps, plan.channels, messages)
     if plans:
         log.info(
             "소식 확인: 서버 %d · 캐릭터 %d · 발송 %d",

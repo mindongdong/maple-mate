@@ -2,6 +2,7 @@
 
 - ChannelSettings: 채널별 공지/썬데이/서버 소식 알림 on/off (알림은 채널 단위, design §2).
 - NoticeState: 카테고리별 마지막 발송 식별자 + 썬데이 마지막 발송 주차(키-값).
+- UserDmBlock: DM 이 막혀 정기 알림을 멈춘 유저(#131).
 - UserNotification: 공지·썬데이의 **개인 DM 구독**(행 존재=구독, 시각 없음, ADR-0017·0035).
 - NotificationSubscription: 서버별이던 옛 구독. 보관만 한다.
 """
@@ -42,6 +43,10 @@ class ChannelSettings(Base):
     )
     news_board_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     news_thread_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # 채널이 지워졌거나 권한이 없어 소식을 멈춘 때. 관리자가 채널을 다시 고르면 비운다(#131).
+    news_stopped_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class NoticeState(Base):
@@ -69,6 +74,19 @@ class UserNotification(Base):
     # 행 존재 = 구독. kind 는 service 의 KIND_* 상수("notice", "sunday")다.
     discord_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+
+
+class UserDmBlock(Base):
+    """행 존재 = DM 이 막혀 정기 알림(스케줄러·공지·썬데이)을 멈췄다. 켜 둔 알림은 그대로 남는다(#131)."""
+
+    __tablename__ = "user_dm_block"
+
+    discord_user_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    blocked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class NotificationSubscription(Base):

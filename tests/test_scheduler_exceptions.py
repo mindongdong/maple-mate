@@ -123,6 +123,11 @@ async def _dm_blocked(mine, press, clock):
     return clicked.last("edit")
 
 
+async def _alerts_stopped(mine, press, clock):
+    mine.dm_stopped = True
+    return _changed(await press())
+
+
 async def _too_often(mine, press, clock):
     await press("mm:sch:refresh")
     clicked = await press("mm:sch:refresh", at=3)
@@ -154,11 +159,14 @@ _SITUATIONS = {
     ),
     "일부 캐릭터를 불러오지 못함": (_some_failed, ["mm:sch:refresh", "mm:me:home"]),
     "`DM에서 스케줄러 열기` 실패": (_dm_blocked, ["mm:sch:open"]),
+    "DM 차단으로 알림을 못 보냄": (
+        _alerts_stopped,
+        ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home"],
+    ),
     "너무 자주 누름": (_too_often, ["mm:sch:refresh"]),
     "봇 내부 오류": (_broken, ["mm:sch:home"]),
 }
 _NOT_YET = {
-    "DM 차단으로 알림을 못 보냄",  # 멈춤 표시와 이 화면은 #131 이 만든다
     "봇이 먼저 DM을 보낼 수 없는 사람 (결정 17에서 확인될 때만)",  # #179 의 결과
 }
 

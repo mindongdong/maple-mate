@@ -3,6 +3,7 @@
 - `/스케줄러`: 봇 DM 에서만 보인다. 화면은 `home.py` 가 만들고 일반 메시지로 보낸다.
 - `mm:sch:open[:<칸>]`: 새 메시지로 홈이나 설정을 연다. 서버에서 누르면 그 사람의 DM 으로 보낸다.
   5초에 하나만 연다. 홈은 봇 DM 의 `mm:start:open` 과 함께 센다.
+- `mm:me:alert:resume`: DM 이 막혀 멈춘 알림을 다시 켜고 홈으로 바꾼다(#131). 서버에서는 내 설정이 받는다.
 - `mm:sch:home`·`refresh`·`char`·`alert`: 봇 DM 에서 누른 메시지를 바꾼다. 간격은 새로고침(`refresh`,
   `char:<ocid>`)에만 있고 함께 센다.
 """
@@ -20,6 +21,13 @@ from discord import app_commands
 from ..bot import cooldowns, status, texts
 from ..bot.scope import in_bot_dm
 from ..dependencies import Deps
+from ..notification.dm import (
+    RESUME_COOLDOWN,
+    RESUME_ID,
+    Delivery,
+    resume,
+    resume_answer,
+)
 from ..onboarding.key_notice import show_merge_notice
 from . import detail, home
 from .home import ALERT_ID, CHARACTER_ID, HOME_ID, REFRESH_ID, Screen, button
@@ -107,6 +115,21 @@ async def _too_soon(
     return True
 
 
+async def _handle_resume(interaction: discord.Interaction) -> None:
+    """확인 DM 이 가면 홈으로, 안 가면 까닭과 `다시 시도`."""
+
+    async def draw(deps: Deps) -> Screen:
+        me = interaction.user.id
+        delivery = await resume(interaction.client, deps.session_factory, me)
+        if delivery is Delivery.SENT:
+            return await home.home(deps, me)
+        back = button(texts.SCHEDULER_BACK, HOME_ID)
+        return Screen(resume_answer(delivery), [_retry(RESUME_ID), back])
+
+    if not await _too_soon(interaction, RESUME_COOLDOWN, RESUME_ID):
+        await _change(interaction, draw)
+
+
 async def _temporary_settings(deps: Deps) -> Screen:
     return home.settings()
 
@@ -174,6 +197,8 @@ async def handle_component(interaction: discord.Interaction) -> None:
         )
     elif custom_id == ALERT_ID:
         await _change(interaction, lambda deps: home.turn_on_alert(deps, me))
+    elif custom_id == RESUME_ID:
+        await _handle_resume(interaction)
     elif custom_id.startswith(SETTINGS_PREFIX) and not interaction.response.is_done():
         # 봇 DM 의 설정은 #184 가 만든다. 그때까지 아무도 답하지 않은 클릭에 임시 화면을 보여 준다.
         await _change(interaction, _temporary_settings)

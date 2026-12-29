@@ -161,6 +161,7 @@ class Enhanced:
     realm: Realm
     feat: enhance.Feat
     image_url: str | None = None  # 카드에 설 때만 채운다
+    user_id: int = 0  # 보내기 직전에 아직 참여 중인지 본다
 
     @property
     def tail(self) -> str:

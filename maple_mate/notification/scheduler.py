@@ -22,7 +22,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..bot import emojis, texts
-from ..bot.dm import send_dm
 from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
 from ..error_log import service as error_log
@@ -36,6 +35,7 @@ from ..nexon.errors import NexonAPIError, to_error_log_type
 from ..scheduler.commands import open_button, settings_button
 from ..scheduler.home import VIEW_TIMEOUT
 from . import notice_service, service
+from .dm import send_alert
 from .models import NoticeState
 from .notice_service import NoticeItem
 from .service import SundayEvent
@@ -132,12 +132,15 @@ def _dm_view() -> discord.ui.View:
 
 
 async def _dm_embeds(
-    bot: discord.Client, user_ids: Sequence[int], embeds: Sequence[discord.Embed]
+    bot: discord.Client,
+    deps: Deps,
+    user_ids: Sequence[int],
+    embeds: Sequence[discord.Embed],
 ) -> int:
     """공지·썬데이 개인 구독자(distinct user)에게 임베드 DM(10개씩 배치, ADR-0017). 보낸 user 수 반환.
 
     user_ids 는 dm_subscriber_users 가 이미 distinct(글로벌 콘텐츠 디듀프, 결정 6). DM 차단·실패는
-    send_dm 이 앱로그만 남기고 False — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
+    send_alert 가 앱로그만 남기고 False(차단이면 다음부터 멈춘다, #131) — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
     마지막 메시지에 스케줄러로 가는 버튼을 단다(ADR-0036 결정 11).
     """
     if not embeds or not user_ids:
@@ -151,7 +154,9 @@ async def _dm_embeds(
         delivered = False
         for batch in batches:
             last = {"view": _dm_view()} if batch is batches[-1] else {}
-            if await send_dm(bot, user_id, embeds=batch, **last):
+            if await send_alert(
+                bot, deps.session_factory, user_id, embeds=batch, **last
+            ):
                 delivered = True
             else:
                 break
@@ -246,7 +251,9 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
 
     sent = await broadcast_sunday(bot, channels, events)
     dm_sent = (
-        await _dm_embeds(bot, dm_users, build_event_embeds(events)) if dm_users else 0
+        await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
+        if dm_users
+        else 0
     )
     log.info(
         "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
@@ -442,7 +449,7 @@ async def _poll_notice_category(
     if new_items:
         sent = await broadcast_notices(bot, channels, new_items)
         dm_sent = (
-            await _dm_embeds(bot, dm_users, build_notice_embeds(new_items))
+            await _dm_embeds(bot, deps, dm_users, build_notice_embeds(new_items))
             if dm_users
             else 0
         )

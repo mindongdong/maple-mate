@@ -31,7 +31,7 @@ class Bot:
                 raise discord.Forbidden(response, {"code": 50007, "message": "x"})
             self.dms.append((user_id, kwargs))
 
-        return SimpleNamespace(send=send)
+        return SimpleNamespace(send=send, mutual_guilds=["서버"])
 
 
 def buttons(message: dict) -> list[tuple]:

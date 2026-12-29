@@ -70,6 +70,7 @@ def mine(monkeypatch):
         nexon=nexon,
         has_key=True,
         invalid=False,  # 키가 무효로 표시됐는지
+        dm_stopped=False,  # DM 이 막혀 알림이 멈췄는지
         merge_notices=0,
         characters=[("snail", "초록달팽이"), ("star", "별사탕"), ("bean", "핑크빈")],
         subscription=Subscription(ME, 8),
@@ -103,6 +104,10 @@ def mine(monkeypatch):
     async def set_subscription(session_factory, *, discord_user_id, hour, excluded):
         state.subscription = Subscription(discord_user_id, hour, excluded)
 
+    async def dm_stopped(session_factory, user_id):
+        return state.dm_stopped and user_id == ME
+
+    monkeypatch.setattr(home, "dm_stopped", dm_stopped)
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home, "key_state", key_state)
     monkeypatch.setattr(registration, "mark_invalid", mark_invalid)

@@ -260,7 +260,8 @@ HOME, NOTICE, SUNDAY = "mm:server:home", "mm:server:notice", "mm:server:sunday"
 
 @pytest.fixture
 def places(monkeypatch) -> dict[str, list[int]]:
-    """종류 → 켜진 채널. `stopped` 가 있으면 참여자만 보던 방식으로 멈춘 서버다."""
+    """종류 → 켜진 채널. `stopped` 가 있으면 참여자만 보던 방식으로, `closed` 가 있으면
+    글을 쓸 수 없어 멈춘 서버다."""
     places: dict[str, list[int]] = {"news": [100], "notice": [], "sunday": []}
 
     async def enabled_channels(sf, guild_id):
@@ -269,8 +270,12 @@ def places(monkeypatch) -> dict[str, list[int]]:
     async def needs_channel(sf, guild_id):
         return "stopped" in places
 
+    async def is_stopped(sf, guild_id):
+        return "closed" in places
+
     async def enable_channel(sf, guild_id, channel_id):
         assert guild_id == GUILD_ID
+        places.pop("closed", None)
         places["news"] = [channel_id]
 
     async def disable_channel(sf, guild_id, channel_id=None):
@@ -284,7 +289,13 @@ def places(monkeypatch) -> dict[str, list[int]]:
         assert guild_id == GUILD_ID
         places[kind] = [channel_id] if channel_id else []
 
-    for fake in (enabled_channels, needs_channel, enable_channel, disable_channel):
+    for fake in (
+        enabled_channels,
+        needs_channel,
+        is_stopped,
+        enable_channel,
+        disable_channel,
+    ):
         monkeypatch.setattr(service, fake.__name__, fake)
     for fake in (alert_channels, set_alert_channel):
         monkeypatch.setattr(notification, fake.__name__, fake)

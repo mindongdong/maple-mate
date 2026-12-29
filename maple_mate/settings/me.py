@@ -24,6 +24,14 @@ from ..mychar.commands import handle_my_exp, handle_my_spec
 from ..news import service as news
 from ..nexon.client import KST
 from ..notification import service as notification
+from ..notification.dm import (
+    RESUME_COOLDOWN,
+    RESUME_ID,
+    Delivery,
+    resume,
+    resume_answer,
+    resume_button,
+)
 from ..onboarding.key_notice import KEY_ID, again_button, dead_key, show_merge_notice
 from ..onboarding.start import (
     OPEN_ID,
@@ -167,9 +175,16 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
         _grey(texts.ME_JOIN, JOIN_ID),
         _grey(texts.ME_KEY, API_KEY_ID),
     ]
+    if await notification.dm_stopped(sf, me):
+        text = f"{text}\n\n{texts.ALERT_STOPPED}"
+        again = resume_button()
+        again.row = 1
+        buttons.append(again)
     if interaction.permissions.manage_guild:
         if await news.needs_channel(sf, guild_id):
             text = f"{text}\n\n{texts.SERVER_PICK_AGAIN}"
+        if await news.is_stopped(sf, guild_id):
+            text = f"{text}\n\n{texts.NEWS_STOPPED}"
         server = _grey(texts.SERVER, SERVER_ID)
         server.row = 1
         buttons.append(server)
@@ -362,12 +377,16 @@ async def alerts(deps: Deps, user_id: int) -> dict:
     ]
     menus = [_hour_menu(hour), _bucket_menu(excluded)]
     links = [open_button(texts.SCHEDULER_OPEN_IN_DM), _back()]
+    guide = texts.ME_ALERT_GUIDE
+    if await notification.dm_stopped(deps.session_factory, user_id):
+        links.insert(0, resume_button())
+        guide = f"{texts.ALERT_STOPPED}\n\n{guide}"
     for link in links:
         link.row = 3
     # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
     shown = ", ".join(name for name in _BUCKETS.values() if name not in excluded)
     picked = _rows((texts.ME_ALERT_HOUR, _clock(hour)), (texts.ME_ALERT_SHOW, shown))
-    text = f"{texts.ME_ALERT_GUIDE}\n\n{picked}\n{texts.ME_ALERT_SHOW_NOTE}"
+    text = f"{guide}\n\n{picked}\n{texts.ME_ALERT_SHOW_NOTE}"
     embed = make_embed(texts.ME_ALERT_TITLE, text)
     return _screen(embed, [*switches, *menus, *links])
 
@@ -418,6 +437,19 @@ async def _set_alert(
     change = notification.subscribe_dm if on else notification.unsubscribe_dm
     await change(deps.session_factory, interaction.user.id, kind)
     await _open_alerts(deps, interaction)
+
+
+async def _resume(deps: Deps, interaction: discord.Interaction) -> None:
+    if await _too_soon(interaction, RESUME_COOLDOWN, RESUME_ID):
+        return
+    await _show(interaction, _screen(status.loading(texts.ALERT_RESUMING)))
+    delivery = await resume(
+        interaction.client, deps.session_factory, interaction.user.id
+    )
+    buttons = [_grey(texts.SCHEDULER_ALERT_SETTINGS, ALERT_ID)]
+    if delivery is not Delivery.SENT:
+        buttons.insert(0, _button(texts.RETRY, RESUME_ID))
+    await _show(interaction, _screen(resume_answer(delivery), buttons))
 
 
 # ── 참여 ────────────────────────────────────────────────────────────────────
@@ -536,6 +568,7 @@ _STEPS: dict[str, Step] = {
     ALERT_ID: _open_alerts,
     HOUR_ID: _pick_hour,
     BUCKET_ID: _pick_buckets,
+    RESUME_ID: _resume,
     JOIN_ID: _open_joining,
     LEAVE_ID: _leave,
     API_KEY_ID: _open_key,

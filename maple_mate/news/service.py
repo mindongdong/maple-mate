@@ -162,17 +162,22 @@ async def _once(session_factory: SessionFactory, stmt: Insert) -> bool:
 
 # ── 채널 설정 ───────────────────────────────────────────────────────────────
 
+# 소식이 나가는 채널. 참여자만 보던 채널(`news_private`)과 보낼 수 없어 멈춘 채널(#131)은 뺀다.
+_RUNNING = (
+    ChannelSettings.news_alert.is_(True),
+    ChannelSettings.news_private.is_(False),
+    ChannelSettings.news_stopped_at.is_(None),
+)
+
 
 async def enabled_channels(
     session_factory: SessionFactory, guild_id: int | None = None
 ) -> list[tuple[int, int]]:
     """소식을 보낼 (guild_id, channel_id). guild_id 를 주면 그 서버 것만.
 
-    참여자만 보던 채널(`news_private`)은 뺀다 — 자동으로 공개하지 않는다(ADR-0034 결정 15).
+    참여자만 보던 채널은 자동으로 공개하지 않는다(ADR-0034 결정 15).
     """
-    stmt = select(ChannelSettings.guild_id, ChannelSettings.channel_id).where(
-        ChannelSettings.news_alert.is_(True), ChannelSettings.news_private.is_(False)
-    )
+    stmt = select(ChannelSettings.guild_id, ChannelSettings.channel_id).where(*_RUNNING)
     if guild_id is not None:
         stmt = stmt.where(ChannelSettings.guild_id == guild_id)
     async with session_factory() as session:
@@ -193,6 +198,37 @@ async def needs_channel(session_factory: SessionFactory, guild_id: int) -> bool:
         return row.first() is not None
 
 
+async def stop_channel(
+    session_factory: SessionFactory, guild_id: int, channel_id: int
+) -> None:
+    """채널이 없거나 권한이 없어 소식을 멈춘다. 관리자가 채널을 다시 골라야 풀린다(#131)."""
+    async with session_factory() as session:
+        await session.execute(
+            update(ChannelSettings)
+            .where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.channel_id == channel_id,
+                *_RUNNING,
+            )
+            .values(news_stopped_at=func.now())
+        )
+        await session.commit()
+    await _forget_if_silent(session_factory, guild_id)
+
+
+async def is_stopped(session_factory: SessionFactory, guild_id: int) -> bool:
+    """소식을 보낼 수 없어 멈춘 채널이 있는 서버인지."""
+    async with session_factory() as session:
+        row = await session.execute(
+            select(ChannelSettings.channel_id).where(
+                ChannelSettings.guild_id == guild_id,
+                ChannelSettings.news_alert.is_(True),
+                ChannelSettings.news_stopped_at.is_not(None),
+            )
+        )
+        return row.first() is not None
+
+
 async def enable_channel(
     session_factory: SessionFactory, guild_id: int, channel_id: int
 ) -> None:
@@ -200,15 +236,11 @@ async def enable_channel(
 
     소식이 멈춰 있던 서버면 비교 기억을 비운다 — 멈춘 동안의 변화가 첫 확인에 쏟아지지 않는다.
     """
-    values = {"news_alert": True, "news_private": False}
+    values = {"news_alert": True, "news_private": False, "news_stopped_at": None}
     async with session_factory() as session:
         running = await session.scalar(
             select(ChannelSettings.channel_id)
-            .where(
-                ChannelSettings.guild_id == guild_id,
-                ChannelSettings.news_alert.is_(True),
-                ChannelSettings.news_private.is_(False),
-            )
+            .where(ChannelSettings.guild_id == guild_id, *_RUNNING)
             .limit(1)
         )
         if running is None:
@@ -220,7 +252,7 @@ async def enable_channel(
                 ChannelSettings.guild_id == guild_id,
                 ChannelSettings.channel_id != channel_id,
             )
-            .values(news_alert=False)
+            .values(news_alert=False, news_stopped_at=None)
         )
         await session.execute(
             pg_insert(ChannelSettings)
@@ -250,7 +282,9 @@ async def disable_channel(
     if channel_id is not None:
         stmt = stmt.where(ChannelSettings.channel_id == channel_id)
     async with session_factory() as session:
-        result = await session.execute(stmt.values(news_alert=False))
+        result = await session.execute(
+            stmt.values(news_alert=False, news_stopped_at=None)
+        )
         await session.commit()
     await _forget_if_silent(session_factory, guild_id)
     return (result.rowcount or 0) > 0

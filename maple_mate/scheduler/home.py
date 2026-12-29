@@ -16,6 +16,8 @@ from ..bot.names import safe_name, with_topic
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
+from ..notification.dm import resume_button
+from ..notification.service import dm_stopped
 from ..onboarding.key_notice import KEY_ID, again_button, dead_key, how_button
 from ..onboarding.start import OPEN_ID as RELOAD_ID
 from ..registration.key_state import KeyState, key_state
@@ -106,7 +108,10 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
     left = sum(row.count for row in rows)
     if left:
         items.append(menu(rows))
-    if saved is None or not saved.enabled:
+    if await dm_stopped(deps.session_factory, user_id):
+        notes.append(texts.ALERT_STOPPED)
+        items.append(resume_button())
+    elif saved is None or not saved.enabled:
         notes.append(texts.SCHEDULER_ALERT_OFF)
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
     notes.append(hidden(excluded))

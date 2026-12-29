@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..bot import texts
 from ..history.service import get_my_history_target
-from ..notification.models import NoticeState
+from ..notification.models import NoticeState, UserDmBlock
 from ..registration.key_state import KeyState, key_state
 from ..registration.models import UserProfile
 from ..registration.service import get_characters
@@ -406,7 +406,7 @@ async def clear_subscription(
 async def subscriptions_at_hour(
     session_factory: async_sessionmaker[AsyncSession], hour: int
 ) -> list[Subscription]:
-    """그 시각(hour)에 받을 구독 전체(cron 디스패치 조회). 유저별 1행. 키가 없거나 무효인 동안은 쉰다.
+    """그 시각(hour)에 받을 구독 전체(cron 디스패치 조회). 유저별 1행. 키가 없거나 무효이거나 DM 이 막힌 동안은 쉰다.
 
     오늘 이미 보낸 사람은 뺀다 — 화면을 받느라 넥슨을 다시 부르지 않는다. 지난 날의 표시는 먼저 지워 둔다.
     """
@@ -422,6 +422,7 @@ async def subscriptions_at_hour(
                 UserSchedulerSubscription.hour == hour,
                 UserSchedulerSubscription.enabled.is_(True),
                 user_id.in_(ready),
+                user_id.not_in(select(UserDmBlock.discord_user_id)),
                 ~alerted,
             )
         )

@@ -63,7 +63,7 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
         embed.set_image(url=f"attachment://{_FILE}")
         files = ((_FILE, screen.picture),)
         message = Message(embed, files, ids.compare_id("power", world))
-    await _send(interaction.client, channels, [message])
+    await _send(interaction.client, deps, channels, [message])
 
 
 async def _first_pair(

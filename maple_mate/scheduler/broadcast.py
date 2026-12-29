@@ -12,9 +12,9 @@ from datetime import datetime
 import discord
 
 from ..bot import texts
-from ..bot.dm import send_dm
 from ..dependencies import Deps
 from ..nexon.client import KST
+from ..notification.dm import send_alert
 from . import home, service
 
 log = logging.getLogger(__name__)
@@ -37,15 +37,16 @@ async def run_scheduler_reminder_job(bot: discord.Client, deps: Deps) -> None:
 
 async def _alert(bot: discord.Client, deps: Deps, user_id: int, now: datetime) -> bool:
     """한 사람의 알림. 보냈으면 True."""
+    sf = deps.session_factory
     screen = await home.home(deps, user_id, fresh=True)
     if screen.left is None and not screen.outage:
         return False
     # 보내기 전에 표시한다. 보내다 멈추거나 DM 이 막혔어도 오늘은 다시 보내지 않는다
-    if not await service.mark_alerted(deps.session_factory, user_id, now):
+    if not await service.mark_alerted(sf, user_id, now):
         return False
     if screen.outage:  # 알림 대신 그 화면을 글 없이
-        return await send_dm(bot, user_id, **screen.send())
+        return await send_alert(bot, sf, user_id, **screen.send())
     text = texts.SCHEDULER_ALERT_DONE
     if screen.left:
         text = texts.SCHEDULER_ALERT_LEFT.format(count=screen.left)
-    return await send_dm(bot, user_id, content=text, **screen.send())
+    return await send_alert(bot, sf, user_id, content=text, **screen.send())

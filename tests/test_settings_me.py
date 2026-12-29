@@ -40,6 +40,8 @@ class Mine:
         self.member = SimpleNamespace(enhance_news=True, destroy_news=False)
         self.saved = True
         self.stopped = False
+        self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈춘 서버
+        self.dm_stopped = False  # DM 이 막혀 알림이 멈춘 사람
         self.calls: list[tuple] = []
         self.pictures = 0
 
@@ -78,7 +80,12 @@ class Mine:
         async def needs_channel(sf, guild_id):
             return self.stopped
 
+        async def is_stopped(sf, guild_id):
+            return self.closed
+
         monkeypatch.setattr(news, "needs_channel", needs_channel)
+        monkeypatch.setattr(news, "is_stopped", is_stopped)
+        read(notification, "dm_stopped", lambda kw: self.dm_stopped)
         for module, name in (
             (service, "set_representative"),
             (service, "reset_representative"),
