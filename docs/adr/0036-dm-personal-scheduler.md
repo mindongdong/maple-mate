@@ -1,6 +1,6 @@
 # ADR-0036 — 봇 DM: 개인용 스케줄러
 
-- **상태:** 제안 (Proposed). 소유자가 이 문서의 PR을 머지하면 확정한다. 구현은 뒤따르는 이슈에서 한다
+- **상태:** 제안 (Proposed). 구현은 뒤따르는 이슈에서 한다
 - **일자:** 2026-12-28
 - **관련 문서:** 계정 모델 [ADR-0035](0035-user-level-account-model.md)(#170), 명령 체계 [ADR-0034](0034-single-compare-command.md)(#172), [`PRODUCT.md`](../../PRODUCT.md)(#171), [ADR-0012](0012-scheduler-reminder-per-user-dm.md)·[0013](0013-scheduler-field-derived-categories.md)·[0014](0014-scheduler-category-filter.md)(스케줄러), [ADR-0017](0017-notification-unification-and-dm-subscription.md)(개인 DM 알림), [ADR-0019](0019-user-install-dm-workspace.md)(유저 설치), 이슈 #89·#109·#111·#122
 - **번호:** 명령 체계가 0034(#172), 계정 모델이 0035(#170)로 머지돼 0036을 쓴다
