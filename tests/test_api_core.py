@@ -8,9 +8,14 @@ from fastapi.testclient import TestClient
 
 from maple_mate.api.core import create_app
 
+_DEPS = SimpleNamespace(
+    nexon=SimpleNamespace(app_key_result=None),
+    config=SimpleNamespace(admin_channel_id=1),
+)
+
 
 def test_public_routes_are_health_and_operator_only():
-    app = create_app(SimpleNamespace())
+    app = create_app(_DEPS)
     routes = {(r.path, *sorted(getattr(r, "methods", None) or ())) for r in app.routes}
     assert routes == {
         ("/health", "GET"),
@@ -20,7 +25,7 @@ def test_public_routes_are_health_and_operator_only():
 
 
 def test_api_schema_is_not_served():
-    app = create_app(SimpleNamespace(nexon=SimpleNamespace(app_key_result=None)))
+    app = create_app(_DEPS)
     app.state.bot = SimpleNamespace(discord_state=lambda: "starting", scheduler=None)
     client = TestClient(app)
     assert client.get("/health").status_code == 503  # 경로는 열려 있고 아직 준비 전

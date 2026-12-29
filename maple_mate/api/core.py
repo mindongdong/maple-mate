@@ -25,7 +25,7 @@ def create_app(deps: Deps) -> FastAPI:
     app = FastAPI(title="maple-mate", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = deps  # 도메인 views 에서 request.app.state.deps 로 접근
 
-    checker = Health(deps)
+    app.state.health = checker = Health(deps)
 
     @app.get("/health")
     async def health(request: Request) -> JSONResponse:
