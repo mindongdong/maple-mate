@@ -119,7 +119,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - 마이그레이션이 든 `main` 병합. 이때 운영 DB에 적용된다
 - 저장된 유저 데이터를 바꾸거나 지우는 일. 유저가 스스로 누른 변경과 삭제, 소유자의 답으로 `PRODUCT.md`와 ADR에 정해진 평소 동작(매일 갱신, 순위 밖 캐릭터 빼기 같은 것)은 들지 않는다. 에이전트가 권하는 답으로 골라 적은 것은 평소 동작으로 보지 않는다
 - 저장된 키의 암호화 방식이나 암호화 키 변경
-- Railway에 무언가를 만들거나 설정을 바꾸는 일. 1.0.0까지는 소유자가 직접 한다. 소유자가 그 작업 하나를 콕 집어 맡긴 때만 에이전트가 그것만 한다. 운영 토큰·키와 Railway 변수 값은 그때도 다루지 않는다
+- Railway에 무언가를 만들거나 설정을 바꾸는 일. 1.0.0까지는 동의를 받아도 에이전트가 하지 않고 소유자가 직접 한다([Railway 접근](docs/STATE.md#railway-접근)). 운영 토큰·키와 Railway 변수 값은 그 뒤에도 에이전트가 다루지 않는다
 - 승인 절(이 목록 포함), 금지 사항, 배포 정책, `migration-gate`, [Railway 접근](docs/STATE.md#railway-접근)의 표, 단계 스킬의 `blocked` 규칙을 느슨하게 하는 변경
 
 ## 완료 기준
