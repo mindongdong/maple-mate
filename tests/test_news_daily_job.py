@@ -216,7 +216,7 @@ async def test_everything_new_is_one_message(world):
     assert await world.run(TEN) == ["오늘의 소식: 친구 2명이 새 기록을 세웠어요"]
     [message] = world.sent[9]
     assert message["embeds"][0].footer.text == "10:00 기준 · NEXON Open API"
-    assert [b.custom_id for b in message["view"].children] == ["mm:news:board"]
+    assert [b.custom_id for b in message["view"].children] == ["mm:me:home"]
     assert message["allowed_mentions"].users is False
     assert len(message["files"]) == 1
 

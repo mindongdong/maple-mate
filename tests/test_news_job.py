@@ -389,7 +389,7 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
     await broadcast.run_news_job(bot, DEPS)
     assert [[e.title for e in m["embeds"]] for m in good.sent] == [["본"]]
     ids = [b.custom_id for b in good.sent[0]["view"].children]
-    assert ids == ["mm:news:board"]
+    assert ids == ["mm:me:home"]
     assert good.sent[0]["allowed_mentions"].users is False
 
 
@@ -823,23 +823,26 @@ async def test_my_status_message_is_changed_in_place(store):
 
 
 async def test_settings_show_only_my_status(store):
-    interaction = await _click(commands.BOARD_ID)
+    interaction = _interaction()
+    await commands.handle_settings(DEPS, interaction)
     [sent] = interaction.response.sent
     assert sent["ephemeral"] is True and _shown(sent)[1] == [commands.LEAVE_ID]
-    assert not interaction.message.deleted  # 소식은 지우지 않는다
     # 키를 지운 참여자는 참여가 남아 있고, 그대로 두거나 취소할 수 있다.
     store.keys.remove(1)
-    interaction = await _click(commands.BOARD_ID, at=10)
+    interaction = _interaction()
+    await commands.handle_settings(DEPS, interaction)
     text, ids = _shown(interaction.response.sent[0])
     assert "API 키를 등록하면" in text and ids == [commands.JOIN_ID, commands.LEAVE_ID]
 
 
 async def test_only_managers_are_told_to_pick_a_channel_again(store):
     store.stopped = True
-    member = await _click(commands.BOARD_ID, user_id=2)
+    member = _interaction(user_id=2)
+    await commands.handle_settings(DEPS, member)
     text, _ = _shown(member.response.sent[0])
     assert "없어져" not in text and "소식을 올리는 채널이 없어요" in text
-    manager = await _click(commands.BOARD_ID, manager=True)
+    manager = _interaction(manager=True)
+    await commands.handle_settings(DEPS, manager)
     text, _ = _shown(manager.response.sent[0])
     assert "참여자만 보던 방식이 없어져" in text and "`/소식알림 켜기`" in text
     store.members = []
@@ -848,7 +851,8 @@ async def test_only_managers_are_told_to_pick_a_channel_again(store):
     assert notice["ephemeral"] is True and "없어져" in notice["embed"].description
     # 다시 고르면 안내가 사라진다.
     await commands.handle_enable(DEPS, _interaction(manager=True))
-    manager = await _click(commands.BOARD_ID, manager=True, at=10)
+    manager = _interaction(manager=True)
+    await commands.handle_settings(DEPS, manager)
     assert "없어" not in _shown(manager.response.sent[0])[0]
 
 
@@ -857,7 +861,7 @@ async def test_enable_picks_this_channel(store):
     interaction = _interaction(manager=True)
     await commands.handle_enable(DEPS, interaction)
     assert store.channels == [(9, 100)]
-    assert _shown(interaction.response.sent[0])[1] == [commands.BOARD_ID]
+    assert _shown(interaction.response.sent[0])[1] == ["mm:me:home"]
 
 
 @pytest.mark.parametrize(

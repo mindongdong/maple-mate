@@ -63,6 +63,32 @@ async def is_member(
         return await session.get(NewsMember, (guild_id, user_id)) is not None
 
 
+async def get_member(
+    session_factory: SessionFactory, guild_id: int, user_id: int
+) -> NewsMember | None:
+    """참여 기록과 강화·파괴 소식을 켰는지. 참여하지 않았으면 None."""
+    async with session_factory() as session:
+        return await session.get(NewsMember, (guild_id, user_id))
+
+
+async def set_history_news(
+    session_factory: SessionFactory,
+    guild_id: int,
+    user_id: int,
+    **values: bool,
+) -> None:
+    """강화 소식(`enhance_news`)이나 파괴 소식(`destroy_news`)을 이 서버에서 켜고 끈다. 참여하지 않았으면 그대로다."""
+    async with session_factory() as session:
+        await session.execute(
+            update(NewsMember)
+            .where(
+                NewsMember.guild_id == guild_id, NewsMember.discord_user_id == user_id
+            )
+            .values(**values)
+        )
+        await session.commit()
+
+
 async def join(session_factory: SessionFactory, guild_id: int, user_id: int) -> None:
     async with session_factory() as session:
         await session.execute(
@@ -166,19 +192,16 @@ async def _forget_if_silent(session_factory: SessionFactory, guild_id: int) -> N
 
 
 async def disable_channel(
-    session_factory: SessionFactory, guild_id: int, channel_id: int
+    session_factory: SessionFactory, guild_id: int, channel_id: int | None = None
 ) -> bool:
-    """소식 끄기. 켜져 있던 채널(멈춘 것 포함)이면 True."""
+    """소식 끄기. 채널을 비우면 서버 전체다. 켜져 있던 채널(멈춘 것 포함)이면 True."""
+    stmt = update(ChannelSettings).where(
+        ChannelSettings.guild_id == guild_id, ChannelSettings.news_alert.is_(True)
+    )
+    if channel_id is not None:
+        stmt = stmt.where(ChannelSettings.channel_id == channel_id)
     async with session_factory() as session:
-        result = await session.execute(
-            update(ChannelSettings)
-            .where(
-                ChannelSettings.guild_id == guild_id,
-                ChannelSettings.channel_id == channel_id,
-                ChannelSettings.news_alert.is_(True),
-            )
-            .values(news_alert=False)
-        )
+        result = await session.execute(stmt.values(news_alert=False))
         await session.commit()
     await _forget_if_silent(session_factory, guild_id)
     return (result.rowcount or 0) > 0

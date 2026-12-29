@@ -193,6 +193,12 @@ async def test_field_buttons(server):
     assert primary == ["전투력"]
 
 
+async def test_my_settings_are_not_on_the_comparison(server):
+    server.fill(12)
+    click = await _run(server, 1)
+    assert not [i for i in custom_ids(click.result).values() if "mm:me" in i]
+
+
 async def test_a_field_that_is_not_ready_opens_power(server, monkeypatch):
     monkeypatch.setattr(luck, "READY", False)
     server.fill(3)

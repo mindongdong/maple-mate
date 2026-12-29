@@ -16,7 +16,7 @@ from ..guide.commands import TUTORIAL_URL
 from ..news import service as news
 from ..scheduler.commands import open_button
 from ..settings.server import missing_permissions, news_select
-from .start import start_button
+from .start import settings_button, start_button
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +51,7 @@ def _message(news_channels: list[str]) -> dict:
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
     view.add_item(news_select())
     view.add_item(start_button())
+    view.add_item(settings_button())
     view.add_item(open_button(texts.SCHEDULER_OPEN_IN_DM))
     view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL))
     embed = make_embed(texts.WELCOME_TITLE, text, footer=texts.WELCOME_MANAGER_ONLY)

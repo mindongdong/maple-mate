@@ -98,6 +98,7 @@ class _Response:
     def __init__(self) -> None:
         self.sent: list[dict] = []
         self.deferred = False
+        self.private = False
         self._done = False
 
     def is_done(self) -> bool:
@@ -109,6 +110,7 @@ class _Response:
 
     async def defer(self, *, ephemeral: bool = False, thinking: bool = False) -> None:
         self.deferred = True
+        self.private = ephemeral
         self._done = True
 
 
@@ -441,3 +443,24 @@ async def test_exp_not_ready_sends_ephemeral_notice(monkeypatch):
     [sent] = interaction.followup.sent
     assert sent["ephemeral"] is True
     assert "잠시 후" in sent["embed"].description
+
+
+# ── 내 설정에서 열기 (#111) ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("ephemeral", [True, False])
+async def test_my_settings_open_the_same_screens_privately(monkeypatch, ephemeral):
+    _patch_targets(monkeypatch, [_target(f"o{i}", f"닉{i}") for i in range(7)])
+    _patch_spec_fetch(monkeypatch)
+    build = _patch_spec_build(monkeypatch)
+    _patch_exp_backfill(monkeypatch)
+    _patch_exp_payload(monkeypatch, _payload_stub())
+
+    power, level = _interaction(), _interaction()
+    await handle_my_spec(_deps(), power, [], ephemeral=ephemeral)
+    await handle_my_exp(_deps(), level, ephemeral=ephemeral)
+
+    assert power.response.private is level.response.private is ephemeral
+    # 내 설정에는 캐릭터를 고르는 옵션이 없다
+    assert ("파라미터" in build["footer"]) is not ephemeral
+    assert ("레벨이 높은 5개만 보여 드려요" in build["footer"]) is ephemeral

@@ -31,6 +31,7 @@ from .key_notice import KEY_ID, again_button, dead_key, show_merge_notice
 
 log = logging.getLogger(__name__)
 
+SETTINGS_ID = "mm:me:home"  # 내 설정(`settings/me.py`)
 OPEN_ID = "mm:start:open"
 JOIN_ID, LATER_ID = "mm:start:join", "mm:start:later"
 SUBMIT_ID = "mm:start:submit"  # 입력창 제출
@@ -57,9 +58,14 @@ def start_button(label: str = texts.START) -> discord.ui.Button:
     return _button(label, OPEN_ID)
 
 
+def settings_button() -> discord.ui.Button:
+    """내 설정을 여는 버튼. 어느 메시지에 붙여도 되고, 누른 사람의 설정이 본인에게만 열린다."""
+    return _button(texts.ME, SETTINGS_ID, primary=False)
+
+
 def _screen(
     embed: discord.Embed,
-    buttons: Sequence[discord.ui.Button] = (),
+    buttons: Sequence[discord.ui.Item] = (),
     picture: bytes | None = None,
 ) -> dict:
     """메시지를 바꾸는 인자. 앞 화면의 그림과 버튼은 남기지 않는다."""
@@ -79,7 +85,7 @@ def _key_site() -> discord.ui.Button:
 def key_guide() -> dict:
     return _screen(
         make_embed(texts.START_KEY_TITLE, texts.START_KEY_GUIDE),
-        [_button(texts.START_KEY_INPUT, KEY_ID), _key_site()],
+        [_button(texts.START_KEY_INPUT, KEY_ID), _key_site(), settings_button()],
     )
 
 
@@ -125,6 +131,7 @@ async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
         [
             _button(texts.START_JOIN, JOIN_ID),
             _button(texts.START_LATER, LATER_ID, primary=False),
+            settings_button(),
         ],
         await render_list(deps, characters, {}),
     )
@@ -146,15 +153,16 @@ async def _show(interaction: discord.Interaction, screen: dict) -> None:
         )
 
 
-async def _safely(interaction: discord.Interaction, step: Step) -> None:
-    """어디서 실패해도 다시 누를 수 있는 안내로 끝낸다."""
+async def _safely(
+    interaction: discord.Interaction, step: Step, again: str = OPEN_ID
+) -> None:
+    """어디서 실패해도 다시 누를 수 있는 안내로 끝낸다. again = `다시 시도` 가 여는 곳."""
     try:
         await step(interaction.client.deps, interaction)  # type: ignore[attr-defined]
     except discord.NotFound:  # 그 사이 본인이 메시지를 닫았다
-        log.debug("시작하기 화면이 닫혔음", exc_info=True)
+        log.debug("본인만 보는 화면이 닫혔음", exc_info=True)
     except Exception:
-        log.exception("시작하기를 잇지 못함")
-        again = KEY_ID if interaction.guild_id is None else OPEN_ID
+        log.exception("본인만 보는 화면을 잇지 못함 (%s)", again)
         screen = _screen(status.error(texts.BROKEN), [_button(texts.RETRY, again)])
         with suppress(discord.HTTPException):
             await _show(interaction, screen)
@@ -345,4 +353,5 @@ async def handle_component(interaction: discord.Interaction) -> None:
         return
     if interaction.guild_id is None and custom_id not in (KEY_ID, SUBMIT_ID):
         return
-    await _safely(interaction, step)
+    again = KEY_ID if interaction.guild_id is None else OPEN_ID
+    await _safely(interaction, step, again)

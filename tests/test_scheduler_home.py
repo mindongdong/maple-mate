@@ -347,7 +347,7 @@ async def test_settings_change_the_message(mine, press, custom_id):
 
 @pytest.mark.parametrize(
     "custom_id",
-    ["mm:sch:refresh", "mm:sch:char", "mm:sch:alert", "mm:sch:home", "mm:me:home"],
+    ["mm:sch:refresh", "mm:sch:char", "mm:sch:alert", "mm:sch:home"],
 )
 async def test_buttons_work_only_in_the_bot_dm(mine, press, custom_id):
     clicked = await press(custom_id, value="bean", guild_id=1)

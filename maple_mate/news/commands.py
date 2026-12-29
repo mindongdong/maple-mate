@@ -20,6 +20,7 @@ from ..nexon.client import KST
 from ..onboarding import start
 from ..registration.realm import Realm
 from ..registration.service import has_personal_key
+from ..settings import me
 from . import broadcast, service
 from .messages import Scene, around, build_position
 
@@ -70,7 +71,7 @@ def _button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.
 def message_view() -> discord.ui.View:
     """모든 소식에 붙는 버튼."""
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
-    view.add_item(_button("소식 설정", BOARD_ID))
+    view.add_item(start.settings_button())
     return view
 
 
@@ -171,7 +172,7 @@ async def handle_position(
         await _reply(
             interaction,
             f"{realm.value} 소식에 참여하면 내 위치를 볼 수 있어요."
-            " 소식 설정에서 참여를 눌러 주세요.",
+            " 내 설정에서 참여를 눌러 주세요.",
         )
         return
 
@@ -235,7 +236,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
     elif custom_id == LEAVE_ID:
         await handle_leave(deps, interaction)
     elif custom_id == BOARD_ID:
-        await handle_settings(deps, interaction)
+        await me.handle_home(interaction)
 
 
 # ── 명령 ────────────────────────────────────────────────────────────────────

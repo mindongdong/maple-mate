@@ -15,7 +15,7 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 
-from ..bot import comparison, cooldowns
+from ..bot import comparison, cooldowns, texts
 from ..bot.embeds import append_source, defer, make_embed
 from ..bot.scope import (
     MSG_UNAVAILABLE,
@@ -103,13 +103,20 @@ def _footer_with_note(footer: str, note: str | None) -> str:
 
 
 async def handle_my_spec(
-    deps: Deps, interaction: discord.Interaction, ocids: list[str]
+    deps: Deps,
+    interaction: discord.Interaction,
+    ocids: list[str],
+    *,
+    ephemeral: bool = False,
 ) -> None:
+    """ephemeral = 본인만 보이게 답한다(내 설정에서 열 때)."""
     resolved = await _resolve_my_targets(deps, interaction, ocids)
     if resolved is None:
         return
     targets, note = resolved
-    await defer(interaction)
+    if note and ephemeral:  # 내 설정에는 캐릭터를 고르는 옵션이 없다
+        note = texts.ME_POWER_TOP.format(count=MAX_COMPARE)
+    await defer(interaction, ephemeral=ephemeral)
 
     outcomes = await character.fetch_spec_outcomes(
         deps, targets, detail=len(targets) == 1, command="내캐릭터 스펙"
@@ -181,12 +188,15 @@ async def handle_my_exp(
     deps: Deps,
     interaction: discord.Interaction,
     period_days: int = exp_service.DEFAULT_PERIOD_DAYS,
+    *,
+    ephemeral: bool = False,
 ) -> None:
     """`/내캐릭터 경험치`: defer 전 0캐릭/DM 판정 → 멱등 백필 → 캐릭별 Top10 기간 그래프.
 
     `_resolve_my_targets` 를 쓰지 않는다 — 상위 5 절단은 스펙·아이템 전용이고 경험치는
     무인자 = 등록 전체(상한 10 = Top10 파이프라인과 정합, 결정 4). realm 혼합 한 그래프
     (절대 레벨 그대로 — ADR-0011 원칙과 정합), 1캐릭 = 1라인 허용(서버 리더보드도 동일).
+    ephemeral = 본인만 보이게 답한다(내 설정에서 열 때).
     백필은 멱등이라 스케줄러가 웜이면 넥슨 0콜, 콜드면 캐릭당 ≤8콜.
     """
     if in_uninvited_guild(interaction):  # 답이 채널에 공개된다
@@ -204,7 +214,7 @@ async def handle_my_exp(
             **with_register_prompt(_NO_CHARACTERS),
         )
         return
-    await defer(interaction)
+    await defer(interaction, ephemeral=ephemeral)
 
     await exp_service.backfill(deps, targets)
 

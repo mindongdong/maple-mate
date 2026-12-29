@@ -10,6 +10,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum, auto
 
@@ -37,12 +38,25 @@ class KeyState(Enum):
     READY = auto()
 
 
-async def key_state(session_factory: SessionFactory, user_id: int) -> KeyState:
+@dataclass(frozen=True)
+class KeyInfo:
+    """키 자체는 담지 않는다."""
+
+    state: KeyState
+    registered_at: datetime | None = None  # 이관된 키는 등록 시각을 모른다
+
+
+async def key_info(session_factory: SessionFactory, user_id: int) -> KeyInfo:
     async with session_factory() as session:
         profile = await session.get(UserProfile, user_id)
     if profile is None or profile.api_key_encrypted is None:
-        return KeyState.NONE
-    return KeyState.READY if profile.key_invalid_at is None else KeyState.INVALID
+        return KeyInfo(KeyState.NONE)
+    state = KeyState.READY if profile.key_invalid_at is None else KeyState.INVALID
+    return KeyInfo(state, profile.key_registered_at)
+
+
+async def key_state(session_factory: SessionFactory, user_id: int) -> KeyState:
+    return (await key_info(session_factory, user_id)).state
 
 
 # ── 죽은 키 ─────────────────────────────────────────────────────────────────

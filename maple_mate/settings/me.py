@@ -1,0 +1,504 @@
+"""내 설정 `mm:me:*` — 캐릭터, 알림, 참여, API 키 (ADR-0034 결정 11·13, #111).
+
+본인만 보는 메시지 한 장이 칸마다 바뀐다. 누른 사람만 다루므로 남의 소식이나 환영 메시지의 버튼을 누르거나
+남을 우클릭해도 내 설정이 열린다. 켜고 끄는 버튼은 "이 값으로 바꾼다" 를 담아 두 번 눌러도 결과가 같다.
+칸을 만드는 함수(`home`, `characters`, `alerts`, `joining`, `key`)는 메시지를 바꾸는 인자를 돌려준다.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from datetime import datetime
+from functools import partial
+
+import discord
+from discord import app_commands
+
+from ..bot import cooldowns, status, texts
+from ..bot.embeds import make_embed
+from ..bot.names import safe_name
+from ..bot.scope import in_uninvited_guild
+from ..dependencies import Deps
+from ..mychar.commands import handle_my_exp, handle_my_spec
+from ..news import service as news
+from ..nexon.client import KST
+from ..notification import service as notification
+from ..onboarding.key_notice import KEY_ID, again_button, dead_key, show_merge_notice
+from ..onboarding.start import (
+    OPEN_ID,
+    SETTINGS_ID,
+    Step,
+    _button,
+    _safely,
+    _screen,
+    _show,
+    _too_soon,
+    start_button,
+)
+from ..registration import service
+from ..registration.commands import render_list
+from ..registration.key_state import KeyState, key_info, key_state
+from ..scheduler import service as scheduler
+from .server import HOME_ID as SERVER_ID
+
+PREFIX = "mm:me:"
+HOME_ID = SETTINGS_ID
+CHARACTER_ID, ALERT_ID = "mm:me:char", "mm:me:alert"
+JOIN_ID, API_KEY_ID = "mm:me:join", "mm:me:key"
+REPRESENTATIVE_ID, SHOW_ID = "mm:me:char:rep", "mm:me:char:show"
+LEVEL_ID, POWER_ID = "mm:me:char:level", "mm:me:char:power"
+LEAVE_ID = "mm:me:join:leave"
+DELETE_ID, DELETE_YES_ID = "mm:me:key:delete", "mm:me:key:delete:yes"
+
+_AUTO = "auto"  # `대표 캐릭터 바꾸기` 의 자동. 넥슨의 ocid 와 겹치지 않는다
+_MENU_LIMIT = 25  # 디스코드 선택 메뉴의 항목 상한
+_LOOKS_FOR = 300.0
+
+_PICTURE_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
+_LEVEL_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+_POWER_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
+
+# 유저 → (받기 시작한 시각, 캐릭터 그림). 칸을 오가거나 메뉴를 고를 때 넥슨을 다시 부르지 않는다.
+_looks: dict[int, tuple[float, dict]] = {}
+
+
+# ── 부품 ────────────────────────────────────────────────────────────────────
+
+_grey = partial(_button, primary=False)
+
+
+def _red(label: str, custom_id: str) -> discord.ui.Button:
+    style = discord.ButtonStyle.danger
+    return discord.ui.Button(label=label, custom_id=custom_id, style=style)
+
+
+def _switch(label: str, custom_id: str, on: bool) -> discord.ui.Button:
+    """켜져 있으면 초록이고 누르면 꺼진다."""
+    return discord.ui.Button(
+        label=f"{label} {texts.ME_ON if on else texts.ME_OFF}",
+        custom_id=f"{custom_id}:{'off' if on else 'on'}",
+        style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
+    )
+
+
+def _back(custom_id: str = HOME_ID) -> discord.ui.Button:
+    return _grey(texts.ME_BACK, custom_id)
+
+
+def _rows(*rows: tuple[str, str]) -> str:
+    return "\n".join(f"**{label}**　{value}" for label, value in rows)
+
+
+def _level(character: service.CharacterInfo) -> str:
+    return "" if character.level is None else f" Lv.{character.level}"
+
+
+_KEY_STATES = {
+    KeyState.NONE: texts.ME_KEY_NONE,
+    KeyState.INVALID: texts.ME_KEY_INVALID,
+    KeyState.READY: texts.ME_KEY_OK,
+}
+
+
+def _needs_key(state: KeyState, text: str, back: str = HOME_ID) -> dict:
+    """쓸 수 있는 키가 없어 열 수 없는 칸. text = 키를 등록한 적이 없는 사람에게 하는 말."""
+    if state is KeyState.INVALID:
+        return _screen(dead_key(), [again_button(), _back(back)])
+    return _screen(status.empty(text), [start_button(), _back(back)])
+
+
+# ── 내 설정 ─────────────────────────────────────────────────────────────────
+
+
+async def _alerts_on(deps: Deps, user_id: int) -> dict[str, bool]:
+    """알림의 종류(`texts.ME_ALERTS`) → 켜졌는지."""
+    kinds = await notification.dm_kinds(deps.session_factory, user_id)
+    saved = await scheduler.get_subscription(deps.session_factory, user_id)
+    return {
+        "sch": saved is not None and saved.enabled,
+        "sunday": notification.KIND_SUNDAY in kinds,
+        "notice": notification.KIND_NOTICE in kinds,
+    }
+
+
+async def home(deps: Deps, interaction: discord.Interaction) -> dict:
+    sf, me, guild_id = deps.session_factory, interaction.user.id, interaction.guild_id
+    mine = await service.get_characters(sf, me)
+    state = await key_state(sf, me)
+    on = await _alerts_on(deps, me)
+
+    character = texts.ME_CHARACTER_NONE
+    if mine:
+        top = next(c for c in mine if c.is_representative)
+        name = f"{safe_name(top.nickname)}{_level(top)}"
+        character = texts.ME_CHARACTER_SUMMARY.format(name=name, count=len(mine))
+    joined = texts.ME_JOIN_SUMMARY_NONE
+    if await news.is_member(sf, guild_id, me):
+        ready = state is KeyState.READY
+        joined = texts.ME_JOIN_SUMMARY if ready else texts.ME_JOIN_SUMMARY_PAUSED
+    alerts_on = [label for kind, label in texts.ME_ALERTS.items() if on[kind]]
+    text = _rows(
+        (texts.ME_CHARACTER, character),
+        (texts.ME_JOIN, joined),
+        (texts.ME_ALERT, ", ".join(alerts_on) or texts.ME_OFF),
+        (texts.ME_KEY, _KEY_STATES[state]),
+    )
+    buttons = [
+        _grey(texts.ME_CHARACTER, CHARACTER_ID),
+        _grey(texts.ME_ALERT, ALERT_ID),
+        _grey(texts.ME_JOIN, JOIN_ID),
+        _grey(texts.ME_KEY, API_KEY_ID),
+    ]
+    if interaction.permissions.manage_guild:
+        if await news.needs_channel(sf, guild_id):
+            text = f"{text}\n\n{texts.SERVER_PICK_AGAIN}"
+        server = _grey(texts.SERVER, SERVER_ID)
+        server.row = 1
+        buttons.append(server)
+    return _screen(make_embed(texts.ME, text), buttons)
+
+
+# ── 캐릭터 ──────────────────────────────────────────────────────────────────
+
+
+def _option(character: service.CharacterInfo, **kwargs) -> discord.SelectOption:
+    """메뉴는 마크다운을 풀지 않아 `safe_name` 을 쓰지 않는다."""
+    detail = " · ".join(filter(None, [_level(character).strip(), character.world]))
+    return discord.SelectOption(
+        label=character.nickname,
+        value=character.ocid,
+        description=detail or None,
+        **kwargs,
+    )
+
+
+def _representative_menu(mine: Sequence[service.CharacterInfo]) -> discord.ui.Select:
+    auto = discord.SelectOption(
+        label=texts.ME_REPRESENTATIVE_AUTO,
+        value=_AUTO,
+        description=texts.ME_REPRESENTATIVE_AUTO_NOTE,
+    )
+    return discord.ui.Select(
+        custom_id=REPRESENTATIVE_ID,
+        placeholder=texts.ME_REPRESENTATIVE,
+        options=[auto, *(_option(c) for c in mine[: _MENU_LIMIT - 1])],
+    )
+
+
+def _show_menu(everyone: Sequence[service.CharacterInfo]) -> discord.ui.Select:
+    """뺀 캐릭터를 포함해 레벨이 높은 25개. 지금 보이는 캐릭터가 골라져 있고 하나는 남긴다."""
+    options = [_option(c, default=not c.excluded) for c in everyone[:_MENU_LIMIT]]
+    return discord.ui.Select(
+        custom_id=SHOW_ID,
+        placeholder=texts.ME_SHOW,
+        min_values=1,
+        max_values=len(options),
+        options=options,
+    )
+
+
+def _my_looks(user_id: int) -> dict:
+    """받아 둔 캐릭터 그림. 오래된 것은 모두 버린다."""
+    now = time.monotonic()
+    for uid in [u for u, (at, _) in _looks.items() if now - at > _LOOKS_FOR]:
+        del _looks[uid]
+    return _looks.setdefault(user_id, (now, {}))[1]
+
+
+async def characters(deps: Deps, user_id: int) -> dict:
+    """`불러오는 중` 을 띄운 뒤에 부른다. 그림이 없는 캐릭터만 넥슨에서 받는다."""
+    sf = deps.session_factory
+    everyone = await service.get_characters(sf, user_id, with_excluded=True)
+    if not everyone:
+        state = await key_state(sf, user_id)
+        if state is not KeyState.READY:
+            return _needs_key(state, texts.ME_CHARACTER_NO_KEY)
+        again = start_button(texts.START_RELOAD)
+        return _screen(status.empty(texts.ME_CHARACTER_EMPTY), [again, _back()])
+    mine = [c for c in everyone if not c.excluded]
+    items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
+    if mine:
+        items = [
+            _representative_menu(mine),
+            _show_menu(everyone),
+            _grey(texts.ME_LEVEL, LEVEL_ID),
+            _grey(texts.ME_POWER, POWER_ID),
+            _back(),
+        ]
+    return _screen(
+        make_embed(description=texts.ME_CHARACTER_NOTE),
+        items,
+        await render_list(deps, mine, _my_looks(user_id)),
+    )
+
+
+async def _loading(interaction: discord.Interaction) -> None:
+    await _show(interaction, _screen(status.loading(texts.START_LOADING)))
+
+
+async def _open_characters(deps: Deps, interaction: discord.Interaction) -> None:
+    me = interaction.user.id
+    mine = await service.get_characters(deps.session_factory, me)
+    if any(c.ocid not in _my_looks(me) for c in mine) and await _too_soon(
+        interaction, _PICTURE_COOLDOWN, CHARACTER_ID
+    ):
+        return
+    await _loading(interaction)
+    await _show(interaction, await characters(deps, me))
+
+
+async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> None:
+    me = interaction.user.id
+    values = interaction.data.get("values") or []
+    await _loading(interaction)
+    if values == [_AUTO]:
+        await service.reset_representative(deps.session_factory, me)
+    elif len(values) == 1:  # 보이는 내 캐릭터가 아니면 바뀌지 않는다
+        await service.set_representative(deps.session_factory, me, values[0])
+    await _show(interaction, await characters(deps, me))
+
+
+async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
+    """누른 메뉴에 있던 캐릭터만 바꾼다. 메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터를 빼지 않기 위해서다."""
+    me = interaction.user.id
+    offered = {
+        option.value
+        for row in interaction.message.components
+        for item in row.children
+        if item.custom_id == SHOW_ID
+        for option in item.options
+    }
+    chosen = interaction.data.get("values") or []
+    await _loading(interaction)
+    await service.show_characters(deps.session_factory, me, offered, chosen)
+    await _show(interaction, await characters(deps, me))
+
+
+async def _compare_mine(
+    cooldown: cooldowns.ComponentCooldown,
+    again: str,
+    handler,
+    deps: Deps,
+    interaction: discord.Interaction,
+) -> None:
+    """내 캐릭터끼리의 그래프나 카드를 본인만 보이는 새 메시지로 연다. 캐릭터 칸은 그대로 둔다."""
+    retry_after = cooldown.retry_after(interaction)
+    if retry_after is None:
+        await handler(deps, interaction)
+        return
+    view = _screen(cooldowns.cooldown_embed(retry_after), [_button(texts.RETRY, again)])
+    await interaction.response.send_message(
+        embed=view["embed"], view=view["view"], ephemeral=True
+    )
+
+
+async def _my_level(deps: Deps, interaction: discord.Interaction) -> None:
+    await handle_my_exp(deps, interaction, ephemeral=True)
+
+
+async def _my_power(deps: Deps, interaction: discord.Interaction) -> None:
+    await handle_my_spec(deps, interaction, [], ephemeral=True)
+
+
+# ── 알림 ────────────────────────────────────────────────────────────────────
+
+
+async def alerts(deps: Deps, user_id: int) -> dict:
+    on = await _alerts_on(deps, user_id)
+    switches = [
+        _switch(label, f"{ALERT_ID}:{kind}", on[kind])
+        for kind, label in texts.ME_ALERTS.items()
+    ]
+    back = _back()
+    back.row = 1
+    embed = make_embed(texts.ME_ALERT_TITLE, texts.ME_ALERT_GUIDE)
+    return _screen(embed, [*switches, back])
+
+
+async def _open_alerts(deps: Deps, interaction: discord.Interaction) -> None:
+    await _show(interaction, await alerts(deps, interaction.user.id))
+
+
+async def _set_scheduler(
+    on: bool, deps: Deps, interaction: discord.Interaction
+) -> None:
+    sf, me = deps.session_factory, interaction.user.id
+    if on:
+        state = await key_state(sf, me)
+        if state is not KeyState.READY:
+            screen = _needs_key(state, texts.ME_ALERT_NEEDS_KEY, ALERT_ID)
+            await _show(interaction, screen)
+            return
+        await scheduler.turn_on(sf, me)
+    else:
+        await scheduler.clear_subscription(sf, discord_user_id=me)
+    await _open_alerts(deps, interaction)
+
+
+async def _set_alert(
+    kind: str, on: bool, deps: Deps, interaction: discord.Interaction
+) -> None:
+    change = notification.subscribe_dm if on else notification.unsubscribe_dm
+    await change(deps.session_factory, interaction.user.id, kind)
+    await _open_alerts(deps, interaction)
+
+
+# ── 참여 ────────────────────────────────────────────────────────────────────
+
+
+async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
+    """참여는 시작하기의 동의 화면에서만 한다. 여기서는 그 화면을 열거나 취소한다."""
+    sf = deps.session_factory
+    member = await news.get_member(sf, guild_id, user_id)
+    if member is None:
+        embed = make_embed(description=texts.ME_NOT_JOINED)
+        return _screen(embed, [start_button(texts.START_JOIN), _back()])
+    on = {"enhance": member.enhance_news, "destroy": member.destroy_news}
+    items = [
+        _switch(label, f"{JOIN_ID}:{kind}", on[kind])
+        for kind, label in texts.ME_JOIN_NEWS.items()
+    ]
+    items += [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
+    text = texts.ME_JOINED
+    state = await key_state(sf, user_id)
+    if state is not KeyState.READY:
+        text = texts.ME_JOIN_PAUSED
+        dead = state is KeyState.INVALID
+        items.insert(0, again_button() if dead else start_button())
+    return _screen(make_embed(description=text), items)
+
+
+async def _open_joining(deps: Deps, interaction: discord.Interaction) -> None:
+    screen = await joining(deps, interaction.guild_id, interaction.user.id)
+    await _show(interaction, screen)
+
+
+async def _set_news(
+    column: str, on: bool, deps: Deps, interaction: discord.Interaction
+) -> None:
+    await news.set_history_news(
+        deps.session_factory,
+        interaction.guild_id,
+        interaction.user.id,
+        **{column: on},
+    )
+    await _open_joining(deps, interaction)
+
+
+async def _leave(deps: Deps, interaction: discord.Interaction) -> None:
+    await news.leave(deps.session_factory, interaction.guild_id, interaction.user.id)
+    await _open_joining(deps, interaction)
+
+
+# ── API 키 ──────────────────────────────────────────────────────────────────
+
+
+def _day(at: datetime) -> str:
+    """등록한 날. 올해가 아니면 연도도 적는다."""
+    at = at.astimezone(KST)
+    day = f"{at.month}월 {at.day}일"
+    return day if at.year == datetime.now(KST).year else f"{at.year}년 {day}"
+
+
+async def key(deps: Deps, user_id: int) -> dict:
+    info = await key_info(deps.session_factory, user_id)
+    rows = [(texts.ME_KEY_STATE, _KEY_STATES[info.state])]
+    if info.state is KeyState.NONE:
+        items = [_button(texts.ME_KEY_REGISTER, OPEN_ID)]
+        # 닉네임만 등록했던 유저도 저장된 것을 스스로 지울 수 있다
+        if await service.has_saved_data(deps.session_factory, user_id):
+            items.append(_red(texts.ME_DATA_DELETE, DELETE_ID))
+    else:
+        if info.registered_at is not None:
+            rows.append((texts.ME_KEY_REGISTERED, _day(info.registered_at)))
+        change = _grey(texts.ME_KEY_CHANGE, KEY_ID)
+        if info.state is KeyState.INVALID:
+            change = again_button()
+        items = [change, _red(texts.ME_KEY_DELETE, DELETE_ID)]
+    return _screen(make_embed(texts.ME_KEY, _rows(*rows)), [*items, _back()])
+
+
+async def _open_key(deps: Deps, interaction: discord.Interaction) -> None:
+    await _show(interaction, await key(deps, interaction.user.id))
+
+
+async def _ask_delete(deps: Deps, interaction: discord.Interaction) -> None:
+    state = await key_state(deps.session_factory, interaction.user.id)
+    nothing = state is KeyState.NONE
+    embed = status.error(texts.ME_DELETE_GUIDE)
+    embed.title = texts.ME_DATA_DELETE_TITLE if nothing else texts.ME_KEY_DELETE_TITLE
+    items = [
+        _red(texts.ME_DELETE_YES, DELETE_YES_ID),
+        _grey(texts.ME_DELETE_NO, API_KEY_ID),
+    ]
+    await _show(interaction, _screen(embed, items))
+
+
+async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
+    me = interaction.user.id
+    await service.delete_user(deps.session_factory, deps.cipher, me)
+    _looks.pop(me, None)
+    await _show(interaction, _screen(status.empty(texts.ME_DELETED), [start_button()]))
+
+
+# ── 버튼과 메뉴 받기 ────────────────────────────────────────────────────────
+
+
+async def _open_home(deps: Deps, interaction: discord.Interaction) -> None:
+    await _show(interaction, await home(deps, interaction))
+    await show_merge_notice(deps, interaction)
+
+
+_STEPS: dict[str, Step] = {
+    CHARACTER_ID: _open_characters,
+    REPRESENTATIVE_ID: _pick_representative,
+    SHOW_ID: _pick_shown,
+    LEVEL_ID: partial(_compare_mine, _LEVEL_COOLDOWN, LEVEL_ID, _my_level),
+    POWER_ID: partial(_compare_mine, _POWER_COOLDOWN, POWER_ID, _my_power),
+    ALERT_ID: _open_alerts,
+    JOIN_ID: _open_joining,
+    LEAVE_ID: _leave,
+    API_KEY_ID: _open_key,
+    DELETE_ID: _ask_delete,
+    DELETE_YES_ID: _delete,
+}
+for _value, _on in (("on", True), ("off", False)):
+    _STEPS |= {
+        f"{ALERT_ID}:sch:{_value}": partial(_set_scheduler, _on),
+        f"{ALERT_ID}:sunday:{_value}": partial(
+            _set_alert, notification.KIND_SUNDAY, _on
+        ),
+        f"{ALERT_ID}:notice:{_value}": partial(
+            _set_alert, notification.KIND_NOTICE, _on
+        ),
+        f"{JOIN_ID}:enhance:{_value}": partial(_set_news, "enhance_news", _on),
+        f"{JOIN_ID}:destroy:{_value}": partial(_set_news, "destroy_news", _on),
+    }
+
+
+async def handle_home(interaction: discord.Interaction) -> None:
+    """누른 사람의 내 설정을 연다. 첫 답을 하기 전에 부른다."""
+    await _safely(interaction, _open_home, HOME_ID)
+
+
+async def handle_component(interaction: discord.Interaction) -> None:
+    """내 설정의 버튼과 메뉴면 처리한다(그 외는 무시). 표에 없는 값은 첫 화면을 연다. 봇 DM 은 #184 가 받는다."""
+    custom_id = (interaction.data or {}).get("custom_id", "")
+    if (
+        not custom_id.startswith(PREFIX)
+        or interaction.guild_id is None
+        or in_uninvited_guild(interaction)
+    ):
+        return
+    await _safely(interaction, _STEPS.get(custom_id, _open_home), HOME_ID)
+
+
+def setup(bot: discord.Client) -> None:
+    """유저 우클릭 메뉴 `메이트 설정`. 누구를 골라도 누른 사람의 내 설정을 연다."""
+
+    @bot.tree.context_menu(name=texts.ME_MENU)  # type: ignore[attr-defined]
+    @app_commands.allowed_installs(guilds=True, users=False)
+    @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
+    async def settings_menu(interaction: discord.Interaction, _user: discord.User):
+        await handle_home(interaction)

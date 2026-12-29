@@ -14,11 +14,20 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
-from sqlalchemy import ColumnElement, Select, delete, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -90,6 +99,7 @@ class CharacterInfo:
     world: str | None = (
         None  # realm 신호(ADR-0009). NULL=본서버. 목록에 챌린저스만 표기.
     )
+    excluded: bool = False  # 본인이 뺀 캐릭터. `with_excluded` 로 읽을 때만 나온다
 
 
 # ── ocid / 키 검증 (재사용) ──────────────────────────────────────────────────
@@ -350,29 +360,29 @@ def realm_representatives(characters: Sequence[CharacterInfo]) -> set[str]:
 
 
 async def _load_user_characters(
-    session: AsyncSession, discord_user_id: int
+    session: AsyncSession, discord_user_id: int, *, with_excluded: bool = False
 ) -> list[UserCharacter]:
-    """본인의 캐릭터. 뺀 캐릭터는 없다."""
-    rows = (
-        await session.execute(
-            select(UserCharacter).where(
-                UserCharacter.discord_user_id == discord_user_id,
-                UserCharacter.excluded.is_(False),
-            )
-        )
-    ).scalars()
-    return list(rows.all())
+    """본인의 캐릭터. 뺀 캐릭터는 `with_excluded` 일 때만 든다."""
+    stmt = select(UserCharacter).where(UserCharacter.discord_user_id == discord_user_id)
+    if not with_excluded:
+        stmt = stmt.where(UserCharacter.excluded.is_(False))
+    return list((await session.execute(stmt)).scalars().all())
 
 
 async def get_characters(
-    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    *,
+    with_excluded: bool = False,
 ) -> list[CharacterInfo]:
     """본인 캐릭터 목록(레벨 내림차순, 뺀 캐릭터 제외). 대표 1명은 is_representative=True."""
     async with session_factory() as session:
-        chars = await _load_user_characters(session, discord_user_id)
+        chars = await _load_user_characters(
+            session, discord_user_id, with_excluded=with_excluded
+        )
         profile = await session.get(UserProfile, discord_user_id)
     rep_ocid = profile.representative_ocid if profile is not None else None
-    rep = pick_representative(chars, rep_ocid)
+    rep = pick_representative([c for c in chars if not c.excluded], rep_ocid)
     rep_id = rep.ocid if rep is not None else None
     return [
         CharacterInfo(
@@ -381,6 +391,7 @@ async def get_characters(
             level=c.level,
             is_representative=c.ocid == rep_id,
             world=c.world,
+            excluded=c.excluded,
         )
         for c in sorted(chars, key=_auto_key)
     ]
@@ -462,6 +473,37 @@ async def exclude_characters(
     return [c.maple_nickname for c in targets], unsubscribed
 
 
+async def show_characters(
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    offered: Collection[str],
+    chosen: Collection[str],
+) -> bool:
+    """메뉴에 있던 캐릭터(offered) 중 고른 것만 남기고 나머지는 뺀다. 메뉴에 없던 캐릭터는 그대로 둔다.
+
+    하나도 안 골랐거나 메뉴나 본인 캐릭터에 없는 값이 섞였으면 아무것도 바꾸지 않고 False. 대표를 빼면
+    자동으로 돌아간다.
+    """
+    chosen = set(chosen)
+    async with session_factory() as session:
+        # 매일 갱신(`sync_characters`)과 같은 차례로 잠근다
+        profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
+        mine = await session.scalars(
+            select(UserCharacter)
+            .where(UserCharacter.discord_user_id == discord_user_id)
+            .with_for_update()
+        )
+        menu = {c.ocid: c for c in mine if c.ocid in offered}
+        if not chosen or not chosen <= menu.keys():
+            return False
+        for ocid, character in menu.items():
+            character.excluded = ocid not in chosen
+        if profile is not None and profile.representative_ocid in menu.keys() - chosen:
+            profile.representative_ocid = None
+        await session.commit()
+    return True
+
+
 async def reset_representative(
     session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> None:
@@ -473,6 +515,27 @@ async def reset_representative(
             .values(representative_ocid=None)
         )
         await session.commit()
+
+
+# 유저마다 행이 있는 테이블. 키 삭제가 모두 지운다
+_OWNED = (
+    NewsMember,
+    GuildWelcome,
+    UserNotification,
+    UserSchedulerSubscription,
+    UserExpSnapshot,
+    UserCharacter,
+    UserProfile,
+)
+
+
+async def has_saved_data(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> bool:
+    """이 유저에게 지울 것이 있는지. 키 없이 캐릭터나 알림만 있는 유저도 참이다."""
+    found = [exists().where(t.discord_user_id == discord_user_id) for t in _OWNED]
+    async with session_factory() as session:
+        return bool(await session.scalar(select(or_(*found))))
 
 
 async def delete_user(
@@ -507,15 +570,7 @@ async def delete_user(
         )
         for table in (NewsBest, NewsPending):
             await session.execute(delete(table).where(table.ocid.in_(ocids)))
-        for table in (
-            NewsMember,
-            GuildWelcome,
-            UserNotification,
-            UserSchedulerSubscription,
-            UserExpSnapshot,
-            UserCharacter,
-            UserProfile,
-        ):
+        for table in _OWNED:
             await session.execute(
                 delete(table).where(table.discord_user_id == discord_user_id)
             )
