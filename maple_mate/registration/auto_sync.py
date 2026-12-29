@@ -1,9 +1,10 @@
-"""계정의 캐릭터를 알아서 저장하고 갱신한다 (ADR-0035 결정 4, #106 #109). 본인이 고르는 화면은 없다."""
+"""계정의 캐릭터를 알아서 저장하고 갱신한다 (ADR-0035 결정 4, #106 #108 #109). 본인이 고르는 화면은 없다."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from datetime import date, datetime
 
 import discord
 from sqlalchemy import select
@@ -11,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
-from ..nexon.client import NexonClient
+from ..nexon.client import KST, NexonClient
 from ..security.crypto import KeyCipher
 from . import service
 from .models import UserCharacter, UserProfile
@@ -20,9 +21,13 @@ from .service import AccountCharacter
 
 log = logging.getLogger(__name__)
 
-# 한 사람에게 이만큼 있으면(뺀 것은 세지 않는다) 더 넣지 않는다. 지우는 것이 없어서 둔 끝이다. 캐릭터마다 매일
-# 넥슨을 부르고, 스케줄러 홈과 선택 메뉴가 25개까지 보여 준다.
+# 한 사람에게 이만큼 있으면(뺀 것은 세지 않는다) 더 넣지 않는다. 캐릭터마다 매일 넥슨을 부르고, 스케줄러 홈과
+# 선택 메뉴가 25개까지 보여 준다. 직접 등록한 것이 많거나 하루에 키를 여러 번 바꾼 사람만 닿는다.
 MAX_SAVED_CHARACTERS = 25
+
+
+def _today() -> date:
+    return datetime.now(KST).date()
 
 
 def pick_characters(
@@ -40,19 +45,49 @@ def pick_characters(
     return top
 
 
+def _leaving(
+    rows: Iterable[UserCharacter], wanted: Collection[str], *, count: bool
+) -> list[UserCharacter]:
+    """지울 행 — 서로 다른 날의 온전한 목록에서 두 번 이어서 `wanted` 에 들지 못한 자동 저장 캐릭터 (#108).
+
+    한 번 빠진 날은 `missed_on` 에 적고, 다시 들면 지운다. 넥슨이 덜 준 목록 한 번으로 캐릭터가 사라지지 않는다.
+    매일 잡이 온전한 목록을 받았을 때만(`count`) 세고 지운다. 직접 등록한 것(`pinned`)과 본인이 뺀 것
+    (`excluded`)은 남긴다 — 뺀 행을 지우면 다시 순위에 들 때 새 캐릭터로 들어와 보인다.
+    """
+    today, leaving = _today(), []
+    for row in rows:
+        if row.ocid in wanted or row.pinned or row.excluded:
+            row.missed_on = None
+        elif not count:
+            continue
+        elif row.missed_on is None:
+            row.missed_on = today
+        elif row.missed_on < today:
+            leaving.append(row)
+    return leaving
+
+
 async def sync_characters(
     *,
     nexon: NexonClient,
     cipher: KeyCipher,
     session_factory: async_sessionmaker[AsyncSession],
     discord_user_id: int,
+    daily: bool = False,
 ) -> bool:
-    """저장된 키로 계정 목록을 받아(1콜) 고른 캐릭터를 넣고, 이미 있는 캐릭터는 이름·레벨·월드를 고친다.
+    """저장된 키로 계정 목록을 받아(1콜) 저장된 캐릭터를 맞춘다. 한 트랜잭션이다.
 
-    어떤 행도 지우지 않는다 — 순위에서 밀리거나 계정에서 없어진 캐릭터를 언제 지울지는 #108 이 정한다.
-    대신 `MAX_SAVED_CHARACTERS` 까지만 넣는다. 목록을 받지 못했거나 일부라도 깨져서 왔거나 그 사이 키를
-    지웠으면 아무것도 바꾸지 않고 False.
+    고른 캐릭터(`pick_characters`)를 `MAX_SAVED_CHARACTERS` 까지 넣고, 이미 있는 캐릭터는 이름·레벨·월드를
+    고친다. 고른 것에 들지 못한 캐릭터는 매일 잡(`daily`)에서만 `_leaving` 이 가려 지운다 — 키를 등록할 때도
+    세면 몇 분 사이에 두 번이 된다. 목록을 받지 못했거나 일부라도 깨져서 왔거나 그 사이 키를 지우거나 바꿨으면
+    아무것도 바꾸지 않고 False.
     """
+    async with session_factory() as session:
+        key = await session.scalar(
+            select(UserProfile.api_key_encrypted).where(
+                UserProfile.discord_user_id == discord_user_id
+            )
+        )
     account, _ = await service.fetch_account_characters(
         nexon=nexon,
         cipher=cipher,
@@ -62,16 +97,22 @@ async def sync_characters(
     if account is None:
         return False
     async with session_factory() as session:
-        # 키 삭제와 겹치면 지운 사람의 캐릭터가 되살아난다. 프로필을 잠그고 다시 본다.
+        # 키 삭제와 겹치면 지운 사람의 캐릭터가 되살아나고, 키 교체와 겹치면 옛 목록으로 새 계정의 캐릭터를 센다.
+        # 프로필을 잠그고 다시 본다.
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
-        if profile is None or profile.api_key_encrypted is None:
+        if profile is None or profile.api_key_encrypted != key:
             return False
         rows = await session.scalars(
-            select(UserCharacter).where(
-                UserCharacter.discord_user_id == discord_user_id
-            )
+            select(UserCharacter)
+            .where(UserCharacter.discord_user_id == discord_user_id)
+            .with_for_update()
         )
         saved = {row.ocid: row for row in rows}
+        # 레벨이나 월드를 못 읽었거나 레벨이 엇갈린 캐릭터가 하나라도 있으면 순위가 틀릴 수 있다
+        whole = all(
+            c.level is not None and c.world is not None and not c.mixed_level
+            for c in account
+        )
         # 레벨이나 월드를 못 읽었으면 저장된 값을 쓴다. 고를 때도 그 값으로 본다.
         account = [
             c.filled(level=row.level, world=row.world)
@@ -84,7 +125,14 @@ async def sync_characters(
                 row.maple_nickname, row.level, row.world = c.nickname, c.level, c.world
         excluded = {ocid for ocid, row in saved.items() if row.excluded}
         picked = pick_characters(account, excluded)
-        room = max(MAX_SAVED_CHARACTERS - (len(saved) - len(excluded)), 0)
+        wanted = {c.ocid for c in picked} | {profile.representative_ocid}
+        # 고른 것이 없으면(빈 목록, 모두 뺀 계정) 세지 않는다. 남은 캐릭터까지 사라진다.
+        count = daily and whole and bool(picked)
+        leaving = _leaving(saved.values(), wanted, count=count)
+        for row in leaving:
+            await session.delete(row)
+        visible = len(saved) - len(excluded) - len(leaving)
+        room = max(MAX_SAVED_CHARACTERS - visible, 0)
         new = [c for c in picked if c.ocid not in saved][:room]
         if new:
             await session.execute(
@@ -131,6 +179,7 @@ async def run_account_sync_job(bot: discord.Client, deps: Deps) -> None:
                 cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 discord_user_id=user_id,
+                daily=True,
             )
         except Exception:  # 한 명의 오류가 다음 사람의 갱신을 막지 않는다
             log.exception("캐릭터 갱신 실패 (user=%s)", user_id)
