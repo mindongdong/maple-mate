@@ -1,4 +1,6 @@
-"""넥슨을 부르는 클릭의 간격과, 조회 중인 클릭의 겹침 막기 (ADR-0034).
+"""너무 자주 누르는 것과 채널 도배, 조회 중인 클릭의 겹침 막기 (ADR-0034, #142).
+
+넥슨 호출은 클릭 수가 아니라 받은 값과 실패를 기억하는 시간(`data.py`)이 묶는다.
 
 메모리에만 둔다. 재시작으로 사라져도 된다.
 """
@@ -10,7 +12,12 @@ from contextlib import contextmanager
 
 import discord
 
-from ..bot.cooldowns import ComponentCooldown
+from ..bot.cooldowns import (
+    ComponentCooldown,
+    first_wait,
+    per_channel,
+    per_guild,
+)
 
 
 class TooSoon(Exception):
@@ -19,8 +26,24 @@ class TooSoon(Exception):
         self.retry_after = retry_after
 
 
+# 화면을 그리는 모든 명령과 버튼. 한 사람이 쉬지 않고 눌러도 서버의 몫은 남는다.
+_ACTIONS = ComponentCooldown(20.0, 10), ComponentCooldown(60.0, 60, per_guild)
+# 채널에 공개로 올리는 카드와 초대 글
+_POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
 _cooldowns: dict[str, ComponentCooldown] = {}  # 분야 → 유저별 간격
 _busy: set[tuple[int, int]] = set()  # 조회 중인 (메시지, 유저)
+
+
+def act(interaction: discord.Interaction) -> None:
+    """화면 하나를 센다. 너무 잦으면 TooSoon."""
+    retry_after = first_wait(interaction, *_ACTIONS)
+    if retry_after is not None:
+        raise TooSoon(retry_after)
+
+
+def post(interaction: discord.Interaction) -> float | None:
+    """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다."""
+    return first_wait(interaction, *_POSTS)
 
 
 def spend(interaction: discord.Interaction, field: str, per: float) -> None:

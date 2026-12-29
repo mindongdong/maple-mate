@@ -23,6 +23,7 @@ from maple_mate.registration.auto_sync import pick_characters
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import CharacterInfo, KeyRegisterResult
+from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.security.crypto import KeyCipher
 
@@ -652,6 +653,55 @@ async def test_the_merge_notice_follows_the_screen(server, account):
     assert len(account.merge_notices) == 1
 
 
+# ── 서버마다의 한도 (#142) ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def undrawn(monkeypatch):
+    async def render_list(*args):
+        return b"png"
+
+    monkeypatch.setattr(start, "render_list", render_list)
+
+
+async def test_a_server_can_not_submit_keys_without_end(server, account, undrawn):
+    for user_id in range(100, 130):
+        click = await _submit(server, user_id=user_id)
+        assert start.JOIN_ID in custom_ids(click.result).values()
+    checked, account.saved = account.verified, []
+    held = await _submit(server, user_id=130, at=1)
+    assert held.steps == ["change"] and "잠시 뒤에" in _text(held.result)
+    assert custom_ids(held.result) == {"다시 시도": start.KEY_ID}
+    assert account.verified == checked and account.saved == []
+    assert 130 not in server.has_key
+    later = await _submit(server, user_id=130, at=61)
+    assert start.JOIN_ID in custom_ids(later.result).values()
+
+
+async def test_a_server_can_not_open_the_start_without_end(server, account, undrawn):
+    server.has_key |= {*range(100, 131)}
+    for user_id in range(100, 130):
+        click = await _press(server, start.OPEN_ID, user_id=user_id)
+        assert start.JOIN_ID in custom_ids(click.result).values()
+    held = await _press(server, start.OPEN_ID, user_id=130, at=1)
+    assert held.steps == ["change"] and "잠시 뒤에" in _text(held.result)
+    assert custom_ids(held.result) == {"다시 시도": start.OPEN_ID}
+
+
+async def test_one_person_does_not_keep_others_from_starting(server, account, undrawn):
+    """한 사람이 1분 내내 누르고 넣어도 다른 사람은 바로 시작한다."""
+    account.key_answer = 400, "OPENAPI00005"
+    server.has_key.add(ME)
+    for second in range(60):
+        await _submit(server, at=second)
+        await _press(server, start.OPEN_ID, at=second)
+    account.key_answer = None
+    friend = await _submit(server, user_id=100, at=59)
+    assert start.JOIN_ID in custom_ids(friend.result).values()
+    opened = await _press(server, start.OPEN_ID, user_id=100, at=59)
+    assert start.JOIN_ID in custom_ids(opened.result).values()
+
+
 # ── 봇 DM — 스케줄러의 시작 (#185) ──────────────────────────────────────────
 
 _HOME = {"새로고침": "mm:sch:refresh"}
@@ -768,3 +818,25 @@ async def test_a_failure_in_the_bot_dm_can_be_retried_there(
     click = await _in_dm(server, start.SUBMIT_ID, at=10)
     assert _text(click.result) == texts.BROKEN
     assert custom_ids(click.result) == {"다시 시도": start.OPEN_ID}
+
+
+async def test_opening_shares_the_interval_with_the_scheduler(server, account):
+    """키가 없어도 누를 때마다 새 메시지가 오므로 `/스케줄러` 와 함께 5초에 하나만 연다 (#142)."""
+    opened = await _in_dm(server, start.OPEN_ID)
+    assert opened.result["ephemeral"] is False
+    held = await _in_dm(server, start.OPEN_ID, at=2)
+    assert held.steps == ["send"] and held.result["ephemeral"] is True
+    assert custom_ids(held.result) == {"다시 시도": start.OPEN_ID}
+    other = await _in_dm(server, scheduler.OPEN_ID, at=4)  # 시작하기는 받지 않는다
+    await scheduler.handle_component(other)
+    assert other.steps == ["send"] and other.result["ephemeral"] is True
+    assert account.homes == []
+    later = await _in_dm(server, start.OPEN_ID, at=6)
+    assert later.result["ephemeral"] is False
+
+
+async def test_people_in_the_bot_dm_do_not_share_the_limit(server, account):
+    for user_id in range(100, 135):
+        for custom_id in (start.SUBMIT_ID, start.OPEN_ID):
+            click = await _in_dm(server, custom_id, user_id=user_id)
+            assert custom_ids(click.result) == _HOME

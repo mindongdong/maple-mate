@@ -345,7 +345,7 @@ async def test_moving_between_screens_never_waits(mine, press):
 
 async def test_opening_again_uses_the_values_at_hand(mine, press):
     await press()
-    opened = await press("mm:sch:open", at=1)
+    opened = await press("mm:sch:open", at=6)
     assert opened.steps == ["send", "edit"] and _states(mine) == 3
     assert mine.merge_notices == 1  # 키 통합 안내는 새로 열 때만 (#109)
 

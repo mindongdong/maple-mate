@@ -26,6 +26,8 @@ _OPTIONAL_INT_KEYS = ("DEV_GUILD_ID",)
 # 앱 키 넥슨 호출 간격(초). 개발단계 기본 0.25(4/s), 서비스단계 등록 후 0.02 로 하향(ADR-0004).
 _NEXON_THROTTLE_KEY = "NEXON_THROTTLE"
 DEFAULT_NEXON_THROTTLE = 0.25
+# `/비교` 의 값 미리 받기. 하루 1,000회인 개발 단계 앱 키에서는 0 으로 끈다(#142).
+_COMPARE_WARM_KEY = "COMPARE_WARM"
 
 
 class ConfigError(RuntimeError):
@@ -55,6 +57,7 @@ class Config:
     admin_channel_id: int
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
+    compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -102,6 +105,11 @@ class Config:
             except ValueError:
                 invalid.append(_NEXON_THROTTLE_KEY)
 
+        # 선택 스위치: 비어 있으면 켠다. 0 과 1 만 받는다.
+        warm = (env.get(_COMPARE_WARM_KEY) or "").strip() or "1"
+        if warm not in ("0", "1"):
+            invalid.append(_COMPARE_WARM_KEY)
+
         if missing or invalid:
             raise ConfigError(missing, invalid)
 
@@ -114,6 +122,7 @@ class Config:
             admin_channel_id=ints["ADMIN_CHANNEL_ID"],
             dev_guild_id=opt_ints["DEV_GUILD_ID"],
             nexon_throttle=nexon_throttle,
+            compare_warm=warm == "1",
         )
 
 

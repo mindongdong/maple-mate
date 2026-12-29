@@ -89,6 +89,8 @@ async def handle_versus(
     async def meet(ctx: Context, values: list[str]) -> Screen | Notice:
         return await pair.meet(ctx, member)
 
+    users = interaction.user.id, member.id
+    interaction.extras["retry"] = ids.pair_id("power", None, users)
     await respond.post(interaction, partial(_open, deps, interaction, meet, []))
 
 

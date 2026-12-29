@@ -302,9 +302,11 @@ async def test_characters_that_are_gone_are_not_shown(load, nexon, clock):
 
 
 async def test_the_half_hourly_job_forgets_old_values(monkeypatch):
+    """미리 받기를 끈 봇에서도 지운다(#142)."""
     done = []
+    deps = SimpleNamespace(config=SimpleNamespace(compare_warm=False))
     monkeypatch.setattr(fetch, "forget_old", lambda: done.append(True))
-    await warm.run_warm_job(SimpleNamespace(guilds=[]), SimpleNamespace())
+    await warm.run_warm_job(SimpleNamespace(guilds=[]), deps)
     assert done == [True]
 
 

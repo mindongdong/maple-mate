@@ -42,6 +42,9 @@ _MODAL_TIMEOUT = 600.0
 
 _SUBMIT_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
 _OPEN_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
+# 서버마다 1분에 받는 수. 한 사람은 5초 간격이라 혼자서는 다 쓰지 못한다.
+_SUBMITS_IN_GUILD = cooldowns.ComponentCooldown(60.0, 30, cooldowns.per_guild)
+_OPENS_IN_GUILD = cooldowns.ComponentCooldown(60.0, 30, cooldowns.per_guild)
 
 Step = Callable[[Deps, discord.Interaction], Awaitable[None]]
 
@@ -176,10 +179,13 @@ async def _safely(
 
 
 async def _too_soon(
-    interaction: discord.Interaction, cooldown: cooldowns.ComponentCooldown, again: str
+    interaction: discord.Interaction,
+    cooldown: cooldowns.ComponentCooldown,
+    again: str,
+    *more: cooldowns.ComponentCooldown,
 ) -> bool:
-    """넥슨을 부르기 전의 간격. 아직이면 안내하고 True."""
-    retry_after = cooldown.retry_after(interaction)
+    """넥슨을 부르기 전의 간격. 아직이면 안내하고 True. again = `다시 시도` 가 여는 곳."""
+    retry_after = cooldowns.first_wait(interaction, cooldown, *more)
     if retry_after is None:
         return False
     embed = cooldowns.cooldown_embed(retry_after)
@@ -225,10 +231,17 @@ async def _sync(deps: Deps, user_id: int) -> bool:
 
 
 async def _open(deps: Deps, interaction: discord.Interaction) -> None:
+    from ..scheduler.commands import _OPEN_COOLDOWNS  # 순환 import 회피
+
+    # 봇 DM 에서는 키가 없어도 누를 때마다 새 메시지가 하나 온다. `/스케줄러` 와 함께 센다(#142).
+    if interaction.guild_id is None and await _too_soon(
+        interaction, _OPEN_COOLDOWNS[None], OPEN_ID
+    ):
+        return
     if await stage_of(deps, interaction) is Standing.NO_KEY:
         await _ask_for_key(deps, interaction)
         return
-    if await _too_soon(interaction, _OPEN_COOLDOWN, OPEN_ID):
+    if await _too_soon(interaction, _OPEN_COOLDOWN, OPEN_ID, _OPENS_IN_GUILD):
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
     me = interaction.user.id
@@ -258,7 +271,7 @@ def _typed_key(interaction: discord.Interaction) -> str:
 async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
     # 비교가 실패했을 때의 `다시 시도`. 입력창 제출은 버튼으로 다시 누를 수 없다.
     interaction.extras["retry"] = ids.compare_id("power", None)
-    if await _too_soon(interaction, _SUBMIT_COOLDOWN, KEY_ID):
+    if await _too_soon(interaction, _SUBMIT_COOLDOWN, KEY_ID, _SUBMITS_IN_GUILD):
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
     result = await service.register_key(
