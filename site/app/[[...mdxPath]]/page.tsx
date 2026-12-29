@@ -8,7 +8,8 @@ export async function generateMetadata(props: {
 }) {
   const params = await props.params
   const { metadata } = await importPage(params.mdxPath)
-  return metadata
+  if (params.mdxPath) return metadata
+  return { ...metadata, title: { absolute: metadata.title } } // 첫 화면의 제목에는 이름이 이미 있다
 }
 
 const Wrapper = getMDXComponents().wrapper

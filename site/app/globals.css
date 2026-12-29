@@ -1,82 +1,84 @@
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import './tokens.css';
 
-/* ---- Pretendard 를 사이트 본문 폰트로 (Nextra 기본 위에) ---- */
-html,
-body {
-  font-family: var(--font-base);
+/* 머리, 메뉴, 목차, 바닥은 Nextra 의 것이다. 여기서는 폭만 맞추고 색은 layout.tsx 의 Head 가 정한다. */
+
+/* Head 가 이 파일 뒤에 :root 로 90rem 을 넣으므로 더 센 선택자로 적는다 */
+html:root {
+  --nextra-content-width: 1120px;
 }
-/* 랜딩 100vw full-bleed 섹션의 가로 스크롤 방지. clip 은 scroll container 를
-   만들지 않아 Nextra sticky 네비를 깨지 않는다(overflow:hidden 과 다름). */
+
+/* 첫 화면의 띠가 100vw 라서 생기는 가로 스크롤을 막는다. clip 은 머리의 sticky 를 깨지 않는다. */
 html {
   overflow-x: clip;
 }
-:root {
-  --nextra-font-sans: var(--font-base);
+body {
+  background: var(--bg-base);
+  color: var(--tx-primary);
+  font-family: var(--font-base);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
-code,
-kbd,
-pre,
-.nextra-code {
-  font-family: var(--font-mono);
-}
-
-/* ---- Nextra 크롬을 브랜드 틸에 정렬 (링크·활성 상태) ---- */
-:root {
-  --nextra-primary-hue: 184deg;
-  --nextra-primary-saturation: 82%;
-  --nextra-primary-lightness: 28%;
-}
-.dark {
-  --nextra-primary-hue: 180deg;
-  --nextra-primary-saturation: 50%;
-  --nextra-primary-lightness: 58%;
+:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 3px;
 }
 
-/* ---- 마케팅(랜딩) 페이지는 풀폭 · 본문 여백/타이포 초기화 없이 컴포넌트가 담당 ---- */
-.mm-landing {
-  max-width: none;
-}
-
-/* 플랫 뉴트럴 노트 박스 (탈-클로드 · 좌측 색바 없음) */
-.mm-note {
+.mm-logo {
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 13px 15px;
-  margin: 18px 0;
-  font-size: 14px;
-  line-height: 1.65;
-  color: var(--tx-secondary);
-}
-.mm-note-icon {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--tx-muted);
-}
-.mm-note-body > :first-child { margin-top: 0; }
-.mm-note-body > :last-child { margin-bottom: 0; }
-
-/* 스크린샷 이미지(진짜 PNG) — 프레임 안에서 폭 맞춤 */
-.mm-shot-img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: var(--radius-sm);
-}
-
-/* 공통 유틸 */
-.mm-eyebrow {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 20px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+}
+.nextra-navbar nav,
+div:has(> footer) > * {
+  padding-right: 32px;
+  padding-left: 32px;
+}
+.nextra-navbar nav > div a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--tx-secondary);
+  font-size: 15px;
+}
+.nextra-navbar nav > div a:hover,
+.nextra-navbar nav > div a[aria-current] {
   color: var(--teal);
+}
+.nextra-navbar nav > div a[aria-current] {
+  font-weight: 700;
+}
+.nextra-mobile-nav li > a {
+  align-items: center;
+  min-height: 44px;
+  font-size: 16px;
+}
+.nextra-hamburger {
+  min-width: 44px;
+  min-height: 44px;
+}
+.nextra-hamburger svg {
+  margin: auto;
+}
+.nextra-toc a:hover {
+  color: var(--teal);
+}
+div:has(> footer) {
+  border-top: 1px solid var(--border);
+  background: var(--bg-base);
+}
+footer {
+  color: var(--tx-muted);
+  font-size: 14px;
+}
+
+@media (max-width: 720px) {
+  .nextra-navbar nav,
+  div:has(> footer) > * {
+    padding-right: 20px;
+    padding-left: 20px;
+  }
 }

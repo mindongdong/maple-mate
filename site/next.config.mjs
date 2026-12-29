@@ -9,4 +9,8 @@ const withNextra = nextra({
 export default withNextra({
   reactStrictMode: true,
   // KO 전용: i18n 미설정 (website-docs-plan 미니결정)
+  // 옛 봇 메시지의 버튼이 여는 주소. 지우지 않는다
+  redirects: async () => [
+    { source: '/tutorial', destination: '/getting-started', permanent: true },
+  ],
 })

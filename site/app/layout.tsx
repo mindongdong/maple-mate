@@ -4,12 +4,13 @@ import { Head } from 'nextra/components'
 import { getPageMap } from 'nextra/page-map'
 import 'nextra-theme-docs/style.css'
 import './globals.css'
-import './embeds.css'
-import './hero.css'
-import './commands.css'
+import './parts.css'
+import './landing.css'
+import './doc.css'
 import { MushroomMark } from '@/components/Mushroom'
 import {
   GITHUB_URL,
+  PAGE_BG,
   SITE_DESCRIPTION,
   SITE_NAME,
   SITE_TAGLINE,
@@ -47,17 +48,8 @@ export const metadata: Metadata = {
 const navbar = (
   <Navbar
     logo={
-      <span
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 9,
-          fontWeight: 800,
-          fontSize: 19,
-          letterSpacing: '-0.02em',
-        }}
-      >
-        <MushroomMark size={26} />
+      <span className="mm-logo">
+        <MushroomMark size={30} />
         {SITE_NAME}
       </span>
     }
@@ -67,15 +59,8 @@ const navbar = (
 
 const footer = (
   <Footer>
-    <div style={{ fontSize: 13, lineHeight: 1.7 }}>
-      <div style={{ fontWeight: 700 }}>
-        {SITE_NAME} · {SITE_TAGLINE}
-      </div>
-      <div style={{ color: 'var(--tx-muted)', marginTop: 4 }}>
-        메이플스토리 및 관련 자산의 저작권은 넥슨에 있습니다. 데이터는 넥슨
-        오픈 API 를 통해 제공됩니다.
-      </div>
-    </div>
+    메이플스토리 및 관련 자산의 저작권은 넥슨에 있습니다. 데이터는 넥슨 오픈 API를 통해
+    제공됩니다.
   </Footer>
 )
 
@@ -92,6 +77,7 @@ export default async function RootLayout({
           saturation: { light: 82, dark: 50 },
           lightness: { light: 28, dark: 58 },
         }}
+        backgroundColor={PAGE_BG}
       />
       <body>
         <Layout
@@ -102,7 +88,6 @@ export default async function RootLayout({
           darkMode
           nextThemes={{ defaultTheme: 'system' }}
           themeSwitch={{ dark: '다크', light: '라이트', system: '시스템' }}
-          sidebar={{ defaultMenuCollapseLevel: 1, toggleButton: true }}
           toc={{ float: true, title: '이 페이지', backToTop: '맨 위로' }}
           search={null}
           copyPageButton={false}

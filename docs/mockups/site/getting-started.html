@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시작하기 · 메이트</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+<link rel="stylesheet" href="site.css">
+<script>
+  document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
+</script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 바로가기</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="logo" href="index.html"><img src="../../../site/public/mascot.png" alt="" width="30" height="30">메이트</a>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="nav" onclick="this.setAttribute('aria-expanded', document.getElementById('nav').classList.toggle('open'))">메뉴</button>
+    <nav class="nav" id="nav" aria-label="쪽">
+      <a href="getting-started.html" class="now" aria-current="page">시작하기</a>
+      <a href="commands.html">명령과 버튼</a>
+      <a href="privacy.html">개인정보·보안</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap doc">
+  <div class="body">
+    <div class="part">
+      <h1>시작하기</h1>
+      <p class="lead">서버에 초대하고, 키를 한 번 등록하고, 참여를 누르면 끝나요.</p>
+
+    </div>
+    <section class="part" id="invite">
+      <h2>서버에 초대하기</h2>
+<p>서버 관리 권한이 있는 사람이 한 번만 초대하면 돼요.</p>
+<div class="actions"><a class="btn main" href="https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&amp;scope=bot%20applications.commands&amp;permissions=52224">서버에 초대하기</a></div>
+<div class="pair keep">
+<figure class="shot">
+  <a href="../../../site/public/shots/invite-1.png"><img src="../../../site/public/shots/invite-1.png" alt="디스코드의 봇 초대 화면. 서버를 고르는 칸이 있다" width="948" height="1268" loading="lazy"></a>
+  <figcaption>① 서버를 고르고 계속하기</figcaption>
+</figure>
+<figure class="shot">
+  <a href="../../../site/public/shots/invite-2.png"><img src="../../../site/public/shots/invite-2.png" alt="디스코드의 봇 권한 확인 화면. 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부" width="948" height="1268" loading="lazy"></a>
+  <figcaption>② 권한 네 가지를 보고 승인</figcaption>
+</figure>
+</div>
+<p>초대하면 메이트가 환영 메시지를 올려요. 거기에서 소식을 올릴 채널을 골라 주세요.</p>
+    </section>
+    <section class="part" id="start">
+      <h2>시작하기 버튼</h2>
+<ol class="list">
+<li>환영 메시지의 <code>시작하기</code>를 눌러요. <code class="cmd">/비교</code>를 처음 불러도 나와요.</li>
+<li><code>API 키 입력</code>을 누르고 키를 붙여 넣어요.</li>
+<li>불러온 캐릭터를 보고 <code>참여하기</code>를 눌러요.</li>
+</ol>
+<p class="tip">입력창과 결과는 나만 볼 수 있어요.</p>
+<figure class="shot">
+  <a href="cards/characters.png"><img src="cards/characters.png" alt="핑크빈, 돌의정령, 주황버섯이 나란히 선 내 캐릭터 카드" width="1560" height="832" loading="lazy"></a>
+  <figcaption>레벨이 높은 캐릭터부터 알아서 가져오고 계속 갱신해요</figcaption>
+</figure>
+    </section>
+    <section class="part" id="api-key">
+      <h2>API 키 발급</h2>
+<ol class="list">
+<li><a href="https://openapi.nexon.com">openapi.nexon.com</a>에 넥슨 계정으로 로그인해요.</li>
+<li>마이 페이지의 애플리케이션 등록에서 아래처럼 채워요.</li>
+<li>애플리케이션 목록에서 방금 만든 것을 열고 API Key를 복사해요.</li>
+<li>디스코드로 돌아와 <code>API 키 입력</code>에 붙여 넣어요.</li>
+</ol>
+<table>
+<thead><tr><th scope="col">항목</th><th scope="col">입력값</th></tr></thead>
+<tbody>
+<tr><td>게임 선택</td><td>메이플스토리</td></tr>
+<tr><td>애플리케이션 타입</td><td><strong>서비스 단계</strong></td></tr>
+<tr><td>대표 언어</td><td>한국어</td></tr>
+<tr><td>출시할 서비스명</td><td>메이트</td></tr>
+<tr><td>서비스 소개</td><td>스케줄러 기능 및 큐브, 스타포스 내역 조회</td></tr>
+<tr><td>개발 환경</td><td>기타 (Pc App, 서버간 통신 등)</td></tr>
+<tr><td>URL 정보</td><td>https://maplemate.site/</td></tr>
+</tbody>
+</table>
+<p class="tip">키는 암호화해서 보관해요. 자세한 것은 <a href="privacy.html">개인정보·보안</a>에 있어요.</p>
+    </section>
+    <section class="part" id="compare">
+      <h2>비교하기</h2>
+<p>채널에서 <code class="cmd">/비교</code>를 부르면 전투력 카드가 올라와요. 버튼으로 레벨, 강화 운, 아이템을 바꿔 봐요.</p>
+<div class="pair">
+<figure class="shot">
+  <a href="cards/compare.png"><img src="cards/compare.png" alt="1, 2, 3위가 시상대에 선 전투력 카드" width="1560" height="900" loading="lazy"></a>
+  <figcaption>전투력은 1·2·3위가 시상대에</figcaption>
+</figure>
+<figure class="shot">
+  <a href="cards/level.png"><img src="cards/level.png" alt="주황버섯, 돌의정령, 핑크빈이 레벨 순서로 선 카드" width="1560" height="840" loading="lazy"></a>
+  <figcaption>레벨은 바로 위아래 친구와</figcaption>
+</figure>
+</div>
+<p>친구를 우클릭하고 앱에서 <code>나와 비교</code>를 고르면 둘만 비교해요.</p>
+    </section>
+    <section class="part" id="news">
+      <h2>소식</h2>
+<table>
+<thead><tr><th scope="col">때</th><th scope="col">올라오는 소식</th></tr></thead>
+<tbody>
+<tr><td>바로</td><td>역전, 다시 역전, 추격, 벌리기, 20성 이상 성공, 레전드리, 20성 이상에서 파괴</td></tr>
+<tr><td>하루 한 번<br><small>오전 10시</small></td><td>레벨업(본서버 285, 챌린저스 280부터)과 레벨·유니온·전투력 업적</td></tr>
+</tbody>
+</table>
+<figure class="shot">
+  <a href="cards/news.png"><img src="cards/news.png" alt="핑크빈이 돌의정령을 앞질러 1위가 된 역전 소식 카드" width="1560" height="840" loading="lazy"></a>
+  <figcaption>순위가 바뀐 순간에 올라오는 소식</figcaption>
+</figure>
+<p>소식이 없는 날은 보내지 않아요.</p>
+    </section>
+    <section class="part" id="settings">
+      <h2>내 설정</h2>
+<p>소식과 환영 메시지의 <code>내 설정</code>을 누르거나, 아무나 우클릭하고 앱에서 <code>메이트 설정</code>을 골라요. 나만 볼 수 있어요.</p>
+<ul class="list">
+<li>대표 캐릭터 바꾸기, 캐릭터 빼기</li>
+<li>스케줄러·공지·썬데이 DM 알림</li>
+<li>강화 소식과 파괴 소식 끄기, 참여 취소</li>
+<li>키 바꾸기, 키 삭제</li>
+</ul>
+    </section>
+    <section class="part" id="scheduler">
+      <h2>혼자 쓰기</h2>
+<ol class="list">
+<li>메이트를 내 계정에 추가해요.</li>
+<li>봇 DM에서 <code class="cmd">/스케줄러</code>를 불러요.</li>
+<li>API 키를 한 번 등록해요. 서버에서 이미 했으면 건너뛰어요.</li>
+</ol>
+<div class="actions"><a class="btn" href="https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&amp;integration_type=1&amp;scope=applications.commands">내 계정에 추가</a></div>
+<figure class="shot">
+  <a href="cards/scheduler.png"><img src="cards/scheduler.png" alt="캐릭터 셋의 남은 일일, 주간, 보스 수를 보여 주는 스케줄러 카드" width="1560" height="856" loading="lazy"></a>
+  <figcaption>캐릭터마다 오늘 남은 것이 몇 개인지 보여요</figcaption>
+</figure>
+<p>메이트가 있는 서버에 함께 있으면 매일 정한 시각에 DM으로도 알려 드려요. 처음에는 21시예요.</p>
+    </section>
+  </div>
+  <nav class="toc" aria-label="이 페이지">
+    <b>이 페이지</b>
+    <a href="#invite">서버에 초대하기</a>
+    <a href="#start">시작하기 버튼</a>
+    <a href="#api-key">API 키 발급</a>
+    <a href="#compare">비교하기</a>
+    <a href="#news">소식</a>
+    <a href="#settings">내 설정</a>
+    <a href="#scheduler">혼자 쓰기</a>
+  </nav>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>메이플스토리 및 관련 자산의 저작권은 넥슨에 있습니다. 데이터는 넥슨 오픈 API를 통해 제공됩니다.</p>
+    <button class="theme" type="button" onclick="document.documentElement.classList.toggle('dark')">밝기 바꾸기</button>
+  </div>
+</footer>
+</body>
+</html>

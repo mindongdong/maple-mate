@@ -1,0 +1,136 @@
+/* 문서 세 쪽 (시안: docs/mockups/site/). 목차가 있는 쪽이 문서다. */
+
+.nextra-toc {
+  width: 216px;
+  padding-top: 32px;
+}
+.nextra-toc + article {
+  max-width: 856px;
+  margin-right: auto;
+  padding: 56px 64px 88px 32px;
+  color: var(--tx-primary);
+}
+.nextra-toc + article main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  font-size: 16px;
+  line-height: 1.7;
+}
+.nextra-toc + article main > * {
+  margin-top: 0;
+}
+.nextra-toc + article h1 {
+  color: var(--tx-primary);
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.nextra-toc + article h2 {
+  margin-top: 38px;
+  padding: 0;
+  border: 0;
+  color: var(--tx-primary);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.nextra-toc + article :is(ol, ul) {
+  margin: 0;
+  padding-left: 24px;
+}
+.nextra-toc + article li {
+  margin: 0;
+}
+.nextra-toc + article li + li {
+  margin-top: 8px;
+}
+.nextra-toc + article small {
+  color: var(--tx-muted);
+  font-size: 14px;
+}
+.nextra-toc + article main a:not(.mm-btn) {
+  color: var(--teal);
+}
+.nextra-toc + article main a:not(.mm-btn):hover {
+  color: var(--teal-hover);
+}
+
+/* 두 칸 표. 휴대폰에서도 옆으로 밀지 않고 읽는다 */
+.nextra-toc + article table {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+.nextra-toc + article tr {
+  border: 0;
+  background: none;
+}
+.nextra-toc + article :is(th, td) {
+  padding: 11px 12px 11px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.nextra-toc + article th {
+  color: var(--tx-muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+.nextra-toc + article th:first-child {
+  width: 32%;
+}
+.nextra-toc + article .mm-wide th:first-child {
+  width: 44%;
+}
+
+.nextra-toc + article .mm-lead {
+  color: var(--tx-secondary);
+  font-size: 18px;
+}
+.mm-tip,
+.mm-facts {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+.mm-facts {
+  padding: 20px 24px;
+}
+.nextra-toc + article .mm-tip {
+  padding: 14px 18px;
+  color: var(--tx-secondary);
+  font-size: 15px;
+}
+.mm-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 20px;
+}
+
+@media (max-width: 720px) {
+  .nextra-toc + article {
+    padding: 36px 20px 64px;
+  }
+  .nextra-toc + article h1 {
+    font-size: 30px;
+  }
+  .nextra-toc + article h2 {
+    margin-top: 30px;
+    font-size: 22px;
+  }
+  .nextra-toc + article .mm-lead {
+    font-size: 16px;
+  }
+  .mm-pair {
+    grid-template-columns: 1fr;
+  }
+  .mm-pair--keep {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+}

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개인정보·보안 · 메이트</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+<link rel="stylesheet" href="site.css">
+<script>
+  document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
+</script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 바로가기</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="logo" href="index.html"><img src="../../../site/public/mascot.png" alt="" width="30" height="30">메이트</a>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="nav" onclick="this.setAttribute('aria-expanded', document.getElementById('nav').classList.toggle('open'))">메뉴</button>
+    <nav class="nav" id="nav" aria-label="쪽">
+      <a href="getting-started.html">시작하기</a>
+      <a href="commands.html">명령과 버튼</a>
+      <a href="privacy.html" class="now" aria-current="page">개인정보·보안</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap doc">
+  <div class="body">
+    <div class="part">
+      <h1>개인정보·보안</h1>
+      <p class="lead">비교와 소식에 필요한 것만 저장해요.</p>
+<div class="facts"><ul class="list">
+<li>API 키는 암호화해서 보관해요.</li>
+<li>참여를 누른 서버에만 내 캐릭터가 보여요.</li>
+<li>키를 삭제하면 캐릭터와 기록도 함께 지워져요.</li>
+</ul></div>
+    </div>
+    <section class="part" id="store">
+      <h2>저장하는 것</h2>
+<table>
+<thead><tr><th scope="col">데이터</th><th scope="col">쓰는 곳</th></tr></thead>
+<tbody>
+<tr><td>디스코드 ID</td><td>유저, 서버, 채널 구분</td></tr>
+<tr><td>캐릭터</td><td>닉네임, 식별자, 레벨, 월드. 레벨이 높은 10개와 챌린저스에서 가장 높은 1개</td></tr>
+<tr><td>API 키</td><td>넥슨에서 내 기록 조회. 암호화해서 저장</td></tr>
+<tr><td>레벨과 경험치 기록</td><td>레벨 비교와 소식</td></tr>
+<tr><td>스타포스·잠재 기록</td><td>강화 운과 강화 소식</td></tr>
+<tr><td>참여와 알림 설정</td><td>비교할 친구와 보낼 알림 고르기</td></tr>
+<tr><td>오류 기록</td><td>고장을 찾아 고치기</td></tr>
+<tr><td>사용 횟수</td><td>날짜, 항목, 횟수만. 누가 썼는지는 저장하지 않아요</td></tr>
+</tbody>
+</table>
+    </section>
+    <section class="part" id="key">
+      <h2>API 키 보관</h2>
+<ul class="list">
+<li>키는 나만 보는 입력창으로만 받아요.</li>
+<li>Fernet 방식으로 암호화해서 저장해요. 푸는 키는 데이터베이스 밖에 따로 둬요.</li>
+<li>넥슨에 조회할 때만 잠깐 풀고, 로그에 남기지 않아요.</li>
+</ul>
+    </section>
+    <section class="part" id="out">
+      <h2>다른 사람에게 보이는 것</h2>
+<p>참여한 서버의 채널에 서버 별명과 캐릭터의 모습, 레벨, 전투력, 장비, 강화 운이 카드와 소식으로 올라가요. 참여하지 않으면 이름도 나오지 않아요.</p>
+<p>조회할 때는 넥슨 Open API에 키와 캐릭터 식별자를 보내요. 그 밖의 곳에는 주지 않아요.</p>
+    </section>
+    <section class="part" id="period">
+      <h2>보관 기간</h2>
+<table>
+<thead><tr><th scope="col">데이터</th><th scope="col">지우는 때</th></tr></thead>
+<tbody>
+<tr><td>레벨과 경험치 기록</td><td>90일 뒤</td></tr>
+<tr><td>오류 기록</td><td>90일 뒤</td></tr>
+<tr><td>스타포스·잠재 기록</td><td>400일 뒤</td></tr>
+<tr><td>나머지</td><td>아래 방법으로 지울 때</td></tr>
+</tbody>
+</table>
+    </section>
+    <section class="part" id="delete">
+      <h2>지우는 방법</h2>
+<table>
+<thead><tr><th scope="col">하고 싶은 것</th><th scope="col">내 설정에서</th></tr></thead>
+<tbody>
+<tr><td>모두 지우기</td><td>API 키의 <code>키 삭제</code>. 캐릭터, 기록, 알림, 모든 서버의 참여가 함께 지워져요</td></tr>
+<tr><td>이 서버에서 빠지기</td><td>참여의 <code>참여 취소</code>. 비교와 소식에서 바로 빠져요</td></tr>
+<tr><td>캐릭터 숨기기</td><td>캐릭터의 <code>보여 줄 캐릭터</code>에서 빼기</td></tr>
+<tr><td>강화 소식 끄기</td><td>참여의 강화 소식과 파괴 소식</td></tr>
+</tbody>
+</table>
+<p class="tip">지운 것은 백업에 보통 7일 더 남아요. 채널에 이미 올라간 카드와 소식은 메이트가 지울 수 없어요.</p>
+    </section>
+  </div>
+  <nav class="toc" aria-label="이 페이지">
+    <b>이 페이지</b>
+    <a href="#store">저장하는 것</a>
+    <a href="#key">API 키 보관</a>
+    <a href="#out">다른 사람에게 보이는 것</a>
+    <a href="#period">보관 기간</a>
+    <a href="#delete">지우는 방법</a>
+  </nav>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>메이플스토리 및 관련 자산의 저작권은 넥슨에 있습니다. 데이터는 넥슨 오픈 API를 통해 제공됩니다.</p>
+    <button class="theme" type="button" onclick="document.documentElement.classList.toggle('dark')">밝기 바꾸기</button>
+  </div>
+</footer>
+</body>
+</html>
