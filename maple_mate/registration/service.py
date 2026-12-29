@@ -539,6 +539,14 @@ class AccountCharacter:
     job: str | None
     level: int | None
 
+    def filled(self, *, level: int | None, world: str | None) -> AccountCharacter:
+        """목록에서 못 읽은 레벨과 월드를 저장된 값으로 채운다. 저장된 값을 지우지 않는다."""
+        return replace(
+            self,
+            level=level if self.level is None else self.level,
+            world=self.world or world,
+        )
+
 
 @dataclass(frozen=True)
 class SyncPlan:
@@ -549,27 +557,38 @@ class SyncPlan:
     missing: list[CharacterInfo]  # 등록됨 + 계정에 없음 — 정리 제안
 
 
-def to_account_characters(raw: Sequence[dict]) -> list[AccountCharacter]:
-    """`character/list` 항목 → AccountCharacter(순수). ocid·닉 없는 항목은 건너뛴다."""
-    out: list[AccountCharacter] = []
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _listed_level(value: Any) -> int | None:
+    """1 이상의 정수(글자로 온 것도)가 아니면 못 읽은 것이다."""
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    return value if type(value) is int and value >= 1 else None
+
+
+def to_account_characters(raw: Sequence[Any]) -> list[AccountCharacter] | None:
+    """`character/list` 항목 → AccountCharacter(순수). 같은 ocid 가 또 오면 처음 것만 쓴다.
+
+    ocid 나 이름이 없거나 글자가 아닌 항목이 하나라도 있으면 None — 깨진 목록은 믿지 않는다 (#109).
+    """
+    out: dict[str, AccountCharacter] = {}
     for item in raw:
-        ocid, nickname = item.get("ocid"), item.get("character_name")
-        if not ocid or not nickname:
-            continue
-        try:
-            level = int(item["character_level"])
-        except (KeyError, TypeError, ValueError):
-            level = None
-        out.append(
-            AccountCharacter(
-                ocid=str(ocid),
-                nickname=str(nickname),
-                world=item.get("world_name"),
-                job=item.get("character_class"),
-                level=level,
-            )
+        if not isinstance(item, dict):
+            return None
+        ocid, nickname = _text(item.get("ocid")), _text(item.get("character_name"))
+        if ocid is None or nickname is None:
+            return None
+        character = AccountCharacter(
+            ocid=ocid,
+            nickname=nickname,
+            world=_text(item.get("world_name")),
+            job=item.get("character_class"),
+            level=_listed_level(item.get("character_level")),
         )
-    return out
+        out.setdefault(ocid, character)
+    return list(out.values())
 
 
 def plan_sync(
@@ -583,8 +602,7 @@ def plan_sync(
         a = by_ocid.get(r.ocid)
         if a is None:
             continue
-        if a.level is None:  # 목록 레벨을 못 읽음 — 저장된 레벨을 지우지 않는다
-            a = replace(a, level=r.level)
+        a = a.filled(level=r.level, world=r.world)
         if (a.nickname, a.level, a.world) != (r.nickname, r.level, r.world):
             updates.append(a)
     candidates = sorted(
@@ -593,6 +611,9 @@ def plan_sync(
     )
     missing = [r for r in registered if r.ocid not in by_ocid]
     return SyncPlan(updates=updates, candidates=candidates, missing=missing)
+
+
+_LIST_FAILED = "넥슨 API 오류로 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
 
 
 async def fetch_account_characters(
@@ -617,8 +638,12 @@ async def fetch_account_characters(
         if exc.error_class is ErrorClass.AUTH_INVALID:
             return None, "API 키가 무효예요. `/키등록`으로 다시 등록해 주세요."
         log.warning("계정 캐릭터 조회 실패: %s", exc)
-        return None, "넥슨 API 오류로 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
-    return to_account_characters(raw), None
+        return None, _LIST_FAILED
+    account = to_account_characters(raw)
+    if account is None:
+        log.warning("계정 캐릭터 목록이 깨져서 왔다")
+        return None, _LIST_FAILED
+    return account, None
 
 
 async def apply_account_updates(

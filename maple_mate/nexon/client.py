@@ -298,11 +298,19 @@ class NexonClient:
 
         G0 스파이크(2026-10-16) 실측: 필드 = ocid·character_name·world_name·character_class·
         character_level, ocid 는 공개 `/id` 와 동일, 레벨은 실시간, 96개 0.15s. 키 무효면 AUTH_INVALID.
+        목록이 깨진 계정이 하나라도 있으면 오류다 — 나머지만 주면 그 계정의 캐릭터가 사라진 것으로 보인다.
         """
         data = await self._request("maplestory/v1/character/list", api_key=api_key)
         chars: list[dict] = []
         for account in data.get("account_list") or []:
-            chars.extend(account.get("character_list") or [])
+            listed = (
+                account.get("character_list") if isinstance(account, dict) else None
+            )
+            if not isinstance(listed, list):
+                raise NexonAPIError(
+                    "CHARACTER_LIST", "캐릭터 목록이 없는 계정", http_status=200
+                )
+            chars.extend(listed)
         return chars
 
     async def verify_personal_key(self, api_key: str) -> bool:

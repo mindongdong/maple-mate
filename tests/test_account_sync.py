@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import discord
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 
 from maple_mate.nexon.client import NexonClient
@@ -61,10 +62,24 @@ async def test_character_list_flattens_accounts_with_personal_key():
     await client.aclose()
 
 
+@pytest.mark.parametrize("broken", [None, {}, {"character_list": None}])
+async def test_character_list_with_a_broken_account_is_an_error(broken):
+    body = {"account_list": [{"character_list": [{"ocid": "o1"}]}, broken]}
+    client = NexonClient(
+        "app_key",
+        throttle=0,
+        personal_throttle=0,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)),
+    )
+    with pytest.raises(NexonAPIError):
+        await client.character_list("personal")
+    await client.aclose()
+
+
 # ── 순수 변환·대조 ───────────────────────────────────────────────────────────
 
 
-def test_to_account_characters_parses_and_skips_invalid():
+def test_to_account_characters_parses():
     rows = service.to_account_characters(
         [
             {
@@ -74,8 +89,8 @@ def test_to_account_characters_parses_and_skips_invalid():
                 "character_class": "히어로",
                 "character_level": "285",
             },
-            {"ocid": "", "character_name": "빈ocid"},
             {"ocid": "o3", "character_name": "레벨이상", "character_level": "?"},
+            {"ocid": "o1", "character_name": "또 온 본캐", "character_level": 1},
         ]
     )
     assert rows == [
@@ -84,6 +99,21 @@ def test_to_account_characters_parses_and_skips_invalid():
             ocid="o3", nickname="레벨이상", world=None, job=None, level=None
         ),
     ]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"ocid": "", "character_name": "빈ocid"},
+        {"ocid": "o2"},
+        {"ocid": 2, "character_name": "숫자"},
+        {"ocid": "o2", "character_name": ["배열"]},
+        None,
+    ],
+)
+def test_one_broken_item_makes_the_whole_list_unreadable(broken):
+    good = {"ocid": "o1", "character_name": "본캐"}
+    assert service.to_account_characters([good, broken]) is None
 
 
 def test_plan_sync_buckets():
@@ -110,6 +140,13 @@ def test_plan_sync_keeps_stored_level_when_list_level_missing():
     account = [_acc("o1", "본캐", None), _acc("o2", "새닉", None)]
     plan = service.plan_sync(registered, account)
     assert [(a.ocid, a.level) for a in plan.updates] == [("o2", 270)]  # 레벨은 유지
+
+
+def test_plan_sync_keeps_stored_world_when_list_world_missing():
+    registered = [_info("o1", "본캐", 280), _info("o2", "옛닉", 270)]
+    account = [_acc("o1", "본캐", 280, world=None), _acc("o2", "새닉", 270, world=None)]
+    plan = service.plan_sync(registered, account)
+    assert [(a.ocid, a.world) for a in plan.updates] == [("o2", "크로아")]
 
 
 # ── 서비스 ───────────────────────────────────────────────────────────────────
@@ -187,6 +224,9 @@ async def test_fetch_account_characters_paths():
     )
     invalid = _Nexon(error=NexonAPIError("OPENAPI00005", "x", http_status=400))
     assert "무효" in (await _fetch(_Session(reg=reg), invalid))[1]
+    broken = _Nexon(rows=[{"ocid": "o1", "character_name": "본캐"}, {"ocid": "o2"}])
+    chars, error = await _fetch(_Session(reg=reg), broken)
+    assert chars is None and "잠시 후" in error
     limited = _Nexon(error=NexonAPIError("OPENAPI00007", "x", http_status=429))
     assert "잠시 후" in (await _fetch(_Session(reg=reg), limited))[1]
     other_master = KeyCipher(Fernet.generate_key()).encrypt("my-key")
