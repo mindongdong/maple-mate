@@ -77,7 +77,7 @@ def patched(monkeypatch):
         calls.append(("broadcast", tuple(i.notice_id for i in items)))
         return len(channels)
 
-    async def send_dm(bot, user_id, **kwargs):
+    async def send_alert(bot, sf, user_id, **kwargs):
         state["dmed"].append(user_id)
         state["dms"].append(kwargs)
         return True
@@ -96,7 +96,7 @@ def patched(monkeypatch):
         scheduler.notice_service, "set_last_notice_id", set_last_notice_id
     )
     monkeypatch.setattr(scheduler, "broadcast_notices", broadcast_notices)
-    monkeypatch.setattr(scheduler, "send_dm", send_dm)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     monkeypatch.setattr(scheduler.error_log, "record", record)
     return calls, state
 
@@ -247,11 +247,11 @@ async def test_dm_failure_skips_to_next_user(patched, monkeypatch):
     state["dm_users"] = [10, 20]
     attempted: list[int] = []
 
-    async def send_dm(bot, user_id, **kwargs):
+    async def send_alert(bot, sf, user_id, **kwargs):
         attempted.append(user_id)
         return user_id != 10  # 10 은 DM 차단
 
-    monkeypatch.setattr(scheduler, "send_dm", send_dm)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     nexon = _Nexon(calls, notice_raw=_raw(101), update_raw=[])
     await scheduler.run_notice_job(bot=object(), deps=_deps(nexon))
     assert attempted == [10, 20]  # 차단된 10 이후에도 20 시도

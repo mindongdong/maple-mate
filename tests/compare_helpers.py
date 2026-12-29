@@ -19,11 +19,14 @@ from maple_mate.history import luck, potential_service
 from maple_mate.history import service as history_service
 from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
+from maple_mate.news import service as news
 from maple_mate.nexon.client import KST, NexonClient
+from maple_mate.notification import service as notification
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 from maple_mate.security.crypto import KeyCipher
+from maple_mate.settings import notices
 
 from .card_helpers import PICTURE
 from .test_combat_power import _GUILD, _item, _materials, _with_power
@@ -175,6 +178,8 @@ class Server:
         self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
         self.outsiders: dict[int, tuple[Realm, Target]] = {}  # 참여 전 유저의 대표
         self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
+        self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈췄는지
+        self.dm_stopped: set[int] = set()  # DM 이 막혀 알림이 멈춘 유저
         self.weekly: float | None = None  # 7일 전 진행도
         self.guild = SimpleNamespace(
             id=GUILD_ID,
@@ -299,6 +304,7 @@ async def server(monkeypatch):
     forget_limits()
     limits._busy.clear()
     solo._invited.clear()
+    notices._told.clear()
 
     async def participants(session_factory, guild_id):
         return {world: list(targets) for world, targets in server.targets.items()}
@@ -319,6 +325,12 @@ async def server(monkeypatch):
     async def show_merge_notice(deps, interaction):
         server.merge_notices.append(interaction.steps)
 
+    async def is_stopped(session_factory, guild_id):
+        return server.closed and guild_id == GUILD_ID
+
+    async def dm_stopped(session_factory, user_id):
+        return user_id in server.dm_stopped
+
     async def my_character(session_factory, user_id):
         return server.outsiders.get(user_id)
 
@@ -329,6 +341,8 @@ async def server(monkeypatch):
     monkeypatch.setattr(people, "standing", standing)
     monkeypatch.setattr(gate, "key_state", key_state)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
+    monkeypatch.setattr(news, "is_stopped", is_stopped)
+    monkeypatch.setattr(notification, "dm_stopped", dm_stopped)
     monkeypatch.setattr(people, "my_character", my_character)
     monkeypatch.setattr(people, "progress_on", progress_on)
     _fake_history(server, monkeypatch)
@@ -355,12 +369,14 @@ class Click:
         message_id: int = 77,
         at: float = 0.0,
         channel_id: int = CHANNEL_ID,
+        manager: bool = False,
     ) -> None:
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
         self.channel_id = channel_id
         self.extras: dict = {}
+        self.permissions = discord.Permissions(manage_guild=manager)
         self.user = SimpleNamespace(
             id=user_id, display_name=server.members.get(user_id, f"별명{user_id}")
         )

@@ -62,7 +62,7 @@ def patched(monkeypatch):
         calls.append("broadcast")
         return len(channels)
 
-    async def send_dm(bot, user_id, **kwargs):
+    async def send_alert(bot, sf, user_id, **kwargs):
         state["dmed"].append(user_id)
         state["dms"].append(kwargs)
         return True
@@ -80,7 +80,7 @@ def patched(monkeypatch):
     monkeypatch.setattr(scheduler.service, "select_sunday_events", select_sunday_events)
     monkeypatch.setattr(scheduler.service, "mark_week_sent", mark_week_sent)
     monkeypatch.setattr(scheduler, "broadcast_sunday", broadcast_sunday)
-    monkeypatch.setattr(scheduler, "send_dm", send_dm)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     monkeypatch.setattr(scheduler.error_log, "record", record)
     return calls, state
 

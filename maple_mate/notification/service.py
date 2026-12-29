@@ -12,16 +12,27 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    delete,
+    exists,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import func
 
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
-from .models import ChannelSettings, NoticeState, UserNotification
+from ..scheduler.models import UserSchedulerSubscription
+from .models import ChannelSettings, NoticeState, UserDmBlock, UserNotification
 
 log = logging.getLogger(__name__)
+
+SessionFactory = async_sessionmaker[AsyncSession]
 
 # notice_state 의 썬데이 dedup 마커가 사는 카테고리 키(design §5④).
 SUNDAY_CATEGORY = "sunday"
@@ -311,11 +322,65 @@ async def dm_kinds(
 async def dm_subscriber_users(
     session_factory: async_sessionmaker[AsyncSession], kind: str
 ) -> list[int]:
-    """그 kind 를 켠 유저. 유저에 하나라 여러 서버에 있어도 한 번만 보낸다(결정 6)."""
+    """그 kind 를 켠 유저. 유저에 하나라 여러 서버에 있어도 한 번만 보낸다(결정 6). DM 이 막힌 사람은 뺀다."""
     async with session_factory() as session:
         rows = await session.execute(
             select(UserNotification.discord_user_id).where(
-                UserNotification.kind == kind
+                UserNotification.kind == kind,
+                UserNotification.discord_user_id.not_in(
+                    select(UserDmBlock.discord_user_id)
+                ),
             )
         )
         return list(rows.scalars())
+
+
+# ── DM 이 막힌 유저 (user_dm_block, #131) ───────────────────────────────────
+
+
+def _wants_alerts(discord_user_id: int) -> ColumnElement[bool]:
+    """켜 둔 정기 알림이 하나라도 있는지."""
+    return exists().where(
+        UserNotification.discord_user_id == discord_user_id
+    ) | exists().where(
+        UserSchedulerSubscription.discord_user_id == discord_user_id,
+        UserSchedulerSubscription.enabled.is_(True),
+    )
+
+
+async def block_dm(session_factory: SessionFactory, discord_user_id: int) -> None:
+    """정기 알림을 멈춘다. 이미 멈췄으면 처음 시각이 남는다.
+
+    켜 둔 알림이 없으면 적지 않는다 — 보내는 사이 키를 삭제한 사람의 ID 가 다시 생기지 않는다.
+    """
+    who = select(literal(discord_user_id, BigInteger)).where(
+        _wants_alerts(discord_user_id)
+    )
+    async with session_factory() as session:
+        await session.execute(
+            pg_insert(UserDmBlock)
+            .from_select(["discord_user_id"], who)
+            .on_conflict_do_nothing()
+        )
+        await session.commit()
+
+
+async def unblock_dm(session_factory: SessionFactory, discord_user_id: int) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            delete(UserDmBlock).where(UserDmBlock.discord_user_id == discord_user_id)
+        )
+        await session.commit()
+
+
+async def dm_stopped(session_factory: SessionFactory, discord_user_id: int) -> bool:
+    """켜 둔 알림이 있는데 DM 이 막혀 멈춰 있는지. 모두 껐으면 알릴 것이 없다."""
+    async with session_factory() as session:
+        return bool(
+            await session.scalar(
+                select(
+                    exists().where(UserDmBlock.discord_user_id == discord_user_id)
+                    & _wants_alerts(discord_user_id)
+                )
+            )
+        )

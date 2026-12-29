@@ -48,7 +48,7 @@ from ..news.models import (
 )
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
-from ..notification.models import NoticeState, UserNotification
+from ..notification.models import NoticeState, UserDmBlock, UserNotification
 from ..scheduler.models import ALERTED_KEY, UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from . import legacy
@@ -533,6 +533,7 @@ _OWNED = (
     NewsEnhanceMark,
     GuildWelcome,
     UserNotification,
+    UserDmBlock,
     UserSchedulerSubscription,
     UserExpSnapshot,
     UserCharacter,

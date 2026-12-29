@@ -137,6 +137,10 @@ def mine(monkeypatch):
     async def get_subscription(session_factory, user_id):
         return Subscription(ME, 21)
 
+    async def dm_stopped(session_factory, user_id):
+        return False
+
+    monkeypatch.setattr(home, "dm_stopped", dm_stopped)
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home, "key_state", key_state)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)

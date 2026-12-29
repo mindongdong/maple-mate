@@ -46,6 +46,7 @@ USER_TABLES = (
     "user_profile",
     "user_character",
     "user_notification",
+    "user_dm_block",
     "user_scheduler_subscription",
     "user_exp_snapshot",
     "news_member",
@@ -272,6 +273,7 @@ def seed_everything(url: str, user: int) -> None:
     add_profile(url, user)
     add_characters(url, user, f"a{user}", f"b{user}")
     insert(url, "user_notification", [{"discord_user_id": user, "kind": "notice"}])
+    insert(url, "user_dm_block", [{"discord_user_id": user}])
     insert(url, "user_scheduler_subscription", [{"discord_user_id": user, "hour": 21}])
     snapshot = {
         "discord_user_id": user,
@@ -836,6 +838,8 @@ def test_the_bot_works_without_the_old_tables(user_db):
         assert await participant_ids(sf, GUILD) == [ME]
         assert await service.search_guild_nicknames(sf, GUILD, "닉")
         assert (await scheduler.resolve_self_characters(sf, ME))[2] is None
+        assert await notification.dm_stopped(sf, ME)
+        await notification.unblock_dm(sf, ME)
         assert await scheduler.subscriptions_at_hour(sf, 21)
         assert await notification.dm_subscriber_users(sf, "notice") == [ME]
         targets = await service.get_my_character_targets(sf, ME)

@@ -118,16 +118,16 @@ def test_two_bots_at_once_send_one_each(alerts):
 
 
 def test_a_bot_that_died_halfway_leaves_only_the_rest(alerts, monkeypatch):
-    send = broadcast.send_dm
+    send = broadcast.send_alert
 
     async def die(*args, **kwargs):
         await send(*args, **kwargs)
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(broadcast, "send_dm", die)
+    monkeypatch.setattr(broadcast, "send_alert", die)
     with pytest.raises(asyncio.CancelledError):
         alerts.run()
-    monkeypatch.setattr(broadcast, "send_dm", send)
+    monkeypatch.setattr(broadcast, "send_alert", send)
     [(first, _)] = alerts.bot.dms
     assert alerts.run() == [({ME, FRIEND} - {first}).pop()]
 
@@ -165,7 +165,8 @@ def test_an_outage_notice_is_the_one_of_the_day(alerts):
     assert sorted(alerts.run()) == [ME, FRIEND]
 
 
-def test_a_blocked_dm_is_knocked_on_once_a_day(alerts):
+def test_a_blocked_dm_is_knocked_on_once(alerts):
+    """막힌 것을 알면 다음 날에도 두드리지 않는다. 다시 켜기는 test_send_stops 가 본다 (#131)."""
     knocks, blocked = [], Bot(ME, FRIEND)
 
     def get_user(user):
@@ -178,7 +179,7 @@ def test_a_blocked_dm_is_knocked_on_once_a_day(alerts):
     assert sorted(knocks) == [ME, FRIEND]
     alerts.now += timedelta(days=1)
     alerts.run()
-    assert len(knocks) == 4
+    assert len(knocks) == 2
 
 
 # ── 받지 않는 사람 ──────────────────────────────────────────────────────────

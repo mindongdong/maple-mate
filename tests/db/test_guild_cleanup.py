@@ -61,6 +61,7 @@ def seed(url: str) -> None:
             {"discord_user_id": USER, "ocid": "a", "maple_nickname": "닉"}
         ],
         "user_notification": [{"discord_user_id": USER, "kind": "notice"}],
+        "user_dm_block": [{"discord_user_id": USER}],
         "user_scheduler_subscription": [{"discord_user_id": USER, "hour": 21}],
         "user_exp_snapshot": [{"discord_user_id": USER, **realm, **exp}],
         "news_best": [{"ocid": "a", "kind": "level", "value": 280}],

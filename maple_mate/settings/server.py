@@ -120,6 +120,8 @@ async def _panel(deps: Deps, guild: discord.Guild) -> dict:
         items.append(_picker(kind, current=on if known else ()))
     if await news.needs_channel(deps.session_factory, guild.id):
         lines += ["", texts.SERVER_PICK_AGAIN]
+    if await news.is_stopped(deps.session_factory, guild.id):
+        lines += ["", texts.NEWS_STOPPED]
     embed = make_embed(texts.SERVER_TITLE, "\n".join(lines))
     return _screen(embed, [*items, _back(SETTINGS_ID)])
 
