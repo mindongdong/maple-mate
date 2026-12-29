@@ -38,7 +38,6 @@ def _snap(
     ocid: str | None = None,
 ):
     return SimpleNamespace(
-        guild_id=1,
         discord_user_id=uid,
         ocid=ocid if ocid is not None else f"oc{uid}",  # 캐릭터 차원(ADR-0018)
         snapshot_date=d,
@@ -216,7 +215,7 @@ async def test_history_progress_computes_level_plus_exp_rate():
         ("oc10", date(2026, 6, 12), 287, 75.0),  # progress = 287.75
         ("oc10", date(2026, 6, 13), 288, 25.0),  # progress = 288.25 (레벨업 후)
     ]
-    series = await history_progress(_factory_for_rows(rows), 1, labels, _week(today))
+    series = await history_progress(_factory_for_rows(rows), labels, _week(today))
     points = dict(series["손바"])
     assert points[date(2026, 6, 11)] == 287.5
     assert points[date(2026, 6, 12)] == 287.75
@@ -232,7 +231,7 @@ async def test_history_progress_none_when_exp_rate_missing():
         ("oc10", date(2026, 6, 13), 287, 50.0),  # 정상 → 287.5
     ]
     series = await history_progress(
-        _factory_for_rows(rows), 1, labels, _week(date(2026, 6, 13))
+        _factory_for_rows(rows), labels, _week(date(2026, 6, 13))
     )
     points = dict(series["손바"])
     assert points[date(2026, 6, 12)] is None
@@ -242,7 +241,7 @@ async def test_history_progress_none_when_exp_rate_missing():
 async def test_history_progress_includes_all_characters_even_without_data():
     labels = {"oc10": "손바", "oc20": "라딘라면"}
     series = await history_progress(
-        _factory_for_rows([]), 1, labels, _week(date(2026, 6, 13))
+        _factory_for_rows([]), labels, _week(date(2026, 6, 13))
     )
     assert set(series.keys()) == {"손바", "라딘라면"}
     # 데이터 없는 캐릭터는 전 구간 None(빈 데이터 가드).
@@ -257,7 +256,7 @@ async def test_history_progress_same_user_two_characters_separate_series():
         ("ocA", d, 287, 50.0),  # progress = 287.5
         ("ocB", d, 260, 10.0),  # progress = 260.1
     ]
-    series = await history_progress(_factory_for_rows(rows), 1, labels, _week(d))
+    series = await history_progress(_factory_for_rows(rows), labels, _week(d))
     assert dict(series["본캐"])[d] == 287.5
     assert dict(series["부캐"])[d] == 260.1
 
@@ -285,7 +284,7 @@ async def test_latest_snapshot_date_returns_max_date():
     # D-1 미준비(자정~넥슨 생성 사이)면 max(snapshot_date)=D-2 가 기준일로 내려온다.
     d2 = date(2026, 7, 2)
     out = await service.latest_snapshot_date(
-        _scalar_factory(d2), 1, ["oc1"], date(2026, 7, 3)
+        _scalar_factory(d2), ["oc1"], date(2026, 7, 3)
     )
     assert out == d2
 
@@ -293,7 +292,7 @@ async def test_latest_snapshot_date_returns_max_date():
 async def test_latest_snapshot_date_none_when_empty():
     # 스냅샷 0건(신규 길드 + 넥슨 미준비) → None(호출측이 표시 불가 처리).
     out = await service.latest_snapshot_date(
-        _scalar_factory(None), 1, ["oc1"], date(2026, 7, 3)
+        _scalar_factory(None), ["oc1"], date(2026, 7, 3)
     )
     assert out is None
 
@@ -302,7 +301,7 @@ async def test_latest_snapshot_date_bounds_query_by_date_and_ocids():
     # 쿼리가 on_or_before 상한과 ocid 목록으로 제한되는지(컴파일 파라미터로 검증).
     captured: list = []
     await service.latest_snapshot_date(
-        _scalar_factory(None, captured), 7, ["ocA", "ocB"], date(2026, 7, 3)
+        _scalar_factory(None, captured), ["ocA", "ocB"], date(2026, 7, 3)
     )
     [stmt] = captured
     params = stmt.compile().params
@@ -352,7 +351,7 @@ async def test_prune_deletes_exp_snapshot_by_date_cutoff():
     deleted = await prune_old_snapshots(_capture_factory(captured), _NOW)
     assert deleted == 4
     [stmt] = captured
-    assert stmt.table.name == "exp_snapshot"
+    assert stmt.table.name == "user_exp_snapshot"
     assert list(stmt.compile().params.values()) == [snapshot_cutoff(_NOW)]
 
 
@@ -423,14 +422,14 @@ async def test_fetch_and_store_records_realm_from_world(monkeypatch):
         _target(10, "ocM", world="스카니아"),
         _target(20, "ocC", world="챌린저스3"),
     ]
-    await service.fetch_and_store(deps, 1, targets, "2026-06-13")
+    await service.fetch_and_store(deps, targets, "2026-06-13")
     assert [p["realm"] for p in params] == ["본서버", "챌린저스"]
     assert [p["ocid"] for p in params] == ["ocM", "ocC"]  # 캐릭터 차원 적재(ADR-0018)
     assert nexon.calls == [("ocM", "2026-06-13"), ("ocC", "2026-06-13")]  # date 명시
 
 
 async def test_upsert_conflict_target_is_ocid_key(monkeypatch):
-    # upsert 충돌 키 = (guild, user, ocid, date) — 같은 유저의 캐릭터 N개가 같은 날 공존하는 근거.
+    # upsert 충돌 키 = (user, ocid, date) — 같은 유저의 캐릭터 N개가 같은 날 공존하는 근거.
     nexon = _FakeNexon({"ocA": {"character_level": 287, "character_exp_rate": "1.0"}})
     captured: list = []
 
@@ -449,10 +448,12 @@ async def test_upsert_conflict_target_is_ocid_key(monkeypatch):
             return None
 
     deps = SimpleNamespace(session_factory=lambda: _Session(), nexon=nexon)
-    await service.fetch_and_store(deps, 1, [_target(10, "ocA")], "2026-06-13")
+    await service.fetch_and_store(deps, [_target(10, "ocA")], "2026-06-13")
     [stmt] = captured
     sql = str(stmt.compile(compile_kwargs={"literal_binds": False}))
-    assert "ON CONFLICT (guild_id, discord_user_id, ocid, snapshot_date)" in sql
+    assert "ON CONFLICT (discord_user_id, ocid, snapshot_date)" in sql
+    # 같은 날을 다시 받으면 받은 시각도 바뀐다
+    assert "fetched_at = now()" in sql
 
 
 async def test_fetch_and_store_stores_level_and_exp_rate_from_basic(monkeypatch):
@@ -463,7 +464,7 @@ async def test_fetch_and_store_stores_level_and_exp_rate_from_basic(monkeypatch)
     deps = SimpleNamespace(
         session_factory=_capturing_insert_factory(params), nexon=nexon
     )
-    skipped = await service.fetch_and_store(deps, 1, [_target(10, "oc1")], "2026-06-13")
+    skipped = await service.fetch_and_store(deps, [_target(10, "oc1")], "2026-06-13")
     assert skipped == 0
     [insert_params] = params
     assert insert_params["character_level"] == 287
@@ -493,7 +494,7 @@ async def test_fetch_and_store_not_ready_skips_without_row_or_error_log(monkeypa
         session_factory=_capturing_insert_factory(params), nexon=nexon
     )
     targets = [_target(10, "oc1"), _target(20, "oc2")]
-    skipped = await service.fetch_and_store(deps, 1, targets, "2026-06-13")
+    skipped = await service.fetch_and_store(deps, targets, "2026-06-13")
     assert skipped == 1  # oc2 만 스킵
     assert [p["ocid"] for p in params] == ["oc1"]  # oc2 행 미생성
     assert recorded == []  # 미준비는 error_log 미적재
@@ -515,7 +516,7 @@ async def test_fetch_and_store_timeout_skips_row_and_records_error_log(monkeypat
     deps = SimpleNamespace(
         session_factory=_capturing_insert_factory(params), nexon=nexon
     )
-    skipped = await service.fetch_and_store(deps, 1, [_target(10, "oc1")], "2026-06-13")
+    skipped = await service.fetch_and_store(deps, [_target(10, "oc1")], "2026-06-13")
     assert skipped == 1
     assert params == []  # 행 미생성(exp_rate=None 영구 결손 행을 남기지 않는다)
     [record] = recorded
@@ -529,7 +530,7 @@ async def test_fetch_and_store_missing_level_skips_row(monkeypatch):
     deps = SimpleNamespace(
         session_factory=_capturing_insert_factory(params), nexon=nexon
     )
-    skipped = await service.fetch_and_store(deps, 1, [_target(10, "oc1")], "2026-06-13")
+    skipped = await service.fetch_and_store(deps, [_target(10, "oc1")], "2026-06-13")
     assert skipped == 1
     assert params == []
 
@@ -541,7 +542,7 @@ async def test_fetch_and_store_unparseable_exp_rate_stores_none(monkeypatch):
     deps = SimpleNamespace(
         session_factory=_capturing_insert_factory(params), nexon=nexon
     )
-    skipped = await service.fetch_and_store(deps, 1, [_target(10, "oc1")], "2026-06-13")
+    skipped = await service.fetch_and_store(deps, [_target(10, "oc1")], "2026-06-13")
     assert skipped == 0
     [insert_params] = params
     assert insert_params["character_level"] == 287
@@ -596,7 +597,7 @@ async def test_backfill_fetches_basic_per_empty_day():
     upserts: list[dict] = []
     nexon = _RecordingNexon()
     deps = SimpleNamespace(session_factory=_backfill_factory(upserts), nexon=nexon)
-    await service.backfill(deps, 1, [_target(10, "oc1")], days=8)
+    await service.backfill(deps, [_target(10, "oc1")], days=8)
     assert (
         len(nexon.basic_calls) == 8
     )  # D-1~D-8, 날짜별 단일 콜(종전 ranking+basic 2콜)
@@ -615,7 +616,7 @@ async def test_backfill_checks_existing_dates_per_target_ocid(monkeypatch):
     # 가려 그날을 건너뛰는 구멍을 만든다(종전 realm 별 판정을 포섭하는 더 정밀한 키).
     seen_ocids: list[str] = []
 
-    async def fake_existing(session_factory, guild_id, discord_user_id, ocid, dates):
+    async def fake_existing(session_factory, discord_user_id, ocid, dates):
         seen_ocids.append(ocid)
         return set()  # 전부 빈 날 → 전부 페치(가림 없음을 검증)
 
@@ -632,7 +633,7 @@ async def test_backfill_checks_existing_dates_per_target_ocid(monkeypatch):
         _target(10, "ocM", world="스카니아"),  # 본서버
         _target(10, "ocC", world="챌린저스3"),  # 같은 유저의 챌린저스 캐릭터
     ]
-    await service.backfill(deps, 1, targets, days=8)
+    await service.backfill(deps, targets, days=8)
     assert seen_ocids == ["ocM", "ocC"]  # 캐릭터별로 빈 날 조회
     assert (
         len(fetched) == 16
@@ -683,7 +684,7 @@ async def test_history_progress_queries_only_given_sample_dates():
         ("oc10", date(2026, 9, 28), 289, 4.0),
         ("oc10", date(2026, 10, 5), 290, 85.0),
     ]
-    series = await history_progress(_factory_for_rows(rows), 1, labels, dates)
+    series = await history_progress(_factory_for_rows(rows), labels, dates)
     assert [d for d, _ in series["손바"]] == dates  # 샘플 날짜만, 그 순서로
     assert dict(series["손바"])[date(2026, 10, 1)] is None
 
@@ -692,16 +693,14 @@ async def test_backfill_with_explicit_dates_fetches_only_those_days():
     nexon = _RecordingNexon()
     deps = SimpleNamespace(session_factory=_backfill_factory(), nexon=nexon)
     dates = [date(2026, 9, 7), date(2026, 9, 10), date(2026, 9, 13)]
-    await service.backfill(
-        deps, 1, [_target(10, "oc1"), _target(20, "oc2")], dates=dates
-    )
+    await service.backfill(deps, [_target(10, "oc1"), _target(20, "oc2")], dates=dates)
     assert sorted(nexon.basic_calls) == sorted([d.isoformat() for d in dates] * 2)
 
 
 async def test_backfill_explicit_dates_newest_first_and_stops_at_first_gap(monkeypatch):
     # 기간 백필은 최신 → 과거로 조회하다 첫 실패(캐릭터 생성 전·데이터 없음)에서 멈춘다 — 영구 결손
     # 날짜를 매 호출 재조회하지 않게(코드리뷰 MEDIUM). 일시 장애였다면 다음 호출에서 그 날부터 재시도.
-    async def fake_existing(session_factory, guild_id, discord_user_id, ocid, dates):
+    async def fake_existing(session_factory, discord_user_id, ocid, dates):
         return set()
 
     fetched: list[date] = []
@@ -714,7 +713,7 @@ async def test_backfill_explicit_dates_newest_first_and_stops_at_first_gap(monke
     monkeypatch.setattr(service, "_fetch_one_day", fake_fetch_one_day)
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     dates = service.sample_dates(date(2026, 10, 5), 30)
-    await service.backfill(deps, 1, [_target(10, "oc1")], dates=dates)
+    await service.backfill(deps, [_target(10, "oc1")], dates=dates)
     assert fetched == sorted([d for d in dates if d >= date(2026, 9, 16)], reverse=True)
     assert fetched[-1] == date(
         2026, 9, 16

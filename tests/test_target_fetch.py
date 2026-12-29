@@ -36,6 +36,9 @@ def make_factory():
         async def execute(self, *a, **k):
             return None
 
+        async def get(self, *a, **k):
+            return None
+
         async def commit(self):
             return None
 

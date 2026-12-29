@@ -1,6 +1,6 @@
 """`/유니온` 디스코드 어댑터 (얇은 전달 계층). 로직은 service + 공유 머신이 담당.
 
-인자 없으면 등록자 중 본인 포함 랜덤 최대 10명(ADR-0008 부분개정), 지정 시 그 대상(유저 슬롯 + `닉네임` 합쳐 최대 5명, ADR-0021). 부분 성공 허용.
+인자 없으면 참여자 중 본인 포함 랜덤 최대 10명(ADR-0008 부분개정), 지정 시 그 대상(유저 슬롯 + `닉네임` 합쳐 최대 5명, ADR-0021). 부분 성공 허용.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections.abc import Sequence
 import discord
 from discord import app_commands
 
-from ..bot import comparison, cooldowns, table_image
+from ..bot import comparison, cooldowns, table_image, texts
 from ..bot.embeds import defer, make_embed
 from ..bot.names import safe_name
 from ..character.commands import select_unspecified, send_with_tabs
@@ -64,9 +64,9 @@ async def handle_union(
             )
             await prompt_self_if_missing(interaction, missing)
         else:
-            empty = "이 서버에 등록자가 없어요. `/캐릭터등록` 먼저 해주세요."
             await interaction.followup.send(
-                embed=make_embed("유니온", empty), **with_register_prompt(empty)
+                embed=make_embed("유니온", texts.NO_PARTICIPANTS),
+                **with_register_prompt(texts.NO_PARTICIPANTS),
             )
         return
 
@@ -190,7 +190,7 @@ def setup(bot: discord.Client) -> None:
         nicknames="닉네임",
     )
     @app_commands.describe(
-        member1="비교할 유저 (미지정 시 이 서버 등록자 중 본인 포함 랜덤 최대 10명)",
+        member1="비교할 유저 (미지정 시 이 서버 참여자 중 본인 포함 랜덤 최대 10명)",
         member2="추가 비교 대상",
         member3="추가 비교 대상",
         member4="추가 비교 대상",

@@ -1,21 +1,74 @@
-"""registration ORM — 유저/계정 레벨 1레코드 + 캐릭터 N개(멀티 캐릭터 작업지시서 §데이터모델).
+"""registration ORM — 유저에 하나인 키·대표와 캐릭터 N개 (ADR-0035).
 
-- `Registration`: (guild_id, discord_user_id) 1레코드. 개인 키 + 대표 캐릭터 포인터.
-- `Character`: (guild_id, discord_user_id, ocid) N레코드. 등록된 메이플 캐릭터(닉·레벨 스냅샷).
-  논리적 FK → Registration(부모 행은 캐릭터/키 등록 시 자동 upsert). DB 제약은 두지 않는다.
+- `UserProfile`: 유저 1레코드. 개인 키와 그 상태, 대표 캐릭터 포인터.
+- `UserCharacter`: (유저, ocid) N레코드. 저장된 메이플 캐릭터(닉·레벨 스냅샷).
+  부모 행(`UserProfile`)은 캐릭터/키 등록 시 자동 upsert. DB 제약(FK)은 두지 않는다.
+- `Registration`·`Character`: 서버별이던 옛 테이블. 되돌리기용으로 보관만 한다.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
 
 
+class UserProfile(Base):
+    __tablename__ = "user_profile"
+
+    discord_user_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+
+    # 개인 키(Fernet 암호문). NULL = 미등록.
+    api_key_encrypted: Mapped[str | None] = mapped_column(String, nullable=True)
+    # 이 키를 등록하거나 교체한 시각. 서버별 등록에서 옮긴 키는 시각을 몰라 NULL.
+    key_registered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # 넥슨이 무효라고 답한 시각. 값이 있으면 비교와 소식에서 빠진다.
+    key_invalid_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # 서버마다 키가 달라 하나만 남긴 유저. 본인에게 아직 알리지 않았다는 표시다.
+    key_merge_notice: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    # 대표 캐릭터 ocid. NULL=자동(최고 레벨) / 값=수동 지정(/대표지정, 그릴링 5·6).
+    representative_ocid: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class UserCharacter(Base):
+    __tablename__ = "user_character"
+
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    ocid: Mapped[str] = mapped_column(String(128), primary_key=True)
+
+    maple_nickname: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 레벨 스냅샷. 자동 대표 = 저장 레벨 최고값. 미상 시 NULL(타이브레이크로 처리).
+    level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # world_name 스냅샷(realm 신호, ADR-0009). `챌린저스N`=챌린저스, NULL 과 그 외=본서버.
+    world: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 서버별 등록 때 직접 고른 캐릭터. 자동 갱신이 순위나 계정과 상관없이 남긴다. 새로 만드는 길은 없다.
+    pinned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    # 본인이 뺀 캐릭터. 목록·비교·수집에서 빠지고, 다시 등록하거나 가져오면 돌아온다.
+    excluded: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    # 자동 대표의 동률과 이력의 기준 캐릭터를 정한다.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Registration(Base):
+    """서버별 등록. 보관용이다 — 봇은 `legacy.py`에서만 다룬다."""
+
     __tablename__ = "registration"
 
     # PK = (guild_id, discord_user_id). Discord snowflake = 64bit → BigInteger.
@@ -39,6 +92,8 @@ class Registration(Base):
 
 
 class Character(Base):
+    """서버별 캐릭터. 보관용이다 — 봇은 `legacy.py`에서만 다룬다."""
+
     __tablename__ = "character"
 
     # PK = (guild_id, discord_user_id, ocid). 같은 유저가 같은 캐릭(ocid) 재등록 시 upsert.

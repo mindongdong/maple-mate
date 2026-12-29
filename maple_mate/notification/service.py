@@ -19,14 +19,14 @@ from sqlalchemy.sql import func
 
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
-from .models import ChannelSettings, NoticeState, NotificationSubscription
+from .models import ChannelSettings, NoticeState, UserNotification
 
 log = logging.getLogger(__name__)
 
 # notice_state 의 썬데이 dedup 마커가 사는 카테고리 키(design §5④).
 SUNDAY_CATEGORY = "sunday"
 
-# 개인 DM 구독 종류(notification_subscription.kind, ADR-0017 결정 5).
+# 개인 DM 구독 종류(user_notification.kind, ADR-0017 결정 5).
 KIND_NOTICE = "notice"
 KIND_SUNDAY = "sunday"
 
@@ -213,23 +213,20 @@ async def set_sunday_alert(
         await session.commit()
 
 
-# ── 개인 DM 구독 (notification_subscription, ADR-0017) ─────────────────────────
+# ── 개인 DM 구독 (user_notification, ADR-0017·0035) ─────────────────────────
 
 
 async def subscribe_dm(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     kind: str,
 ) -> None:
     """개인 DM 구독 켜기 — 행 삽입(이미 있으면 no-op). 멱등(중복 켜기 무해)."""
     async with session_factory() as session:
         stmt = (
-            pg_insert(NotificationSubscription)
-            .values(guild_id=guild_id, discord_user_id=discord_user_id, kind=kind)
-            .on_conflict_do_nothing(
-                index_elements=["guild_id", "discord_user_id", "kind"]
-            )
+            pg_insert(UserNotification)
+            .values(discord_user_id=discord_user_id, kind=kind)
+            .on_conflict_do_nothing()
         )
         await session.execute(stmt)
         await session.commit()
@@ -237,17 +234,15 @@ async def subscribe_dm(
 
 async def unsubscribe_dm(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     kind: str,
 ) -> bool:
     """개인 DM 구독 끄기 — delete. 실제로 지운 행이 있으면 True(미구독 끄기는 False → 안내 분기)."""
     async with session_factory() as session:
         result = await session.execute(
-            delete(NotificationSubscription).where(
-                NotificationSubscription.guild_id == guild_id,
-                NotificationSubscription.discord_user_id == discord_user_id,
-                NotificationSubscription.kind == kind,
+            delete(UserNotification).where(
+                UserNotification.discord_user_id == discord_user_id,
+                UserNotification.kind == kind,
             )
         )
         await session.commit()
@@ -257,16 +252,11 @@ async def unsubscribe_dm(
 async def dm_subscriber_users(
     session_factory: async_sessionmaker[AsyncSession], kind: str
 ) -> list[int]:
-    """그 kind 구독자의 distinct discord_user_id — 공지·썬데이(글로벌 콘텐츠) 디듀프용(결정 6).
-
-    공지·썬데이는 모든 길드 공통 콘텐츠라 다중 길드 가입 유저에게 중복 DM 이 가지 않도록
-    user_id 기준 distinct 로 1회만 보낸다(저장은 guild 별, 발송이 디듀프 책임).
-    """
+    """그 kind 를 켠 유저. 유저에 하나라 여러 서버에 있어도 한 번만 보낸다(결정 6)."""
     async with session_factory() as session:
-        stmt = (
-            select(NotificationSubscription.discord_user_id)
-            .where(NotificationSubscription.kind == kind)
-            .distinct()
+        rows = await session.execute(
+            select(UserNotification.discord_user_id).where(
+                UserNotification.kind == kind
+            )
         )
-        rows = (await session.execute(stmt)).all()
-    return [row.discord_user_id for row in rows]
+        return list(rows.scalars())

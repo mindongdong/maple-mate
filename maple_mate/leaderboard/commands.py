@@ -1,6 +1,6 @@
 """`/경험치` 디스코드 어댑터 (얇은 전달 계층, 작업지시서 빌드 단위 #6).
 
-defer → build_payload(현재 길드) → 기간(기본 30일) 레벨 추이 그래프 공개 응답(미등록/데이터 없음 안내).
+defer → build_payload(현재 길드) → 기간(기본 30일) 레벨 추이 그래프 공개 응답(참여자 없음/데이터 없음 안내).
 """
 
 from __future__ import annotations
@@ -8,12 +8,12 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 
-from ..bot import cooldowns
+from ..bot import cooldowns, texts
 from ..bot.embeds import defer, make_embed
 from ..bot.modes import MODE_CHOICES, MODE_DESCRIBE, parse_mode
 from ..dependencies import Deps
 from ..registration.prompt import with_register_prompt
-from ..registration.realm import Realm, realm_title
+from ..registration.realm import CHALLENGERS_NO_REGISTRANTS, Realm, realm_title
 from ..registration.service import get_targets
 from . import service
 from .broadcast import build_payload, build_specified_payload, ensure_guild_data
@@ -25,25 +25,16 @@ PERIOD_CHOICES = [
 ]
 PERIOD_DESCRIBE = "그래프 기간 (미지정 시 30일)"
 
-_MSG_NO_TARGETS = (
-    "경험치 리더보드는 **캐릭터를 등록**해야 떠요."
-    " `/캐릭터등록` 하면 나와요 — 친구들도 등록하면 같이 순위가 떠요."
-)
 _MSG_NOT_READY = (
     "아직 표시할 경험치 데이터가 없어요(넥슨 전일 데이터 준비 전)."
     " 잠시 후 다시 시도해 주세요."
-)
-_MSG_CHAL_NO_TARGETS = (
-    "챌린저스 경험치 리더보드는 **챌린저스 캐릭터를 등록**해야 떠요."
-    " 챌린저스 캐릭터를 `/캐릭터등록` 하면 나와요."
 )
 _MSG_CHAL_NOT_READY = (
     "아직 표시할 챌린저스 경험치 데이터가 없어요(넥슨 전일 데이터 준비 전)."
     " 잠시 후 다시 시도해 주세요."
 )
 _MSG_TARGETS_NONE = (
-    "지정한 유저는 모두 미등록이거나 표시할 데이터가 없어요."
-    " `/캐릭터등록` 이 필요할 수 있어요."
+    "지정한 유저는 모두 이 서버에 참여하지 않았거나 표시할 데이터가 없어요."
 )
 
 
@@ -58,7 +49,7 @@ async def handle_leaderboard(
 
     매일 기록 잡과 독립으로 명령 시점에 빈 과거일을 백필해 가장 신선한 기준을 보여준다. 무인자면
     서버 리더보드(레벨 Top-10 기조 유지), 대상 지정 시엔 그 유저들의 대표 캐릭터만 비교한다.
-    payload 가 None 이면 등록자·지정 유무를 확인해 미등록 vs 데이터 미준비를 구분해 안내한다.
+    payload 가 None 이면 참여자·지정 유무를 확인해 참여자 없음 vs 데이터 미준비를 구분해 안내한다.
     """
     await defer(interaction)
     title = realm_title("경험치 리더보드", realm)
@@ -88,14 +79,14 @@ async def handle_leaderboard(
         interaction.client, deps, interaction.guild_id, realm, period_days
     )
     if payload is None:
-        # 그 realm 에 등록자가 없는지, 데이터가 아직 미준비인지 구분해 안내한다.
+        # 그 realm 에 참여자가 없는지, 데이터가 아직 미준비인지 구분해 안내한다.
         targets = await get_targets(
             deps.session_factory, interaction.guild_id, realm=realm
         )
         if realm is Realm.CHALLENGERS:
-            msg = _MSG_CHAL_NO_TARGETS if not targets else _MSG_CHAL_NOT_READY
+            msg = CHALLENGERS_NO_REGISTRANTS if not targets else _MSG_CHAL_NOT_READY
         else:
-            msg = _MSG_NO_TARGETS if not targets else _MSG_NOT_READY
+            msg = texts.NO_PARTICIPANTS if not targets else _MSG_NOT_READY
         await interaction.followup.send(
             embed=make_embed(title, msg), ephemeral=True, **with_register_prompt(msg)
         )

@@ -55,7 +55,7 @@ async def build_card_payload(
 
 
 async def build_homeworks(
-    deps: Deps, guild_id: int, user_id: int
+    deps: Deps, user_id: int
 ) -> tuple[list[Homework], str | None]:
     """본인 키 + 등록 캐릭터 전부 → 각 캐릭터 오늘 스케줄러 페치 → 파싱. 온디맨드·DM 잡 공유.
 
@@ -64,7 +64,7 @@ async def build_homeworks(
     개인 키 4xx(비대상·저활동)는 raise 하지 않고 error_log 미적재(결정 7 — 운영 요약 제외 철학).
     """
     key_encrypted, chars, error = await service.resolve_self_characters(
-        deps.session_factory, guild_id, user_id
+        deps.session_factory, user_id
     )
     if error is not None:
         return [], error
@@ -77,8 +77,7 @@ async def build_homeworks(
             )  # 오늘=무지정
         except NexonAPIError as exc:
             log.warning(
-                "스케줄러 조회 실패 (guild=%s user=%s ocid=%s): %s",
-                guild_id,
+                "스케줄러 조회 실패 (user=%s ocid=%s): %s",
                 user_id,
                 ocid,
                 exc,
@@ -102,9 +101,7 @@ async def run_scheduler_reminder_job(bot: discord.Client, deps: Deps) -> None:
 
     sent = 0
     for sub in subs:
-        homeworks, _error = await build_homeworks(
-            deps, sub.guild_id, sub.discord_user_id
-        )
+        homeworks, _error = await build_homeworks(deps, sub.discord_user_id)
         for homework in homeworks:
             if service.is_empty_filtered(homework, sub.excluded):
                 continue  # 필터 후 빈 캐릭터 스킵(빈 DM 금지)

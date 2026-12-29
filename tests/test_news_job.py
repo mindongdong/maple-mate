@@ -56,13 +56,13 @@ class _Store:
         self.boards: list[tuple[int, int]] = []
         self.fetched = 0
 
-        async def member_ids(sf, guild_id):
+        async def participant_ids(sf, guild_id):
             return [m for m in self.members if m in self.keys]
 
         async def is_member(sf, guild_id, user_id):
             return user_id in self.members
 
-        async def has_personal_key(sf, guild_id, user_id):
+        async def has_personal_key(sf, user_id):
             return user_id in self.keys
 
         async def join(sf, guild_id, user_id):
@@ -103,7 +103,7 @@ class _Store:
             self.entries.update(entries)
             self.pairs.update(pairs)
 
-        async def days_led(sf, guild_id, loser, winner, today):
+        async def days_led(sf, loser, winner, today):
             return 67
 
         async def enabled_channels(sf, guild_id=None):
@@ -130,6 +130,7 @@ class _Store:
             if callable(fake) and hasattr(service, name):
                 monkeypatch.setattr(service, name, fake)
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
+        monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
         monkeypatch.setattr(commands, "has_personal_key", has_personal_key)
 
 

@@ -19,6 +19,7 @@ from ..bot import texts
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..notification.scheduler import _resolve_channel
+from ..registration.participants import participant_ids
 from ..registration.realm import Realm
 from ..registration.service import Target, get_targets
 from . import service
@@ -56,9 +57,7 @@ async def member_targets(
     deps: Deps, guild: discord.Guild, realm: Realm
 ) -> tuple[list[Target], dict[str, str]]:
     """(참여자의 그 realm 대표 캐릭터, ocid → 서버 별명)."""
-    names = member_names(
-        guild, await service.member_ids(deps.session_factory, guild.id)
-    )
+    names = member_names(guild, await participant_ids(deps.session_factory, guild.id))
     if not names:
         return [], {}
     targets = await get_targets(
@@ -86,12 +85,11 @@ async def _forecast(deps: Deps, event: Event, scene: Scene) -> str:
     return texts.NEWS_FORECAST.format(days=day_word(days))
 
 
-async def _caption(deps: Deps, guild_id: int, event: Event, scene: Scene) -> str:
+async def _caption(deps: Deps, event: Event, scene: Scene) -> str:
     """역전 카드의 막대 아래 한 줄. 날짜는 두 사람 사이의 순위만 센 것이다."""
     if event.kind is Kind.OVERTAKE:
         led = await service.days_led(
             deps.session_factory,
-            guild_id,
             event.others[0],
             event.actor,
             scene.now.date(),
@@ -159,7 +157,7 @@ async def check_realm(
     )
     top = events[0]
     if top.kind in (Kind.OVERTAKE, Kind.RECLAIM):
-        scene = replace(scene, caption=await _caption(deps, guild_id, top, scene))
+        scene = replace(scene, caption=await _caption(deps, top, scene))
     elif top.kind is Kind.APPROACH:
         scene = replace(scene, forecast=await _forecast(deps, top, scene))
     overnight = now.hour == DAY_START_HOUR and now.minute < 15

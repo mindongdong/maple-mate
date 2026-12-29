@@ -1,6 +1,6 @@
 """`/스타포스` 디스코드 어댑터 (얇은 전달 계층). 운지수·손익메소 비교 PNG 표.
 
-대상 = 키 등록된 등록자(키 없으면 '키 미등록' 행). 기간 페치 → 레벨 3단 매칭 → 집계.
+대상 = 그 서버의 참여자. 기간 페치 → 레벨 3단 매칭 → 집계.
 운지수 낮을수록 운 좋음 → 최저 행 강조. 부분 성공(키미등록·기록없음·조회실패)은 묶음 필드.
 """
 
@@ -13,7 +13,7 @@ from datetime import date, datetime
 import discord
 from discord import app_commands
 
-from ..bot import comparison, cooldowns, table_image
+from ..bot import comparison, cooldowns, table_image, texts
 from ..bot.embeds import KST, append_source, defer, make_embed
 from ..character.service import format_eok
 from ..dependencies import Deps
@@ -67,10 +67,10 @@ def _to_spec_target(t: HistoryTarget, display_name: str) -> Target:
 def resolve_member_displays(
     guild: discord.Guild | None, targets: list[HistoryTarget]
 ) -> tuple[dict[int, str], list[HistoryTarget]]:
-    """등록자 → {discord_user_id: 서버 표시명} 맵 + 현재 서버 멤버만 남긴 대상 목록(ADR-0015 결정 3).
+    """참여자 → {discord_user_id: 서버 표시명} 맵 + 현재 서버 멤버만 남긴 대상 목록(ADR-0015 결정 3).
 
     이력류 표시는 캐릭터 닉이 아니라 디스코드 유저(계정)다 — `get_member`(members 인텐트 필요)로
-    서버 표시명을 해석한다. 서버를 떠난 등록자(get_member=None, 길드 미캐시 포함)는 표시명이
+    서버 표시명을 해석한다. 서버를 떠난 참여자(get_member=None, 길드 미캐시 포함)는 표시명이
     없어 결과에서 제외한다(표·범례·실패 모두 미표시). `/스타포스`·`/잠재` 가 공유한다.
     """
     display_by_uid: dict[int, str] = {}
@@ -299,13 +299,13 @@ async def handle_starforce(
         deps.session_factory, interaction.guild_id, user_ids
     )
 
-    # 표시명 해석(디스코드 서버 표시명) — 서버 이탈(get_member=None) 등록자는 제외(ADR-0015 결정 3).
+    # 표시명 해석(디스코드 서버 표시명) — 서버 이탈(get_member=None) 참여자는 제외(ADR-0015 결정 3).
     display_by_uid, targets = resolve_member_displays(interaction.guild, targets)
 
-    # 지정했지만 미등록인 멤버 → '미등록' 부분성공 행.
+    # 지정했지만 참여하지 않은 멤버 → 부분성공 행.
     missing: list[TargetOutcome] = []
     if user_ids is not None:
-        registered = {t.discord_user_id for t in targets}
+        joined = {t.discord_user_id for t in targets}
         missing = [
             TargetOutcome(
                 target=Target(
@@ -314,50 +314,32 @@ async def handle_starforce(
                     nickname=m.display_name,
                     ocid="",
                 ),
-                error="이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요.",
+                error=texts.NOT_JOINED,
             )
             for m in members
-            if m.id not in registered
+            if m.id not in joined
         ]
 
-    # 키 미등록(이력류 조회 불가) 분리 — 기록 없음과 반드시 구분(CONTEXT.md).
-    keyed = [t for t in targets if t.api_key_encrypted is not None]
-    no_key = [
-        TargetOutcome(
-            target=_to_spec_target(t, display_by_uid[t.discord_user_id]),
-            error="개인 키 미등록이라 이력을 볼 수 없어요. `/키등록`으로 키를 추가해 주세요.",
-        )
-        for t in targets
-        if t.api_key_encrypted is None
-    ]
-
-    # 무인자 = 키 등록자만 + 본인 포함 랜덤 K명 경계(ADR-0008 부분개정).
-    # '키 미등록' 행이 상한 슬롯을 차지하지 않도록 무인자에선 숨긴다(지정 시엔 그대로 안내).
+    # 무인자 = 참여자 전원에서 본인 포함 랜덤 K명 경계(ADR-0008 부분개정).
     note: str | None = None
     self_note: str | None = None
     if user_ids is None:
-        no_key = []
-        keyed, total, self_included = comparison.select_with_self(
-            keyed, interaction.user.id
+        targets, total, self_included = comparison.select_with_self(
+            targets, interaction.user.id
         )
-        note = comparison.fanout_note(total, noun="키 등록자")
+        note = comparison.fanout_note(total)
         if not self_included:
-            self_note = (
-                "본인은 API 키 미등록이라 포함되지 않았어요. `/키등록` 부터 해주세요!"
-            )
+            self_note = texts.SELF_NOT_JOINED
 
-    if not keyed:
-        outcomes = missing + no_key
-        if outcomes:
+    if not targets:
+        if missing:
             await interaction.followup.send(
-                embed=comparison.all_failed_embed("스타포스", outcomes)
+                embed=comparison.all_failed_embed("스타포스", missing)
             )
         else:
-            empty = (
-                "이 서버에 키 등록자가 없어요. `/키등록`으로 개인 키를 추가해 주세요."
-            )
             await interaction.followup.send(
-                embed=make_embed("스타포스", empty), **with_register_prompt(empty)
+                embed=make_embed("스타포스", texts.NO_PARTICIPANTS),
+                **with_register_prompt(texts.NO_PARTICIPANTS),
             )
         return
 
@@ -369,7 +351,7 @@ async def handle_starforce(
     )  # (B) 자동 학습 레벨 1회 로드
     results: list[tuple[Target, StarforceSummary]] = []
     failures: list[TargetOutcome] = []
-    for target in keyed:
+    for target in targets:
         processed = await _process_target(
             deps, target, dates, learned, display_by_uid[target.discord_user_id]
         )
@@ -378,7 +360,7 @@ async def handle_starforce(
         else:
             results.append(processed)
 
-    outcomes = failures + no_key + missing
+    outcomes = failures + missing
     footer = _period_footer(dates)
 
     if not results:
@@ -407,7 +389,7 @@ def setup(bot: discord.Client) -> None:
 
     @bot.tree.command(  # type: ignore[attr-defined]
         name="스타포스",
-        description="스타포스 운지수·손익메소를 비교합니다 (개인 키 등록자 대상, 미지정 시 본인 포함 랜덤 최대 10명).",
+        description="스타포스 운지수·손익메소를 비교합니다 (참여자 대상, 미지정 시 본인 포함 랜덤 최대 10명).",
     )
     @app_commands.allowed_installs(guilds=True, users=False)
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
@@ -426,7 +408,7 @@ def setup(bot: discord.Client) -> None:
         period="조회 기간 프리셋 (기본 최근7일, 시작/종료일 지정 시 무시)",
         start="시작일 YYYY-MM-DD (선택)",
         end="종료일 YYYY-MM-DD (선택)",
-        member1="비교할 유저 (미지정 시 이 서버 키 등록자 중 본인 포함 랜덤 최대 10명)",
+        member1="비교할 유저 (미지정 시 이 서버 참여자 중 본인 포함 랜덤 최대 10명)",
         member2="추가 비교 대상",
         member3="추가 비교 대상",
         member4="추가 비교 대상",
