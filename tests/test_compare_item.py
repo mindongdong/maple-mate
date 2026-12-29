@@ -84,7 +84,7 @@ def _names(table) -> list[str]:
 async def test_the_podium_card_gives_the_podium_and_me(server):
     server.fill(8)
     click = await _press(server, 6, None)
-    assert labels(click.result, 0) == ["전투력", "레벨", "아이템"]
+    assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
     # 시상대의 왼쪽부터, 나는 맨 뒤. 아래 줄의 위아래 친구는 없다.
     assert custom_ids(click.result)["아이템"] == _id(2, 1, 3, 6)
     click = await _press(server, 2, None, at=60)

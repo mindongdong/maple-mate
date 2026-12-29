@@ -13,24 +13,24 @@ from ..dependencies import Deps
 from ..registration.realm import Realm
 from . import data, gate, ids, item, pair, rank, respond, solo
 from .context import Context, Notice, Screen
-from .fields import FIELDS
+from .fields import FIELDS, enter
 
 Route = Callable[[Context, list[str]], Awaitable[Screen | Notice | None]]
 
 _FIRST = ["power", "-"]  # 첫 화면은 내 월드의 전투력
 
 
-async def _compare(ctx: Context, values: list[str]) -> Screen | None:
+async def _compare(ctx: Context, values: list[str]) -> Screen | Notice | None:
     """`mm:compare:<분야>:<월드>`"""
     spot = ids.read_spot(values)
     if spot is None:
         return None
     key, world = spot
     ctx = replace(ctx, world=world if ctx.people.get(world) else ctx.world)
-    ready = FIELDS[key].READY and not solo.alone(ctx)
-    field = FIELDS[key] if ready else FIELDS["power"]
-    ctx = replace(ctx, field=field.KEY)
-    screen = await field.build(ctx)
+    if not FIELDS[key].READY or solo.alone(enter(ctx, key)):
+        key = "power"
+    ctx = enter(ctx, key)
+    screen = await FIELDS[ctx.field].build(ctx)
     return replace(screen, buttons=respond.buttons(ctx, screen))
 
 
@@ -104,7 +104,7 @@ def setup(bot: discord.Client) -> None:
     deps: Deps = bot.deps  # type: ignore[attr-defined]
 
     @bot.tree.command(  # type: ignore[attr-defined]
-        name="비교", description="이 서버 친구들과 전투력, 레벨 비교"
+        name="비교", description="이 서버 친구들과 전투력, 레벨, 강화 운 비교"
     )
     @app_commands.allowed_installs(guilds=True, users=False)
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)

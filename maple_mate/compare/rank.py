@@ -15,9 +15,10 @@ from ..bot.rank_card import RankCell, render_rank_page
 from ..character.motion import FRAME_MS, pose_image, walk_frames
 from ..character.service import format_eok
 from ..news.messages import level_label
+from ..registration.realm import Realm
 from . import cast, data, ids
 from .context import Context, Notice, Screen
-from .fields import FIELDS, power
+from .fields import FIELDS, enter, luck, power
 
 SIZE = 10  # 한 쪽의 인원이자 버튼이 나오는 인원
 
@@ -25,6 +26,7 @@ SIZE = 10  # 한 쪽의 인원이자 버튼이 나오는 인원
 _LABELS = {
     "power": lambda power: format_eok(power.value),
     "level": lambda level: level_label(level.entry),
+    "luck": lambda got: luck.label(got.value),
 }
 # 레벨은 1위와의 비율이 모두 1에 가까워 순위로 단상 높이를 정한다.
 _LEVEL_HEIGHTS = {1: 1.0, 2: 0.65, 3: 0.35}
@@ -35,7 +37,7 @@ def button(ctx: Context) -> discord.ui.Button | None:
         return None
     return discord.ui.Button(
         label=texts.COMPARE_RANK,
-        custom_id=ids.rank_id(ctx.field, ctx.world, 0),
+        custom_id=ids.rank_id(ctx.field, _world(ctx), 0),
         row=1,
     )
 
@@ -46,13 +48,20 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     if found is None:
         return None
     field, world, page = found
-    ctx = replace(ctx, field=field, world=world or ctx.world)
+    ctx = enter(replace(ctx, world=world or ctx.world), field)
     if not _has_ranking(ctx):  # 버튼이 나온 뒤에 인원이 줄었다
         return None
-    loaded = await data.load(ctx, field, SPEC_PER)
+    if field == luck.KEY:
+        loaded = await luck.load(ctx)
+        if isinstance(loaded, Notice):  # 버튼이 나온 뒤에 모두의 기록이 7일을 넘겼다
+            return replace(loaded, buttons=[_back(ctx)])
+    else:
+        loaded = await data.load(ctx, field, SPEC_PER)
     places = cast.rank({p: got.value for p, got in loaded.values.items()})
     page = page_of(len(places), cast.index_of(places, ctx.me), page)
     shown = places[(page - 1) * SIZE : page * SIZE]
+    if field == luck.KEY:
+        loaded = await data.with_images(ctx, loaded, [p.player for p in shown])
     if page == 1:
         picture = await _draw_first(ctx, loaded, shown)
     else:
@@ -86,13 +95,23 @@ def _has_ranking(ctx: Context) -> bool:
 def _buttons(ctx: Context, page: int, *, last: bool) -> list[discord.ui.Button]:
     made = []
     if page > 1:
-        to = ids.rank_id(ctx.field, ctx.world, page - 1)
+        to = ids.rank_id(ctx.field, _world(ctx), page - 1)
         made.append((texts.COMPARE_RANK_PREVIOUS, to))
     if not last:
-        to = ids.rank_id(ctx.field, ctx.world, page + 1)
+        to = ids.rank_id(ctx.field, _world(ctx), page + 1)
         made.append((texts.COMPARE_RANK_NEXT, to))
-    made.append((texts.COMPARE_RANK_BACK, ids.compare_id(ctx.field, ctx.world)))
-    return [discord.ui.Button(label=label, custom_id=to) for label, to in made]
+    turns = [discord.ui.Button(label=label, custom_id=to) for label, to in made]
+    return [*turns, _back(ctx)]
+
+
+def _back(ctx: Context) -> discord.ui.Button:
+    custom_id = ids.compare_id(ctx.field, _world(ctx))
+    return discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=custom_id)
+
+
+def _world(ctx: Context) -> Realm | None:
+    """버튼에 담을 월드. 나누지 않는 분야면 None."""
+    return ctx.world if FIELDS[ctx.field].WORLDS else None
 
 
 async def _draw_first(
@@ -118,13 +137,9 @@ async def _draw_first(
     stands = [
         Stand(
             place.player.nickname,
-            place.player.owner,
+            _owner(ctx, place, loaded),
             _LABELS[ctx.field](loaded.values[place.player]),
-            ratio=(
-                _LEVEL_HEIGHTS[place.rank]
-                if ctx.field == "level"
-                else place.value / (places[0].value or 1)
-            ),
+            ratio=_height(ctx, place, places[0]),
             rank=place.rank,
             tied=place.tied,
             accent=place.rank == 1,
@@ -136,6 +151,21 @@ async def _draw_first(
     return await asyncio.to_thread(
         render_podium, stands, cells=cells, badge=ctx.badge, frame_ms=FRAME_MS
     )
+
+
+def _owner(ctx: Context, place: cast.Place, loaded: data.Loaded) -> str:
+    if ctx.field == luck.KEY:
+        return luck.owner(place.player, loaded.values)
+    return place.player.owner
+
+
+def _height(ctx: Context, place: cast.Place, first: cast.Place) -> float:
+    """단상 높이의 비율."""
+    if ctx.field == "level":
+        return _LEVEL_HEIGHTS[place.rank]
+    if ctx.field == luck.KEY:
+        return place.value / 100
+    return place.value / (first.value or 1)
 
 
 async def _cells(

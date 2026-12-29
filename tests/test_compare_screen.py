@@ -130,7 +130,7 @@ async def test_two_people_and_one_person(server, monkeypatch):
     words = _written(monkeypatch)
     click = await _run(server, 2)
     assert "별명2 (나)" in words
-    assert labels(click.result, 0) == ["전투력", "레벨", "아이템"]
+    assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
     server.targets[Realm.MAIN].pop()
     alone = await _run(server, 1)
     assert files(alone.result)[0].filename == "compare.png"
@@ -182,6 +182,7 @@ async def test_field_buttons(server):
     assert custom_ids(click.result) == {
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
+        "강화 운": "mm:compare:luck:-",
         "아이템": "mm:item:compare:power:main:2.1.3:main",
     }
     primary = [
@@ -192,18 +193,13 @@ async def test_field_buttons(server):
     assert primary == ["전투력"]
 
 
-async def test_a_ready_field_gets_a_button(server, monkeypatch):
-    server.fill(3)
-    monkeypatch.setattr(luck, "READY", True)
-    click = await _run(server, 1)
-    assert custom_ids(click.result)["강화 운"] == "mm:compare:luck:-"
-
-
 async def test_a_field_that_is_not_ready_opens_power(server, monkeypatch):
+    monkeypatch.setattr(luck, "READY", False)
     server.fill(3)
     words = _written(monkeypatch)
     click = await _press(server, 1, "mm:compare:luck:-", opened_by=1)
     assert click.steps == ["defer", "edit"] and "1위" in words
+    assert labels(click.result) == ["전투력", "레벨", "아이템"]
 
 
 async def test_my_button_changes_that_message(server, monkeypatch):
@@ -286,6 +282,7 @@ async def test_world_button(server, monkeypatch):
     assert custom_ids(click.result) == {
         "전투력": "mm:compare:power:chal",
         "레벨": "mm:compare:level:chal",
+        "강화 운": "mm:compare:luck:-",
         "아이템": "mm:item:compare:power:chal:1.2:main",
         "본서버": "mm:compare:power:main",
     }
@@ -402,7 +399,7 @@ async def test_only_one_person_left_gets_the_solo_card(server, monkeypatch):
         click = await _press(server, 1, f"mm:compare:{field}:main", opened_by=1)
         assert files(click.result)[0].filename == "compare.png"
         assert "캐릭1" in words
-        assert labels(click.result, 0) == ["전투력", "레벨", "아이템"]
+        assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
 
 
 async def test_nothing_is_posted_when_everyone_fails(server):

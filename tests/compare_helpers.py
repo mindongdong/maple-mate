@@ -11,11 +11,18 @@ from types import SimpleNamespace
 import discord
 import httpx
 import pytest
+from cryptography.fernet import Fernet
 
 from maple_mate.compare import data, limits, people, solo
-from maple_mate.nexon.client import NexonClient
+from maple_mate.error_log import service as error_log
+from maple_mate.history import luck, potential_service
+from maple_mate.history import service as history_service
+from maple_mate.history.cache import is_cache_fresh
+from maple_mate.history.service import HistoryTarget
+from maple_mate.nexon.client import KST, NexonClient
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
+from maple_mate.security.crypto import KeyCipher
 
 from .card_helpers import PICTURE
 from .test_combat_power import _GUILD, _item, _materials, _with_power
@@ -34,7 +41,7 @@ _ERRORS = {
 
 
 class FakeNexon:
-    """진짜 `NexonClient` 뒤에 서는 가짜 서버. calls = ocid 마다 부른 수(그림은 pictures)."""
+    """진짜 `NexonClient` 뒤에 서는 가짜 서버. calls = ocid 마다 부른 수(그림은 pictures, 이력은 history)."""
 
     def __init__(self) -> None:
         self.level: dict[str, float] = {}  # ocid → 레벨 + 경험치
@@ -46,11 +53,15 @@ class FakeNexon:
         self.calls: Counter[str] = Counter()
         self.pictures = 0
         self.running = self.peak = 0
+        # 이력은 개인 키마다 다르다
+        self.records: dict[tuple[str, str], list[dict]] = {}  # (키, 종류) → 기록
+        self.history: list[tuple[str, str, str]] = []  # 부른 (키, 종류, 날짜)
 
-    def client(self, *, throttle: float = 0.0) -> NexonClient:
+    def client(self, *, throttle: float = 0.0, personal: float = 0.0) -> NexonClient:
         return NexonClient(
             "app_key",
             throttle=throttle,
+            personal_throttle=personal,
             retry_wait=0.0,
             transport=httpx.MockTransport(self._answer),
         )
@@ -67,6 +78,8 @@ class FakeNexon:
             return httpx.Response(
                 200, content=PICTURE, headers={"content-type": "image/png"}
             )
+        if "/history/" in path:
+            return await self._history(request)
         ocid = request.url.params.get("ocid", "guild")
         self.calls[ocid] += 1
         self.running += 1
@@ -82,6 +95,21 @@ class FakeNexon:
         if path.endswith("/guild/id"):
             body = {"oguild_id": f"id-{request.url.params['guild_name']}"}
         return httpx.Response(200, json=body)
+
+    async def _history(self, request: httpx.Request) -> httpx.Response:
+        """그날의 기록만 준다. 앱 키로 부르면 오류다."""
+        key, kind = request.headers["x-nxopen-api-key"], request.url.path.split("/")[-1]
+        day = request.url.params["date"]
+        self.history.append((key, kind, day))
+        await asyncio.sleep(self.latency)
+        code = "OPENAPI00005" if key == "app_key" else self.fail.get(key)
+        if code:
+            error = {"error": {"name": code, "message": f"bad {key}"}}
+            return httpx.Response(_ERRORS[code], json=error)
+        found = [
+            r for r in self.records.get((key, kind), []) if day in r["date_create"]
+        ]
+        return httpx.Response(200, json={f"{kind}_history": found, "next_cursor": None})
 
     def _body(self, path: str, ocid: str) -> dict:
         # 프리셋이 하나뿐이라 계산값이 전투력과 같다. 공격력은 점검을 통과하는 비율에 맞춘다.
@@ -127,9 +155,15 @@ class Server:
     def __init__(self, nexon: FakeNexon) -> None:
         self.nexon = nexon
         self.client = nexon.client()
+        self.cipher = KeyCipher(Fernet.generate_key())
         self.deps = SimpleNamespace(
-            nexon=self.client, session_factory=None, combat_power_cache={}
+            nexon=self.client,
+            session_factory=None,
+            combat_power_cache={},
+            cipher=self.cipher,
         )
+        self.asked: list[int] = []  # 개인 키를 읽은 유저
+        self.errors: list[dict] = []  # error_log 에 남은 줄
         self.targets: dict[Realm, list[Target]] = {realm: [] for realm in Realm}
         self.members: dict[int, str] = {}
         self.has_key: set[int] = set()
@@ -156,10 +190,89 @@ class Server:
         self.nexon.power[ocid], self.nexon.level[ocid] = power, level
         return ocid
 
+    def strengthen(self, user_id: int, *records: dict, kind: str = "starforce") -> None:
+        """이 유저의 개인 키로 보이는 이력."""
+        self.nexon.records[personal_key(user_id), kind] = list(records)
+
     def fill(self, count: int) -> None:
         """1번이 전투력과 레벨 모두 1위, 뒤로 갈수록 낮은 count 명."""
         for uid in range(1, count + 1):
             self.join(uid, 100_000_000 * (count + 1 - uid), 290 - uid * 0.35)
+
+
+def personal_key(user_id: int) -> str:
+    return f"live_secret_{user_id}"
+
+
+def attempt(
+    before: int,
+    after: int,
+    *,
+    item: str = "앱솔랩스 헬름",
+    day: str | None = None,
+    result: str = "성공",
+) -> dict:
+    """스타포스 강화 한 번. day 를 비우면 오늘이다."""
+    day = day or datetime.now(KST).date().isoformat()
+    return {
+        "character_name": "캐릭",
+        "before_starforce_count": before,
+        "after_starforce_count": after,
+        "item_upgrade_result": result,
+        "target_item": item,
+        "date_create": f"{day}T00:00:00+09:00",
+    }
+
+
+def _fake_history(server: Server, monkeypatch) -> None:
+    """이력이 쓰는 DB. 날짜마다 받아 둔 기록은 메모리에 둔다."""
+    stored: dict[tuple, tuple[list[dict], datetime]] = {}
+
+    async def get_history_targets(session_factory, guild_id, user_ids=None):
+        server.asked += user_ids
+        joined = {t.discord_user_id for ts in server.targets.values() for t in ts}
+        return [
+            HistoryTarget(
+                guild_id,
+                uid,
+                f"캐릭{uid}",
+                "anchor",
+                server.cipher.encrypt(personal_key(uid)),
+            )
+            for uid in user_ids
+            if uid in joined & server.has_key
+        ]
+
+    async def read(session_factory, account, kind, day, now):
+        records, at = stored.get((account, kind, day), (None, now))
+        return records if records is not None and is_cache_fresh(day, at, now) else None
+
+    async def write(session_factory, account, kind, day, records, now):
+        stored[account, kind, day] = records, now
+
+    async def read_stars(session_factory, account, day, now):
+        return await read(session_factory, account, "starforce", day, now)
+
+    async def write_stars(session_factory, account, day, records, now):
+        await write(session_factory, account, "starforce", day, records, now)
+
+    async def learned(session_factory):
+        return {}
+
+    async def learn(session_factory, levels):
+        pass
+
+    async def record(session_factory, **row):
+        server.errors.append(row)
+
+    monkeypatch.setattr(data, "get_history_targets", get_history_targets)
+    monkeypatch.setattr(history_service, "_cached_records", read_stars)
+    monkeypatch.setattr(history_service, "_store_records", write_stars)
+    monkeypatch.setattr(potential_service, "_cached", read)
+    monkeypatch.setattr(potential_service, "_store", write)
+    monkeypatch.setattr(luck, "load_learned_levels", learned)
+    monkeypatch.setattr(luck, "learn_equipment_levels", learn)
+    monkeypatch.setattr(error_log, "record", record)
 
 
 @pytest.fixture
@@ -189,6 +302,7 @@ async def server(monkeypatch):
     monkeypatch.setattr(people, "participants", participants)
     monkeypatch.setattr(people, "standing", standing)
     monkeypatch.setattr(people, "progress_on", progress_on)
+    _fake_history(server, monkeypatch)
     yield server
     await server.client.aclose()
 

@@ -129,8 +129,8 @@ async def test_unknown_pages_are_buttons_that_are_gone(server, values):
 
 @pytest.mark.parametrize("custom_id", ["mm:rank:power:main:0", "mm:rank:luck:-:0"])
 async def test_without_a_ranking_the_default_opens(server, custom_id):
-    """인원이 10명 아래로 줄었거나 순위가 없는 분야다."""
-    server.fill(9 if "power" in custom_id else 10)
+    """인원이 10명 아래로 줄었다."""
+    server.fill(9)
     click = await _press(server, 2, custom_id)
     assert click.steps == ["defer", "followup"]
     assert custom_ids(click.result)["전투력"] == "mm:compare:power:main"

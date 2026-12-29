@@ -171,12 +171,11 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   {
     chapter: 'API 키',
     title: 'API 키로 열리는 명령들',
-    sub: '스타포스·잠재는 서버에 공개, 스케줄러 숙제는 나만 봐요.',
+    sub: '비교는 서버에 공개, 스케줄러 숙제는 나만 봐요.',
     media: { type: 'anim', node: <CommandSequenceDemo script="S9" /> },
     layout: 'doors',
     commands: [
-      { name: '스타포스', visibility: 'public' },
-      { name: '잠재', visibility: 'public' },
+      { name: '비교', visibility: 'public' },
       { name: '스케줄러', visibility: 'private' },
     ],
   },
@@ -199,8 +198,6 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       { name: '유니온', visibility: 'public' },
       { name: '경험치', visibility: 'public' },
       { name: '내캐릭터', visibility: 'public' },
-      { name: '스타포스', visibility: 'public' },
-      { name: '잠재', visibility: 'public' },
       { name: '캐릭터등록', visibility: 'private' },
       { name: '키등록', visibility: 'private' },
       { name: '캐릭터목록', visibility: 'private' },

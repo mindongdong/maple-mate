@@ -15,7 +15,7 @@ from ..bot.names import safe_name
 from ..registration.realm import Realm
 from . import ids, item, solo
 from .context import Context, Notice, Screen
-from .fields import FIELDS
+from .fields import FIELDS, enter
 
 
 async def meet(ctx: Context, member: discord.Member) -> Screen | Notice:
@@ -48,10 +48,12 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     return await draw(ctx, tuple(users), key, world if world in worlds else worlds[0])
 
 
-async def draw(ctx: Context, users: tuple[int, int], key: str, world: Realm) -> Screen:
+async def draw(
+    ctx: Context, users: tuple[int, int], key: str, world: Realm
+) -> Screen | Notice:
     """둘 다 이 월드의 참여자여야 한다."""
     field = FIELDS[key] if FIELDS[key].READY else FIELDS["power"]
-    ctx = replace(ctx, field=field.KEY, world=world, only=users)
+    ctx = enter(replace(ctx, world=world, only=users), field.KEY)
     screen = await field.build(ctx)
     return replace(screen, buttons=list(_buttons(ctx, screen)))
 
@@ -65,7 +67,7 @@ def _worlds(ctx: Context, users: tuple[int, ...] | list[int]) -> list[Realm]:
     ]
 
 
-def _buttons(ctx: Context, screen: Screen) -> Iterator[discord.ui.Button]:
+def _buttons(ctx: Context, screen: Screen | Notice) -> Iterator[discord.ui.Button]:
     """`/비교` 와 같은 줄(`respond.buttons`)에서 전체 순위만 없다."""
 
     def made(label: str, key: str, world: Realm, *, row: int = 0) -> discord.ui.Button:

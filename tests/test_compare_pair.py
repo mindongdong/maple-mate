@@ -89,8 +89,7 @@ async def test_two_participants_stand_side_by_side(server, drawn, me):
     assert drawn.color("캐릭1") == {ACCENT} and drawn.color("캐릭2") == {NAME}
 
 
-async def test_field_buttons_are_the_same_as_with_three(server, monkeypatch):
-    monkeypatch.setattr(luck, "READY", True)
+async def test_field_buttons_are_the_same_as_with_three(server):
     server.fill(2)
     two = await _compare(server, 1)
     server.join(3, 1, 281.0)
@@ -168,7 +167,6 @@ async def test_versus_has_no_ranking_button(server, monkeypatch):
 
 
 async def test_versus_worlds(server, drawn, monkeypatch):
-    monkeypatch.setattr(luck, "READY", True)
     server.fill(3)
     server.join(1, 5_000, 281.0, CHAL)
     server.join(2, 9_000, 282.0, CHAL)
@@ -186,7 +184,7 @@ async def test_versus_worlds(server, drawn, monkeypatch):
         assert ctx.only == (1, 2)
         return Screen(b"png", [], [], datetime.now(KST))
 
-    monkeypatch.setattr(luck, "build", build, raising=False)
+    monkeypatch.setattr(luck, "build", build)
     lucky = await _press(server, 1, "mm:pair:luck:-:1.2", opened_by=1)
     assert labels(lucky.result) == ["전투력", "레벨", "강화 운", "아이템"]
 
@@ -197,7 +195,7 @@ async def test_versus_opens_the_world_we_share(server, drawn):
     server.join(9, 9_000, 282.0, CHAL)
     click = await _versus(server, 1, 9)
     assert drawn.names == ["캐릭1", "캐릭9"] and "챌린저스" in drawn.words
-    assert labels(click.result) == ["전투력", "레벨", "아이템"]
+    assert labels(click.result) == ["전투력", "레벨", "강화 운", "아이템"]
     # 같은 월드의 캐릭터가 없으면 안내로 끝난다.
     server.members[9] = "**별**"
     click = await _versus(server, 2, 9)
