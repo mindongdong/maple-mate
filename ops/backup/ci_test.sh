@@ -40,14 +40,14 @@ run bash -c 'aws --version && test -s "$AWS_CA_BUNDLE"'
 s3=$(docker run -d --network host "$S3_IMAGE")
 curl -s -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors http://localhost:5000/
 
-echo "== 준비: 옛 백업 8개와 남의 파일 2개"
+echo "== 준비: 옛 백업 8개, 남은 확인 전 파일 1개, 남의 파일 2개"
 db=template1 sql "CREATE DATABASE source TEMPLATE postgres"
 sql "INSERT INTO notice_state (category, last_identifier) VALUES ('ci-1', '한글 ''값'''), ('ci-2', NULL)"
 sql "INSERT INTO user_profile (discord_user_id) VALUES (1)"
 sql "INSERT INTO user_character (discord_user_id, ocid, maple_nickname) VALUES (1, 'ci', '한글')"
 run bash -c 'set -e
   aws s3 mb s3://backup
-  for name in maple-mate-2020010{1..8}T194000Z.dump notes.txt maple-mate-20200101.dump; do
+  for name in maple-mate-2020010{1..8}T194000Z.dump unverified-20200101T194000Z-Ab3.dump notes.txt maple-mate-20200101.dump; do
     echo old | aws s3 cp - "s3://backup/db/$name"
   done'
 before=$(check)

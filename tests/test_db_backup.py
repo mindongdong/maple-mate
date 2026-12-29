@@ -11,19 +11,21 @@ import re
 import secrets
 import subprocess
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 BACKUP = Path(__file__).resolve().parents[1] / "ops" / "backup"
 NAME = re.compile(r"maple-mate-\d{8}T\d{6}Z\.dump")
-UNVERIFIED = "db/unverified.dump"
+UNVERIFIED = re.compile(r"db/unverified-\d{8}T\d{6}Z-\w+\.dump")
 OLD = [f"db/maple-mate-202001{day:02}T194000Z.dump" for day in range(1, 10)]
 OTHERS = [
     "db/notes.txt",
     "db/maple-mate-20200101.dump",
     "db/maple-mate-20200101T194000Z.dump.old",
     "db/old/maple-mate-20200101T194000Z.dump",
+    "db/unverified-notes.txt",
     "other/maple-mate-20200101T194000Z.dump",
 ]
 
@@ -33,6 +35,12 @@ set -euo pipefail
 tool=$(basename "$0")
 echo "$tool $*" >> "$FAKE/calls"
 fails() { grep -qx "$1" "$FAKE/fail" 2>/dev/null; }
+# overlap에 적힌 때에 다른 백업 하나가 처음부터 끝까지 돈다. 이름은 초까지라 1초를 띄운다
+overlap() {
+  [ "$(cat "$FAKE/overlap" 2>/dev/null)" = "$1" ] || return 0
+  rm "$FAKE/overlap"; sleep 1.1
+  bash "$BACKUP_SH" > "$FAKE/inner" 2>&1 || true
+}
 """
 TOOLS = {
     "pg_dump": """
@@ -55,6 +63,7 @@ case "$1 $2" in
     if [[ "$4" == s3://* ]]; then
       fails upload && exit 1
       mkdir -p "$(dirname "$(path "$4")")"; cp "$3" "$(path "$4")"
+      overlap uploaded
     else
       fails download && exit 1
       cp "$(path "$3")" "$4"
@@ -63,10 +72,11 @@ case "$1 $2" in
   "s3 rm") fails rm && exit 1; rm -f "$(path "$3")";;
   "s3api copy-object")
     fails copy && exit 1
+    overlap checked
     while [ $# -gt 0 ]; do
       case "$1" in --copy-source) from=${2#test-bucket/};; --key) to=$2;; esac; shift
     done
-    cp "$FAKE/bucket/$from" "$FAKE/bucket/$to";;
+    if fails empty-copy; then : > "$FAKE/bucket/$to"; else cp "$FAKE/bucket/$from" "$FAKE/bucket/$to"; fi;;
   "s3api list-objects-v2")
     fails list && exit 1
     cd "$FAKE/bucket"
@@ -97,6 +107,7 @@ class Fake:
             "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
             "TMPDIR": str(root / "tmp"),
             "FAKE": str(root),
+            "BACKUP_SH": str(BACKUP / "backup.sh"),
             "PGHOST": "db.test",
             "PGPORT": "5432",
             "PGUSER": "maple",
@@ -162,7 +173,16 @@ def test_deletes_nothing_until_there_are_more_than_seven(fake):
 
 
 @pytest.mark.parametrize(
-    "what", ["pg_dump", "pg_restore", "upload", "download", "corrupt", "copy"]
+    "what",
+    [
+        "pg_dump",
+        "pg_restore",
+        "upload",
+        "download",
+        "corrupt",
+        "copy",
+        "empty-copy",  # 복사가 성공이라 답하고 내용이 다르다
+    ],
 )
 def test_a_failed_backup_deletes_nothing_and_is_not_recorded(fake, what):
     fake.put(*OLD, *OTHERS)
@@ -179,16 +199,56 @@ def test_unverified_files_never_push_out_verified_backups(fake):
     """확인 실패가 이어지고 지우지도 못한 뒤 한 번 성공해도, 확인된 백업은 하나만 밀려난다."""
     fake.put(*OLD[:7], *OTHERS)
     fake.fail("corrupt", "rm")
-    for _ in range(2):
+    for count in (1, 2):
         code, log = fake.run("backup.sh")
-        assert code != 0 and "백업 실패: 올린 파일 확인" in log and UNVERIFIED in log
-        assert fake.files() == {*OLD[:7], *OTHERS, UNVERIFIED}
-        time.sleep(1.1)  # 이름은 초까지다
+        assert code != 0 and "백업 실패: 올린 파일 확인" in log
+        left = fake.files() - {*OLD, *OTHERS}
+        assert len(left) == count and all(UNVERIFIED.fullmatch(name) for name in left)
+        assert any(name in log for name in left)
     fake.fail()
     assert fake.run("backup.sh")[0] == 0
-    (new,) = fake.files() - {*OLD, *OTHERS}
+    (new,) = fake.files() - {*OLD, *OTHERS, *left}
     assert NAME.fullmatch(new.removeprefix("db/"))
-    assert fake.files() == {new, *OLD[1:7], *OTHERS}
+    # 방금 것은 겹쳐 도는 실행의 것일 수 있어 두고, 하루가 지난 것만 치운다
+    assert fake.files() == {new, *OLD[1:7], *OTHERS, *left}
+
+
+def test_removes_unverified_files_older_than_a_day(fake):
+    now = datetime.now(UTC)
+    old, recent = (
+        f"db/unverified-{now - timedelta(hours=hours):%Y%m%dT%H%M%SZ}-Ab3.dump"
+        for hours in (25, 23)
+    )
+    fake.put(old, recent, *OTHERS)
+    assert fake.run("backup.sh")[0] == 0
+    (_new,) = fake.files() - {recent, *OTHERS}
+
+
+def test_a_bad_copy_that_cannot_be_removed_is_named(fake):
+    """백업 이름으로 남으면 7개에 세므로 손으로 지워야 한다."""
+    fake.put(*OLD)
+    fake.fail("empty-copy", "rm")
+    code, log = fake.run("backup.sh")
+    assert code != 0 and "백업 실패: 복사한 파일 확인" in log
+    (bad,) = [name for name in fake.files() - set(OLD) if not UNVERIFIED.match(name)]
+    assert f"지우지 못했다: {bad}" in log
+    assert set(OLD) < fake.files() and "job:db_backup" not in fake.calls()
+
+
+@pytest.mark.parametrize("when", ["uploaded", "checked"])
+def test_overlapping_runs_do_not_touch_each_other(fake, when):
+    fake.put(*OLD[:7])
+    (fake.root / "overlap").write_text(when)
+    _code, log = fake.run("backup.sh")
+    # 먼저 시작한 쪽은 확인까지 마치고, 더 새 백업이 있어 정리에서 멈춘다
+    assert "백업 실패: 오래된 파일 정리" in log
+    inner = (fake.root / "inner").read_text()
+    first, second = sorted(fake.files() - set(OLD))  # 두 백업만 남는다
+    assert f"백업 완료: {second}" in inner
+    second_hash = hashlib.sha256((fake.bucket / second).read_bytes()).hexdigest()
+    assert second_hash in inner
+    assert (fake.bucket / first).read_bytes() != (fake.bucket / second).read_bytes()
+    assert set(OLD[1:7]) < fake.files()
 
 
 def test_a_failed_listing_deletes_no_backup_and_is_not_recorded(fake):
