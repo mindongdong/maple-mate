@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+import traceback
 
 import httpx
 import pytest
@@ -150,6 +151,27 @@ async def test_timeout_is_retried_then_raises_timeout():
             await client.get_ocid("c")
     assert exc.value.error_class is ErrorClass.TIMEOUT
     assert calls["n"] == 3  # 최초 1 + 재시도 2
+
+
+@pytest.mark.parametrize("personal", [None, "fake_personal_key"])
+async def test_errors_never_carry_the_key(personal):
+    key = personal or "app_key"
+
+    def disconnected(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"boom {key}")
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        return _error_response(500, "OPENAPI00001", f"bad key {key}")
+
+    for handler, message in (
+        (disconnected, "ConnectError"),
+        (refused, "bad key ***"),
+    ):
+        async with _client(handler, max_retry=0) as client:
+            with pytest.raises(NexonAPIError) as exc:
+                await client._request("maplestory/v1/id", api_key=personal)
+        assert exc.value.message == message
+        assert key not in "".join(traceback.format_exception(exc.value))
 
 
 def _image(fmt: str = "PNG", size: tuple[int, int] = (1, 1)) -> bytes:

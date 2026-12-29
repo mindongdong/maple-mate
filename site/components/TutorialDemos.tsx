@@ -181,12 +181,19 @@ export function KeyIssueDemo() {
   )
 }
 
-/* ---- S8: /키등록 실행 장면 (ephemeral 강조) ---- */
+/* ---- S8: /키등록 실행 장면 (입력창 → ephemeral 응답) ---- */
 
 export function KeyRegisterDemo() {
   return (
     <DiscordPanel>
-      <UserCmd cmd="/키등록 키:live_a1b2c3••••••••••" />
+      <UserCmd cmd="/키등록" />
+      <div className="mm-tut-popup">
+        <div className="mm-tut-popup-head">API 키 등록</div>
+        <div className="mm-tut-popup-item is-active">
+          <span className="mm-tut-popup-cmd">넥슨 개인 API 키</span>
+          <span className="mm-tut-popup-desc">live_a1b2c3••••••••••</span>
+        </div>
+      </div>
       <BotReply>
         <div className="mm-embed">
           <div className="mm-embed-title">API 키 등록 완료</div>

@@ -201,12 +201,13 @@ class NexonClient:
                     attempt += 1
                     await asyncio.sleep(self._retry_wait * attempt)
                     continue
+                # 원문에는 보낸 요청의 값이 섞일 수 있어 종류만 남긴다.
                 raise NexonAPIError(
                     "TIMEOUT",
-                    str(exc),
+                    type(exc).__name__,
                     http_status=None,
                     error_class=ErrorClass.TIMEOUT,
-                ) from exc
+                ) from None
 
             if response.status_code == 200:
                 return response.json()
@@ -225,6 +226,8 @@ class NexonClient:
                 )
                 await asyncio.sleep(self._retry_wait * attempt)
                 continue
+            # 응답이 키를 되돌려 줘도 로그와 error_log 에 남지 않게 지운다.
+            message = str(message or "").replace(api_key or self._app_key, "***")
             raise NexonAPIError(
                 code, message, http_status=response.status_code, error_class=error_class
             )
