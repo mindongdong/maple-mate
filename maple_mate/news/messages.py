@@ -58,7 +58,6 @@ _POSES: dict[Kind, tuple[tuple[str, str], tuple[str, str]]] = {
     Kind.APPROACH: (("A02.1", "E00"), ("A02.1", "E07")),
     Kind.WIDEN: (("A02.1", "E01"), ("A07", "E03")),
 }
-_POSE_ABOVE, _POSE_ME, _POSE_BELOW = ("A02.1", "E01"), ("A00", "E02"), ("A02.1", "E07")
 
 _LABELS = {
     Kind.OVERTAKE: "역전",
@@ -376,73 +375,6 @@ async def build_message(
     name = _file_name(scene.realm)
     embed.set_image(url=f"attachment://{name}")
     return Message(embed, ((name, card),), compare)
-
-
-def around(roster: Mapping[str, Entry], me: str) -> list[str]:
-    """내 위치에 보여 줄 사람 — 바로 아래, 나, 바로 위(뒤 → 앞)."""
-    order = ranking(roster)
-    i = order.index(me)
-    return list(reversed(order[max(i - 1, 0) : i + 2]))
-
-
-async def build_position(
-    nexon: NexonClient, me: str, scene: Scene, weekly: Mapping[str, float]
-) -> Message:
-    """`내 위치` — 나와 바로 위·아래 친구가 나란히 선 카드. weekly = ocid → 7일 상승폭."""
-    cast = around(scene.roster, me)
-    mine = cast.index(me)
-    place = ranking(scene.roster).index(me) + 1
-    lines = []
-    if weekly:
-        gains = ", ".join(
-            f"{safe_name(scene.names[o])} 님은 {weekly[o]:.2f}레벨"
-            for o in reversed(cast)
-            if o in weekly
-        )
-        lines.append(texts.NEWS_WEEKLY.format(gains=gains))
-    title = texts.NEWS_POSITION.format(name=safe_name(scene.names[me]), place=place)
-
-    poses = {-1: _POSE_BELOW, 0: _POSE_ME, 1: _POSE_ABOVE}
-    runners = (
-        await _runners(
-            nexon,
-            scene,
-            [(o, poses[i - mine]) for i, o in enumerate(cast)],
-            dot=me,
-            name=me,
-        )
-        if all(o in scene.current for o in cast)
-        else None
-    )
-    gaps = [
-        round(abs(scene.roster[a].progress - scene.roster[b].progress), 4)
-        for a, b in zip(cast, cast[1:], strict=False)
-    ]
-    card = (
-        await _render(
-            render_race_card,
-            RaceCard(
-                runners,
-                # 바로 위와의 격차만 강조한다. 둘뿐이면 격차가 하나다.
-                [
-                    Gap(format_gap(g), len(gaps) == 1 or i == mine)
-                    for i, g in enumerate(gaps)
-                ],
-                badge=_badge(scene.realm),
-            ),
-        )
-        if runners
-        else None
-    )
-    if card is None:
-        lines += [
-            f"{safe_name(scene.names[o])} {_detail(o, scene)}" for o in reversed(cast)
-        ]
-        return Message(_embed(title, "\n".join(lines), scene.realm, scene.now))
-    embed = _embed(title, "\n".join(lines), scene.realm, scene.now)
-    name = _file_name(scene.realm)
-    embed.set_image(url=f"attachment://{name}")
-    return Message(embed, ((name, card),))
 
 
 # ── 일일 소식 (#126) ────────────────────────────────────────────────────────

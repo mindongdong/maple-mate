@@ -18,10 +18,8 @@ from maple_mate.news.messages import (
     Enhanced,
     Person,
     Scene,
-    around,
     build_daily,
     build_message,
-    build_position,
 )
 from maple_mate.news.rules import Entry, Event, Kind
 from maple_mate.news.service import Current, to_entry
@@ -118,7 +116,6 @@ async def test_only_time_and_source_are_under_the_news():
         for event in (OVERTAKE, WIDEN)
     ]
     results.append(await build_daily(_Nexon(), Realm.MAIN, [_person()], NOW))
-    results.append(await build_position(_Nexon(), "a", _scene(), {}))
     for message in results:
         assert message.embed.footer.text == "22:45 기준 · NEXON Open API"
         assert message.embed.fields == []
@@ -143,8 +140,6 @@ async def test_broken_image_falls_back_to_text():
     nexon = _Nexon(image=b"broken")
     message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
     assert message.files == () and "수찬 Lv.288 (34%)" in message.embed.description
-    position = await build_position(nexon, "a", _scene(), {})
-    assert position.files == () and "동민 Lv.288 (30%)" in position.embed.description
 
 
 async def test_only_first_event_is_a_card_and_rest_are_lines():
@@ -250,8 +245,6 @@ async def test_braces_in_names_are_just_letters():
     message = await build_message(_Nexon(), [OVERTAKE, WIDEN], scene, overnight=False)
     assert message.embed.title == "{0} 님이 {other} 님의 경험치를 앞질렀어요"
     assert message.embed.description.startswith("{other} 님, 다시")
-    position = await build_position(_Nexon(), "a", scene, {"a": 0.28, "b": 0.84})
-    assert "{0} 님은 0.84레벨" in position.embed.description
 
 
 async def test_top_line_escapes_names_too():
@@ -266,22 +259,6 @@ def test_card_drops_glyphs_the_font_lacks():
     canvas = Canvas(100, 100)
     assert canvas.printable("🔥수찬🔥 K") == "수찬 K"
     assert canvas.printable("🔥🔥") == ""  # 카드에서는 캐릭터 닉네임으로 대신한다
-
-
-def test_around_shows_neighbors_from_behind_to_ahead():
-    roster = _scene().roster
-    assert around(roster, "a") == ["c", "a", "b"]
-    assert around(roster, "b") == ["a", "b"]  # 1위
-    assert around(roster, "c") == ["c", "a"]  # 꼴찌
-
-
-async def test_position_card():
-    message = await build_position(_Nexon(), "a", _scene(), {"a": 0.28, "b": 0.84})
-    assert message.embed.title == "동민 님은 지금 경험치 2위"
-    assert message.embed.description == (
-        "최근 7일 동안 수찬 님은 0.84레벨, 동민 님은 0.28레벨 올랐어요"
-    )
-    assert len(message.files) == 1
 
 
 def test_formats():
@@ -316,15 +293,13 @@ async def test_names_are_escaped_in_title_and_body(monkeypatch):
     people = [_person(rough)] * 11
     one = await build_daily(_Nexon(), Realm.MAIN, people[:1], NOW)
     many = await build_daily(_Nexon(), Realm.MAIN, people, NOW)
-    position = await build_position(_Nexon(fail=True), "a", scene, {"a": 0.28})
     monkeypatch.setattr(messages, "render_daily", _broken)
     lines = await build_daily(_Nexon(), Realm.MAIN, people, NOW)
-    for message in (single, night, one, many, lines, position):
+    for message in (single, night, one, many, lines):
         text = f"{message.embed.title}\n{message.embed.description}"
         assert escaped in text and rough not in text.replace(escaped, "")
         assert "<@1>" not in text.replace(r"\<@1>", "")
     assert single.embed.title.startswith(f"{escaped} 님이 {escaped} 님의")
-    assert position.embed.title.startswith(f"{escaped} 님은")
 
 
 # ── 일일 소식 (#126) ────────────────────────────────────────────────────────

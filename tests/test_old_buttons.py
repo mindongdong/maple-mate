@@ -1,6 +1,6 @@
 """없어진 옛 버튼 (#120) — 패널, 예전 소식, 등록 안내. 디스코드·넥슨·DB 는 가짜다.
 
-옛 명령을 지운 뒤에도(#124) 채널에 남은 버튼은 눌린다. 그래서 옛 코드의 상수가 아니라 글자로 적는다.
+옛 명령은 지웠지만(#124) 채널에 남은 버튼은 눌린다.
 """
 
 from __future__ import annotations
@@ -12,15 +12,13 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM
+from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM, NEW_IDS_UNINVITED
 from maple_mate.compare import commands as compare
 from maple_mate.compare import data, ids
 from maple_mate.history.luck import Summary
-from maple_mate.news import commands as news
 from maple_mate.onboarding import start
-from maple_mate.panel import commands as panel
-from maple_mate.registration import prompt
 from maple_mate.registration.realm import Realm
+from maple_mate.scheduler import commands as scheduler
 from maple_mate.settings import me
 
 from .card_helpers import texts as drawn_texts
@@ -63,26 +61,13 @@ async def _press(server, custom_id: str, *args, **kwargs) -> Old:
 
 
 @pytest.fixture(autouse=True)
-def nothing_old(monkeypatch):
-    """옛 화면에 닿으면 실패한다. 강화 운의 이력은 가짜다."""
-
-    async def old(*args, **kwargs):
-        raise AssertionError("옛 화면이 열렸다")
-
-    for module, *names in (
-        (panel, "handle_spec", "handle_leaderboard", "handle_starforce"),
-        (panel, "handle_potential", "handle_character_list", "handle_open"),
-        (news, "handle_position", "handle_join", "handle_leave"),
-    ):
-        for name in names:
-            monkeypatch.setattr(module, name, old)
+def history(monkeypatch):
+    """강화 운의 이력은 가짜다."""
 
     async def summarize(deps, target, now):
         return Summary(target.discord_user_id * 5, 0)
 
     monkeypatch.setattr(data, "summarize", summarize)
-    monkeypatch.setattr(prompt, "KeyModal", old)
-    monkeypatch.setattr(prompt, "NicknameModal", old)
 
 
 def _blue(message: dict) -> str:
@@ -96,14 +81,11 @@ def _blue(message: dict) -> str:
 
 
 def test_every_old_button_has_a_new_screen():
-    old = {*panel._ACTIONS, news.JOIN_ID, news.LEAVE_ID, news.BOARD_ID}
-    old |= {*news._POSITION_IDS.values()}
-    old |= {prompt.NICKNAME_BUTTON_ID, prompt.KEY_BUTTON_ID}
-    assert old <= NEW_IDS.keys()
     assert NEW_IDS.keys() == {*COMPARE, *START, *SETTINGS}
 
 
 def test_new_ids_are_buttons_of_today():
+    assert {*NEW_IDS_UNINVITED.values()} == {scheduler.OPEN_ID}
     for new in {*NEW_IDS.values(), *NEW_IDS_IN_DM.values()}:
         screen, values = ids.split(new)
         if screen == "compare":
@@ -212,3 +194,32 @@ async def test_old_settings_open_mine(mine, custom_id, button):
     assert {name for name, _ in rest} <= {"edit"}
     assert button in click.buttons.values()
     assert mine.calls == []  # 옛 `참여 취소` 는 바로 취소하지 않는다
+
+
+# ── 봇이 없는 서버 (유저 설치) ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("custom_id", NEW_IDS)
+async def test_without_the_bot_in_the_server_the_scheduler_opens_in_dm(
+    server, monkeypatch, custom_id
+):
+    """비교도 시작하기도 할 수 없는 곳이다. 키가 없으면 DM 의 시작 화면에서 등록한다."""
+    opened = []
+
+    async def handle_open(interaction, tab=None):
+        opened.append((interaction.user.id, tab))
+
+    monkeypatch.setattr(scheduler, "handle_open", handle_open)
+    click = Old(server, custom_id)
+    click.is_user_integration, click.is_guild_integration = (
+        lambda: True,
+        lambda: False,
+    )
+    await MapleMateBot(deps=server.deps, dev_guild_id=None).on_interaction(click)
+    assert opened == [(ME, None)]
+    assert click.log == [] and click.modals == []
+
+
+async def test_unknown_old_buttons_end_quietly(server):
+    click = await _press(server, "mm:panel:unknown")
+    assert click.log == [] and click.modals == []

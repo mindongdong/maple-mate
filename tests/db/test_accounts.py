@@ -19,7 +19,7 @@ from maple_mate.registration import service
 from maple_mate.registration.key_state import KeyState, key_state
 from maple_mate.registration.participants import participant_ids
 from maple_mate.registration.realm import Realm
-from maple_mate.registration.service import AccountCharacter, Target
+from maple_mate.registration.service import Target
 from maple_mate.scheduler import service as scheduler
 from maple_mate.security.crypto import KeyCipher
 from scripts.account_merge_dry_run import LEGACY_REVISION
@@ -461,7 +461,6 @@ def test_only_participants_with_a_working_key_are_compared(guild_db):
             "get_targets": await service.get_targets(sf, GUILD),
             "지정": await service.get_targets(sf, GUILD, EVERYONE),
             "이력": await get_history_targets(sf, GUILD, EVERYONE),
-            "경험치 수집": await service.get_all_character_targets(sf, GUILD),
         }
 
     found = bot(guild_db, work)
@@ -471,20 +470,6 @@ def test_only_participants_with_a_working_key_are_compared(guild_db):
         assert [t.discord_user_id for t in targets] == [JOINED], name
         assert [t.ocid for t in targets] == [f"main{JOINED}"], name
         assert {t.guild_id for t in targets} == {GUILD}, name
-
-
-def test_people_who_did_not_join_cannot_be_found_by_nickname(guild_db):
-    names = [f"닉main{user}" for user in EVERYONE] + ["닉removed"]
-
-    async def work(sf):
-        return (
-            await service.search_guild_nicknames(sf, GUILD, ""),
-            await service.find_guild_characters_by_nicknames(sf, GUILD, names),
-        )
-
-    listed, matched = bot(guild_db, work)
-    assert listed == [f"닉main{JOINED}"]
-    assert list(matched) == [f"닉main{JOINED}"]
 
 
 def test_my_own_data_does_not_depend_on_joining(guild_db):
@@ -541,43 +526,17 @@ def test_removed_characters_come_back_only_when_added_again(user_db):
     alert = bot(user_db, lambda sf: scheduler.get_subscription(sf, ME))
     assert (alert.enabled, alert.hour) == (False, 8)
 
-    register = service.register_character
-    result = bot(
-        user_db,
-        lambda sf: register(
-            nexon=Nexon(새닉="a"),
-            session_factory=sf,
-            discord_user_id=ME,
-            nickname="새닉",
-        ),
-    )
-    assert result.ok and result.level == 280
-    pick = AccountCharacter("b", "계정닉", "크로아", "히어로", 290)
-    assert bot(user_db, lambda sf: service.import_characters(sf, ME, [pick])) == (
-        ["계정닉"],
-        0,
-    )
+    async def show(sf):  # 내 설정의 `보여 줄 캐릭터`
+        return await service.show_characters(sf, ME, ["a", "b", "c"], ["a", "b"])
+
+    assert bot(user_db, show)
     assert fetch(
         user_db,
-        "SELECT ocid, maple_nickname, level, world, pinned, excluded"
-        " FROM user_character ORDER BY 1",
+        "SELECT ocid, pinned, excluded FROM user_character ORDER BY 1",
     ) == [
-        ("a", "새닉", 280, "스카니아", True, False),
-        ("b", "계정닉", 290, "크로아", True, False),
-        ("c", "닉c", 202, None, True, True),
-    ]
-
-
-def test_registering_without_a_profile_creates_one(user_db):
-    result = bot(
-        user_db,
-        lambda sf: service.register_character(
-            nexon=Nexon(닉="a"), session_factory=sf, discord_user_id=ME, nickname="닉"
-        ),
-    )
-    assert result.ok and shown(user_db) == [("a", True)]
-    assert fetch(user_db, "SELECT pinned, excluded FROM user_character") == [
-        (False, False)
+        ("a", True, False),
+        ("b", True, False),
+        ("c", True, True),
     ]
 
 
@@ -773,8 +732,7 @@ def test_changes_made_after_the_switch_survive_a_rollback(legacy_db):
     bot(legacy_db, lambda sf: service.delete_user(sf, CIPHER, DELETED))
     for user in (NEWCOMER, DM_ONLY):
         register_key(legacy_db, user, f"key-{user}")
-        pick = AccountCharacter(f"main{user}", "닉", "스카니아", None, 280)
-        bot(legacy_db, lambda sf, u=user, p=pick: service.import_characters(sf, u, [p]))
+        add_characters(legacy_db, user, f"main{user}")
     bot(legacy_db, lambda sf: news.join(sf, 2, NEWCOMER))
     bot(legacy_db, lambda sf: news.join(sf, 5, UNTOUCHED))
     bot(legacy_db, lambda sf: news.leave(sf, 1, REPLACED))
@@ -836,7 +794,6 @@ def test_the_bot_works_without_the_old_tables(user_db):
         assert await service.get_characters(sf, ME)
         assert await get_history_targets(sf, GUILD)
         assert await participant_ids(sf, GUILD) == [ME]
-        assert await service.search_guild_nicknames(sf, GUILD, "닉")
         assert (await scheduler.resolve_self_characters(sf, ME))[2] is None
         assert await notification.dm_stopped(sf, ME)
         await notification.unblock_dm(sf, ME)

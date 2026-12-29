@@ -196,24 +196,19 @@ def test_a_dead_key_is_out_and_never_used(world):
         sf = deps.session_factory
         targets = await service.get_targets(sf, GUILD)
         histories = await get_history_targets(sf, GUILD)
-        found = await service.find_guild_characters_by_nicknames(
-            sf, GUILD, [f"닉o{ME}", f"닉o{FRIEND}"]
-        )
         return (
             await participant_ids(sf, GUILD),  # 소식
             sorted(t.discord_user_id for t in targets),
             sorted(t.discord_user_id for t in histories),
-            sorted(found),
             [s.discord_user_id for s in await scheduler.subscriptions_at_hour(sf, 21)],
         )
 
     everyone = [ME, FRIEND]
-    names = [f"닉o{ME}", f"닉o{FRIEND}"]
-    assert world.run(look) == (everyone, everyone, everyone, names, everyone)
+    assert world.run(look) == (everyone, everyone, everyone, everyone)
     key = rows(world.url, _KEYS)[0][1]
     assert world.run(lambda d: key_state.mark_invalid(d.session_factory, ME, key))
     only = [FRIEND]
-    assert world.run(look) == (only, only, only, names[1:], only)
+    assert world.run(look) == (only, only, only, only)
 
     async def use(deps):
         sf = deps.session_factory

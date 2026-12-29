@@ -444,18 +444,18 @@ async def test_my_characters_open_in_a_new_private_message(
 ):
     opened = []
 
-    async def handler(deps, interaction, *args, ephemeral):
-        opened.append(ephemeral)
+    async def handler(deps, interaction, *args):
+        opened.append(custom_id)
 
     monkeypatch.setattr(me, name, handler)
     await press(mine, custom_id)
     soon = await press(mine, custom_id, at=9)
-    assert opened == [True]
+    assert opened == [custom_id]
     ((how, message),) = soon.log  # 캐릭터 칸은 그대로 둔다
     assert how == "send" and message["ephemeral"] is True
     assert soon.buttons == {"다시 시도": custom_id}
     await press(mine, custom_id, at=11)
-    assert opened == [True, True]
+    assert opened == [custom_id, custom_id]
 
 
 # ── 알림 ────────────────────────────────────────────────────────────────────

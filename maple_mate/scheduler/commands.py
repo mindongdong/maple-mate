@@ -218,7 +218,7 @@ def setup(bot: discord.Client) -> None:
 
     @bot.tree.command(  # type: ignore[attr-defined]
         name=OPEN_COMMAND,
-        description="오늘 남은 것을 한 화면으로 봅니다",
+        description="오늘 남은 것을 한 화면으로 보기",
     )
     @app_commands.allowed_installs(guilds=True, users=True)
     @app_commands.allowed_contexts(guilds=False, dms=True, private_channels=False)

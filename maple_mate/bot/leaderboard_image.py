@@ -15,6 +15,7 @@ from datetime import date
 
 from PIL import Image, ImageDraw
 
+from . import texts
 from .canvas import CHALLENGERS, MUTED, SCALE, TEXT, Canvas, load_character
 
 # 라인 색 팔레트(순환) — 다크 배경 대비 좋은 톤. 10색 모두 고유라 상위 10개 라인은 색만으로 구별된다.
@@ -132,7 +133,7 @@ def render_progress_graph(entries: Sequence[ExpEntry]) -> bytes:
         _draw_lines(c, lines, ends, row_h)
     else:
         middle = (_X1 + _X2) / 2, _PAD + rows_h / 2
-        c.text(*middle, "아직 기록이 없어요", 18, MUTED, anchor="mm")
+        c.text(*middle, texts.ME_LEVEL_NO_POINTS, 18, MUTED, anchor="mm")
 
     for i, entry in enumerate(entries):
         color = _LINE_COLORS[i % len(_LINE_COLORS)]

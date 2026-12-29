@@ -49,16 +49,6 @@ HISTORY_CACHE_RETENTION_DAYS = 400
 
 # ── 기간 분해 (순수) ───────────────────────────────────────────────────────
 
-PRESETS = (
-    "오늘",
-    "어제",
-    "최근7일",
-    "최근30일",
-    "최근90일",
-    "최근1년",
-    "이번주",
-    "이번달",
-)
 DEFAULT_PRESET = "최근7일"
 
 
@@ -241,9 +231,8 @@ class StarforceAttempt:
     result: str  # "성공"/"실패(유지)"/"실패(하락)"/"파괴"
     date_create: str  # ISO8601(KST)
     character_name: str = ""  # 계정 전체화 — 동명 장비를 캐릭터별로 분리(집계 그룹 키)
-    superior: bool = False  # 슈페리얼 장비 여부(확률·비용공식 상이 → /비틱 집계 제외)
     world_name: str = (
-        ""  # realm 신호(ADR-0009) — 파싱만 보존(/스타포스 realm 필터는 ADR-0015로 제거)
+        ""  # realm 신호(ADR-0009) — 파싱만 보존(realm 필터는 ADR-0015로 제거)
     )
     # 이벤트 보정(ADR-0016) — 이 시도의 before_star 가 이벤트 적용 범위에 들었는지(파싱 시 확정).
     destroy_reduced: bool = False  # 파괴확률 감소 이벤트 적용 시도
@@ -276,7 +265,7 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
     """넥슨 starforce 레코드 → StarforceAttempt 목록(계정 전체, 순수).
 
     개인 키는 계정 전체(부캐 포함)를 반환한다. 이력류는 계정 전체 합산이므로 닉 필터를 하지 않고
-    character_name 을 보존한다(집계는 (character_name, target_item) 그룹핑, /비틱만 대표 닉 필터).
+    character_name 을 보존한다(집계는 (character_name, target_item) 그룹핑).
 
     upgrade_item("사용 주문서 및 특수 재화 명")이 채워진 기록은 메소 강화가 아니라 제외한다 —
     스타포스 강화권(실측 0→18성)·펄스 인핸서(넥슨 2026-09-17 추가). 넣으면 메소 비용·운빨이 부풀려진다.
@@ -285,10 +274,6 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
     for r in records:
         if r.get("upgrade_item"):  # 빈 문자열 = 메소 강화(실측)
             continue
-        # superior_item_flag 는 서술형 한글 문자열(실측, docs/api/history.md) —
-        # "슈페리얼 장비 미해당"/"슈페리얼 장비 해당". '슈페리얼' 키워드 필수 +
-        # '미해당' 제외로 판정: 미상 포맷(빈값·"0" 등)은 일반 장비로 폴백(과잉 제외 방지).
-        flag = r.get("superior_item_flag") or ""
         before_star = int(r.get("before_starforce_count", 0))
         destroy_reduced, cost_discount = _attempt_events(
             r.get("starforce_event_list"), before_star
@@ -301,7 +286,6 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
                 result=r.get("item_upgrade_result", ""),
                 date_create=r.get("date_create", ""),
                 character_name=r.get("character_name", ""),
-                superior="슈페리얼" in flag and "미해당" not in flag,
                 world_name=r.get("world_name", ""),
                 destroy_reduced=destroy_reduced,
                 cost_discount=cost_discount,

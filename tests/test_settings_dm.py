@@ -13,8 +13,8 @@ import pytest
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.dm import Delivery
-from maple_mate.guide.commands import TUTORIAL_URL
 from maple_mate.notification import dm
+from maple_mate.onboarding.welcome import TUTORIAL_URL
 from maple_mate.registration.key_state import KeyInfo, KeyState
 from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import commands as scheduler_commands

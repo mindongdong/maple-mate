@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from maple_mate.character.equipment_slots import SLOT_CHOICES, starforce_capable
 from maple_mate.character.item import (
-    combine_options,
-    fetch_item,
     find_slot_item,
     parse_item,
     summarize_add_option,
@@ -119,7 +117,7 @@ def test_summarize_upgrade_none_when_pristine():
     assert summarize_upgrade(raw) is None
 
 
-# ── 작 스탯(item_etc_option) 요약 / 같은 옵션 합산 ──────────────────
+# ── 작 스탯(item_etc_option) 요약 ──────────────────
 
 
 def test_summarize_upgrade_stats_main_stats_only():
@@ -148,36 +146,6 @@ def test_summarize_upgrade_stats_empty():
     )  # 주스탯 0 → None
 
 
-def test_combine_options_sums_same_name_and_unit():
-    options = ("스킬 재사용 대기시간 -2초", "스킬 재사용 대기시간 -1초", "최대 HP +9%")
-    assert combine_options(options) == ("스킬 재사용 대기시간 -3초", "최대 HP +9%")
-
-
-def test_combine_options_sums_flat_values():
-    assert combine_options(("공격력 +11", "이동속도 +6", "공격력 +10")) == (
-        "공격력 +21",
-        "이동속도 +6",
-    )
-
-
-def test_combine_options_normalizes_colon_format():
-    # 'INT : +12%' 콜론 포맷도 합산·정규화.
-    assert combine_options(("INT : +12%", "INT : +9%")) == ("INT +21%",)
-
-
-def test_combine_options_keeps_different_units_separate():
-    assert combine_options(("공격력 +11", "공격력 +5%")) == ("공격력 +11", "공격력 +5%")
-
-
-def test_combine_options_passthrough_when_unparseable():
-    assert combine_options(("특수 효과",)) == ("특수 효과",)
-
-
-def test_combine_options_preserves_duplicate_unparseable_lines():
-    # 부호 수치 없는 동일 줄도 인덱스 키로 중복 보존(데이터 손실 방지).
-    assert combine_options(("특수 효과", "특수 효과")) == ("특수 효과", "특수 효과")
-
-
 def test_parse_item_includes_icon_url_and_upgrade_stats():
     raw = {
         "item_name": "하이네스 워리어헬름",
@@ -190,7 +158,7 @@ def test_parse_item_includes_icon_url_and_upgrade_stats():
     assert view.upgrade_stats == "STR +29, 공격력 +25"
 
 
-# ── 슬롯 매칭 / fetch ────────────────────────────────────────────────
+# ── 슬롯 매칭 ────────────────────────────────────────────────
 
 
 def test_find_slot_item_matches_by_slot_not_part():
@@ -210,30 +178,3 @@ def test_find_slot_item_matches_by_slot_not_part():
     }
     assert find_slot_item(payload, "반지2")["item_name"] == "반지B"
     assert find_slot_item(payload, "반지4") is None
-
-
-class _FakeNexon:
-    def __init__(self, payload):
-        self._payload = payload
-
-    async def character_item_equipment(self, ocid):
-        return self._payload
-
-
-async def test_fetch_item_found_and_not_worn():
-    payload = {
-        "date": None,
-        "item_equipment": [
-            {
-                "item_equipment_slot": "모자",
-                "item_name": "앱솔랩스 모자",
-                "starforce": "22",
-            }
-        ],
-    }
-    nexon = _FakeNexon(payload)
-    found = await fetch_item(nexon, "oc1", "모자")
-    assert found.found is True and found.item.starforce == "22"
-
-    empty = await fetch_item(nexon, "oc1", "반지4")
-    assert empty.found is False and empty.item is None

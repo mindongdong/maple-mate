@@ -1,4 +1,4 @@
-"""`/캐릭터목록`·등록 완료 그림 — 나란히 선 캐릭터 (순수 렌더, ADR-0033)."""
+"""캐릭터 목록 그림 — 나란히 선 캐릭터 (순수 렌더, ADR-0033)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from .canvas import (
     DARK,
     MUTED,
     NAME,
-    SIZE_BODY,
-    SIZE_HERO,
     SIZE_NOTE,
     SIZE_SMALL,
     TILE,
@@ -84,18 +82,4 @@ def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
             )
         else:
             c.text(center, y + body_h + 38, level, SIZE_NOTE, MUTED)
-    return c.png()
-
-
-def render_registered(
-    name: str, level: int | None, world: str | None, image: bytes | None
-) -> bytes:
-    """방금 등록한 캐릭터 한 명 → PNG."""
-    c = Canvas(_W, 320)
-    c.character(load_character(image), 150, 290, zoom=3.5, half=36, height=78)
-    c.text(290, 104, "등록 완료!", SIZE_BODY, ACCENT, bold=True, anchor="la")
-    name = c.fit(name, SIZE_HERO, True, _W - 290 - _PAD)
-    c.text(290, 134, name, SIZE_HERO, NAME, bold=True, anchor="la")
-    detail = " · ".join(filter(None, [_level(level), world]))
-    c.text(290, 182, detail, SIZE_BODY, MUTED, anchor="la")
     return c.png()

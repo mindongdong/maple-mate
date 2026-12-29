@@ -5,7 +5,7 @@
 2. 기존 ocid 가 무효(INVALID_ID/INVALID_PARAM)면 닉네임 → ocid 재조회 → basic → ocid·world·level
    갱신 + 그 ocid 참조(user_profile.representative_ocid, user_exp_snapshot.ocid) 이관.
    history_cache 는 개인 키 계정 식별자 키라(ADR-0024) ocid 변경과 무관해 손대지 않는다.
-3. 그 외 실패는 건드리지 않고 목록만 출력(해당 유저는 `/캐릭터등록` 재등록 필요).
+3. 그 외 실패는 건드리지 않고 목록만 출력(해당 유저는 키 등록 필요).
 
 갱신된 행은 world 가 일반 서버명이 되어 대상에서 빠지므로 재실행해도 안전하다(멱등).
 기본은 dry-run(계획만 출력). `--apply` 를 줘야 DB 에 반영한다.
@@ -143,7 +143,7 @@ async def main(apply: bool) -> None:
         await engine.dispose()
 
     if failed:
-        print(f"\n실패 {len(failed)}건 (미변경 — /캐릭터등록 재등록 필요):")
+        print(f"\n실패 {len(failed)}건 (미변경 — 키 등록 필요):")
         for line in failed:
             print(f"- {line}")
 

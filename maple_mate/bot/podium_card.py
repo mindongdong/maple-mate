@@ -53,7 +53,7 @@ class Stand:
 
 
 def _layout(count: int) -> tuple[int, int, int, float, int]:
-    """(시상대 높이, 단상 폭, 간격, 확대, 좌우 폭). 네다섯 명은 지금의 `/스펙` 만 쓴다."""
+    """(시상대 높이, 단상 폭, 간격, 확대, 좌우 폭). 네다섯 명은 `내 캐릭터 전투력` 만 쓴다."""
     if count >= 4:
         return 420, 138, 6, 2.5, 48
     return 450, 190 if count < 3 else 170, 44, 3, 40

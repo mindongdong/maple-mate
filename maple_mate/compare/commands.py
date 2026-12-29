@@ -1,4 +1,4 @@
-"""`/비교` 명령과 그 버튼 (ADR-0034, #112)."""
+"""`/비교` 명령과 그 버튼, 유저 우클릭 `나와 비교` (ADR-0034, #112, #114)."""
 
 from __future__ import annotations
 
@@ -121,3 +121,9 @@ def setup(bot: discord.Client) -> None:
     @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
     async def compare_command(interaction: discord.Interaction) -> None:
         await handle_compare(deps, interaction)
+
+    @bot.tree.context_menu(name="나와 비교")  # type: ignore[attr-defined]
+    @app_commands.allowed_installs(guilds=True, users=False)
+    @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
+    async def versus_menu(interaction: discord.Interaction, member: discord.Member):
+        await handle_versus(deps, interaction, member)

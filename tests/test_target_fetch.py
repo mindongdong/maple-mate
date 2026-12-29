@@ -6,6 +6,7 @@ DB 쿼리(get_targets) 자체는 통합 영역이라 제외. 분기 로직(부�
 
 from __future__ import annotations
 
+from maple_mate.bot import texts
 from maple_mate.error_log.models import ErrorLog
 from maple_mate.nexon.errors import NexonAPIError
 from maple_mate.registration import service
@@ -57,17 +58,17 @@ def _target(uid=1, nick="닉A", ocid="oc1"):
 
 def test_classify_data_not_ready():
     exc = NexonAPIError("OPENAPI00009", "wait", http_status=400)
-    assert "준비되지" in classify_target_error(exc)
+    assert classify_target_error(exc) == texts.ME_NOT_UPDATED
 
 
-def test_classify_rate_limit_is_retry_message():
+def test_classify_rate_limit_is_unavailable():
     exc = NexonAPIError("OPENAPI00007", "later", http_status=429)
-    assert "잠시 후" in classify_target_error(exc)
+    assert classify_target_error(exc) == texts.COMPARE_UNAVAILABLE
 
 
 def test_classify_unknown_param_error():
     exc = NexonAPIError("OPENAPI00004", "bad", http_status=400)
-    assert "확인" in classify_target_error(exc)
+    assert classify_target_error(exc) == texts.ME_NOT_FOUND
 
 
 # ── fetch_each 부분 성공 ──────────────────────────────────────────────
@@ -89,7 +90,7 @@ async def test_partial_success_collects_ok_and_failed():
         fetch=fetch,
     )
     assert outcomes[0].ok and outcomes[0].data == {"v": "ok"}
-    assert not outcomes[1].ok and "준비되지" in outcomes[1].error
+    assert not outcomes[1].ok and outcomes[1].error == texts.ME_NOT_UPDATED
 
 
 # ── ocid lazy 갱신 ────────────────────────────────────────────────────
@@ -130,7 +131,7 @@ async def test_lazy_ocid_refresh_exhausted_when_nick_gone():
         command="유니온",
         fetch=fetch,
     )
-    assert not outcomes[0].ok and "닉 변경" in outcomes[0].error
+    assert not outcomes[0].ok and outcomes[0].error == texts.ME_NOT_FOUND
 
 
 async def test_only_refreshes_once():
