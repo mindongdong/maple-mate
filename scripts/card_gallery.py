@@ -57,7 +57,6 @@ from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
-from maple_mate.bot.tokens import COLOR
 from maple_mate.character.item_summary import Detail, Note
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
