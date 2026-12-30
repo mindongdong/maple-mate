@@ -88,7 +88,7 @@ async def click(
             await interaction.followup.send(files=files, **message, **_MINE)
         else:
             await interaction.edit_original_response(**message)
-    if isinstance(result, Screen) and result.counted:
+    if result.counted:
         deps = interaction.client.deps  # type: ignore[attr-defined]
         await metrics.count(deps.session_factory, result.counted)
 

@@ -385,7 +385,7 @@ async def test_the_hero_sees_the_top_three_without_new_powers(server, cards):
     assert _names(cards[0]) == ["별명1", "별명2", "별명3", "별명5"]
     assert [person.mine for person in cards[0][1]] == [False] * 3 + [True]
     assert server.nexon.calls - before == {"o5": 1}
-    assert _said(click) == ["별명5 님이 22성에 성공한 모자예요"]
+    assert _said(click) == ["별명5 님이 22성에 성공한 모자예요", texts.BRAG_BEFORE]
     assert custom_ids(click.result)["자세히"].endswith(":1.2.3.5:hat")
     await _press(server, 2, _id(2), posted=0.5)
     assert _names(cards[1]) == ["별명1", "별명2", "별명3"]
@@ -477,6 +477,7 @@ async def test_too_often_keeps_the_time_of_the_news(town, cards):
         "mm:gear:-:2:s22:abcdef",
         "mm:gear:main:2.3:s22:abcdef",
         "mm:gear:main:2:x:abcdef",
+        "mm:gear:main:2:b2:abcdef",
         "mm:gear:main:2:s2:abcdef",
         "mm:gear:main:2:s22:모자",
         "mm:gear:main:2:s22:abcdef:zzzzzzzz",

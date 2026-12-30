@@ -112,6 +112,7 @@ async def test_the_eleventh_press_in_twenty_seconds_waits(server, cheap):
         "mm:rank:power:main:0",
         "mm:pair:level:main:1.2",
         "mm:info:compare:power:main:1.2:hat:0",
+        "mm:brag:main:hat",
         "mm:invite",
     ],
 )

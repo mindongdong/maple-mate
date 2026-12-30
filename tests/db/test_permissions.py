@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM
-from maple_mate.compare import data, ids, limits, solo
+from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.news import service as news
 from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me
@@ -132,7 +132,7 @@ def world(seeded, monkeypatch):
             )
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, limits._busy, solo._invited, me._looks
-    for memory in (*kept, scheduler._loaded, scheduler._today):
+    for memory in (*kept, brag._posted, scheduler._loaded, scheduler._today):
         memory.clear()
     Press.drawn = drawn_texts(monkeypatch)
     return url
@@ -216,10 +216,11 @@ class Press:
         self.guild = _guild(self) if place is SERVER else None
         self.guild_id = self.guild and GUILD
         self.channel_id = CHANNEL if self.guild else 1
+        self.channel = None  # 스레드가 아닌 채널
         self.user = SimpleNamespace(
             id=user, display_name=f"별명{user}", send=self._direct_message
         )
-        self.permissions = discord.Permissions(manage_guild=manager)
+        self.permissions = discord.Permissions(manage_guild=manager, send_messages=True)
         self.dm = place is DM and not group_dm
         self.own = own or self.dm
         self.message = custom_id and _message(self, FRIEND if user != FRIEND else ME)

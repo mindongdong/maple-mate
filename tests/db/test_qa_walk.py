@@ -17,7 +17,7 @@ import pytest
 
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.compare import data, ids, limits, solo
+from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.metrics import service as metrics
 from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import fetch as scheduler
@@ -172,7 +172,7 @@ class Walk:
 def look(where: str, message: dict, *, beside: bool = False) -> None:
     """한 메시지의 버튼 줄, 카드 밖의 글, 멘션, 파일 크기, 공개 범위.
 
-    beside = 보던 화면 옆에 새로 연 것(`자세히`). 넘길 친구가 없으면 버튼이 없다.
+    beside = 보던 화면 옆에 새로 연 것(`자세히`). 넘길 친구도 자랑할 내 장비도 없으면 버튼이 없다.
     """
     embeds = [e for e in (message.get("embed"), *message.get("embeds", ())) if e]
     view, words = message.get("view"), [e.description or "" for e in embeds]
@@ -206,7 +206,7 @@ def forgotten(monkeypatch):
     """간격과 하루 한도를 없애고, 메모리에 둔 값을 비운다."""
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, data._locks, limits._busy, solo._invited
-    for memory in (*kept, me._looks, scheduler._loaded, scheduler._today):
+    for memory in (*kept, brag._posted, me._looks, scheduler._loaded, scheduler._today):
         memory.clear()
     metrics._followed.clear()
     Press.drawn = drawn_texts(monkeypatch)
@@ -273,6 +273,7 @@ async def everyone_compares(w: Walk) -> None:
             pair = await w.command("나와 비교", user, picked)
             assert pair.says(user) and pair.says(friend)
             await everyone_opens_news(w, user, friend)
+            await everyone_brags(w, user, friend)
         picked = SimpleNamespace(id=STRANGER, bot=False, display_name="별명")
         alone = await w.command("나와 비교", user, picked)
         assert alone.public == [] and "친구 초대하기" in alone.labels
@@ -304,6 +305,21 @@ async def everyone_opens_news(w: Walk, user: int, friend: int) -> None:
         assert (
             await w.press(custom_ids(opened.last)["비교하기"], user, own=True)
         ).cards
+
+
+async def everyone_brags(w: Walk, user: int, friend: int) -> None:
+    """나는 `자세히` 에서 내 모자를 채널에 올리고, 친구와 내가 그 카드에서 `내 것과 비교` 를 누른다."""
+    detail = ids.info_id("compare", "power", Realm.MAIN, (friend, user), "hat")
+    opened = await w.press(detail, user, own=True)
+    assert "내 모자 자랑하기" in opened.labels
+    done = await w.press(custom_ids(opened.last)["내 모자 자랑하기"], user, own=True)
+    [card] = [m for where, m in done.messages if where == "모두"]
+    assert _files(card) and f"별명{user}" in card["content"]
+    assert not done.says(friend), "남의 이름이 올라갔다"
+    for presser in (friend, user):
+        answer = await w.press(custom_ids(card)["내 것과 비교"], presser)
+        assert answer.public == [] and answer.cards
+        assert answer.says(user) and answer.says(friend)
 
 
 async def settings_and_dm(w: Walk) -> None:

@@ -12,6 +12,7 @@ import pytest
 
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import commands
+from maple_mate.compare.ids import gear_key
 from maple_mate.metrics import service as metrics
 from maple_mate.metrics.service import Item, follow_ratio, press_kind
 from maple_mate.news import broadcast
@@ -38,7 +39,6 @@ COMPARE_BUTTONS = [
     "mm:pair:level:main:1.2",
     "mm:item:compare:power:main:2.1.3:weapon",
     "mm:info:compare:power:main:2.1.3:weapon",
-    "mm:gear:main:2:s22:abcdef",
     "mm:retry:compare:power:main",
     "mm:invite",
 ]
@@ -60,6 +60,13 @@ def test_a_compare_button_counts_unless_it_is_my_own_card(custom_id):
     assert press_kind(custom_id, ME, FRIEND) is Item.FOLLOW_PRESS
     assert press_kind(custom_id, ME, ME) is None
     assert press_kind(custom_id, ME, None) is Item.NEWS_REACTION
+
+
+def test_the_brag_card_is_not_a_compare_card():
+    """자랑 카드는 버튼의 답이라 연 사람이 있다. 이어 누름이 아니라 `내 것과 비교` 로 센다."""
+    for presser in (ME, FRIEND):
+        assert press_kind("mm:gear:main:2:b:abcdef", presser, FRIEND) is Item.ITEM_NEWS
+    assert press_kind("mm:gear:main:2:s22:abcdef", ME, None) is Item.NEWS_REACTION
 
 
 @pytest.mark.parametrize("custom_id", OTHER_BUTTONS)
@@ -100,6 +107,21 @@ async def test_one_card_is_followed_once_no_matter_how_often(server):
     assert server.counted == {"follow_press": 3, "followed_card": 1}
     await _press(server, 2, opened_by=1, message_id=71)
     assert server.counted == {"follow_press": 4, "followed_card": 2}
+
+
+async def test_a_brag_card_does_not_move_the_ratio(server):
+    """비교 카드 하나를 남이 한 번 눌렀다. 자랑 카드를 올리고 여럿이 눌러도 그 비율이다."""
+    server.fill(3)
+    await _compare(server.deps, Click(server, 1))
+    await _press(server, 2, opened_by=1, message_id=70)
+    before = follow_ratio(server.counted)
+    await _press(server, 1, "mm:brag:main:hat", ephemeral=True)
+    card = f"mm:gear:main:1:b:{gear_key('o1', '모자')}"
+    for user_id in (1, 2, 3):
+        await _press(server, user_id, card, opened_by=1, message_id=71)
+    assert follow_ratio(server.counted) == before == 1.0
+    assert (server.counted["brag"], server.counted["item_news"]) == (1, 3)
+    assert server.counted["follow_press"] == server.counted["followed_card"] == 1
 
 
 async def test_only_the_latest_cards_are_remembered(server, monkeypatch):

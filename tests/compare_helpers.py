@@ -13,7 +13,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from maple_mate.compare import commands, data, gate, limits, people, solo
+from maple_mate.compare import brag, commands, data, gate, limits, people, solo
 from maple_mate.error_log import service as error_log
 from maple_mate.history import luck
 from maple_mate.history import service as history_service
@@ -327,6 +327,7 @@ async def server(monkeypatch):
     forget_limits()
     limits._busy.clear()
     solo._invited.clear()
+    brag._posted.clear()
     notices._told.clear()
     metrics._followed.clear()
 
@@ -403,14 +404,18 @@ class Click:
         channel_id: int = CHANNEL_ID,
         manager: bool = False,
         posted: float = 1.0,
+        writes: bool = True,
     ) -> None:
-        """posted = 누른 메시지가 올라온 지 몇 분 지났는지."""
+        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지."""
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
         self.channel_id = channel_id
+        self.channel = None  # 스레드가 아닌 채널
         self.extras: dict = {}
-        self.permissions = discord.Permissions(manage_guild=manager)
+        self.permissions = discord.Permissions(
+            manage_guild=manager, send_messages=writes
+        )
         self.user = SimpleNamespace(
             id=user_id, display_name=server.members.get(user_id, f"별명{user_id}")
         )

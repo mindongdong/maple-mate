@@ -1,11 +1,10 @@
-"""소식의 `내 것과 비교` (#292). 강화 소식의 아이템을 주인공과 나, 두 줄로 바로 본다. 누른 사람만 본다.
+"""소식과 자랑 카드의 `내 것과 비교` (#292, #293). 그 아이템을 주인공과 나, 두 줄로 바로 본다. 누른 사람만 본다.
 
 강화 이력에는 부위가 없어 버튼에 이름의 해시를 담고, 누를 때 주인공의 장비에서 찾아 부위를 안다.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -18,12 +17,13 @@ from ..bot.names import with_is
 from ..character.item import ItemSlotView, PotentialView
 from ..nexon.client import KST
 from ..registration.realm import Realm
-from . import data, ids, item
+from . import brag, data, ids, item
 from .context import Context, Notice, Player, Screen
 
 # 넥슨의 장비 값에 강화가 반영되기를 기다리는 동안. 임시값이다(`docs/qa-checklist.md` 에서 잰다)
 SOON = timedelta(hours=1)
 _LEGEND = "레전드리"
+_BRAG = "b"  # 자랑. 강화한 것이 아니라 받은 값으로 만들었다
 _POTENTIALS = {"p": "potential", "a": "additional_potential"}  # 한 일 → 장비의 잠재
 _KEYS = {name: key for key, name in item.SLOTS.items()}
 
@@ -37,7 +37,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     heroes = item.players_of(ctx, world, [user])
     if not heroes:
         others = item.players_of(ctx, None, [user])  # 대표를 다른 월드로 바꿨다
-        return _nothing(world, others[0] if others else None)
+        return _nothing(world, others[0] if others else None, feat)
     [hero] = heroes
     players = heroes if user != ctx.me else _leaders(ctx.people[world], hero)
     users = [p.discord_user_id for p in players]
@@ -45,14 +45,9 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     guest = item.guest_of(ctx, world, users)
     ctx = item.only(ctx, asked, players)
     soon = datetime.now(KST) - at < SOON
+    since = None if feat == _BRAG else {hero: at if soon else at + SOON}
     try:
-        loaded = await data.load(
-            ctx,
-            "item",
-            SPEC_PER,
-            guest=guest,
-            since={hero: at if soon else at + SOON},
-        )
+        loaded = await data.load(ctx, "item", SPEC_PER, guest=guest, since=since)
     except data.Nothing as exc:
         return replace(exc.notice, buttons=[_compare(world)])
 
@@ -61,11 +56,12 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     if gear is None:
         if loaded.outage:  # 소식보다 옛 값일 수 있어 끼지 않았다고 할 수 없다
             raise data.Unavailable(loaded.outage)
-        return _nothing(world, hero)
+        return _nothing(world, hero, feat)
     asked = asked._replace(slot=_KEYS[gear.slot])
     notes = [_said(hero, feat, gear.slot)]
     shown = gear
-    if _behind(gear, feat):
+    behind = _behind(gear, feat)
+    if behind:
         if soon:
             shown = _caught_up(gear, feat)
             notes.append(texts.GEAR_SOON)
@@ -85,6 +81,12 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         for button in screen.buttons
         if not (elsewhere and button.custom_id.startswith("mm:info:"))
     ]
+    # 주인공이 자기 소식에서 열었다. 올라갈 것은 받은 값의 보여 줄 세팅이라 화면과 다르면 빼고, `다시 시도` 가
+    # 붙으면 한 줄이 차서 뺀다.
+    if user == ctx.me and feat != _BRAG and not (behind or elsewhere or screen.retry):
+        if offer := brag.button(ctx, asked.slot, heroes, loaded):
+            buttons.append(offer)
+            notes.append(texts.BRAG_BEFORE)
     notes += screen.notes
     return replace(screen, private=True, notes=notes, buttons=buttons)
 
@@ -92,7 +94,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
 def find(worn: data.Worn, ocid: str, key: str, feat: str) -> ItemSlotView | None:
     """해시(`ids.gear_key`)가 같은 장비. 보여 줄 세팅부터 다른 세팅까지 본다. 없으면 None.
 
-    여럿이면 한 일이 그대로 보이는 것(별이 같거나 등급이 레전드리), 없으면 별이 가장 높은 것이다.
+    여럿이면 한 일이 그대로 보이는 것(별이 같거나 등급이 레전드리. 자랑은 보여 줄 세팅의 것), 없으면 별이 가장 높은 것이다.
     """
     same = [
         gear
@@ -101,6 +103,8 @@ def find(worn: data.Worn, ocid: str, key: str, feat: str) -> ItemSlotView | None
     ]
 
     def fits(gear: ItemSlotView) -> bool:
+        if feat == _BRAG:
+            return worn.slots.get(gear.slot) is gear
         if feat in _POTENTIALS:
             return not _behind(gear, feat)
         return _star(gear) == int(feat[1:])
@@ -114,6 +118,8 @@ def _star(gear: ItemSlotView) -> int:
 
 def _behind(gear: ItemSlotView, feat: str) -> bool:
     """받은 값이 소식보다 뒤처졌는지."""
+    if feat == _BRAG:
+        return False
     if feat in _POTENTIALS:
         potential = getattr(gear, _POTENTIALS[feat])
         return potential is None or potential.grade != _LEGEND
@@ -129,9 +135,11 @@ def _caught_up(gear: ItemSlotView, feat: str) -> ItemSlotView:
 
 
 def _said(hero: Player, feat: str, slot: str) -> str:
-    """`지우 님이 22성에 성공한 모자예요`. 반지와 펜던트는 번호를 뗀다."""
+    """`지우 님이 22성에 성공한 모자예요`"""
     form = texts.GEAR_LEGEND if feat in _POTENTIALS else texts.GEAR_STAR
-    part = with_is(re.sub(r"\d+$", "", slot))
+    if feat == _BRAG:
+        form = texts.GEAR_BRAG
+    part = with_is(item.part(slot))
     return form.format(who=item.who([hero.owner]), star=feat[1:], part=part)
 
 
@@ -146,9 +154,9 @@ def _leaders(people: Sequence[Player], me: Player) -> list[Player]:
     return first if me in first else [*first, me]
 
 
-def _nothing(world: Realm, hero: Player | None) -> Notice:
+def _nothing(world: Realm, hero: Player | None, feat: str) -> Notice:
     if hero is None:
-        text = texts.GEAR_LEFT
+        text = texts.GEAR_BRAG_LEFT if feat == _BRAG else texts.GEAR_LEFT
     else:
         text = texts.GEAR_NOT_WORN.format(who=item.who([hero.owner]))
     button = _compare(world)

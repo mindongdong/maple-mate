@@ -244,6 +244,11 @@ def who(names: Sequence[str]) -> str:
     return f"{safe_name(names[0])} 님{others}"
 
 
+def part(slot: str) -> str:
+    """글에 쓰는 부위 이름. 반지와 펜던트는 번호를 뗀다."""
+    return slot.rstrip("0123456789")
+
+
 async def _draw(
     ctx: Context, slot: str, players: Sequence[Player], worn: Sequence[data.Worn]
 ) -> bytes:

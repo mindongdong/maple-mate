@@ -224,12 +224,20 @@ BUTTONS = [
     Button(
         "mm:info:", MEMBER, SERVER, sample="pair:power:main:2t.2u:hat", members=True
     ),
-    Button(  # 소식의 `내 것과 비교`. 뒤는 갑의 `모자` 를 이름으로 찾는 해시다
+    Button(  # 소식과 자랑 카드의 `내 것과 비교`. 뒤는 갑의 `모자` 를 이름으로 찾는 해시다
         "mm:gear:",
         MEMBER,
         SERVER,
         sample=f"main:2t:s22:{gear_key('a101', '모자')}",
         members=True,
+    ),
+    Button(
+        "mm:brag:",
+        MEMBER,
+        SERVER,
+        sample="main:hat",
+        public="본인이 누른 자기 장비 하나다. 올라간다는 것을 버튼이 있는 카드 밑에 적고, 채널에 글을 쓸 수"
+        " 있는 사람만, 채널마다 하루 세 번(#293)",
     ),
     Button(
         "mm:invite",
