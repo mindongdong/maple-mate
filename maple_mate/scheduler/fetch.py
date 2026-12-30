@@ -47,7 +47,7 @@ class Loaded:
     failed: tuple[str, ...]  # 못 받은 캐릭터의 이름, 레벨이 높은 순
     at: datetime
     source: tuple = field(repr=False)  # 부를 때의 (키 암호문, 캐릭터들)
-    # (ocid, 표정) → 얼굴 그림. 받지 못했으면 None
+    # (ocid, 표정) → 서 있는 그림. 받지 못했으면 None
     pictures: dict[tuple[str, str], bytes | None] = field(default_factory=dict)
     last: tuple[Fetched, ...] = ()  # 못 받은 캐릭터 가운데 오늘 받아 둔 값이 있는 것
 
@@ -99,7 +99,7 @@ def forget_old() -> None:
 async def faces(
     deps: Deps, got: Loaded, emotions: Mapping[str, str]
 ) -> dict[str, bytes | None]:
-    """ocid 마다 서 있는 그림. emotions = ocid → 표정."""
+    """ocid 마다 서 있는 그림. 얼굴과 전신을 모두 여기서 잘라 쓴다. emotions = ocid → 표정."""
 
     async def face(character: Fetched) -> None:
         key = character.ocid, emotions[character.ocid]

@@ -29,8 +29,6 @@ from maple_mate.scheduler.service import (
     ContentItem,
     HomeRow,
     Homework,
-    bosses_by_cycle,
-    bosses_other_cycle,
     difficulty_ko,
     due_today,
     home_rows,
@@ -253,22 +251,6 @@ def test_strip_prefix_removes_leading_bracket():
     assert strip_prefix("[일일 퀘스트] 소멸의 여로") == "소멸의 여로"
     assert strip_prefix("[길드] 지하 수로") == "지하 수로"
     assert strip_prefix("무릉도장") == "무릉도장"  # 프리픽스 없으면 그대로
-
-
-# ── 버킷·집계 ────────────────────────────────────────────────────────────────
-
-
-def test_bosses_by_cycle():
-    hw = parse_homework(_sample())
-    assert [b.name for b in bosses_by_cycle(hw.boss, CYCLE_WEEKLY)] == ["스우"]
-    assert [b.name for b in bosses_by_cycle(hw.boss, CYCLE_DAILY)] == ["핑크빈"]
-    assert [b.name for b in bosses_by_cycle(hw.boss, CYCLE_MONTHLY)] == ["검은 마법사"]
-    assert bosses_other_cycle(hw.boss) == []
-
-
-def test_bosses_other_cycle_fallback():
-    bosses = [BossItem("정체불명", "hard", False, "bossWeird")]
-    assert bosses_other_cycle(bosses) == bosses
 
 
 # ── 카테고리 필터 재집계(ADR-0014) ───────────────────────────────────────────

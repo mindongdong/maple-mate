@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import argparse
 import io
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -52,7 +52,8 @@ from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
-from maple_mate.bot.scheduler_detail_card import Section, render_scheduler_detail
+from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
+from maple_mate.bot.scheduler_done_card import render_scheduler_done
 from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
@@ -618,14 +619,18 @@ def _row(name: str, today: int = 0, later: int = 0, *, done: int = 0) -> HomeRow
     return HomeRow(name, name, today, later, done)
 
 
-def _home(*rows: HomeRow, badge: str | None = None) -> bytes:
+def _faces(rows: Sequence[HomeRow]) -> dict[str, bytes | None]:
     """그림이 있는 직업만 다 끝낸 표정(E09)이 있다. 긴 이름은 그림 없이 그린다."""
     looks, faces = ("archer", "warrior", "arc", "pirate"), {}
     for i, row in enumerate(rows):
         emotion = "E02" if row.today else "E09"
         picture = _CHARACTERS / f"{looks[i % 4]}_A00_{emotion}.png"
         faces[row.ocid] = None if row.name == LONG else picture.read_bytes()
-    return render_scheduler_home(rows, faces, date(2026, 12, 28), badge=badge)
+    return faces
+
+
+def _home(*rows: HomeRow, badge: str | None = None) -> bytes:
+    return render_scheduler_home(rows, _faces(rows), date(2026, 12, 28), badge=badge)
 
 
 _THREE_LEFT = (
@@ -645,6 +650,23 @@ def _home_of(count: int) -> bytes:
     return _home(*rows)
 
 
+def _done_day(count: int, **kwargs) -> bytes:
+    rows = [
+        _row(f"{_FRIENDS[i % 10][0]}{i // 10 or ''}", done=3 + i * 5 % 9)
+        for i in range(count)
+    ]
+    given = {"motion": True} | kwargs
+    return render_scheduler_done(rows, _faces(rows), date(2026, 12, 28), **given)
+
+
+def _hardest_done() -> bytes:
+    """긴 이름 셋. 둘은 그림이 없고, 장애 때의 마지막 값이다."""
+    rows = [HomeRow(str(i), LONG, 0, 0, 41) for i in range(3)]
+    faces = {"1": (_CHARACTERS / "arc_A00_E09.png").read_bytes()}
+    day = date(2026, 12, 28)
+    return render_scheduler_done(rows, faces, day, badge=_STALE, motion=False)
+
+
 def _hardest_home(*more: HomeRow) -> bytes:
     """가장 긴 이름, 두 자리 수, 하나도 안 끝낸 캐릭터와 주간 하나만 남은 캐릭터."""
     return _home(
@@ -655,47 +677,41 @@ def _hardest_home(*more: HomeRow) -> bytes:
     )
 
 
-def _detail(row: HomeRow, info: str, *sections: Section, look="archer_A00_E02"):
-    face = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
-    return render_scheduler_detail(row, info, sections, face)
+def _detail(
+    row: HomeRow,
+    info: str,
+    today: Sequence[Item] = (),
+    later: Sequence[Item] = (),
+    *,
+    look: str | None = "archer_A00_E02",
+    **kwargs,
+) -> bytes:
+    picture = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
+    day = date(2026, 12, 28)
+    return render_scheduler_detail(row, info, today, later, picture, day, **kwargs)
 
 
+_STALE = "09:40 기준 · 지금 값이 아니에요"
+_DAILY_LEFT = (Item("유령선 EX"), Item("스타포스 필드"), Item("경험치 획득"))
 _LATER = (
-    Section("주간", "", (("몬스터파크", "7/14"), ("에픽 던전", "")), today=False),
-    Section(
-        "주간 보스",
-        "수요일까지",
-        (("루시드", "하드"), ("윌", "하드")),
-        today=False,
-    ),
-    Section("월간 보스", "이달 말까지", (("검은 마법사", "하드"),), today=False),
+    Item("루시드", "하드", "수요일까지"),
+    Item("윌", "하드", "수요일까지"),
+    Item("몬스터파크", "7/14", "주간"),
+    Item("에픽 던전", when="주간"),
+    Item("검은 마법사", "하드", "이달 말까지"),
 )
 
 
 def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
-    """일곱 제목에 남은 것 count 개."""
-    titles = {
-        "일일": "오늘까지",
-        "주간": "",
-        "일간 보스": "오늘까지",
-        "주간 보스": "수요일까지",
-        "월간 보스": "이달 말까지",
-        "보스": "",
-        "길드": "",
-    }
-    sections = [
-        Section(
-            title,
-            due,
-            tuple((f"{name}{i or ''}", "익스트림") for i in range(n)),
-            due == "오늘까지",
-        )
-        for i, (title, due) in enumerate(titles.items())
-        if (n := count // 7 + (i < count % 7))
+    """남은 것 count 개. 앞의 반은 오늘까지다."""
+    whens = ("수요일까지", "주간", "길드", "이달 말까지", "보스")
+    names = [Item(f"{name}{i or ''}", "익스트림") for i in range(count)]
+    today = names[: count // 2]
+    later = [
+        item._replace(when=whens[i % 5]) for i, item in enumerate(names[count // 2 :])
     ]
-    today = sum(len(section.items) for section in sections if section.today)
-    row = _row(LONG, today, count - today, done=3)
-    return _detail(row, "Lv.300 · 챌린저스4", *sections, **kwargs)
+    row = _row(LONG, len(today), len(later), done=3)
+    return _detail(row, "Lv.300 · 챌린저스4", today, later, **kwargs)
 
 
 _TODAY = date(2026, 12, 28)
@@ -1097,38 +1113,42 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),
     "캐릭터 목록, 긴 이름과 그림 없음": _hardest_characters,
-    "스케줄러 홈, 1명": lambda: _home(_THREE_LEFT[0]),
     "스케줄러 홈, 3명": lambda: _home(*_THREE_LEFT),
-    "스케줄러 홈, 넥슨 장애": lambda: _home(
-        *_THREE_LEFT, badge="09:40 기준 · 지금 값이 아니에요"
-    ),
+    "스케줄러 홈, 넥슨 장애": lambda: _home(*_THREE_LEFT, badge=_STALE),
+    "스케줄러 홈, 5명": lambda: _home_of(5),
     "스케줄러 홈, 10명": lambda: _home_of(10),
     "스케줄러 홈, 25명": lambda: _home_of(25),
-    "스케줄러 홈, 다 끝낸 날": lambda: _home(
-        _row("핑크빈", done=17), _row("별사탕", done=15), _row("초록달팽이", done=11)
+    "스케줄러 홈, 한 명만 남음": lambda: _home(
+        _THREE_LEFT[0], *(_row(f"캐릭터{i}", done=9) for i in range(24))
     ),
     "스케줄러 홈, 오늘은 끝": lambda: _home(
         _row("핑크빈", 0, 5, done=12), _row("별사탕", 0, 1), _row("초록달팽이", done=11)
     ),
     "스케줄러 홈, 긴 이름과 그림 없음": _hardest_home,
     "스케줄러 홈, 한 줄에 둘 긴 이름": lambda: _hardest_home(
-        _row("다라마바사아", 0, 12, done=41), _row("주황버섯", done=41)
+        _row("다라마바사아", 0, 12, done=41),
+        _row("주황버섯", 1, done=4),
+        *(HomeRow(str(i), "가나다라마바사아자차카타", 0, 0, 41) for i in range(3)),
     ),
+    "스케줄러, 다 끝낸 날 한 명": lambda: _done_day(1),
+    "스케줄러, 다 끝낸 날 두 명": lambda: _done_day(2),
+    "스케줄러, 다 끝낸 날 세 명": lambda: _done_day(3),
+    "스케줄러, 다 끝낸 날 네 명": lambda: _done_day(4),
+    "스케줄러, 다 끝낸 날 다섯 명": lambda: _done_day(5),
+    "스케줄러, 다 끝낸 날 10명": lambda: _done_day(10),
+    "스케줄러, 다 끝낸 날 16명": lambda: _done_day(16),
+    "스케줄러, 다 끝낸 날 25명": lambda: _done_day(25),
+    "스케줄러, 다 끝낸 날 긴 이름과 넥슨 장애": _hardest_done,
     "스케줄러 상세": lambda: _detail(
-        _THREE_LEFT[0],
-        "Lv.287 · 스카니아",
-        Section(
-            "일일",
-            "오늘까지",
-            (("유령선 EX", ""), ("스타포스 필드", ""), ("경험치 획득", "")),
-            today=True,
-        ),
-        *_LATER,
+        _THREE_LEFT[0], "Lv.287 · 스카니아", _DAILY_LEFT, _LATER
+    ),
+    "스케줄러 상세, 넥슨 장애": lambda: _detail(
+        _THREE_LEFT[0], "Lv.287 · 스카니아", _DAILY_LEFT, _LATER, badge=_STALE
     ),
     "스케줄러 상세, 오늘은 끝": lambda: _detail(
         _row("핑크빈", 0, 5, done=12),
         "Lv.287 · 스카니아",
-        *_LATER,
+        later=_LATER,
         look="archer_A00_E09",
     ),
     "스케줄러 상세, 다 끝냄": lambda: _detail(

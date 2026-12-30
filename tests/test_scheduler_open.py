@@ -199,7 +199,7 @@ async def test_command_opens_one_home_as_a_plain_message(bot, mine, user_install
     assert texts.SCHEDULER_LOADING in press.last("send")["embed"].description
     assert not press.last("send")["ephemeral"]
     assert _is_home(press.last("edit"))
-    assert "NEXON Open API" in press.last("edit")["embed"].footer.text
+    assert "NEXON Open API" in press.last("edit")["content"]
     assert mine.built == [ME]
 
 

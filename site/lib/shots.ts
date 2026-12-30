@@ -21,7 +21,7 @@ export const SHOTS = {
     alt: '핑크빈, 돌의정령, 주황버섯이 나란히 선 내 캐릭터 카드',
   },
   scheduler: {
-    file: 'scheduler.png', width: 1560, height: 856,
+    file: 'scheduler.png', width: 1560, height: 736,
     alt: '캐릭터 셋의 오늘 남은 수와 주간·월간 남은 수를 보여 주는 스케줄러 카드',
   },
   'invite-server': {

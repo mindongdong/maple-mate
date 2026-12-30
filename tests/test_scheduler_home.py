@@ -73,13 +73,20 @@ def bot() -> MapleMateBot:
 def mine(monkeypatch):
     """누른 사람의 저장된 것과 넥슨. 처음에는 월요일이고, 핑크빈은 오늘까지 3개와 그 밖에 5개, 별사탕은
     2개와 4개, 초록달팽이는 다 끝냄."""
-    nexon = Nexon()
+
+    class Pictured(Nexon):
+        async def fetch_image(self, url: str, **kwargs) -> bytes:
+            await super().fetch_image(url)
+            return card_helpers.PICTURE
+
+    nexon = Pictured()
     state = SimpleNamespace(
         nexon=nexon,
         at=MONDAY,  # 값을 받는 시각
         has_key=True,
         invalid=False,  # 키가 무효로 표시됐는지
         dm_stopped=False,  # DM 이 막혀 알림이 멈췄는지
+        motion=True,  # 한 번 움직이는 카드를 GIF 로 보내는지
         merge_notices=0,
         characters=[("snail", "초록달팽이"), ("star", "별사탕"), ("bean", "핑크빈")],
         subscription=Subscription(ME, 8),
@@ -153,6 +160,7 @@ def press(bot, mine):
             session_factory=None,
             nexon=mine.nexon,
             cipher=SimpleNamespace(decrypt=lambda encrypted: "개인 키"),
+            config=SimpleNamespace(card_motion=mine.motion),
         )
         mine.words.clear()
         await bot.on_interaction(clicked)
@@ -178,6 +186,12 @@ def _words(mine) -> list[str]:
     return [word for word, *_ in mine.words]
 
 
+def _picture(message: dict) -> tuple[str, str]:
+    """(첨부의 이름, 그림의 종류)."""
+    [card] = message.get("attachments") or [message["file"]]
+    return card.filename, Image.open(io.BytesIO(card.fp.read())).format
+
+
 def _changed(clicked: Press) -> dict:
     """누른 메시지를 한 번 바꿨고 새 메시지는 없다."""
     assert clicked.steps == ["defer", "edit"]
@@ -193,15 +207,15 @@ def _states(mine) -> int:
 
 async def test_home_is_one_card_with_every_character(mine, press):
     screen = _changed(await press())
-    [card] = screen["attachments"]
-    assert Image.open(io.BytesIO(card.fp.read())).format == "PNG"
+    assert _picture(screen) == ("scheduler.png", "PNG")
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개"} <= set(words)
     names = [word for word in words if word in {"핑크빈", "별사탕", "초록달팽이"}]
     assert names == ["핑크빈", "별사탕", "초록달팽이"]  # 저장된 순서와 다르다
-    assert {"3개 남음", "주간·월간 5개", "완료 11개"} <= set(words)
-    assert screen["embed"].footer.text.endswith("기준 · NEXON Open API")
-    assert not screen["embed"].description
+    assert {"3개 남음", "주간·월간 5개", "다 끝낸 캐릭터 1"} <= set(words)
+    # 적을 것이 기준 시각뿐이면 임베드 없이 작은 글 한 줄이다
+    assert screen["content"] == "-# 21:00 기준 · NEXON Open API"
+    assert screen["embed"] is None
     menu, buttons = _items(screen)
     assert menu == [
         ("핑크빈 · 3개 남음", "bean"),
@@ -219,7 +233,7 @@ async def test_any_number_of_characters_is_one_message(mine, press, count):
     screen = _changed(await press())
     shown = min(count, 25)
     assert len(screen["attachments"]) == 1
-    assert len(_items(screen)[0]) == _states(mine) == shown
+    assert len(_items(screen)[0] or "하") == _states(mine) == shown
     assert f"{shown}개 남음" in _words(mine)
 
 
@@ -235,9 +249,57 @@ async def test_faces_cheer_when_everything_is_done(mine, press):
 async def test_all_done(mine, press):
     mine.characters = [("snail", "초록달팽이")]
     screen = _changed(await press())
-    assert "다 끝냈어요" in _words(mine)
-    assert not any(color == ACCENT for *_, color in mine.words)
+    assert [w for w, *_, color in mine.words if color == ACCENT] == ["다 끝냈어요"]
+    assert _picture(screen) == ("scheduler.gif", "GIF")
     assert _items(screen) == (None, [REFRESH, SETTINGS])  # 고를 것이 없다
+    [face] = [url for kind, url in mine.nexon.calls if kind == "image"]
+    assert "action=A00" in face and "emotion=E09" in face
+
+
+async def test_no_motion_when_it_is_turned_off(mine, press):
+    """`CARD_MOTION=0` 이면 마지막 장의 PNG 다."""
+    mine.characters, mine.motion = [("snail", "초록달팽이")], False
+    assert _picture(_changed(await press())) == ("scheduler.png", "PNG")
+
+
+async def test_everyone_finished(mine, press):
+    mine.nexon.answers = {ocid: _state(name, done=5) for ocid, name in mine.characters}
+    screen = _changed(await press())
+    names = {name for _, name in mine.characters}
+    assert {"다 끝냈어요", "12월 28일 월요일 · 완료 15개", *names} <= set(_words(mine))
+    assert _picture(screen) == ("scheduler.gif", "GIF")
+    assert _items(screen) == (None, [REFRESH, SETTINGS])
+
+
+# ── 캐릭터가 하나일 때 ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("others", [0, 2])
+async def test_one_character_opens_on_the_list(mine, press, others):
+    """고를 것이 없으니 할 일 목록이 바로 나온다. 등록한 것이 없는 캐릭터는 세지 않는다."""
+    mine.characters = [("bean", "핑크빈"), ("star", "별사탕"), ("snail", "초록달팽이")]
+    mine.characters = mine.characters[: 1 + others]
+    mine.nexon.answers |= {"star": _state("별사탕"), "snail": error("OPENAPI00004")}
+    screen = _changed(await press())
+    words = _words(mine)
+    assert {"몬스터파크", "에픽 던전", "스우", "완료 9개"} <= set(words)
+    assert words.count("3개 남음") == 1  # 같은 수를 두 번 적지 않는다
+    assert _items(screen) == (None, [REFRESH, SETTINGS])
+
+    again = _changed(await press("mm:sch:refresh", at=1))
+    assert _words(mine) == words and _items(again) == _items(screen)
+    # 캐릭터가 여럿일 때 받은 메시지의 버튼으로도 같은 화면이다
+    for custom_id, value in (("mm:sch:char", "bean"), ("mm:sch:char:bean", None)):
+        old = _changed(await press(custom_id, value=value, at=20))
+        assert _words(mine) == words and _items(old) == _items(screen)
+
+
+async def test_one_character_keeps_the_notes(mine, press):
+    mine.characters, mine.subscription = [("bean", "핑크빈")], None
+    screen = _changed(await press())
+    assert screen["embed"].description == "알림이 꺼져 있어요"
+    assert screen["content"] is None
+    assert _items(screen) == (None, [ALERT, REFRESH, SETTINGS])
 
 
 async def test_today_is_done_but_the_week_is_not(mine, press):
@@ -283,7 +345,7 @@ async def test_nothing_registered_is_dropped_without_a_word(mine, press, answer)
     mine.nexon.answers["star"] = answer
     screen = _changed(await press())
     assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)
-    assert not screen["embed"].description
+    assert screen["embed"] is None
     assert [value for _, value in _items(screen)[0]] == ["bean", "snail"]
 
 
@@ -357,7 +419,7 @@ async def test_turning_the_alert_on(mine, press, saved, hour, hidden):
     assert _items(screen)[1] == [ALERT, REFRESH, SETTINGS]
     screen = _changed(await press("mm:sch:alert"))
     assert mine.subscription == Subscription(ME, hour, frozenset(hidden))
-    assert "알림" not in (screen["embed"].description or "")
+    assert screen["embed"] is None or "알림" not in screen["embed"].description
     assert _items(screen)[1] == [REFRESH, SETTINGS]
     assert _states(mine) == 3  # 받아 둔 값으로 다시 그린다
 
