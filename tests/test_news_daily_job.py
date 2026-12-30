@@ -16,6 +16,7 @@ import pytest
 from maple_mate.bot.status import Missing
 from maple_mate.compare import data as compare_data
 from maple_mate.news import broadcast, daily, service
+from maple_mate.news.rules import Kind
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import service as registration
@@ -333,7 +334,7 @@ async def test_power_is_read_from_what_compare_already_has(monkeypatch):
     entry = service.to_entry({"character_level": 270, "character_exp_rate": "1"})
     deps = SimpleNamespace(nexon=None)  # 넥슨을 부르면 실패한다
     values = await broadcast._daily_values(
-        deps, [target], {"o1": service.Current(entry, None)}
+        deps, [target], {"o1": service.Current(entry, None)}, {}
     )
     assert values == {"o1": {"level": 270, "power": 5 * EOK}}
 
@@ -515,6 +516,14 @@ async def test_a_friend_who_got_weaker_is_not_passed(world):
     assert await world.run(TEN + DAY) == []
 
 
+async def test_a_friend_who_got_weaker_leaves_no_line(world):
+    """약해진 친구의 줄은 만들지도 않는다. 보낼 때 거르는 것에 기대지 않는다."""
+    await _behind(world)
+    world.power["o2"], world.unready = 3 * EOK, {9}
+    assert await world.run(TEN) == []
+    assert world.pending[9] == []
+
+
 async def test_wearing_the_old_set_again_is_not_a_second_overtake(world):
     """작은 차이의 두 사람이 세팅을 바꿔 가며 오르내려도 한 번이다."""
     await _behind(world, o1=700_000_000, o2=700_010_000)
@@ -560,6 +569,18 @@ async def test_a_day_without_a_calculation_changes_nothing(world):
     assert await world.run(TEN + 3 * DAY) == [PASSED]
 
 
+async def test_a_friend_ahead_without_a_calculation_is_not_passed(world):
+    """계산하지 못한 날에도 `/비교` 에서 앞에 있으면 앞지른 것이 아니다."""
+    await _behind(world)
+    world.fallback, world.power = {"o2"}, {"o1": 8 * EOK, "o2": 9 * EOK}
+    assert await world.run(TEN) == []
+    world.fallback, world.power["o2"] = set(), 9.2 * EOK
+    assert await world.run(TEN + DAY) == []  # 하늘은 내내 앞이었다
+    world.power["o1"] = 9.5 * EOK
+    assert await world.run(TEN + 2 * DAY) == [PASSED]
+    assert await world.run(TEN + 3 * DAY) == []
+
+
 async def test_a_friend_never_calculated_is_not_passed(world):
     world.fallback = {"o2"}
     await _behind(world, o2=6.1 * EOK)
@@ -575,6 +596,21 @@ async def test_challengers_always_use_the_weekly_best(world):
     assert await world.run(TEN) == [f"🏆 챌린저스 {PASSED}"]
     [message] = world.sent[9]
     assert message["view"].children[0].custom_id == "mm:compare:power:chal"
+
+
+async def test_moving_from_challengers_is_a_first_check(world):
+    """챌린저스의 7일 최고값과 본서버의 계산값을 견주지 않는다."""
+    world.world[1], world.fallback = CHALLENGER, {"o1"}
+    await _behind(world)
+    assert world.bests["o1"] == {"level": 249, "weekly_power": 6 * EOK}
+    # 시즌이 끝나 같은 캐릭터가 본서버로 왔다. 강해지지 않았고 재는 방법만 바뀌었다
+    world.world[1], world.power["o1"] = "스카니아", 7.2 * EOK
+    assert await world.run(TEN) == []  # 첫날도 계산값이 있어야 첫 확인이다
+    assert "power" not in world.bests["o1"]
+    world.fallback = set()
+    assert await world.run(TEN + DAY) == []
+    world.power["o2"] = 8 * EOK
+    assert await world.run(TEN + 2 * DAY) == ["하늘 님이 민지 님의 전투력을 앞질렀어요"]
 
 
 # 처음 보는 사람
@@ -737,15 +773,40 @@ async def test_unsent_overtakes_of_two_days_are_one_line(world):
 # 다른 소식과 함께
 
 
-async def test_with_a_record_it_comes_first(world, monkeypatch):
-    people = []
+@pytest.fixture
+def people(world, monkeypatch) -> list:
+    """일일 소식에 실린 사람들."""
+    found = []
     real = broadcast.build_daily
 
     async def spy(nexon, realm, persons, *args, **kwargs):
-        people.extend(persons)
+        found.extend(persons)
         return await real(nexon, realm, persons, *args, **kwargs)
 
     monkeypatch.setattr(broadcast, "build_daily", spy)
+    return found
+
+
+async def test_spilled_news_does_not_push_it_out(world, people, monkeypatch):
+    """하루 상한을 넘친 소식(#128)과 같은 날에도 빠지지 않는다."""
+
+    async def owners(sf, seats, ocids):
+        return {"o1": 1, "o2": 2}
+
+    monkeypatch.setattr(service, "owners", owners)
+    await _behind(world)
+    world.pending[9] = [
+        daily.Feat(Realm.MAIN, "o2", Kind.OVERTAKE.value, others=("o1",))
+    ]
+    world.power["o1"] = 8 * EOK
+    assert len(await world.run(TEN)) == 1
+    assert {p.name: [f.kind for f in p.feats] for p in people} == {
+        "민지": [daily.POWER_OVERTAKE],
+        "하늘": [Kind.OVERTAKE],
+    }
+
+
+async def test_with_a_record_it_comes_first(world, people):
     await _behind(world)
     world.power["o1"] = 10 * EOK
     assert await world.run(TEN) == ["민지 님이 새 기록을 2개나 세웠어요"]

@@ -90,7 +90,8 @@ class NewsBest(Base):
     __tablename__ = "news_best"
 
     ocid: Mapped[str] = mapped_column(String(128), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `daily.KINDS`
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    # `daily.KINDS`, 챌린저스의 전투력은 `daily.WEEKLY_POWER`
     value: Mapped[int] = mapped_column(BigInteger, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

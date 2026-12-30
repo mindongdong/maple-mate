@@ -542,8 +542,12 @@ async def run_daily(
         log.warning("일일 소식 미룸: 아무의 기본 정보도 받지 못함")
         return  # 넥슨 장애. 오늘 표시를 남기지 않아 다음 확인에서 다시 한다
 
-    values = await _daily_values(deps, found, current)
-    bests = await service.load_bests(sf, targets)
+    weekly = {ocid for ocid, t in targets.items() if is_challengers(t.world)}
+    bests = {
+        ocid: _rename(best, daily.WEEKLY_POWER, "power") if ocid in weekly else best
+        for ocid, best in (await service.load_bests(sf, targets)).items()
+    }
+    values = await _daily_values(deps, found, current, bests)
     feats: dict[int, list[daily.Feat]] = {}
     for (guild_id, realm), team in teams.items():
         for ocid in (t.ocid for t in team if t.ocid in values):
@@ -553,7 +557,11 @@ async def run_daily(
             )
         feats.setdefault(guild_id, []).extend(_overtakes(realm, team, bests, values))
     # 발송이 실패하거나 봇이 다시 떠도 같은 소식을 되풀이하지 않도록 먼저 저장한다.
-    await service.save_daily(sf, check.now, values, feats, keep=targets)
+    saved = {
+        ocid: _rename(got, "power", daily.WEEKLY_POWER) if ocid in weekly else got
+        for ocid, got in values.items()
+    }
+    await service.save_daily(sf, check.now, saved, feats, keep=targets)
 
     for ocid, got in values.items():
         best = bests.setdefault(ocid, {})
@@ -572,6 +580,11 @@ async def run_daily(
         except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
             log.exception("일일 소식 실패 (guild=%s)", guild_id)
     log.info("일일 소식: 캐릭터 %d · 발송 %d", len(values), sent)
+
+
+def _rename(values: Mapping[str, int], old: str, new: str) -> dict[str, int]:
+    """종류 old 의 이름을 new 로. 원래 있던 new 는 다른 월드에서 잰 값이라 버린다."""
+    return {new if k == old else k: v for k, v in values.items() if k != new}
 
 
 def _overtakes(
@@ -594,9 +607,12 @@ def _overtakes(
 
 
 async def _daily_values(
-    deps: Deps, targets: Sequence[Target], current: Mapping[str, service.Current]
+    deps: Deps,
+    targets: Sequence[Target],
+    current: Mapping[str, service.Current],
+    bests: Mapping[str, Mapping[str, int]],
 ) -> dict[str, dict[str, int]]:
-    """ocid → 종류 → 이번 값. 못 받은 종류는 없다."""
+    """ocid → 종류 → 이번 값. 못 받은 종류는 없다. bests 는 이번 값을 반영하기 전의 최고값이다."""
     values = {t.ocid: {"level": current[t.ocid].entry.level} for t in targets}
     # 챌린저스에는 유니온이 없다.
     mains = [t for t in targets if not is_challengers(t.world)]
@@ -607,9 +623,14 @@ async def _daily_values(
         got = await compare_data.refresh(deps, Player(**vars(target)), "power")
         if not isinstance(got.value, compare_data.Power):
             continue
-        # 계산하지 못해 7일 최고값으로 대신한 날은 받지 못한 것으로 본다. 그 값이 첫 최고값이 되면, 계산이
-        # 돌아온 날 강해지지 않은 사람의 소식이 나온다. 챌린저스는 늘 7일 최고값이라 섞이지 않는다.
-        if got.value.estimated or is_challengers(target.world):
+        # 계산하지 못해 7일 최고값으로 대신한 값은 첫 최고값으로 쓰지 않는다. 계산이 돌아온 날 강해지지 않은
+        # 사람의 소식이 나온다. 최고값이 이미 있으면 함께 본다. 빼면 `/비교` 에서 앞선 친구를 앞질렀다고 한다.
+        # 챌린저스는 늘 7일 최고값이라 그대로 쓴다.
+        if (
+            got.value.estimated
+            or is_challengers(target.world)
+            or "power" in bests.get(target.ocid, {})
+        ):
             values[target.ocid]["power"] = got.value.value
     return values
 

@@ -17,6 +17,8 @@ from .rules import Kind
 
 HOUR = 10
 KINDS = ("level", "power", "union")  # 캐릭터마다 최고값을 저장하는 종류
+# 챌린저스 전투력의 최고값을 저장하는 이름. 7일 최고값이라 본서버의 계산값과 섞이면 안 된다 (#285)
+WEEKLY_POWER = "weekly_power"
 POWER_OVERTAKE = "power_overtake"  # 전투력 역전 (#285)
 JUDGED = (POWER_OVERTAKE, *KINDS)  # 10시 판정이 만드는 줄. 싣는 순서
 # 즉시 소식을 싣는 순서. 맨 앞이 카드가 된다 — 축하할 일이 먼저, 파괴는 끝.
