@@ -12,7 +12,7 @@ from ...bot import texts
 from ...bot.cooldowns import SPEC_PER
 from ...bot.news_card import Gap, RaceCard, Runner, render_race_card
 from ...character.motion import pose_image
-from ...news.messages import format_gap, gap_label, level_label
+from ...news.messages import format_gap, gap_label, level_label, percent
 from ...nexon.client import KST
 from .. import cast, data, people, solo
 from ..context import Context, Player, Screen
@@ -23,6 +23,15 @@ READY = True
 WORLDS = True
 
 _AHEAD, _ME, _BEHIND = ("A02.1", "E01"), ("A00", "E02"), ("A02.1", "E07")
+
+
+def label(got: data.Level | data.Power) -> str:
+    """시상대, 얼굴 칸, 한 명 카드에 적는 레벨."""
+    return f"Lv.{got.entry.level} {percent(got.entry)}%"
+
+
+def gap(ahead: float, behind: float) -> str:
+    return gap_label(ahead - behind) if ahead != behind else texts.COMPARE_TIED
 
 
 async def build(ctx: Context) -> Screen:
@@ -36,9 +45,9 @@ async def build(ctx: Context) -> Screen:
     if len(line) == 1:
         [only] = line
         level = loaded.values[only.player]
-        text = level_label(level.entry)
-        owner = only.player.owner
-        picture = await solo.draw(ctx, only, level.image_url, owner, LABEL, text)
+        picture = await solo.draw(
+            ctx, only.player, level.image_url, label(level), title=LABEL
+        )
     else:
         picture = await draw(ctx, loaded.values, line, await _my_week(ctx, line))
     return Screen(
@@ -85,7 +94,7 @@ async def draw(
     ]
     # 나와 바로 위 친구의 격차만 강조한다.
     gaps = [
-        Gap(_gap(ahead.value - behind.value), accent=i == mine)
+        Gap(gap(ahead.value, behind.value), accent=i == mine)
         for i, (behind, ahead) in enumerate(pairwise(line))
     ]
     card = RaceCard(runners, gaps, caption, ctx.badge)
@@ -98,10 +107,6 @@ def _pose(i: int, mine: int | None, count: int) -> tuple[str, str]:
         return _ME
     leading = i == count - 1 if mine is None else i > mine
     return _AHEAD if leading else _BEHIND
-
-
-def _gap(gap: float) -> str:
-    return gap_label(gap) if gap else texts.COMPARE_TIED
 
 
 async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> str:

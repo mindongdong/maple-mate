@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from ..bot import texts
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError
 from ..registration.realm import is_challengers
@@ -78,6 +79,14 @@ def format_eok(value: str | int | None) -> str:
     if not parts:
         parts.append(str(n))
     return sign + " ".join(parts)
+
+
+def format_power_gap(ahead: int, behind: int) -> str:
+    """'7160만 차'. 카드에 적힌 두 수를 뺀 값과 같게 만 단위에서 뺀다."""
+    if ahead == behind:
+        return texts.COMPARE_TIED
+    shown = (ahead // 10**4 - behind // 10**4) * 10**4
+    return f"{format_eok(shown or ahead - behind)} 차"
 
 
 # ── 주간(7일) 최고 전투력 (date 별 character/stat + 인메모리 캐시) ────────────────

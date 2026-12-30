@@ -243,8 +243,8 @@ async def everyone_compares(w: Walk) -> None:
         assert ("전체 순위" in labels) == (count >= 10)
         assert ("챌린저스" in labels) == (challengers > 0)
         assert card.says(user)
-        if count >= 3:  # 누가 실행해도 1·2·3위가 선다
-            assert all(card.says(top) for top in users[:3])
+        if count >= 3:  # 누가 실행해도 1·2·3위가 서고, 9명까지는 모두가 나온다
+            assert all(card.says(top) for top in users[: 3 if count >= 10 else count])
         for button in card.last["view"].children:
             opened = await w.press(button.custom_id, user, own=True)
             assert opened.messages, button.label

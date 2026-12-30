@@ -156,8 +156,9 @@ async def test_before_joining_i_see_only_my_card(server, words, custom_id):
         click = await _run(server, 50)
     assert click.steps == ["send", "edit"]
     assert files(click.result)[0].filename == "compare.png"
-    assert {"캐릭50", "2억 8700만", "참여하면 친구들과 비교할 수 있어요"} <= words()
-    assert not any(word.startswith(("캐릭1", "별명")) for word in words())
+    mine = {"별명50", "2억 8700만", "참여하면 친구들과 비교할 수 있어요"}
+    assert mine <= words()
+    assert not any("캐릭1" in word or "별명1" in word for word in words())
     assert not click.result["embed"].description
     assert custom_ids(click.result) == {"참여하기": "mm:start:open"}
     assert server.nexon.calls.keys() <= {"o50", "guild"}
@@ -224,8 +225,9 @@ async def test_an_outage_shows_the_last_values(server, words, custom_id, code, l
     _break(server, code, *range(1, 12))
     click = await _press(server, 1, custom_id, at=60)
     assert click.steps == ["defer", "edit"] and files(click.result)
-    pill = f"{at.month}월 {at.day}일 {at:%H:%M} 기준 · 지금 값이 아니에요"
-    assert any(word.endswith(pill) for word in words())
+    assert any(word.endswith(texts.CARD_STALE) for word in words())
+    # 받은 시각은 카드 밑의 기준 시각으로 읽는다.
+    assert f"{at:%H:%M} 기준" in click.result["embed"].footer.text
     # 강화 운은 앱 키를 쓰지 않아 점검인지는 모른다.
     want = texts.COMPARE_UNAVAILABLE if "luck" in custom_id else line
     assert click.result["embed"].description == want
@@ -266,8 +268,7 @@ async def test_the_pill_follows_the_world(server, words):
     _age(hours=1)
     server.nexon.fail |= {"o1c": DOWN, "o2c": DOWN}
     await _run(server, 1, at=60)
-    [pill] = {word for word in words() if "지금 값이 아니에요" in word}
-    assert pill.startswith("챌린저스 · ")
+    assert {"챌린저스", texts.CARD_STALE} <= words()
 
 
 async def test_a_friend_without_a_last_value_is_left_out(server):
@@ -292,7 +293,7 @@ async def test_a_blocked_app_key_is_an_outage(server, words):
     )
     _break(server, "OPENAPI00005", 3)
     click = await _run(server, 1, at=60)
-    assert "캐릭3" in words()
+    assert "별명3" in words()
     assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
 
 

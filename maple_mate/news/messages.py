@@ -235,9 +235,12 @@ def gap_label(gap: float) -> str:
     return f"{text} 차" if text.endswith("레벨") else text
 
 
+def percent(entry: Entry) -> int:
+    return min(int((entry.progress - entry.level) * 100 + 1e-6), 99)
+
+
 def level_label(entry: Entry) -> str:
-    percent = min(int((entry.progress - entry.level) * 100 + 1e-6), 99)
-    return f"Lv.{entry.level} ({percent}%)"
+    return f"Lv.{entry.level} ({percent(entry)}%)"
 
 
 def headline(event: Event, names: Mapping[str, str]) -> str:

@@ -126,6 +126,7 @@ async def test_the_second_person_brings_the_first_card(server, news, monkeypatch
     render = podium_card.render_podium
 
     def spy(stands, **kwargs):
+        assert kwargs["title"] == "전투력"
         drawn.append(stands)
         calls.append(server.nexon.total)
         return render(stands, **kwargs)

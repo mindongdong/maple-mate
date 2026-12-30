@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from .context import Player
 
+RANKING = 10  # `전체 순위` 한 쪽의 인원이자 버튼이 나오는 참여 인원
+
 
 @dataclass(frozen=True)
 class Place:
@@ -38,8 +40,14 @@ def podium(places: Sequence[Place]) -> list[Place]:
     return [*others[:1], first, *others[1:]]
 
 
-def below(places: Sequence[Place], me: int) -> list[Place]:
-    """시상대 밑의 한 줄 — 시상대에 서지 못한 나와 바로 위아래 친구. 시상대에 선 친구는 뺀다."""
+def below(places: Sequence[Place], me: int, players: int) -> list[Place]:
+    """시상대 밑의 얼굴 칸. players = 이 화면의 참여 인원.
+
+    `전체 순위` 버튼이 없는 인원이면 시상대에 서지 못한 모두다(#277). 버튼이 있으면 나와 바로
+    위아래 친구만이고, 시상대에 선 친구는 뺀다.
+    """
+    if players < RANKING:
+        return list(places[3:])
     i = index_of(places, me)
     if i is None or i < 3:
         return []

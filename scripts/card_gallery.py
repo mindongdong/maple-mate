@@ -52,9 +52,11 @@ from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Section, render_scheduler_detail
 from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
+from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.bot.tokens import COLOR
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
+from maple_mate.compare import data
 from maple_mate.compare.fields import luck
 from maple_mate.scheduler.category_filter import ALL_BUCKETS
 from maple_mate.scheduler.service import HomeRow
@@ -67,6 +69,7 @@ _ICONS = _ROOT / "docs/mockups/item/icons"
 UPDATE = "의도한 변경이면 `PYTHONPATH=. uv run python scripts/card_gallery.py --update`"
 
 LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
+MARKS = {"challengers": True, "stale": True}  # 제목 줄의 표시 둘
 CHALLENGERS = "챌린저스"
 STALE = "12월 28일 09:40 기준 · 지금 값이 아니에요"
 
@@ -89,26 +92,59 @@ def _picture(look: str) -> bytes:
     return (_CHARACTERS / f"{look}_A00_E02.png").read_bytes()
 
 
-def _stand(place: int, *, top: int = 1, **kwargs) -> Stand:
-    """place = 순위. top = 이 카드에서 가장 높은 사람의 순위."""
+def _stand(place: int, **kwargs) -> Stand:
+    """place = 순위. 1위가 아니면 1위와의 차이를 적는다."""
     name, owner, power, value, look, emotion = _FRIENDS[place - 1]
     frames = [
         (_CHARACTERS / f"{look}_A02.{i}_{emotion}.png").read_bytes()
         for i in range(FRAME_COUNT)
     ]
-    ratio = value / _FRIENDS[top - 1][3]
-    given = {"value": power, "rank": place, "accent": place == 1} | kwargs
-    return Stand(name, owner, ratio=ratio, frames=frames, **given)
+    behind = {2: _behind("7160만 차"), 3: _behind("1억 5810만 차")}.get(place, "")
+    given = {"rank": place, "accent": place == 1, "sub": behind} | kwargs
+    given = {"value": power, "frames": frames} | given
+    return Stand(name, owner, **given)
+
+
+def _behind(gap: str) -> str:
+    return texts.COMPARE_BEHIND.format(gap=gap)
 
 
 def _cell(place: int, **kwargs) -> RankCell:
-    name, _, power, _, look, _ = _FRIENDS[place - 1]
+    """뒤의 셋은 별명이 없어 캐릭터 이름이 나온다."""
+    name, owner, power, _, look, _ = _FRIENDS[place - 1]
     given = {"value": power, "rank": place, "accent": place == 1} | kwargs
-    return RankCell(name=name, image=_picture(look), **given)
+    return RankCell(name=name, owner=owner, image=_picture(look), **given)
 
 
-def _podium(*stands: Stand, cells=(), badge=None) -> bytes:
-    return render_podium(stands, cells=cells, badge=badge, frame_ms=FRAME_MS)
+def _podium(*stands: Stand, title="전투력", **kwargs) -> bytes:
+    return render_podium(stands, title=title, frame_ms=FRAME_MS, **kwargs)
+
+
+def _top(me: int = 0, **kwargs) -> bytes:
+    """1·2·3위의 시상대."""
+    return _podium(*(_stand(i, mine=i == me) for i in (2, 1, 3)), **kwargs)
+
+
+def _pair(behind: Stand, ahead: Stand, gap: str, **kwargs) -> bytes:
+    """둘이면 차이를 사이에만 적는다."""
+    return _podium(replace(behind, sub=""), replace(ahead, sub=""), gap=gap, **kwargs)
+
+
+def _spec(count: int, **kwargs) -> bytes:
+    """내 캐릭터 전투력. 4위만 챌린저스다."""
+    climbers = []
+    for place in (1, 2, 3, 4, 6)[:count]:  # 5위의 그림은 걷는 장이 없다
+        name, _, power, *_ = _FRIENDS[place - 1]
+        gap = {2: "7160만 차", 3: "1억 5810만 차"}.get(place, "")
+        world = "챌린저스2" if place == 4 else ""
+        frames = _stand(place).frames
+        climbers.append(Climber(name, world, power, gap, frames))
+    return render_spec_card(climbers, frame_ms=FRAME_MS)
+
+
+def _hardest_spec(count: int) -> bytes:
+    climbers = [Climber(LONG, "챌린저스2", BIG, f"{BIG} 차")] * count
+    return render_spec_card(climbers, frame_ms=FRAME_MS)
 
 
 def _level(*places: int, me: int = 0, caption="", badge=None) -> bytes:
@@ -123,9 +159,12 @@ def _level(*places: int, me: int = 0, caption="", badge=None) -> bytes:
     return render_race_card(RaceCard(runners, gaps, caption, badge))
 
 
-def _solo(name="단풍이", value="2억 8700만", look="mage", **kwargs) -> bytes:
+def _solo(
+    name="단풍이", owner="민지", value="2억 8700만", look="mage", **kwargs
+) -> bytes:
     image = _picture(look) if look else None
-    return render_solo(name, "Lv.285 (34%)", "전투력", value, image=image, **kwargs)
+    given = {"title": "전투력", "detail": "Lv.286 79%"} | kwargs
+    return render_solo(name, owner, value, image=image, **given)
 
 
 def _news(behind: int, ahead: int, gap: str, caption: str, badge=None) -> bytes:
@@ -233,12 +272,27 @@ def _characters(count: int) -> bytes:
     return render_character_list(tiles, 10)
 
 
-def _hardest_podium(*ranks: int, cells=()) -> bytes:
+def _hardest_podium(*ranks: int, **kwargs) -> bytes:
+    behind = _behind(f"{BIG} 차") if len(ranks) == 3 else ""
     stands = [
-        Stand(LONG, LONG * 2, BIG, 1, rank, tied=True, accent=rank == 1, mine=True)
-        for rank in ranks
+        Stand(
+            LONG,
+            LONG * 2,
+            BIG,
+            rank,
+            tied=True,
+            accent=rank == 1,
+            mine=i == 1,
+            sub=behind if rank > 1 else "",
+        )
+        for i, rank in enumerate(ranks)
     ]
-    return _podium(*stands, cells=cells, badge=f"{CHALLENGERS} · {STALE}")
+    return _podium(*stands, **MARKS, **kwargs)
+
+
+def _long_cell(rank: int, value=BIG, **kwargs) -> RankCell:
+    given = {"tied": True, "accent": rank == 1, "mine": rank == 100} | kwargs
+    return RankCell(rank, LONG, LONG * 2, value, **given)
 
 
 def _hardest_level() -> bytes:
@@ -260,74 +314,49 @@ def _hardest_characters() -> bytes:
     return render_character_list([CharacterTile(LONG, 300, True, True)] * 10, 10)
 
 
-def _first_page(me: int) -> bytes:
-    """전체 순위의 첫 쪽 — 1~3위는 시상대, 4위부터 칸."""
-    cells = [_cell(i, mine=i == me) for i in range(4, 11)]
-    return _podium(*(_stand(i, mine=i == me) for i in (2, 1, 3)), cells=cells)
-
-
 def _first_level_page() -> bytes:
-    """단상 높이는 순위로 정한다(`compare/rank.py`). 공동 2위는 높이가 같다."""
-    tie = {"value": "Lv.288 (33%)", "rank": 2, "tied": True}
-    stands = [
-        replace(_stand(2, **tie), ratio=0.65),
-        replace(_stand(1, value="Lv.289 (12%)"), ratio=1),
-        replace(_stand(3, **tie), ratio=0.65),
-    ]
+    """전체 순위 레벨의 첫 쪽. 공동 2위는 단상 높이가 같다."""
+    tie = {"value": "Lv.288 33%", "rank": 2, "tied": True, "sub": _behind("0.8레벨 차")}
+    stands = _stand(2, **tie), _stand(1, value="Lv.289 12%"), _stand(3, **tie)
     cells = [
-        _cell(i, value=f"Lv.{291 - i} ({i * 9}%)", mine=i == 10) for i in range(4, 11)
+        _cell(i, value=f"Lv.{291 - i} {i * 9}%", mine=i == 10) for i in range(4, 11)
     ]
-    return _podium(*stands, cells=cells, badge=CHALLENGERS)
+    title = "레벨 전체 순위"
+    return _podium(*stands, title=title, cells=cells, count=10, challengers=True)
 
 
 def _hardest_first_page() -> bytes:
     """공동 1위가 시상대 자리보다 많다."""
-    cells = [RankCell(1, LONG, BIG, None, True, True, True)] * 2
-    cells += [RankCell(6, LONG, BIG, None, True)] * 5
-    return _hardest_podium(1, 1, 1, cells=cells)
+    cells = [_long_cell(rank) for rank in (1, 1, 6, 6, 6, 6, 6)]
+    return _hardest_podium(1, 1, 1, title="전투력 전체 순위", cells=cells, count=10)
 
 
-def _hardest_page() -> bytes:
-    cells = [
-        RankCell(r, LONG, BIG, None, True, r == 1, r == 100)
-        for r in (1, 1, 98, 99, 100)
-    ]
-    return render_rank_page("전투력 전체 순위", 120, cells)
+def _hardest_page(**marks) -> bytes:
+    cells = [_long_cell(rank) for rank in (1, 1, 98, 99, 100)]
+    return render_rank_page("전투력 전체 순위", 120, cells, **marks)
 
 
-def _lucky(place: int, top: int, tierups: int = 0, **kwargs) -> Stand:
+def _percent(top: int) -> str:
+    return luck.label(data.Luck(100 - top, 0))
+
+
+def _luck(*stands: Stand, **kwargs) -> bytes:
+    return _podium(*stands, title=luck.LABEL, note=texts.LUCK_NOTE, **kwargs)
+
+
+def _lucky(place: int, top: int, **kwargs) -> Stand:
     """top = `상위 N%` 의 N."""
-    stand = _stand(place, value=luck.label(100 - top), **kwargs)
-    owner = _tierups(tierups, stand.owner)
-    return replace(stand, owner=owner, ratio=1 - top / 100)
-
-
-def _tierups(count: int, owner: str) -> str:
-    return texts.LUCK_TIERUPS.format(count=count, owner=owner) if count else owner
-
-
-def _luck(*stands: Stand, cells=()) -> bytes:
-    return _podium(*stands, cells=cells, badge=texts.LUCK_BADGE)
+    return _stand(place, value=_percent(top), sub="", **kwargs)
 
 
 def _hardest_luck() -> bytes:
-    """양 끝의 값과 두 자리 등업."""
+    """양 끝의 값."""
     stands = [
-        Stand(LONG, _tierups(12, LONG), luck.label(100 - top), 1 - top / 100, rank)
+        Stand(LONG, LONG, _percent(top), rank, accent=rank == 1, mine=rank == 1)
         for rank, top in ((2, 99), (1, 0), (3, 100))
     ]
-    stands[1] = replace(stands[1], accent=True, mine=True)
-    cells = [
-        RankCell(r, LONG, luck.label(0), None, True, mine=r == 100) for r in (99, 100)
-    ]
-    return _podium(*stands, cells=cells, badge=f"{texts.LUCK_BADGE} · {STALE}")
-
-
-def _solo_luck(name: str, owner: str, top: int, look: str | None) -> bytes:
-    image = _picture(look) if look else None
-    value = luck.label(100 - top)
-    badge = texts.LUCK_BADGE
-    return render_solo(name, owner, texts.LUCK_LABEL, value, image=image, badge=badge)
+    cells = [_long_cell(rank, _percent(100)) for rank in (99, 100)]
+    return _luck(*stands, cells=cells, stale=True)
 
 
 _MAIN_SLOTS = ("무기", "보조무기", "엠블렘")
@@ -588,29 +617,39 @@ def _hardest_graph(count: int, **kwargs) -> bytes:
 # 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
 # 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
-    "한 명": lambda: _solo(caption="친구가 참여하면 여기에서 함께 비교해요"),
-    "한 명, 마지막 값": lambda: _solo(badge=STALE),
-    "한 명, 긴 이름과 그림 없음": lambda: _solo(LONG, BIG, None, badge=CHALLENGERS),
-    "두 명": lambda: _podium(_stand(2, mine=True), _stand(1)),
-    "두 명, 1위 없음": lambda: _podium(_stand(7, top=6), _stand(6, top=6, mine=True)),
-    "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1),
-    "두 명, 레벨": lambda: _level(2, 1, me=2, badge=STALE),
-    "시상대, 내가 2위": lambda: _podium(_stand(2, mine=True), _stand(1), _stand(3)),
-    "시상대, 내가 6위": lambda: _podium(
-        _stand(2),
-        _stand(1),
-        _stand(3),
-        cells=[_cell(5), _cell(6, mine=True), _cell(7)],
-        badge=f"{CHALLENGERS} · {STALE}",
+    "한 명": lambda: _solo(caption=texts.SOLO_CAPTION),
+    "한 명, 마지막 값": lambda: _solo(stale=True),
+    "한 명, 레벨": lambda: _solo(value="Lv.286 79%", title="레벨", detail=""),
+    "한 명, 긴 이름과 그림 없음": lambda: _solo(
+        LONG, LONG * 2, BIG, None, detail="Lv.299 99%", **MARKS
     ),
-    "시상대, 내가 4위": lambda: _podium(
-        _stand(2), _stand(1), _stand(3), cells=[_cell(4, mine=True), _cell(5)]
+    "두 명": lambda: _pair(_stand(2, mine=True), _stand(1), "7160만 차"),
+    "두 명, 1위 없음": lambda: _pair(_stand(7), _stand(6, mine=True), "4600만 차"),
+    "두 명, 동률": lambda: _pair(
+        _stand(2, value="4억 8210만", rank=1, tied=True, accent=True, mine=True),
+        _stand(1, tied=True),
+        texts.COMPARE_TIED,
+    ),
+    "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1, gap=f"{BIG} 차"),
+    "두 명, 레벨": lambda: _level(2, 1, me=2, badge=STALE),
+    "시상대, 내가 2위": lambda: _top(2),
+    # 누가 불러도 9명까지는 4위부터 모두가 나온다(#277)
+    "시상대, 다섯 명": lambda: _top(1, cells=[_cell(4), _cell(5)]),
+    "시상대, 내가 6위": lambda: _top(
+        cells=[_cell(5), _cell(6, mine=True), _cell(7)], **MARKS
+    ),
+    "시상대, 내가 4위": lambda: _top(cells=[_cell(4, mine=True)]),
+    "시상대, 아홉 명": lambda: _top(
+        cells=[_cell(i, mine=i == 6) for i in range(4, 10)]
+    ),
+    "시상대, 아홉 명 긴 이름과 그림 없음": lambda: _hardest_podium(
+        2, 1, 3, cells=[_long_cell(i) for i in range(4, 10)]
     ),
     "시상대, 공동 1위": lambda: _podium(
-        _stand(2, top=2, value="4억 8210만", rank=1, tied=True, accent=True),
+        _stand(2, value="4억 8210만", rank=1, tied=True, accent=True, sub=""),
         _stand(1, tied=True),
         _stand(3),
-        badge=CHALLENGERS,
+        challengers=True,
     ),
     "시상대, 공동 3위": lambda: _podium(
         _stand(2),
@@ -619,46 +658,67 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         cells=[_cell(4, value="3억 2400만", rank=3, tied=True, mine=True), _cell(5)],
     ),
     "시상대, 긴 이름과 그림 없음": lambda: _hardest_podium(
-        2,
-        1,
-        3,
-        cells=[
-            RankCell(r, LONG, BIG, tied=True, mine=r == 100) for r in (99, 100, 101)
-        ],
+        2, 1, 3, cells=[_long_cell(rank) for rank in (99, 100, 101)]
     ),
     "강화 운, 세 명": lambda: _luck(
-        _lucky(2, 21), _lucky(1, 8, 2), _lucky(3, 91, 1, mine=True)
+        _lucky(2, 21), _lucky(1, 8), _lucky(3, 91, mine=True)
     ),
     "강화 운, 내가 6위": lambda: _luck(
         _lucky(2, 8, rank=1, tied=True, accent=True),
-        _lucky(1, 8, 2, tied=True),
-        _lucky(3, 34, 1),
+        _lucky(1, 8, tied=True),
+        _lucky(3, 34),
         cells=[
-            _cell(i, value=luck.label(100 - top), mine=i == 6)
+            _cell(i, value=_percent(top), mine=i == 6)
             for i, top in ((5, 52), (6, 61), (7, 78))
         ],
     ),
     "강화 운, 긴 이름과 그림 없음": _hardest_luck,
-    "강화 운, 한 명": lambda: _solo_luck("단풍이", _tierups(1, "민지"), 34, "mage"),
-    "강화 운, 한 명 긴 이름과 그림 없음": lambda: _solo_luck(
-        LONG, _tierups(12, LONG * 2), 100, None
+    "강화 운, 한 명": lambda: _solo(
+        value=_percent(34), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
     ),
+    "강화 운, 한 명 긴 이름과 그림 없음": lambda: _solo(
+        LONG,
+        LONG * 2,
+        _percent(100),
+        None,
+        title=luck.LABEL,
+        detail="",
+        note=texts.LUCK_NOTE,
+        stale=True,
+    ),
+    "내 캐릭터 전투력, 두 명": lambda: _spec(2),
+    "내 캐릭터 전투력, 세 명": lambda: _spec(3),
+    "내 캐릭터 전투력, 네 명": lambda: _spec(4),
+    "내 캐릭터 전투력, 다섯 명": lambda: _spec(5),
+    "내 캐릭터 전투력, 네 명 긴 이름과 그림 없음": lambda: _hardest_spec(4),
+    "내 캐릭터 전투력, 다섯 명 긴 이름과 그림 없음": lambda: _hardest_spec(5),
     "레벨, 1위 있음": lambda: _level(
         3, 2, 1, me=2, caption="지난 7일 동안 0.4레벨 올랐어요"
     ),
     "레벨, 1위 없음": lambda: _level(7, 6, 5, me=6),
     "레벨, 나 없음": lambda: _level(3, 2, 1, badge=CHALLENGERS),
     "레벨, 긴 이름과 그림 없음": _hardest_level,
-    "전체 순위, 첫 쪽": lambda: _first_page(6),
+    "전체 순위, 첫 쪽": lambda: _top(
+        title="전투력 전체 순위",
+        cells=[_cell(i, mine=i == 6) for i in range(4, 11)],
+        count=10,
+    ),
     "전체 순위, 레벨 첫 쪽": _first_level_page,
     "전체 순위, 첫 쪽 긴 이름과 그림 없음": _hardest_first_page,
     "전체 순위, 10명": lambda: render_rank_page(
         "전투력 전체 순위", 10, [_cell(i, mine=i == 6) for i in range(1, 11)]
     ),
     "전체 순위, 마지막 쪽": lambda: render_rank_page(
-        "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], badge=STALE
+        "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], stale=True
     ),
-    "전체 순위, 긴 이름과 그림 없음": _hardest_page,
+    "전체 순위, 긴 이름과 그림 없음": lambda: _hardest_page(**MARKS),
+    "전체 순위, 강화 운 마지막 쪽": lambda: render_rank_page(
+        "강화 운 전체 순위",
+        120,
+        [_long_cell(rank, _percent(100)) for rank in (99, 100)],
+        note=texts.LUCK_NOTE,
+        stale=True,
+    ),
     "경험치 그래프, 한 명": lambda: _graph(_exp(1)),
     "경험치 그래프, 두 명": lambda: _graph(_exp(1), _exp(2, mine=True)),
     "경험치 그래프, 세 명": lambda: _graph(
