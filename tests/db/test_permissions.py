@@ -357,7 +357,7 @@ def _act(url: str, press: Press, command=None) -> Press:
                 nexon=nexon,
                 cipher=CIPHER,
                 combat_power_cache={},
-                config=SimpleNamespace(game_achievements=True),
+                config=SimpleNamespace(card_motion=True, game_achievements=True),
             )
             get_channel = press.guild and press.guild.get_channel
             press.client = SimpleNamespace(

@@ -95,7 +95,7 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
             session_factory=sf,
             cipher=CIPHER,
             nexon=None,
-            config=SimpleNamespace(game_achievements=True),
+            config=SimpleNamespace(card_motion=True, game_achievements=True),
         )
         click.client = SimpleNamespace(deps=deps)
         await me.handle_component(click)

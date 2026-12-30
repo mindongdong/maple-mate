@@ -80,7 +80,7 @@ class Click:
             session_factory=sf,
             nexon=nexon,
             cipher=CIPHER,
-            config=SimpleNamespace(game_achievements=True),
+            config=SimpleNamespace(card_motion=True, game_achievements=True),
         )
         self.client = SimpleNamespace(deps=deps)
         self.response = SimpleNamespace(

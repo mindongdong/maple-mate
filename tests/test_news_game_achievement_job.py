@@ -32,7 +32,7 @@ class _Achievers(_World):
         self.done = {1: [[OLD]], 2: [[OLD]], 3: [[OLD]]}  # 유저 → 메이플 계정마다 업적
         self.saved: dict[int, Saved] = {}
         self.moved: set[int] = set()  # 묻는 사이 키를 바꾼 유저
-        self.config = SimpleNamespace(game_achievements=True)
+        self.config = SimpleNamespace(card_motion=True, game_achievements=True)
         self.found: dict = {}
         self.answer: object = None  # 있으면 모두가 받는 응답
         self.nexon.user_achievement = self._achievement
@@ -83,7 +83,7 @@ class _Achievers(_World):
 
     @property
     def deps(self):
-        return SimpleNamespace(**vars(super().deps), config=self.config)
+        return SimpleNamespace(**{**vars(super().deps), "config": self.config})
 
     async def look(self, now: datetime) -> dict[int, dict[int, list[str]]]:
         """잡을 한 번 돌리고 서버 → 유저 → 새로 이룬 업적의 이름. 없는 것은 뺀다."""
