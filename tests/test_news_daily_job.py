@@ -21,6 +21,8 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
+from .news_helpers import news_in
+
 TEN = datetime(2027, 1, 8, 10, 0, tzinfo=KST)
 DAY, QUARTER = timedelta(days=1), timedelta(minutes=15)
 EOK = 100_000_000
@@ -185,7 +187,7 @@ class _World:
         return SimpleNamespace(id=channel_id, send=send)
 
     async def run(self, now: datetime) -> list[str]:
-        """이번에 서버 9에 온 임베드의 `제목: 첫 줄`."""
+        """이번에 서버 9에 온 소식의 첫 줄."""
         self.now, before = now, len(self.sent[9])
         bot = SimpleNamespace(get_guild=self._guild, get_channel=self._channel)
         deps = SimpleNamespace(session_factory=object(), nexon=self.nexon)
@@ -194,8 +196,7 @@ class _World:
 
 
 def _lines(messages) -> list[str]:
-    embeds = [embed for message in messages for embed in message["embeds"]]
-    return [f"{e.title}: {e.description.splitlines()[0]}" for e in embeds]
+    return [title for message in messages for title, _ in news_in(message)]
 
 
 @pytest.fixture
@@ -219,9 +220,11 @@ async def test_everything_new_is_one_message(world):
     world.nexon.level |= {"o1": 287.1, "o2": 260.0}
     world.nexon.union["o1"] = 10_200
     world.power["o1"] = 520_000_000
-    assert await world.run(TEN) == ["오늘의 소식: 친구 2명이 새 기록을 세웠어요"]
+    assert await world.run(TEN) == ["친구 2명이 새 기록을 세웠어요"]
     [message] = world.sent[9]
-    assert message["embeds"][0].footer.text == "10:00 기준 · NEXON Open API"
+    as_of = int(TEN.timestamp())
+    assert message["content"].endswith(f"\n-# <t:{as_of}:R> 기준 · NEXON Open API")
+    assert "embeds" not in message and message["silent"] is True
     ids = [b.custom_id for b in message["view"].children]
     assert ids == ["mm:compare:level:main", "mm:me:home"]
     assert message["allowed_mentions"].users is False
@@ -233,13 +236,13 @@ async def test_only_the_first_check_after_ten(world):
     world.nexon.level["o1"] = 287.1
     world.nexon.calls.clear()
     assert await world.run(TEN - QUARTER) == []
-    assert await world.run(TEN) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await world.run(TEN) == ["민지 님 Lv.287 달성!"]
     # 10시 뒤에 또 올라도 오늘은 끝났다. 유니온도 하루 한 번만 부른다.
     world.nexon.level["o1"] = 288.1
     assert await world.run(TEN + QUARTER) == []
     assert world.nexon.calls["union", "o1"] == 1
     assert world.nexon.calls["basic", "o1"] == 3  # 확인마다 한 번뿐이다
-    assert await world.run(TEN + DAY) == ["오늘의 소식: 민지 님 Lv.288 달성!"]
+    assert await world.run(TEN + DAY) == ["민지 님 Lv.288 달성!"]
 
 
 async def test_a_quiet_day_sends_nothing(world):
@@ -261,11 +264,11 @@ async def test_two_servers_share_one_fetch_and_keep_their_names(world):
     await _seed(world, o1=286.5)
     world.nexon.level |= {"o1": 287.1, "o3": 260.1}
     world.nexon.calls.clear()
-    assert await world.run(TEN) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await world.run(TEN) == ["민지 님 Lv.287 달성!"]
     assert set(world.nexon.calls.values()) == {1}
     [there] = world.sent[10]
     # 서버 9에 참여하지 않은 지우는 서버 10에만 나온다
-    assert _lines([there]) == ["오늘의 소식: 친구 2명이 새 기록을 세웠어요"]
+    assert _lines([there]) == ["친구 2명이 새 기록을 세웠어요"]
 
 
 async def test_both_realms_are_one_message(world):
@@ -274,10 +277,13 @@ async def test_both_realms_are_one_message(world):
     await _seed(world, o1=286.5, o3=279.9)
     world.nexon.level |= {"o1": 287.1, "o3": 280.1}
     assert await world.run(TEN) == [
-        "오늘의 소식: 민지 님 Lv.287 달성!",
-        "🏆 챌린저스 오늘의 소식: 지우 님 Lv.280 달성!",
+        "민지 님 Lv.287 달성!",
+        "🏆 챌린저스 지우 님 Lv.280 달성!",
     ]
-    assert len(world.sent[9]) == 1 and len(world.sent[9][0]["files"]) == 2
+    [message] = world.sent[9]
+    pictures = [e.image.url.removeprefix("attachment://") for e in message["embeds"]]
+    assert pictures == [file.filename for file in message["files"]]
+    assert len(set(pictures)) == 2 and message["silent"] is True
     assert world.nexon.calls["union", "o3"] == 0  # 챌린저스에는 유니온이 없다
 
 
@@ -287,9 +293,9 @@ async def test_a_server_of_one_gets_it_too_without_a_place(world, monkeypatch):
     await _seed(world, o1=286.5)
     world.nexon.level["o1"] = 287.1
     await world.run(TEN)
-    assert world.sent[9][0]["embeds"][0].description == (
-        "민지 님 Lv.287 달성!\n함께 축하해 주세요!"
-    )
+    assert news_in(world.sent[9][0]) == [
+        ("민지 님 Lv.287 달성!", "함께 축하해 주세요!")
+    ]
 
 
 async def test_place_counts_friends_who_got_there_before(world):
@@ -297,15 +303,15 @@ async def test_place_counts_friends_who_got_there_before(world):
     world.nexon.level["o1"] = 287.1
     del world.nexon.level["o2"]  # 오늘 조회에 실패해도 알고 있는 값으로 센다
     await world.run(TEN)
-    text = world.sent[9][0]["embeds"][0].description
-    assert text.endswith("함께하는 친구 중 두 번째예요")
+    [(_, text)] = news_in(world.sent[9][0])
+    assert text == "함께하는 친구 중 두 번째예요"
 
 
 async def test_a_member_who_left_the_server_is_not_shown(world):
     await _seed(world, o1=286.5, o2=259.0)
     world.nexon.level |= {"o1": 287.1, "o2": 260.1}
     world.names[9] = {1: "민지"}
-    assert await world.run(TEN) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await world.run(TEN) == ["민지 님 Lv.287 달성!"]
 
 
 async def test_power_is_read_from_what_compare_already_has(monkeypatch):
@@ -336,7 +342,7 @@ async def test_values_already_passed_when_joining_are_silent(world):
     world.nexon.level["o3"] = 292.0
     assert await world.run(TEN) == []
     world.nexon.level["o3"] = 293.0
-    assert await world.run(TEN + DAY) == ["오늘의 소식: 지우 님 Lv.293 달성!"]
+    assert await world.run(TEN + DAY) == ["지우 님 Lv.293 달성!"]
 
 
 async def test_coming_back_after_leaving_is_a_first_check(world):
@@ -357,10 +363,10 @@ async def test_a_value_that_fell_and_rose_again_is_not_news(world):
         world.power["o1"] = power
         news.append(await world.run(TEN + i * DAY))
     assert news == [
-        ["오늘의 소식: 민지 님 전투력 3억 달성!"],
+        ["민지 님 전투력 3억 달성!"],
         [],
         [],
-        ["오늘의 소식: 민지 님 전투력 5억 달성!"],
+        ["민지 님 전투력 5억 달성!"],
     ]
 
 
@@ -378,7 +384,7 @@ async def test_a_failed_send_costs_only_that_server_and_is_not_repeated(world):
     world.nexon.level["o1"] = 287.1
     world.broken = {9}
     assert await world.run(TEN) == []
-    assert _lines(world.sent[10]) == ["오늘의 소식: 민지이 님 Lv.287 달성!"]
+    assert _lines(world.sent[10]) == ["민지이 님 Lv.287 달성!"]
     world.broken = set()
     assert await world.run(TEN + QUARTER) == []
     assert await world.run(TEN + DAY) == []
@@ -410,7 +416,7 @@ async def test_the_bot_was_off_at_ten(world):
     await _seed(world, o1=286.5)
     world.nexon.level["o1"] = 287.1
     late = TEN.replace(hour=13, minute=30)
-    assert await world.run(late) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await world.run(late) == ["민지 님 Lv.287 달성!"]
     assert await world.run(late + QUARTER) == []
 
 
@@ -420,7 +426,7 @@ async def test_after_midnight_it_waits_for_the_next_ten(world):
     midnight = (TEN + DAY).replace(hour=0, minute=15)
     assert await world.run(midnight) == []
     world.nexon.level["o2"] = 260.0
-    assert await world.run(TEN + DAY) == ["오늘의 소식: 친구 2명이 새 기록을 세웠어요"]
+    assert await world.run(TEN + DAY) == ["친구 2명이 새 기록을 세웠어요"]
 
 
 async def test_an_outage_is_tried_again_at_the_next_check(world):
@@ -429,7 +435,7 @@ async def test_an_outage_is_tried_again_at_the_next_check(world):
     assert await world.run(TEN) == []
     assert world.marked == (TEN - DAY).date()
     world.nexon.level = before | {"o1": 287.1}
-    assert await world.run(TEN + 2 * QUARTER) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await world.run(TEN + 2 * QUARTER) == ["민지 님 Lv.287 달성!"]
 
 
 async def test_values_missed_today_are_caught_tomorrow(world):
@@ -438,7 +444,7 @@ async def test_values_missed_today_are_caught_tomorrow(world):
     del world.nexon.union["o1"], world.nexon.level["o2"]
     assert await world.run(TEN) == []
     world.nexon.union["o1"], world.nexon.level["o2"] = 8000, 260.0
-    assert await world.run(TEN + DAY) == ["오늘의 소식: 친구 2명이 새 기록을 세웠어요"]
+    assert await world.run(TEN + DAY) == ["친구 2명이 새 기록을 세웠어요"]
 
 
 @pytest.mark.parametrize("union", [None, "이상한 값"])
@@ -446,7 +452,7 @@ async def test_an_empty_union_is_skipped(world, union):
     await _seed(world, o1=286.5)
     world.nexon.union = {"o1": union}
     world.nexon.level["o1"] = 287.1
-    assert await world.run(TEN) == ["오늘의 소식: 민지 님 Lv.287 달성!"]
+    assert await world.run(TEN) == ["민지 님 Lv.287 달성!"]
     assert "union" not in world.bests["o1"]
 
 
@@ -458,5 +464,5 @@ async def test_news_waits_for_a_server_whose_members_did_not_load(world):
     world.unready = set()
     world.joined[9] = [1]  # 그사이 하늘은 참여를 취소했다
     world.nexon.level["o1"] = 288.0  # 같은 종류는 높은 값 하나로
-    assert await world.run(TEN + DAY) == ["오늘의 소식: 민지 님 Lv.288 달성!"]
+    assert await world.run(TEN + DAY) == ["민지 님 Lv.288 달성!"]
     assert await world.run(TEN + 2 * DAY) == []

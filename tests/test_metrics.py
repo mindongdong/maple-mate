@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 
-import discord
 import pytest
 
 from maple_mate.bot.core import MapleMateBot
@@ -233,7 +232,7 @@ async def test_only_the_news_that_went_out_is_counted(counted, monkeypatch):
         SimpleNamespace(get_channel=places.get),
         SimpleNamespace(session_factory="DB"),
     )
-    message = Message(discord.Embed(title="소식"))
+    message = Message("소식")
     channels = [(9, id) for id in places]
     assert await broadcast._send(bot, deps, channels, [message]) == 2
     assert counted == {"news_sent": 2}

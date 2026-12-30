@@ -13,6 +13,7 @@ from maple_mate.news.service import Switches
 from maple_mate.nexon.client import KST
 from maple_mate.registration import service as registration
 
+from ..news_helpers import news_in
 from .helpers import alembic, bot, fetch, insert
 from .test_accounts import (
     CIPHER,
@@ -184,8 +185,8 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
-            self.sent += [(channel_id, e.title) for e in embeds]
+        async def send(**message):
+            self.sent += [(channel_id, title) for title, _ in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 

@@ -177,6 +177,8 @@ def look(where: str, message: dict) -> None:
     files = _files(message)
     if files:
         assert rows, "카드에 다음 행동 버튼이 없다"
+        content = (message.get("content") or "").split("\n")
+        words.append("\n".join(x for x in content if not x.startswith("-# ")))
         assert all(len(word.split("\n")) <= 3 for word in words)
     for file in files:
         size = file.fp.getbuffer().nbytes

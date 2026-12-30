@@ -13,6 +13,7 @@ from maple_mate.news import service
 from maple_mate.onboarding import start
 from maple_mate.registration import service as registration
 
+from ..news_helpers import news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import (
     CIPHER,
@@ -49,8 +50,8 @@ class Discord:
         self.sent: list[str] = []
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
-            self.sent += [e.title for e in embeds]
+        async def send(**message):
+            self.sent += [title for title, _ in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 

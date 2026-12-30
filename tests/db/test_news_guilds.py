@@ -11,6 +11,7 @@ from maple_mate.leaderboard.broadcast import run_exp_snapshot_job
 from maple_mate.news import daily
 from maple_mate.news.broadcast import run_news_job
 
+from ..news_helpers import news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import add_characters, add_profile, join
 
@@ -49,8 +50,8 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
-            self.sent[channel_id] += [f"{e.title}\n{e.description}" for e in embeds]
+        async def send(**message):
+            self.sent[channel_id] += ["\n".join(news) for news in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 

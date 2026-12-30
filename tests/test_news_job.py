@@ -20,6 +20,8 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
+from .news_helpers import news_in
+
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
 NAMES = {1: "예린", 2: "서준", 3: "지훈"}
 
@@ -147,7 +149,12 @@ def built(monkeypatch) -> list:
     async def build_message(nexon, events, scene, *, overnight, recovered):
         recorded.append((events, scene, overnight, recovered))
         name = f"{scene.realm.name}.png"
-        return Message(discord.Embed(title=scene.realm.value), ((name, b"x"),))
+        return Message(
+            scene.realm.value,
+            files=((name, b"x"),),
+            bundled=len(events) > 1,
+            silent=overnight,
+        )
 
     monkeypatch.setattr(broadcast, "build_message", build_message)
     return recorded
@@ -357,7 +364,7 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
 ):
     async def check_realm(deps, guild_id, plan, check, **kwargs):
         if plan.realm is Realm.MAIN:
-            return Message(discord.Embed(title="본"))
+            return Message("본")
         raise RuntimeError("boom")
 
     monkeypatch.setattr(broadcast, "check_realm", check_realm)
@@ -368,7 +375,7 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
         get_guild=lambda gid: _guild(), get_channel={100: bad, 200: good}.get
     )
     await broadcast.run_news_job(bot, DEPS)
-    assert [[e.title for e in m["embeds"]] for m in good.sent] == [["본"]]
+    assert [news_in(m) for m in good.sent] == [[("본", "")]]
     ids = [b.custom_id for b in good.sent[0]["view"].children]
     assert ids == ["mm:me:home"]
     assert good.sent[0]["allowed_mentions"].users is False
@@ -390,6 +397,48 @@ async def test_news_of_both_realms_is_one_message(store, built):
     [sent] = await _run_job(store)
     assert [e.title for e in sent["embeds"]] == ["본서버", "챌린저스"]
     assert [f.filename for f in sent["files"]] == ["MAIN.png", "CHALLENGERS.png"]
+
+
+async def test_news_of_one_realm_is_in_the_content(store, built):
+    _both_realms(store)
+    store.progress["o2"] = 288.4
+    [sent] = await _run_job(store)
+    assert sent["content"] == "**본서버**" and "embeds" not in sent
+    assert sent["silent"] is False
+
+
+def _news(title, **kwargs) -> Message:
+    return Message(title, ("글",), NOW, ((f"{title}.png", b"x"),), **kwargs)
+
+
+def test_one_piece_of_news_is_content_and_a_bundle_is_an_embed():
+    one = broadcast.payload([_news("한 건")])
+    assert one["content"].startswith("**한 건**\n글\n-# <t:") and "embeds" not in one
+    assert [file.filename for file in one["files"]] == ["한 건.png"]
+    bundle = broadcast.payload([_news("묶음", bundled=True)])
+    [embed] = bundle["embeds"]
+    assert (embed.title, embed.description) == ("묶음", "글")
+    assert embed.footer.text == "22:45 기준 · NEXON Open API"
+    assert embed.image.url == "attachment://묶음.png"
+    # 임베드를 끄면 묶음이 빈 메시지가 된다
+    assert not {"content", "suppress_embeds"} & bundle.keys()
+
+
+def test_two_realms_show_both_cards():
+    both = broadcast.payload([_news("main"), _news("challengers")])
+    pictures = [embed.image.url for embed in both["embeds"]]
+    assert pictures == ["attachment://main.png", "attachment://challengers.png"]
+    assert [file.filename for file in both["files"]] == ["main.png", "challengers.png"]
+    assert "content" not in both
+
+
+@pytest.mark.parametrize(
+    ("silent", "expected"),
+    [([True], True), ([False], False), ([True, True], True), ([True, False], False)],
+)
+def test_one_loud_piece_makes_the_message_loud(silent, expected):
+    messages = [_news(str(i), silent=quiet) for i, quiet in enumerate(silent)]
+    assert broadcast.payload(messages)["silent"] is expected
 
 
 async def test_news_after_an_outage_is_one_message(store, built):
@@ -432,7 +481,7 @@ async def test_partial_recovery_does_not_wait_forever(store, built):
     assert await _run_job(store) == []
     store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
     [sent] = await _run_job(store)
-    assert [e.title for e in sent["embeds"]] == ["본서버"]
+    assert [title for title, _ in news_in(sent)] == ["본서버"]
 
 
 async def test_one_failed_friend_does_not_delay_the_news(store, built):

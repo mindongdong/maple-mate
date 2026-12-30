@@ -6,6 +6,7 @@ DB·넥슨·디스코드는 `test_news_headcount.py` 의 가짜다. 멈춤을 �
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import aiohttp
 import discord
 import pytest
 
-from maple_mate.news import broadcast, service
+from maple_mate.news import broadcast, messages, service
 from maple_mate.news.rules import Entry
 from maple_mate.registration.realm import Realm
 
@@ -232,6 +233,27 @@ async def test_picking_a_channel_again_starts_with_a_first_check(town):
     assert await town.news(now + QUARTER) == ["민지 님이 하늘 님의 경험치를 앞질렀어요"]
 
 
+async def test_news_without_a_card_still_makes_sense(town, monkeypatch):
+    """그림을 못 받아도 누가 무엇을 했는지 본문만으로 안다."""
+
+    async def no_card(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(messages, "_render", no_card)
+    now = await town.started()
+    town.nexon.level["o2"] = 251.0
+    await town.run(now)
+    town.success(1, now + QUARTER)
+    await town.run(now + QUARTER)
+    race, star = town.places[9].sent
+    assert race["files"] == star["files"] == []
+    title, _, numbers, _ = race["content"].split("\n")
+    assert title == "**하늘 님이 민지 님의 경험치를 앞질렀어요**"
+    assert re.fullmatch(r"하늘 Lv\.251 \(0%\) · 민지 Lv\.\d+ \(\d+%\)", numbers)
+    title, item, *_ = star["content"].split("\n")
+    assert title == f"**{STAR}**" and item.startswith("장비")
+
+
 async def test_daily_news_stops_the_same_way(town):
     await town.started()
     assert await town.news(TEN - DAY) == []
@@ -278,7 +300,7 @@ async def test_someone_who_left_while_we_asked_is_not_in_the_news(
     town.success(1, now)
     _while_nexon_answers(town, monkeypatch, lambda: gone(town))
     assert await town.news(now) == [STAR]
-    assert "하늘" not in str(town.places[9].sent[-1]["embeds"][0].to_dict())
+    assert "하늘" not in town.places[9].sent[-1]["content"]
     assert "o2" not in town.state[9, Realm.MAIN]
 
 

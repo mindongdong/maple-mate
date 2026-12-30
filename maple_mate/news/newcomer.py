@@ -8,18 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
 
 import discord
 
 from ..bot import cooldowns, texts
-from ..bot.embeds import append_source, format_footer, make_embed
 from ..bot.names import safe_name
 from ..compare import data, ids
 from ..compare.context import Context, Screen
 from ..compare.fields import power
 from ..dependencies import Deps
-from ..nexon.client import KST
 from ..registration.realm import Realm
 from . import service
 from .broadcast import _send
@@ -61,15 +58,17 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
 
     title = texts.NEWCOMER.format(name=safe_name(interaction.user.display_name))
     if pair is None:
-        embed = make_embed(title, texts.NEWCOMER_LINE)
-        message = Message(embed, compare=ids.compare_id("power", None))
+        compare = ids.compare_id("power", None)
+        message = Message(title, (texts.NEWCOMER_LINE,), compare=compare)
     else:
         world, screen = pair
-        footer = append_source(format_footer(screen.as_of, datetime.now(KST)))
-        embed = make_embed(title, texts.NEWCOMER_PAIR, footer=footer)
-        embed.set_image(url=f"attachment://{_FILE}")
-        files = ((_FILE, screen.picture),)
-        message = Message(embed, files, ids.compare_id("power", world))
+        message = Message(
+            title,
+            (texts.NEWCOMER_PAIR,),
+            screen.as_of,
+            ((_FILE, screen.picture),),
+            ids.compare_id("power", world),
+        )
     await _send(interaction.client, deps, channels, [message])
 
 

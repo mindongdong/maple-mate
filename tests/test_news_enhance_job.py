@@ -27,6 +27,8 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm, in_realm
 from maple_mate.registration.service import Target
 
+from .news_helpers import news_in
+
 NIGHT = datetime(2027, 1, 8, 21, 0, tzinfo=KST)
 QUARTER = timedelta(minutes=15)
 NAMES = {1: "민지", 2: "하늘", 3: "지우"}
@@ -240,13 +242,13 @@ class _World:
         )
 
     async def run(self, now: datetime) -> dict[int, list[str]]:
-        """잡을 한 번 돌리고 이번에 온 임베드의 제목을 서버마다 돌려준다."""
+        """잡을 한 번 돌리고 이번에 온 소식의 첫 줄을 서버마다 돌려준다."""
         self.now = now
         before = {guild_id: len(sent) for guild_id, sent in self.sent.items()}
         bot = SimpleNamespace(get_guild=self._guild, get_channel=self._channel)
         await broadcast.run_news_job(bot, self.deps)
         return {
-            guild_id: [e.title for m in sent[before[guild_id] :] for e in m["embeds"]]
+            guild_id: [t for m in sent[before[guild_id] :] for t, _ in news_in(m)]
             for guild_id, sent in self.sent.items()
         }
 
@@ -313,7 +315,8 @@ async def test_success_is_sent_at_the_next_check_and_only_once(world):
     world.star(1, 21, 22, at=NIGHT + timedelta(minutes=5))
     assert await world.run(now) == {9: [STAR], 10: []}
     [message] = world.sent[9]
-    assert message["embeds"][0].description.splitlines()[0] == CAPE
+    [(_, text)] = news_in(message)
+    assert text.splitlines()[0] == CAPE
     assert [b.custom_id for b in message["view"].children] == [LUCK, SETTINGS]
     assert [b.label for b in message["view"].children][0] == "비교하기"
     assert message["allowed_mentions"].users is False
@@ -387,7 +390,7 @@ async def test_each_server_keeps_its_own_switches(world, nine, ten):
     for guild_id, on in ((9, nine), (10, ten)):
         messages = world.sent[guild_id]
         assert len(messages) == int(on.enhance or on.destroy)
-        text = "".join(str(m["embeds"][0].to_dict()) for m in messages)
+        text = "".join(str(news_in(m)) for m in messages)
         shown = [word in text for word in ("성공", "레전드리", "파괴")]
         assert shown == [on.enhance, on.enhance, on.destroy]
 
@@ -471,7 +474,8 @@ async def test_an_overtake_is_the_card_and_the_rest_are_lines(world):
     [title] = (await world.run(now))[9]
     assert title == "하늘 님이 민지 님의 경험치를 앞질렀어요"
     [message] = world.sent[9]
-    assert message["embeds"][0].description.splitlines()[-2:] == [
+    [(_, text)] = news_in(message)
+    assert text.splitlines()[-2:] == [
         f"**22성 성공** 민지 님 {CAPE}",
         "**21성 파괴** 민지 님 파프니르 해머",
     ]
@@ -567,7 +571,8 @@ async def test_one_broken_key_costs_only_that_person(world, caplog, monkeypatch)
     world.nexon.broken, world.nexon.stuck = {}, set()
     [title] = (await world.run(now + QUARTER))[9]
     assert title == "하늘 님이 22성에 성공했어요"
-    assert "**22성 성공** 지우 님" in world.sent[9][-1]["embeds"][0].description
+    [(_, text)] = news_in(world.sent[9][-1])
+    assert "**22성 성공** 지우 님" in text
     # 키도, 누가 무엇을 했는지도 로그에 없다
     for word in (SECRET, "암호문:", "계정:", *NAMES.values(), CAPE, "캐릭1"):
         assert word not in caplog.text
