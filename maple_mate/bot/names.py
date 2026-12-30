@@ -10,6 +10,8 @@ import re
 
 import discord
 
+from . import texts
+
 # 공백이 아닌 제어 문자와 글 방향을 바꾸는 문자
 _HIDDEN = re.compile(
     r"[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
@@ -30,11 +32,19 @@ def safe_name(name: str) -> str:
 
 def with_topic(name: str) -> str:
     """`safe_name` 에 `은`·`는` 을 붙인다. 한글과 숫자만 소리로 고르고, 그 밖은 `은(는)`."""
+    return safe_name(name) + _by_sound(name, "은", "는", "은(는)")
+
+
+def with_is(name: str) -> str:
+    """`safe_name` 에 `이에요`·`예요` 를 붙인다. 소리를 모르면 `이에요`."""
+    return safe_name(name) + _by_sound(name, *texts.IS, texts.IS[0])
+
+
+def _by_sound(name: str, closed: str, opened: str, unknown: str) -> str:
+    """마지막 글자에 받침이 있으면 closed, 없으면 opened."""
     last = name[-1:]
     if "가" <= last <= "힣":
-        particle = "은" if (ord(last) - ord("가")) % 28 else "는"
-    elif last and last in "0123456789":
-        particle = "은" if last in "013678" else "는"  # 영 일 삼 육 칠 팔
-    else:
-        particle = "은(는)"
-    return f"{safe_name(name)}{particle}"
+        return closed if (ord(last) - ord("가")) % 28 else opened
+    if last and last in "0123456789":
+        return closed if last in "013678" else opened  # 영 일 삼 육 칠 팔
+    return unknown

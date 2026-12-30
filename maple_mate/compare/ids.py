@@ -5,13 +5,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterable
+from datetime import UTC, datetime
+from math import ceil
 
 from ..registration.realm import Realm
 
 _FIELDS = ("power", "level", "luck")
-_SCREENS = ("compare", "rank", "pair", "item", "info")
+_SCREENS = ("compare", "rank", "pair", "item", "info", "gear")
 _RETRY = "retry"
 _WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
 _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
@@ -19,6 +22,8 @@ _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
 _DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 _PAGE = re.compile(r"[0-9]{1,3}")
 _USERS = re.compile(r"[0-9a-z]{1,13}(\.[0-9a-z]{1,13}){0,3}")
+_FEAT, _KEY = re.compile(r"s[0-9]{2}|p|a"), re.compile(r"[0-9a-f]{6}")
+_SECOND = re.compile(r"[0-9a-z]{1,7}")
 
 
 def compare_id(field: str, world: Realm | None) -> str:
@@ -39,7 +44,7 @@ def rank_id(field: str, world: Realm | None, page: int) -> str:
 def item_id(
     screen: str, field: str, world: Realm | None, user_ids: Iterable[int], slot: str
 ) -> str:
-    """screen 은 돌아갈 화면(`compare`, `pair`), slot 은 `item.SLOTS` 의 키나 `pick`.
+    """screen 은 돌아갈 화면(`compare`, `pair`. 소식에서 열었으면 `news`), slot 은 `item.SLOTS` 의 키나 `pick`.
 
     네 명이면 slot 은 11자까지 든다(`retry_id`). 다섯 명은 들지 않아 누른 사람은 담지 않는다.
     """
@@ -59,6 +64,17 @@ def info_id(
     users = pack_users(user_ids)
     made = f"mm:info:{screen}:{field}:{_WORLD_CODES[world]}:{users}:{slot}"
     return made if turn is None else f"{made}:{turn}"
+
+
+def gear_id(world: Realm, user_id: int, feat: str, ocid: str, name: str) -> str:
+    """소식의 `내 것과 비교`. feat 는 한 일: `s22`(22성 성공), `p`(잠재 레전드리), `a`(에디셔널 레전드리)."""
+    owner, key = pack_users([user_id]), gear_key(ocid, name)
+    return f"mm:gear:{_WORLD_CODES[world]}:{owner}:{feat}:{key}"
+
+
+def gear_key(ocid: str, name: str) -> str:
+    """그 캐릭터의 장비를 이름으로 다시 찾는 여섯 글자. `hash()` 와 달리 재시작해도 같다."""
+    return hashlib.blake2b(f"{ocid}{name}".encode(), digest_size=3).hexdigest()
 
 
 def retry_id(custom_id: str) -> str:
@@ -97,6 +113,32 @@ def read_rank(values: list[str]) -> tuple[str, Realm | None, int] | None:
     if spot is None or len(values) != 3 or not _PAGE.fullmatch(values[2]):
         return None
     return *spot, int(values[2])
+
+
+def stamp(values: list[str], at: datetime) -> list[str]:
+    """`gear` 의 값 뒤에 소식이 올라온 시각(초)을 붙인다. 이미 있으면 그대로다.
+
+    `다시 시도` 는 소식이 아니라 본인만 보는 답에 달려, 담지 않으면 며칠 지난 소식이 방금 것이 된다.
+    """
+    return values if len(values) != 4 else [*values, _base36(ceil(at.timestamp()))]
+
+
+def read_gear(values: list[str]) -> tuple[Realm, int, str, str, datetime] | None:
+    """[월드, 유저 ID, 한 일, 해시, 소식의 시각] → 값."""
+    if len(values) != 5:
+        return None
+    code, packed, feat, key, second = values
+    world, users = _WORLDS.get(code), unpack_users(packed)
+    if (
+        world is None
+        or users is None
+        or len(users) != 1
+        or not _FEAT.fullmatch(feat)
+        or not _KEY.fullmatch(key)
+        or not _SECOND.fullmatch(second)
+    ):
+        return None
+    return world, users[0], feat, key, datetime.fromtimestamp(int(second, 36), UTC)
 
 
 def pack_users(user_ids: Iterable[int]) -> str:

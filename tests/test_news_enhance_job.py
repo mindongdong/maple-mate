@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from maple_mate.compare.ids import gear_id
 from maple_mate.history import luck, potential_service
 from maple_mate.history import service as history
 from maple_mate.history.cache import is_cache_fresh
@@ -303,6 +304,10 @@ async def _started(world) -> datetime:
     return NIGHT + QUARTER
 
 
+def _buttons(message: dict) -> dict[str, str]:
+    return {button.label: button.custom_id for button in message["view"].children}
+
+
 # ── 일어난 직후 한 번 ───────────────────────────────────────────────────────
 
 
@@ -321,8 +326,11 @@ async def test_success_is_sent_at_the_next_check_and_only_once(world):
     [message] = world.sent[9]
     [(_, text)] = news_in(message)
     assert text.splitlines()[0] == CAPE
-    assert [b.custom_id for b in message["view"].children] == [LUCK, SETTINGS]
-    assert [b.label for b in message["view"].children][0] == "비교하기"
+    assert _buttons(message) == {
+        "내 것과 비교": gear_id(Realm.MAIN, 1, "s22", "o1", CAPE),
+        "비교하기": LUCK,
+        "내 설정": SETTINGS,
+    }
     assert message["allowed_mentions"].users is False
     assert [f.filename for f in message["files"]] == ["news-main.png"]
     for step in range(1, 4):
@@ -526,11 +534,58 @@ async def test_both_worlds_are_one_message_with_the_right_character(world):
     [message] = world.sent[9]
     names = [f.filename for f in message["files"]]
     assert names == ["news-main.png", "news-challengers.png"]
+    # 버튼은 맨 앞 소식의 것이다
+    [_, _, world_code, *_] = _buttons(message)["내 것과 비교"].split(":")
+    assert world_code == "main"
     # 이미 조회한 캐릭터의 그림은 다시 묻지 않는다
     assert (world.nexon.calls["basic", "o1"], world.nexon.calls["basic", "c2"]) == (
         0,
         1,
     )
+
+
+# ── 내 것과 비교 (#292) ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("why", ["부캐", "파괴", "혼자", "순위 소식", "뒤의 소식"])
+async def test_news_without_a_gear_to_compare_has_no_button(world, why):
+    if why == "부캐":
+        world.characters[1].append(Target(None, 1, "부캐", "o9", "스카니아"))
+    if why == "혼자":
+        world.switches[9].pop(2)
+    now = await _started(world)
+    at = NIGHT + timedelta(minutes=5)
+    if why in ("순위 소식", "뒤의 소식"):
+        world.overtake()
+    if why == "파괴":
+        world.star(1, 21, 0, "파괴", at=at)
+    elif why != "순위 소식":
+        world.star(1, 21, 22, at=at, who="부캐" if why == "부캐" else None)
+    await world.run(now)
+    [message] = world.sent[9]
+    assert list(_buttons(message)) == ["비교하기", "내 설정"]
+
+
+async def test_the_button_is_there_while_the_race_rests(world):
+    """기본 정보를 하나도 받지 못한 회차. 비교할 친구가 있는 것은 그대로다."""
+    now = await _started(world)
+    world.nexon.level.clear()
+    world.legend(1, at=NIGHT + timedelta(minutes=5))
+    await world.run(now)
+    [message] = world.sent[9]
+    made = gear_id(Realm.MAIN, 1, "p", "o1", WAND)
+    assert _buttons(message)["내 것과 비교"] == made
+
+
+async def test_the_button_costs_no_call(world):
+    """부위는 누를 때 찾는다. 보낼 때 장비나 전투력을 묻지 않는다."""
+    now = await _started(world)
+    world.star(1, 21, 22, at=NIGHT + timedelta(minutes=5))
+    world.nexon.calls.clear()
+    await world.run(now)
+    assert "내 것과 비교" in _buttons(world.sent[9][0])
+    kinds = {kind for kind, _ in world.nexon.calls}
+    assert kinds == {"fresh", "starforce", "cube", "reset"}
 
 
 # ── 개인 키 ─────────────────────────────────────────────────────────────────

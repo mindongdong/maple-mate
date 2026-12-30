@@ -104,6 +104,8 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 18-2 | 휴대폰과 PC에서 18번의 아이템 화면 → `자세히`. 친구가 셋 이상이면 `다음 친구`로 한 바퀴 | 보던 화면은 그대로고 새 메시지가 나에게만 온다. 옵션 여섯 줄, 추옵, 작이 두 기기에서 읽힌다. `다음 친구`는 그 메시지만 바꾸고 나는 아래 칸에 남는다 | |
 | **19** | 본계정이 올린 카드의 `레벨`을 부계정으로 | 부계정에게만 새로 보인다. 본계정에서는 카드가 그대로다 | |
 | 19-1 | 4위 아래인 다른 친구가 있으면, 본계정이 올린 카드의 `아이템`을 그 친구로 | 그 친구에게만 보인다. 카드의 사람들 밑에 그 친구의 줄이 `(나)`로 붙는다 | |
+| 19-2 | 한 계정의 대표 캐릭터로 낀 장비를 20성 이상에 성공하거나 레전드리로 올린다. 15분 안에 온 소식의 `내 것과 비교`를 두 계정으로 | 소식은 그대로고 누른 사람에게만 보인다. 상대 계정에는 주인공과 나 두 줄, 주인공에게도 자기와 친구. 부위와 별이 맞다 | |
+| 19-3 | 19-2의 화면을 5분마다 새로 연다. 접속을 끊기 전과 끊은 뒤를 나눠 적는다 | "방금 강화한 값은 넥슨 기록에 조금 뒤에 반영돼요"가 사라질 때까지 걸린 분. 장비 값은 40분 기억하므로 봇을 다시 켜고 연다. 1시간이 넘으면 `compare/gear.py`의 `SOON`을 고친다 | |
 | **20** | 두 계정이 서로 `메이트 설정`을 우클릭으로 | 늘 자기 설정이 나온다. 상대 계정에서는 보이지 않는다. `서버 설정`은 본계정에만 있다 | |
 | 21 | 챌린저스 캐릭터가 있으면 `챌린저스` → `본서버` | 카드 밑에 챌린저스 표시. 두 월드의 사람이 섞이지 않는다 | |
 | 21-1 | 본계정의 `메이트 설정` → `참여` → `업적 소식 켜짐` 두 번 | 첫 줄에 스위치 넷, 둘째 줄에 `참여 취소`와 `뒤로`. 꺼졌다가 다시 켜진다. 채널에는 아무것도 없다 | |
@@ -164,7 +166,7 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 강화 운을 끈 사람이 `강화 운`을 누름 | 21-2번 | `tests/test_compare_states.py`, `tests/test_compare_luck.py` |
 | 참여하지 않은 친구를 우클릭 `나와 비교` | 16번 | `tests/test_compare_pair.py`, `tests/db/test_qa_walk.py` |
 | 내가 연 화면의 오래된 버튼 | 28번 | `tests/test_compare_screen.py`, `tests/test_button_lifetime.py` |
-| 남이 연 화면이나 소식의 버튼 | 19번 | `tests/test_compare_screen.py`, `tests/db/test_permissions.py` |
+| 남이 연 화면이나 소식의 버튼 | 19·19-2번 | `tests/test_compare_screen.py`, `tests/test_compare_gear.py`, `tests/db/test_permissions.py` |
 | 없어진 옛 버튼 (패널, 예전 소식) | 테스트 서버에 예전 메시지가 남아 있으면 누른다 | `tests/test_old_buttons.py` |
 | 너무 자주 누름 | 18번의 버튼을 1초에 여러 번 | `tests/test_compare_limits.py` |
 | 봇 내부 오류 | 만들 수 없다 | `tests/test_compare_screen.py` |

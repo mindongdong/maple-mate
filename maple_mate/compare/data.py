@@ -194,10 +194,10 @@ async def load(
     last: dict[Player, Got] = {}
     if outage := _outage(ctx, known, guest):
         failed = [p for p, g in known.items() if g.value is Missing.UNAVAILABLE]
-        last = {p: g for p in failed if (g := _last(kind, p))}
+        last = {p: g for p in failed if (g := remembered(kind, p))}
         known |= last
     got = {p: g for p, g in known.items() if not isinstance(g.value, Missing)}
-    left_out = [p for p in known if p not in got and ctx.shows(p)]
+    left_out = [p for p in known if p not in got and (p == guest or ctx.shows(p))]
     blocking = [p for p in left_out if p != guest]
     if any(ctx.shows(p) for p in got if p != guest):
         me = None if without_me else ctx.me
@@ -239,8 +239,8 @@ def _outage(
     return None
 
 
-def _last(kind: str, player: Player) -> Got | None:
-    """24시간 안에 받은 마지막 값."""
+def remembered(kind: str, player: Player) -> Got | None:
+    """24시간 안에 받은 마지막 값. 넥슨에 묻지 않는다."""
     got = _values.get((kind, _whose(kind, player)))
     if got is None or isinstance(got.value, Missing):
         return None
@@ -265,7 +265,7 @@ async def image_url(deps: Deps, player: Player) -> str | None:
     """그림 주소는 레벨과 함께 온다. 지금 받지 못하면 마지막에 받은 주소를 쓴다."""
     got = await picture(refresh(deps, player, "level"), None)
     if got is None or isinstance(got.value, Missing):
-        got = _last("level", player)
+        got = remembered("level", player)
     return got and got.value.image_url
 
 

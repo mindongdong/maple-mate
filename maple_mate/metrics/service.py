@@ -40,12 +40,14 @@ class Item(StrEnum):
     ITEM_VIEW = "item_view"  # 그려서 보여 준 아이템 화면. 본인만 보는 것도 센다
     NEWS_SENT = "news_sent"  # 채널에 올린 소식 메시지
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
+    ITEM_NEWS = "item_news"  # 그 가운데 `내 것과 비교`
 
 
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값
 
-_COMPARE_SCREENS = ("compare", "rank", "pair", "item", "info", "invite")
+_COMPARE_SCREENS = ("compare", "rank", "pair", "item", "info", "gear", "invite")
 _NEWS_PREFIX = "mm:news:"  # 옛 소식의 버튼
+_GEAR_PREFIX = "mm:gear:"
 _SETTINGS_ID = "mm:me:home"  # 새 소식에는 `비교하기` 와 이 버튼이 붙는다
 _WELCOME_PREFIX = "mm:server:"  # 환영 메시지에도 `내 설정` 이 있지만 소식이 아니다
 
@@ -123,6 +125,8 @@ async def pressed(
     await count(deps.session_factory, kind)
     if kind is Item.FOLLOW_PRESS and _is_first(interaction.message.id):
         await count(deps.session_factory, Item.FOLLOWED_CARD)
+    if kind is Item.NEWS_REACTION and custom_id.startswith(_GEAR_PREFIX):
+        await count(deps.session_factory, Item.ITEM_NEWS)
 
 
 def _kind_of(interaction: discord.Interaction, custom_id: str | None) -> Item | None:

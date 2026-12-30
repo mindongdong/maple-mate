@@ -17,8 +17,9 @@ import pytest
 
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.compare import data, limits, solo
+from maple_mate.compare import data, ids, limits, solo
 from maple_mate.metrics import service as metrics
+from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me
 
@@ -271,6 +272,7 @@ async def everyone_compares(w: Walk) -> None:
             picked = SimpleNamespace(id=friend, bot=False, display_name="별명")
             pair = await w.command("나와 비교", user, picked)
             assert pair.says(user) and pair.says(friend)
+            await everyone_opens_news(w, user, friend)
         picked = SimpleNamespace(id=STRANGER, bot=False, display_name="별명")
         alone = await w.command("나와 비교", user, picked)
         assert alone.public == [] and "친구 초대하기" in alone.labels
@@ -289,6 +291,19 @@ async def everyone_turns_items(w: Walk, user: int, custom_id: str, mine: Click) 
         detail = custom_ids(theirs.last)["자세히"]
         opened = await w.press(detail, friend)
         assert opened.public == [] and opened.cards and opened.says(friend)
+
+
+async def everyone_opens_news(w: Walk, user: int, friend: int) -> None:
+    """친구와 나의 강화 소식에서 `내 것과 비교` 를 누르고 비교로 간다."""
+    for hero in (friend, user):
+        news = ids.gear_id(Realm.MAIN, hero, "s22", f"a{hero}", "모자")
+        opened = await w.press(news, user)
+        assert opened.public == [] and opened.cards
+        assert opened.says(hero) and opened.says(user)
+        assert {"자세히", "비교하기"} <= set(opened.labels)
+        assert (
+            await w.press(custom_ids(opened.last)["비교하기"], user, own=True)
+        ).cards
 
 
 async def settings_and_dm(w: Walk) -> None:

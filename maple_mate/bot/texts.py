@@ -12,6 +12,7 @@ TRY_LATER = "잠시 뒤에 다시 눌러 주세요 ({left})"
 OLD_COMMAND = "없어진 명령이에요. 서버에서는 /비교, 봇 DM에서는 /스케줄러를 써 주세요"
 RETRY = "다시 시도"
 BROKEN = "잠깐 문제가 생겼어요"
+IS = ("이에요", "예요")  # 이름 뒤에 붙인다. 받침이 있을 때와 없을 때(`names.with_is`)
 
 # ── 키 등록 ─────────────────────────────────────────────────────────────────
 
@@ -286,6 +287,13 @@ COMPARE_ITEM_DETAIL = "자세히"
 COMPARE_FRIEND_PREVIOUS = "이전 친구"
 COMPARE_FRIEND_NEXT = "다음 친구"
 COMPARE_ITEM_NOW = "{who}은 지금 낀 장비예요"
+# 소식의 `내 것과 비교` (#292). part = 번호를 뗀 부위와 `이에요`, `예요`
+GEAR_STAR = "{who}이 {star}성에 성공한 {part}"
+GEAR_LEGEND = "{who}이 레전드리를 띄운 {part}"
+GEAR_SOON = "방금 강화한 값은 넥슨 기록에 조금 뒤에 반영돼요"
+GEAR_NOW = "지금 넥슨에 기록된 값이에요"
+GEAR_NOT_WORN = "{who}은 지금 이 아이템을 끼고 있지 않아요"
+GEAR_LEFT = "이 소식의 주인공은 지금 참여하고 있지 않아요"
 CARD_NOT_WORN = "끼지 않았어요"
 CARD_OVERALL = "한벌옷이에요"
 CARD_NO_POTENTIAL = "잠재 없음"
@@ -491,4 +499,5 @@ NEWS_ENHANCE_LINE = "{name} 님 {item}"
 # 줄바꿈 없는 빈칸. 휴대폰에서 `· 잠재` 만 다음 줄로 떨어지지 않는다
 NEWS_POTENTIAL = "\u00a0·\u00a0잠재"
 NEWS_ADDITIONAL = "\u00a0·\u00a0에디셔널"
+NEWS_GEAR = "내 것과 비교"
 NEWS_COMPARE = "비교하기"
