@@ -1,4 +1,4 @@
-"""한 명 카드와 친구 초대 (#113)."""
+"""한 명 카드와 친구 초대. 둘이 된 뒤에도 9명까지는 둘째 줄에 `친구 초대하기` 가 있다 (#113, #282)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from ..bot.solo_card import render_solo
 from ..character.motion import pose_image
 from ..news.rules import news_day
 from ..nexon.client import KST
-from . import data, limits
+from . import cast, data, limits
 from .context import Context, Notice, Player
 
 # 채널 → 초대 글을 마지막으로 올린 날. 재시작으로 사라지면 그날 한 번 더 올릴 수 있다.
@@ -66,6 +66,26 @@ def button(ctx: Context) -> discord.ui.Button | None:
     return invite_button() if alone(ctx) else None
 
 
+def more_button(ctx: Context) -> discord.ui.Button | None:
+    """친구가 참여한 뒤 둘째 줄에 두는 회색 버튼.
+
+    참여 인원은 두 월드를 합친 서버 전체다. 10명부터는 이 자리를 `전체 순위` 가 쓴다.
+    """
+    joined = {
+        p.discord_user_id for ps in (*ctx.people.values(), ctx.hidden) for p in ps
+    }
+    if (
+        alone(ctx)
+        or len(joined) >= cast.RANKING
+        or not limits.can_write(ctx.interaction)
+        or all(m.bot or m.id in joined for m in ctx.interaction.guild.members)
+    ):
+        return None
+    button = invite_button()
+    button.style, button.row = discord.ButtonStyle.secondary, 1
+    return button
+
+
 def invite_button() -> discord.ui.Button:
     return _next(texts.INVITE_BUTTON, "mm:invite")
 
@@ -75,6 +95,8 @@ async def invite(ctx: Context, values: list[str]) -> Notice | None:
     if values:
         return None
     interaction = ctx.interaction
+    if not limits.can_write(interaction):
+        return Notice(status.empty(texts.INVITE_CLOSED))
     channel = interaction.channel_id
     today = news_day(interaction.created_at.astimezone(KST))
     before = _invited.get(channel, date.min)

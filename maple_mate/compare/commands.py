@@ -125,8 +125,9 @@ async def handle_component(interaction: discord.Interaction) -> None:
         return
     deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
     # `자세히` 는 보던 화면을 두고 새 메시지로 연다. 그 안의 친구 넘기기(차례가 붙는다)와 `다시 시도` 는 그 메시지를 바꾼다.
-    # `자랑하기` 도 보던 화면을 두고 새 메시지로 답한다.
-    apart = screen == "brag" or (screen == "info" and len(values) < 6)
+    # `자랑하기` 와 `친구 초대하기` 도 보던 화면을 두고 새 메시지로 답한다.
+    apart = screen == "brag" or custom_id == "mm:invite"
+    apart = apart or (screen == "info" and len(values) < 6)
     apart = apart and not ids.is_retry(custom_id)
     if screen == "gear":
         values = ids.stamp(values, interaction.message.created_at)

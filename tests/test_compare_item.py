@@ -283,6 +283,7 @@ async def test_the_menu_has_only_the_names(server, cards):
 
 async def test_the_buttons_turn_the_slots_and_lead_back(server, cards):
     server.fill(3)
+    server.members[99] = "참여하지 않은 친구"  # `친구 초대하기` 는 없다
     _dress(server)
     click = await _press(server, 1, _id(2, 1, 3))
     assert labels(click.result, 1) == ["이전", "다음", "자세히", "돌아가기"]

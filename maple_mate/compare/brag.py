@@ -48,7 +48,7 @@ def button(
         worn is None
         or loaded.outage
         or item.SLOTS[slot] not in worn.slots
-        or not _can_write(ctx.interaction)
+        or not limits.can_write(ctx.interaction)
     ):
         return None
     style = discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary
@@ -67,7 +67,7 @@ async def show(ctx: Context, values: list[str]) -> Notice | None:
     if not mine:
         return None
     interaction = ctx.interaction
-    if not _can_write(interaction):  # 버튼이 나온 뒤에 권한을 잃었다
+    if not limits.can_write(interaction):  # 버튼이 나온 뒤에 권한을 잃었다
         return Notice(status.empty(texts.BRAG_CLOSED))
     ctx = replace(ctx, world=world, people={world: mine})
     try:
@@ -131,14 +131,3 @@ async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> Non
 async def _cheering(ctx: Context, me: Player) -> bytes | None:
     url = await data.image_url(ctx.deps, me)
     return await data.picture(pose_image(ctx.deps.nexon, url, "A00", "E09"), None)
-
-
-def _can_write(interaction: discord.Interaction) -> bool:
-    """누른 사람이 이 채널에 직접 글을 쓸 수 있는지.
-
-    버튼의 답은 봇이 올려 디스코드가 막지 않는다. 보지 않으면 공지 전용 채널에 누구나 카드를 올린다.
-    """
-    may, channel = interaction.permissions, interaction.channel
-    if not isinstance(channel, discord.Thread):
-        return may.send_messages
-    return may.send_messages_in_threads and (not channel.locked or may.manage_threads)

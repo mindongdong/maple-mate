@@ -179,6 +179,7 @@ async def test_versus_has_no_ranking_button(server, monkeypatch):
 
 async def test_versus_worlds(server, drawn, monkeypatch):
     server.fill(3)
+    server.members[99] = "참여하지 않은 친구"  # `친구 초대하기` 는 없다
     server.join(1, 5_000, 281.0, CHAL)
     server.join(2, 9_000, 282.0, CHAL)
     # 둘 다 있는 쪽에만 전환 버튼이 있고, 강화 운에서는 숨긴다.

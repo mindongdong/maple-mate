@@ -522,6 +522,22 @@ async def test_alone_in_the_server_luck_opens_my_power(server, words):
     assert labels(click.result) == [texts.INVITE_BUTTON]
 
 
+async def test_a_notice_has_no_invite(server):
+    """카드 대신 안내가 나오면 분야와 `다시 시도` 만 있다."""
+    server.fill(3)
+    server.members[99] = "참여하지 않은 친구"
+    _break(server, "OPENAPI00009", 1)
+    click = await _run(server, 1)
+    assert _is_private(click) and files(click.result) == []
+    assert labels(click.result) == [
+        "전투력",
+        "레벨",
+        "강화 운",
+        "아이템",
+        texts.RETRY,
+    ]
+
+
 async def test_alone_without_my_value_there_is_only_a_retry(server):
     server.fill(1)
     _break(server, "OPENAPI00009", 1)

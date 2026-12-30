@@ -177,6 +177,7 @@ async def test_page_buttons(server, cards):
 
 async def test_one_page_only_goes_back(server, cards):
     server.fill(10)
+    server.members[99] = "참여하지 않은 친구"  # `친구 초대하기` 는 없다
     click = await _press(server, 4, "mm:rank:power:main:0")
     assert labels(click.result) == [texts.COMPARE_RANK_BACK]
 

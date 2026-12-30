@@ -1,7 +1,8 @@
 """디스코드에 답하는 순서 (ADR-0034).
 
 - 명령: 불러오는 중을 본인에게만 띄우고, 되면 결과를 채널에 새로 올린 뒤 지운다.
-- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다. `자세히` 는 늘 본인에게만 새로 답한다.
+- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다. `자세히` 와 채널에 글을 올리는 버튼은 늘 본인에게만
+  새로 답한다.
 - 실패와 내 값이 없는 것은 본인에게만 알린다. 채널의 카드는 그대로 둔다.
 - 채널에 너무 자주 올리면 거절하지 않고 그 카드를 본인에게만 보여 준다(#142).
 """
@@ -94,7 +95,7 @@ async def click(
 
 
 def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
-    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 경험치 그래프, 전체 순위, 월드."""
+    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 경험치 그래프, 전체 순위, 월드, 친구 초대."""
 
     # 안내에서는 다음 행동(`다시 시도`, `내 설정`)만 파랑이다
     card = isinstance(screen, Screen)
@@ -119,6 +120,8 @@ def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
         [other] = ctx.people.keys() - {ctx.world}
         if FIELDS[ctx.field].WORLDS and ctx.people[other]:
             yield _button(other.value, ids.compare_id(ctx.field, other), row=1)
+        if card:
+            yield solo.more_button(ctx)
 
     return [button for button in made() if button is not None]
 

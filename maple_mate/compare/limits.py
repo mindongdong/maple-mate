@@ -1,4 +1,4 @@
-"""너무 자주 누르는 것과 채널 도배, 조회 중인 클릭의 겹침 막기 (ADR-0034, #142).
+"""너무 자주 누르는 것과 채널 도배, 조회 중인 클릭의 겹침 막기, 채널에 올려도 되는 사람 (ADR-0034, #142).
 
 넥슨 호출은 클릭 수가 아니라 받은 값과 실패를 기억하는 시간(`data.py`)이 묶는다.
 
@@ -52,6 +52,17 @@ def act(interaction: discord.Interaction) -> None:
 def post(interaction: discord.Interaction) -> float | None:
     """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다."""
     return first_wait(interaction, *_POSTS)
+
+
+def can_write(interaction: discord.Interaction) -> bool:
+    """누른 사람이 이 채널에 직접 글을 쓸 수 있는지. 버튼으로 채널에 글을 올리기 전에 본다.
+
+    버튼의 답은 봇이 올려 디스코드가 막지 않는다. 보지 않으면 공지 전용 채널에 누구나 글을 올린다.
+    """
+    may, channel = interaction.permissions, interaction.channel
+    if not isinstance(channel, discord.Thread):
+        return may.send_messages
+    return may.send_messages_in_threads and (not channel.locked or may.manage_threads)
 
 
 def spend(interaction: discord.Interaction, field: str, per: float) -> None:
