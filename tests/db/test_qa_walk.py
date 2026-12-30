@@ -47,7 +47,7 @@ class Town(Nexon):
                 self.power[ocid] = 100_000_000 * (count - i)
                 self.level[ocid] = 290 - i * 0.35
         for i, user in enumerate(self.users[:-1] or self.users):
-            tries = [attempt(15, 16)] * (i % 4 + 1) + [attempt(16, 15)] * (i % 3)
+            tries = [attempt(15, 16)] * (i % 4 + 5) + [attempt(16, 15)] * (i % 3)
             self.records[f"typed-{user}", "starforce"] = tries
 
     async def _answer(self, request):

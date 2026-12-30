@@ -21,7 +21,7 @@
 | 1명 | 0명 | 내 카드와 `친구 초대하기`. 분야 버튼이 없다 |
 | 2명 | 0명 | 둘째 참여 때 채널에 첫 비교 카드. 버튼 넷. 참여를 취소하면 1명 화면으로 |
 | 3명 | 0명 | 누가 불러도 1·2·3위가 선다 |
-| 5명 | 2명 | 누가 불러도 카드에 다섯 명이 모두 나온다. `챌린저스` 버튼과 화면. 강화 기록이 없는 사람은 안내 |
+| 5명 | 2명 | 누가 불러도 카드에 다섯 명이 모두 나온다. `챌린저스` 버튼과 화면. 강화 기록이 없거나 5번보다 적은 사람은 안내 |
 | 10명 | 1명 | `전체 순위`가 나오고, 한 명이 취소하면 사라진다 |
 | 20명 | 2명 | `전체 순위`의 첫 쪽 10명 |
 
@@ -153,8 +153,8 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 키 무효·만료 (개인 키로 부른 조회가 거절됐을 때만) | 27번 | `tests/test_compare_states.py`, `tests/test_key_notice.py` |
 | 넥슨 장애·점검, 24시간 안에 받은 값 있음 | 만들 수 없다. 순회하는 날이 넥슨 점검이면 본다 | `tests/test_compare_states.py` |
 | 넥슨 장애·점검, 24시간 안에 받은 값 없음 | 29번 | `tests/test_compare_states.py` |
-| 데이터 없는 친구 | 강화 기록이 없는 친구가 있으면 18번 | `tests/test_compare_screen.py`, `tests/test_compare_states.py` |
-| 내 데이터 없음 | 내가 강화 기록이 없으면 18번 | `tests/test_compare_states.py`, `tests/db/test_qa_walk.py` |
+| 데이터 없는 친구 | 강화 기록이 없거나 10성 이상 강화가 5번보다 적은 친구가 있으면 18번 | `tests/test_compare_screen.py`, `tests/test_compare_states.py`, `tests/test_compare_luck.py` |
+| 내 데이터 없음 | 내가 강화 기록이 없거나 10성 이상 강화가 5번보다 적으면 18번 | `tests/test_compare_states.py`, `tests/test_compare_luck.py`, `tests/db/test_qa_walk.py` |
 | 참여하지 않은 친구를 우클릭 `나와 비교` | 16번 | `tests/test_compare_pair.py`, `tests/db/test_qa_walk.py` |
 | 내가 연 화면의 오래된 버튼 | 28번 | `tests/test_compare_screen.py`, `tests/test_button_lifetime.py` |
 | 남이 연 화면이나 소식의 버튼 | 19번 | `tests/test_compare_screen.py`, `tests/db/test_permissions.py` |

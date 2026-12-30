@@ -23,7 +23,7 @@ from ..character.item import Worn, choose_worn
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
 from ..error_log import service as error_log
-from ..history.luck import summarize
+from ..history.luck import MIN_TRIES, summarize
 from ..history.service import get_history_targets
 from ..news.rules import Entry
 from ..news.service import to_entry
@@ -103,7 +103,7 @@ class Level:
 @dataclass(frozen=True)
 class Luck:
     value: int  # 100 − `상위 N%` 의 N. 클수록 운이 좋다
-    tierups: int  # 잠재 등업 횟수
+    tries: int  # 운을 낸 강화 횟수
     image_url: str | None = None  # 카드에 설 사람만 `with_images` 가 채운다
 
 
@@ -308,8 +308,9 @@ def forget_old() -> None:
 
 
 def _is_failure(got: Got) -> bool:
-    """강화 기록이 없는 것은 실패가 아니라 답이다."""
-    return isinstance(got.value, Missing) and got.value is not Missing.NO_HISTORY
+    """강화 기록이 없거나 적은 것은 실패가 아니라 답이다."""
+    answers = (Missing.NO_HISTORY, Missing.FEW_TRIES)
+    return isinstance(got.value, Missing) and got.value not in answers
 
 
 def _again(failure: Got) -> timedelta:
@@ -447,7 +448,9 @@ async def _luck(deps: Deps, player: Player) -> Luck | Missing:
         return Missing.UNAVAILABLE
     if summary is None:
         return Missing.NO_HISTORY
-    return Luck(100 - summary.top, summary.tierups)
+    if summary.tries < MIN_TRIES:
+        return Missing.FEW_TRIES
+    return Luck(100 - summary.top, summary.tries)
 
 
 async def _worn(deps: Deps, ocid: str) -> Worn | Missing:

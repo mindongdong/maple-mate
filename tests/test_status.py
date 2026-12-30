@@ -49,6 +49,10 @@ def test_loading_has_the_moving_mate():
         ),
         (Missing.NEW_CHARACTER, "민지 님은 새 캐릭터라 아직 넥슨에 기록이 없어요"),
         (Missing.NO_HISTORY, "민지 님은 이 기간에 강화 기록이 없어요"),
+        (
+            Missing.FEW_TRIES,
+            "민지 님은 10성 이상 강화가 5번보다 적어 빠졌어요",
+        ),
         (Missing.UNAVAILABLE, "민지 님 기록은 지금 불러올 수 없어요"),
     ],
 )
@@ -75,6 +79,23 @@ def test_two_reasons_follow_the_order_of_the_product_table():
     assert missing_lines(people) == [
         "민지 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요",
         "수아 님 외 1명 기록은 지금 불러올 수 없어요",
+    ]
+
+
+def test_too_few_tries_come_after_no_record():
+    people = [
+        ("수아", Missing.UNAVAILABLE),
+        ("민지", Missing.FEW_TRIES),
+        ("하늘", Missing.FEW_TRIES),
+        ("지우", Missing.FEW_TRIES),
+    ]
+    assert missing_lines(people) == [
+        "민지 님 외 2명은 10성 이상 강화가 5번보다 적어 빠졌어요",
+        "수아 님 기록은 지금 불러올 수 없어요",
+    ]
+    assert missing_lines([*people, ("서준", Missing.NO_HISTORY)]) == [
+        "서준 님은 이 기간에 강화 기록이 없어요",
+        "외 4명은 지금 비교할 수 없어요",
     ]
 
 

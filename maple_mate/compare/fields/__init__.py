@@ -2,6 +2,7 @@
 
 분야 모듈에 있는 것: `KEY`(custom_id 의 값), `LABEL`(버튼 이름), `READY`, `WORLDS`(월드를 나누는지),
 `build(ctx) -> Screen`, 값과 차이를 적는 `label(값)`, `gap(앞선 값, 뒤의 값)`.
+강화 운에만 횟수를 적는 `sub(값)`(단상의 값 아래)과 `cell(값)`(얼굴 칸)이 더 있다.
 """
 
 from __future__ import annotations

@@ -256,6 +256,10 @@ LUCK_TOP = "상위 {top}%"
 LUCK_BEST = "상위 1% 미만"
 LUCK_WORST = "상위 99% 초과"
 LUCK_NOBODY = "최근 7일 동안 강화 기록이 없어요"
+LUCK_FEW_TRIES = "최근 7일 동안 10성 이상 강화를 5번 넘게 한 친구가 없어요"
+LUCK_TRIES = "강화 {tries}"
+LUCK_TRIES_COUNT = "{count}번"
+LUCK_TRIES_MANY = "999번+"
 
 # ── /비교: 아이템 (#118) ────────────────────────────────────────────────────
 
@@ -321,6 +325,7 @@ SCHEDULER_DM_FAILED = (
 MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
 MISSING_NEW_CHARACTER = "{who}은 새 캐릭터라 아직 넥슨에 기록이 없어요"
 MISSING_NO_HISTORY = "{who}은 이 기간에 강화 기록이 없어요"
+MISSING_FEW_TRIES = "{who}은 10성 이상 강화가 5번보다 적어 빠졌어요"
 MISSING_UNAVAILABLE = "{who} 기록은 지금 불러올 수 없어요"
 MISSING_REST = "외 {count}명은 지금 비교할 수 없어요"
 

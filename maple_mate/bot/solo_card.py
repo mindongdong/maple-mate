@@ -35,13 +35,14 @@ def render_solo(
     *,
     title: str,
     detail: str = "",
+    sub: str = "",
     caption: str = "",
     image: bytes | None = None,
     **marks,
 ) -> bytes:
     """예: `단풍이`, 별명 `민지`, `2억 8700만`, 제목 `전투력`, `Lv.286 79%`.
 
-    caption 은 바닥 줄 한 줄, marks 는 `title_row` 에 넘기는 표시다.
+    sub 는 값 아래의 한 줄(`강화 12번`), caption 은 바닥 줄 한 줄, marks 는 `title_row` 에 넘기는 표시다.
     """
     c = Canvas(WIDTH, _FLOOR + _PAD + (_CAPTION_ROW if caption else 0))
     c.character(load_character(image), 206, _FLOOR, zoom=3.5, half=44, height=76)
@@ -56,6 +57,8 @@ def render_solo(
     c.text(_TEXT_X, 176, detail, SIZE_BODY, MUTED, anchor="ls")
     size = same_size(c, [value], room, (SIZE_MOMENT, SIZE_VALUE))
     c.text(_TEXT_X, 248, value, size, NAME, bold=True, anchor="ls")
+    if sub:
+        c.text(_TEXT_X, 284, sub, SIZE_BODY, MUTED, anchor="ls")
     if caption:
         c.text(WIDTH / 2, _FLOOR + _PAD, caption, SIZE_BODY, TEXT)
     title_row(c, title, **marks)

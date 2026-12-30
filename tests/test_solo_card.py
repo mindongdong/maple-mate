@@ -59,3 +59,13 @@ def test_long_words_stay_inside(monkeypatch):
     assert value == 36
     [detail] = [word for word, *_, color in drawn if color == MUTED]
     assert detail.startswith("Lv.286 79% · WW") and detail.endswith("…")
+
+
+def test_the_tries_are_written_under_the_value(monkeypatch):
+    drawn = texts(monkeypatch)
+    card = render_solo("단풍이", "민지", "상위 34%", title="강화 운", sub="강화 12번")
+    place = {value: (x, y, size, color) for value, x, y, size, color in drawn}
+    value, sub = place["상위 34%"], place["강화 12번"]
+    assert sub[0] == value[0] and value[1] < sub[1] < 316
+    assert sub[2:] == (20, MUTED)
+    assert opened(card).height / 2 == 340  # 카드 높이는 그대로다

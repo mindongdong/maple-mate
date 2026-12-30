@@ -29,7 +29,7 @@ CELL_HEIGHT = 72
 _FACE = 52
 _PAD, _GAP = PX["space-4"], PX["space-2"]
 _HEADER = 60  # 제목 줄
-_VALUE = 130  # 넓은 칸에서 값이 이보다 길면 글자를 줄인다
+_VALUE = 132  # 넓은 칸에서 값이 이보다 길면 글자를 줄인다
 _ME = 32, 22  # `나` 알약의 폭과 높이
 
 
@@ -45,6 +45,7 @@ class RankCell:
     tied: bool = False
     accent: bool = False  # 순위 숫자를 주황으로 (1위)
     mine: bool = False
+    shorter: Sequence[str] = ()  # value 가 칸을 넘으면 차례로 대신 쓰는 글
 
 
 def draw_rank_cell(
@@ -67,20 +68,28 @@ def draw_rank_cell(
     if not wide:
         _draw_owner(c, owner, cell.mine, left, y + 32, right - left)
         sizes = (SIZE_BODY, SIZE_SMALL)
-        size = same_size(c, [cell.value], right - left, sizes, bold=False)
-        value = c.fit(cell.value, size, False, int(right - left))
+        value = _value(c, cell, right - left, SIZE_SMALL, bold=False)
+        size = same_size(c, [value], right - left, sizes, bold=False)
+        value = c.fit(value, size, False, int(right - left))
         c.text(left, y + 58, value, size, TEXT, anchor="ls")
         return
-    size = same_size(c, [cell.value], _VALUE, (SIZE_TITLE, SIZE_BODY))
+    value = _value(c, cell, _VALUE, SIZE_BODY, bold=True)
+    size = same_size(c, [value], _VALUE, (SIZE_TITLE, SIZE_BODY))
     right -= 4
-    c.text(right, y + CELL_HEIGHT / 2, cell.value, size, NAME, bold=True, anchor="rm")
-    room = right - c.width(cell.value, size, True) - 12 - left
+    c.text(right, y + CELL_HEIGHT / 2, value, size, NAME, bold=True, anchor="rm")
+    room = right - c.width(value, size, True) - 12 - left
     if name == owner:  # 두 이름이 같거나 별명을 그릴 수 없다
         _draw_owner(c, owner, cell.mine, left, y + 44, room)
         return
     _draw_owner(c, owner, cell.mine, left, y + 32, room)
     name = c.fit(name, SIZE_SMALL, False, int(room))
     c.text(left, y + 57, name, SIZE_SMALL, MUTED, anchor="ls")
+
+
+def _value(c: Canvas, cell: RankCell, room: float, size: int, *, bold: bool) -> str:
+    """가장 작은 글자 size 로 room 안에 드는 첫 글. 다 넘치면 마지막 것."""
+    texts = (cell.value, *cell.shorter)
+    return next((t for t in texts if c.width(t, size, bold) <= room), texts[-1])
 
 
 def _draw_owner(

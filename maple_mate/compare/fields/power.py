@@ -73,12 +73,15 @@ async def draw(
     title: str,
     label: Callable[[Any], str],
     gap: Callable[[Any, Any], str],
+    sub: Callable[[Any], str] | None = None,
+    cell: Callable[[Any], Sequence[str]] | None = None,
     count: int = 0,
 ) -> bytes:
     """stands 를 왼쪽부터 단상에, cells 를 그 밑에 세운다. 어느 분야든 이 카드를 쓴다.
 
     label 은 값을 적는 법, gap 은 (앞선 값, 뒤의 값)의 차이를 적는 법이고 빈 글이면 적지 않는다.
-    차이는 셋이 서면 1위가 아닌 사람의 단상에, 둘이 서면 사이에 놓는다. count 는 제목 옆의 인원수다.
+    차이는 셋이 서면 1위가 아닌 사람의 단상에, 둘이 서면 사이에 놓는다. sub 는 차이 대신 모두의 단상에
+    적는 글, cell 은 `draw_cells` 에 넘기는 것, count 는 제목 옆의 인원수다.
     """
     nexon = ctx.deps.nexon
     walks, faces = await asyncio.gather(
@@ -91,15 +94,19 @@ async def draw(
                 for p in stands
             )
         ),
-        draw_cells(ctx, values, cells, label),
+        draw_cells(ctx, values, cells, label, cell),
     )
     first = min(stands, key=lambda place: place.rank)
-    behind = [
-        gap(first.value, place.value)
-        if len(stands) == 3 and place.rank != first.rank
-        else ""
-        for place in stands
-    ]
+
+    def under(place: cast.Place) -> str:
+        """단상의 값 아래 줄."""
+        if sub:
+            return sub(values[place.player])
+        if len(stands) != 3 or place.rank == first.rank:
+            return ""
+        behind = gap(first.value, place.value)
+        return texts.COMPARE_BEHIND.format(gap=behind) if behind else ""
+
     return await asyncio.to_thread(
         render_podium,
         [
@@ -111,10 +118,10 @@ async def draw(
                 tied=place.tied,
                 accent=place.rank == 1,
                 mine=place.player.discord_user_id == ctx.me,
-                sub=texts.COMPARE_BEHIND.format(gap=text) if text else "",
+                sub=under(place),
                 frames=frames,
             )
-            for place, text, frames in zip(stands, behind, walks, strict=True)
+            for place, frames in zip(stands, walks, strict=True)
         ],
         title=title,
         cells=faces,
@@ -130,8 +137,9 @@ async def draw_cells(
     values: Mapping[Player, Any],
     places: Sequence[cast.Place],
     label: Callable[[Any], str],
+    cell: Callable[[Any], Sequence[str]] | None = None,
 ) -> list[RankCell]:
-    """순위 얼굴 칸에 넣을 사람들."""
+    """순위 얼굴 칸에 넣을 사람들. cell 은 칸에만 다르게 적을 글이고, 긴 것부터 준다."""
     faces = await asyncio.gather(
         *(
             data.picture(
@@ -141,19 +149,24 @@ async def draw_cells(
             for p in places
         )
     )
-    return [
-        RankCell(
-            place.rank,
-            place.player.nickname,
-            place.player.owner,
-            label(values[place.player]),
-            face,
-            tied=place.tied,
-            accent=place.rank == 1,
-            mine=place.player.discord_user_id == ctx.me,
+    cells = []
+    for place, face in zip(places, faces, strict=True):
+        got = values[place.player]
+        words = cell(got) if cell else (label(got),)
+        cells.append(
+            RankCell(
+                place.rank,
+                place.player.nickname,
+                place.player.owner,
+                words[0],
+                face,
+                tied=place.tied,
+                accent=place.rank == 1,
+                mine=place.player.discord_user_id == ctx.me,
+                shorter=words[1:],
+            )
         )
-        for place, face in zip(places, faces, strict=True)
-    ]
+    return cells
 
 
 def _emotion(place: cast.Place, stands: Sequence[cast.Place]) -> str:
