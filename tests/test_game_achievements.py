@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 
 import httpx
 import pytest
 
-from maple_mate.news.game_achievements import ACHIEVEMENTS, check, load, names
+from maple_mate.news.game_achievements import (
+    ACHIEVEMENTS,
+    FLOOD,
+    Saved,
+    check,
+    compare,
+    load,
+    names,
+)
 from maple_mate.nexon.client import NexonClient
 from scripts import check_game_achievements as script
 
@@ -187,6 +196,75 @@ def test_states_keep_only_what_is_listed():
     assert check(_NONE | {"목록에서뺀업적": True}, set())[1] == _NONE
 
 
+# ── 저장한 기준과 견주기 (#309) ─────────────────────────────────────────────
+
+_FIRSTS = [  # 묶음마다 하나
+    next(item.name for item in ACHIEVEMENTS if item.group == group)
+    for group in dict.fromkeys(item.group for item in ACHIEVEMENTS)
+]
+
+
+def _looks(*answers: dict, saved: Saved | None = None) -> list[list[str]]:
+    """응답이 차례로 왔을 때 확인마다 소식이 된 업적의 이름."""
+    saved, said = saved or Saved(), []
+    for answer in answers:
+        if (seen := compare(saved, answer)) is None:
+            said.append([])
+            continue
+        new, saved = seen
+        said.append([item.name for item in new])
+    return said
+
+
+def test_news_start_after_the_baseline_was_seen_twice():
+    old, more = _response(["숙적"]), _response(["숙적", _SEREN_SOLO])
+    assert _looks(old, old, more, more) == [[], [], [_SEREN_SOLO], []]
+
+
+@pytest.mark.parametrize("came", [2, 3, FLOOD - 1, 15])
+def test_a_first_answer_that_came_in_part_does_not_pour_out_the_past(came):
+    """빠졌던 것이 다음 확인에서 다 와도, 조금씩 나눠 와도 옛 업적은 소식이 아니다."""
+    everything = _FIRSTS[: came + 5]
+    part, whole = _response(everything[:5]), _response(everything)
+    new = _response([*everything, _FIRSTS[-1]])
+    assert _looks(part, whole, whole, new) == [[], [], [], [_FIRSTS[-1]]]
+    half = _response(everything[: 5 + came // 2])
+    assert _looks(part, half, whole, whole, new)[-1] == [_FIRSTS[-1]]
+    assert _looks(part, half, whole, whole) == [[]] * 4
+
+
+def test_an_account_without_a_list_does_not_count_until_it_has_one():
+    """업적이 `null` 로 온 계정을 세면 나중에 그 계정의 옛 업적이 소식이 된다."""
+    both = _response(["숙적"], ["꿈 깨"])
+    one = _response(["숙적"], ["꿈 깨"])
+    one["account_list"][1]["achievement_achieve"] = None
+    assert compare(Saved(), one)[1].accounts == 0
+    assert _looks(one, one, both, both) == [[]] * 4
+    # 기준이 잡힌 뒤에 한 계정이 하루 빠졌다 와도 그사이 이룬 것은 소식이다
+    more = _response(["숙적", _SEREN_SOLO], ["꿈 깨"])
+    assert _looks(both, both, one, more) == [[], [], [], [_SEREN_SOLO]]
+
+
+def test_too_many_at_once_are_not_news():
+    base = compare(Saved(), _response(["첫 걸음"]))[1]
+    base = Saved(1, base.states)
+    five, six = _FIRSTS[: FLOOD - 1], _FIRSTS[:FLOOD]
+    assert _looks(_response(five), saved=base) == [five]
+    after = _response([*six, _FIRSTS[-1]])
+    assert _looks(_response(six), _response(six), after, saved=base) == [
+        [],
+        [],
+        [_FIRSTS[-1]],
+    ]
+
+
+@pytest.mark.parametrize("data", [None, {}, _response(), _response([])])
+def test_an_answer_without_achievements_is_not_a_baseline(data):
+    assert compare(Saved(), data) is None
+    done = Saved(1, _NONE | {_id("숙적"): True})
+    assert compare(done, data) is None
+
+
 # ── 이름 대조 스크립트 ──────────────────────────────────────────────────────
 
 
@@ -229,6 +307,7 @@ async def test_script_prints_counts_and_only_listed_or_similar_names(
     assert "목록 105개: 응답에 있음 103개, 없음 2개" in out
     assert "글자가 조금 다른 이름 1개" in out
     assert "한 계정에 두 번 오는 이름 1개" in out
+    assert re.search(r"^응답 \d+KB, \d\.\d초$", out, re.M)
     assert "숙적" in out and "전투력 측정계" in out and "꿈 깨" in out
     assert "secret" not in out
     assert "아무도 모르는 이야기" not in out and "설명" not in out

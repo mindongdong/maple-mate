@@ -178,11 +178,11 @@ def test_the_job_stops_one_server_and_the_other_goes_on(user_db, monkeypatch):
         """이번에 서버마다 온 메시지 수."""
         before = [len(places[g].sent) for g in guilds]
         nexon.calls.clear()
-        deps = {"nexon": nexon, "cipher": CIPHER}
+        deps = {"nexon": nexon, "cipher": CIPHER, "config": CONFIG}
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(config=CONFIG, session_factory=sf, **deps)
+                discord, SimpleNamespace(session_factory=sf, **deps)
             ),
         )
         return [len(places[g].sent) - n for g, n in zip(guilds, before, strict=True)]

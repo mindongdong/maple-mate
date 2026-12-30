@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-CONFIG = SimpleNamespace(card_motion=True)  # 소식 잡이 읽는 설정
+# 소식 잡이 읽는 설정. 메이플 업적(#309)은 `test_news_game_achievement*.py` 가 본다
+CONFIG = SimpleNamespace(card_motion=True, game_achievements=False)
+
+
+async def nothing_achieved(*_) -> dict:
+    """`broadcast.find_achieved` 대신."""
+    return {}
 
 
 def news_in(message: dict) -> list[tuple[str, str]]:

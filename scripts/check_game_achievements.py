@@ -1,7 +1,7 @@
 """메이플 업적 이름 대조 — `game_achievements.toml` 의 이름이 넥슨 응답과 같은지 본다(#308).
 
 개인 키로 `user/achievement` 를 한 번 부른다. 화면에는 개수, 응답에 없는 목록의 이름, 그것과 글자가
-조금 다른 응답의 이름, 한 계정에 두 번 오는 목록의 이름만 나온다. 키, 계정 식별자, 나머지 업적은
+조금 다른 응답의 이름, 한 계정에 두 번 오는 목록의 이름, 응답의 크기와 걸린 시간만 나온다. 키, 계정 식별자, 나머지 업적은
 출력하지 않는다.
 
 없는 이름은 틀렸을 수도 있고 그 계정이 아직 이루지 못했을 수도 있다. 글자가 조금 다른 이름이 나오면
@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import json
 import os
 import sys
+import time
 from collections import Counter
 from difflib import get_close_matches
 
@@ -73,10 +75,13 @@ async def main() -> None:
         sys.exit("개인 키가 필요해요.")
     async with NexonClient(key) as nexon:
         try:
-            data = await nexon._request("maplestory/v1/user/achievement")
+            started = time.monotonic()
+            data = await nexon.user_achievement(key)
+            took = time.monotonic() - started
         except NexonAPIError as exc:
             sys.exit(f"업적을 불러오지 못했어요: {exc.code} (http {exc.http_status})")
-    print("\n".join(report(data)))
+    size = len(json.dumps(data, ensure_ascii=False).encode()) / 1024
+    print("\n".join([*report(data), "", f"응답 {size:.0f}KB, {took:.1f}초"]))
 
 
 if __name__ == "__main__":

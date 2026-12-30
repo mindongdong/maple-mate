@@ -61,6 +61,7 @@ _PROFILE, _CHARACTER = "user_profile", "user_character"
 _SCHEDULER, _ALERT = "user_scheduler_subscription", "user_notification"
 _BLOCK = "user_dm_block"  # DM 이 막혀 알림을 멈춘 사람(#131)
 _MARK = "news_enhance_mark"  # 어디까지 알린 강화인지. 키가 바뀌면 처음부터 다시 본다
+_ACHIEVED = "news_game_achievement"  # 이룬 메이플 업적. 다른 계정의 것이라 함께 지운다
 _JOIN, _CHANNELS = "news_member", "channel_settings"
 _GREETING = (
     "처음 참여한 사람을 소식 채널에서 환영한다(#175). 참여 동의 화면에 적혀 있다"
@@ -84,7 +85,7 @@ BUTTONS = [
         "mm:start:submit",
         ANYONE,
         BOTH,
-        (_PROFILE, _CHARACTER, _MARK, "registration"),
+        (_PROFILE, _CHARACTER, _MARK, _ACHIEVED, "registration"),
         values=("typed",),
         members=True,
         everywhere=True,
@@ -144,6 +145,14 @@ BUTTONS = [
         (_JOIN,),
         before=("mm:me:join:destroy:off",),
     ),
+    Button("mm:me:join:achievement:on", ANYONE, SERVER, (_JOIN,)),
+    Button(
+        "mm:me:join:achievement:off",
+        ANYONE,
+        SERVER,
+        (_JOIN,),
+        before=("mm:me:join:achievement:on",),
+    ),
     Button("mm:me:key", ANYONE, BOTH),
     Button("mm:me:key:delete", ANYONE, BOTH),
     Button(
@@ -152,7 +161,8 @@ BUTTONS = [
         BOTH,
         (
             *(_PROFILE, _CHARACTER, _ALERT, _BLOCK, _SCHEDULER, _JOIN),
-            *("user_exp_snapshot", _MARK, "news_state", "news_best", "news_pending"),
+            *("user_exp_snapshot", _MARK, _ACHIEVED),
+            *("news_state", "news_best", "news_pending"),
             # 이관 전 테이블
             *("registration", "character", "exp_snapshot"),
             *("scheduler_subscription", "notification_subscription"),

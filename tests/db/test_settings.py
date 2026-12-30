@@ -91,7 +91,12 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
     )
 
     async def work(sf):
-        deps = SimpleNamespace(session_factory=sf, cipher=CIPHER, nexon=None)
+        deps = SimpleNamespace(
+            session_factory=sf,
+            cipher=CIPHER,
+            nexon=None,
+            config=SimpleNamespace(card_motion=True, game_achievements=True),
+        )
         click.client = SimpleNamespace(deps=deps)
         await me.handle_component(click)
         await server.handle_component(click)

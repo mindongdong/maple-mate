@@ -84,7 +84,7 @@ def test_members_from_before_the_switch_are_off(legacy_db):
     join(legacy_db, (GUILD, ME))
     migrate(legacy_db, "upgrade", "head")
     register_key(legacy_db, FRIEND, "new")
-    bot(legacy_db, lambda sf: service.join(sf, GUILD, FRIEND))
+    bot(legacy_db, lambda sf: service.join(sf, GUILD, FRIEND, achievements=True))
     found = bot(legacy_db, lambda sf: service.enhance_switches(sf, GUILD))
     assert found == {FRIEND: Switches(True, True)}
 

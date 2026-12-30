@@ -1,4 +1,4 @@
-"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식, 강화 소식 (ADR-0031·0035)."""
+"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식, 강화 소식, 메이플 업적 (ADR-0031·0035)."""
 
 from __future__ import annotations
 
@@ -38,6 +38,10 @@ class NewsMember(Base):
     )
     destroy_news: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
+    )
+    # 메이플 업적 소식에 나올지(#309). 동의 화면에서 업적을 본 사람만 켜진 채 시작한다(`service.join`).
+    achievement_news: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
     )
 
 
@@ -138,3 +142,20 @@ class NewsEnhanceMark(Base):
     )
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `enhance.SOURCES`
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class NewsGameAchievement(Base):
+    """메이플 업적을 이뤘는지(#309). 행이 없으면 첫 확인이라 알리지 않는다. 서버와 상관없다."""
+
+    __tablename__ = "news_game_achievement"
+
+    discord_user_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    # 업적이 온 메이플 계정 수. 0 = 아직 기준을 믿지 않는다(`game_achievements.compare`)
+    accounts: Mapped[int] = mapped_column(Integer, nullable=False)
+    # 목록에 있는 업적의 id → 이뤘는지
+    states: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

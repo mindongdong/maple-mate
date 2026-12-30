@@ -20,7 +20,7 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
-from .news_helpers import CONFIG, news_in
+from .news_helpers import CONFIG, news_in, nothing_achieved
 
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
 NAMES = {1: "예린", 2: "서준", 3: "지훈"}
@@ -118,6 +118,7 @@ class _Store:
                 monkeypatch.setattr(service, name, fake)
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
         monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
+        monkeypatch.setattr(broadcast, "find_achieved", nothing_achieved)
 
 
 @pytest.fixture

@@ -168,7 +168,7 @@ _Avoid_: 주간 소식, 경험치 리더보드
 _Avoid_: 업적
 
 **메이플 업적 (Game achievement)**:
-게임 안의 업적. 유저에게 `업적`은 이것만 뜻한다. 넥슨은 계정이 지금까지 이룬 이름만 주므로, 목록(`news/game_achievements.toml`)에 있는 것의 앞뒤 상태를 견줘 새로 이룬 것을 찾는다.
+게임 안의 업적. 유저에게 `업적`은 이것만 뜻한다. 넥슨은 계정이 지금까지 이룬 이름만 주므로, 목록(`news/game_achievements.toml`)에 있는 것의 앞뒤 상태(`news_game_achievement`, 유저에 하나)를 견줘 새로 이룬 것을 찾는다. 참여자가 서버마다 업적 소식을 끈다(`news_member.achievement_news`).
 _Avoid_: 기록, 트로피
 
 **넘친 소식 (Overflow)**:

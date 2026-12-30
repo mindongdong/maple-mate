@@ -30,6 +30,8 @@ DEFAULT_NEXON_THROTTLE = 0.25
 _COMPARE_WARM_KEY = "COMPARE_WARM"
 # 한 번 움직이고 멈추는 카드. 0 이면 마지막 장의 PNG 로 보낸다(#295).
 _CARD_MOTION_KEY = "CARD_MOTION"
+# 메이플 업적 소식. 0 이면 조회, 저장, 소식, 동의 화면의 업적이 모두 없다(#309).
+_GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
 
 
 class ConfigError(RuntimeError):
@@ -61,6 +63,7 @@ class Config:
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
     card_motion: bool  # 한 번 움직이는 카드를 GIF 로 보내는지. 기본은 켬
+    game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -110,7 +113,7 @@ class Config:
 
         # 선택 스위치: 비어 있으면 켠다. 0 과 1 만 받는다.
         switches: dict[str, bool] = {}
-        for key in (_COMPARE_WARM_KEY, _CARD_MOTION_KEY):
+        for key in (_COMPARE_WARM_KEY, _CARD_MOTION_KEY, _GAME_ACHIEVEMENTS_KEY):
             raw = (env.get(key) or "").strip() or "1"
             if raw not in ("0", "1"):
                 invalid.append(key)
@@ -130,6 +133,7 @@ class Config:
             nexon_throttle=nexon_throttle,
             compare_warm=switches[_COMPARE_WARM_KEY],
             card_motion=switches[_CARD_MOTION_KEY],
+            game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
         )
 
 
