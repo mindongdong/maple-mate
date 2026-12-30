@@ -49,7 +49,7 @@ from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.item_detail_card import render_item_detail
 from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
 from maple_mate.bot.level_card import Racer, render_level
-from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
+from maple_mate.bot.news_card import Passing, render_gap, render_overtake
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Section, render_scheduler_detail
@@ -175,16 +175,36 @@ def _solo(
     return render_solo(name, owner, value, image=image, **given)
 
 
-def _news(behind: int, ahead: int, gap: str, caption: str, badge=None) -> bytes:
-    """소식의 두 사람 카드. 점과 격차는 주황, 이름은 흰색이다."""
-    runners = []
-    for place in (behind, ahead):
-        name, *_, look, _ = _FRIENDS[place - 1]
-        value = 288.9 - place * 0.35
-        detail = f"Lv.{int(value)} ({int(value % 1 * 100)}%) · {place}위"
-        dot = place == ahead
-        runners.append(Runner(name, detail, value, _picture(look), accent_dot=dot))
-    return render_race_card(RaceCard(runners, [Gap(gap, True)], caption, badge))
+def _overtake(note="67일 만에", *, motion=True, **kwargs) -> bytes:
+    """2위가 되는 지우와 앞지르는 서준. 없는 자세는 다른 그림으로 대신한다 — 엎드린 사람과 앉은 사람이 서 있다."""
+    stand, jump = (
+        (_CHARACTERS / f"archer_{action}_E09.png").read_bytes()
+        for action in ("A00", "A06")
+    )
+    behind, ahead = _racer(2), replace(_racer(1), image=stand)
+    passing = Passing(behind.image, _stand(1).frames, jump)
+    return render_overtake(behind, ahead, passing, note=note, motion=motion, **kwargs)
+
+
+def _gap(
+    behind: float, ahead: float, before: str, title=texts.NEWS_CARD_APPROACH
+) -> bytes:
+    """4위와 3위의 레벨. 지금의 차이는 봇과 같은 글이다."""
+    racers = [
+        replace(racer, image=(_CHARACTERS / f"{look}_A02.1_E01.png").read_bytes())
+        for racer, look in (
+            (_racer(4, behind), "arc"),
+            (_racer(3, ahead, accent=True), "thief"),
+        )
+    ]
+    return render_gap(*racers, title, before, level.gap(ahead, behind))
+
+
+def _long_racers() -> list[Racer]:
+    return [
+        Racer(LONG, LONG * 2, lv, ratio, f"{rank}위", accent=rank == 118)
+        for rank, lv, ratio in ((119, 199, 0.98), (118, 300, 0.03))
+    ]
 
 
 def _stars(*feats: str) -> list[Star]:
@@ -300,12 +320,6 @@ def _hardest_level(count: int) -> bytes:
         )
     ]
     return _level(*racers[-count:], week="0.4레벨", **MARKS)
-
-
-def _hardest_news() -> bytes:
-    runners = [Runner(LONG, "Lv.299 (99%) · 19위", 299 + i / 3, None) for i in range(2)]
-    gaps = [Gap("100.5레벨 차", True)]
-    return render_race_card(RaceCard(runners, gaps, "전에는 100.5레벨 차", CHALLENGERS))
 
 
 def _hardest_characters() -> bytes:
@@ -1018,9 +1032,27 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템 자세히, 긴 이름과 긴 옵션": _hardest_open,
     "아이템 자세히, 챌린저스": lambda: _open_hats(challengers=True),
     "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
-    "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
-    "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
-    "소식, 긴 이름과 그림 없음": _hardest_news,
+    "소식, 역전": _overtake,
+    "소식, 역전 걷는 그림 없음": lambda: _overtake(motion=False),
+    "소식, 다시 역전": lambda: _overtake("사흘 만에", again=True),
+    "소식, 다시 역전 긴 이름과 그림 없음": lambda: render_overtake(
+        *_long_racers(),
+        None,
+        again=True,
+        note="일주일 만에",
+        motion=True,
+        challengers=True,
+    ),
+    "소식, 추격": lambda: _gap(287.5, 287.84, "0.8레벨 차"),
+    "소식, 거의 동률": lambda: _gap(287.5009, 287.503, "0.2레벨 차"),
+    "소식, 벌리기": lambda: _gap(287.5, 287.84, "0.1레벨 차", texts.NEWS_CARD_WIDEN),
+    "소식, 벌리기 긴 이름과 그림 없음": lambda: render_gap(
+        *_long_racers(),
+        texts.NEWS_CARD_WIDEN,
+        "98.5레벨 차",
+        "100.5레벨 차",
+        challengers=True,
+    ),
     "일일 소식, 한 명": lambda: render_daily(_stars("Lv.288")),
     "일일 소식, 한 명이 여러 건": lambda: render_daily(_stars(_THREE_FEATS)),
     "일일 소식, 두 명": lambda: render_daily(

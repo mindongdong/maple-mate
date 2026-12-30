@@ -26,9 +26,10 @@ from ..bot.enhance_card import (
     render_legend,
     render_success,
 )
+from ..bot.level_card import Racer
 from ..bot.names import safe_name
-from ..bot.news_card import Gap, RaceCard, Runner, render_race_card
-from ..character.motion import pose_image
+from ..bot.news_card import Passing, render_gap, render_overtake
+from ..character.motion import pose_image, walk_frames
 from ..character.service import format_eok
 from ..compare.ids import compare_id
 from ..nexon.client import NexonClient
@@ -49,12 +50,13 @@ _FRIEND_WIDTH = 120
 _TITLE_LIMIT = 256  # 임베드 제목의 한도. 본문의 첫 줄도 같이 자른다
 _CONTENT_LIMIT = 2000
 
-# 장면별 (동작, 표정) — 작업지시서 §5. 앞선 쪽, 뒤처진 쪽.
+# 장면별 (동작, 표정) — DESIGN.md 의 `자세와 표정`. 앞선 쪽, 뒤처진 쪽. 역전은 멈춘 뒤의 자세다.
 _WINNER_JUMP = ("A06", "E09")
 _STAND_CHEER = ("A00", "E09")
+_STAND_SMILE = ("A00", "E02")
 _POSES: dict[Kind, tuple[tuple[str, str], tuple[str, str]]] = {
-    Kind.OVERTAKE: (_WINNER_JUMP, ("A04", "E03")),
-    Kind.RECLAIM: (_WINNER_JUMP, ("A07", "E03")),
+    Kind.OVERTAKE: (_STAND_CHEER, ("A04", "E03")),
+    Kind.RECLAIM: (_STAND_CHEER, ("A07", "E03")),
     Kind.APPROACH: (("A02.1", "E00"), ("A02.1", "E07")),
     Kind.WIDEN: (("A02.1", "E01"), ("A07", "E03")),
 }
@@ -175,7 +177,7 @@ class Scene:
     roster: Mapping[str, Entry]  # 조회에 실패한 사람까지 포함한 순위 기준
     now: datetime
     # 맨 앞 소식에만 쓰는 덧붙임. 자료가 없으면 비운다.
-    caption: str = ""  # 카드 막대 아래 한 줄("67일 만에 바뀐 1위")
+    caption: str = ""  # 카드의 `역전!` 아래 한 줄("67일 만에")
     forecast: str = ""  # 추격 본문 앞 한 문장("이 속도면 …"). 마침표는 이을 때 찍는다
 
 
@@ -256,42 +258,32 @@ def _body(event: Event, scene: Scene) -> str:
     return f"{scene.forecast}. {cheer}" if scene.forecast else cheer
 
 
-def _detail(ocid: str, scene: Scene) -> str:
+def _racer(ocid: str, scene: Scene, image: bytes, *, accent: bool) -> Racer:
+    entry = scene.roster[ocid]
     place = ranking(scene.roster).index(ocid) + 1
-    return f"{level_label(scene.roster[ocid])} · {place}위"
-
-
-async def _runners(
-    nexon: NexonClient,
-    scene: Scene,
-    cast: Sequence[tuple[str, tuple[str, str]]],
-    *,
-    dot: str,
-    name: str | None = None,
-) -> list[Runner] | None:
-    """(ocid, 자세) 목록 → 카드에 설 사람들. 그림을 하나라도 못 받거나 깨졌으면 None.
-
-    dot·name = 막대 점과 이름을 주황으로 칠할 사람의 ocid.
-    """
-    images = await asyncio.gather(
-        *(pose_image(nexon, scene.current[o].image_url, *pose) for o, pose in cast)
+    return Racer(
+        scene.current[ocid].nickname,
+        scene.names[ocid],
+        entry.level,
+        entry.progress - entry.level,
+        rank=f"{place}위",
+        accent=accent,
+        image=image,
     )
-    lost = sum(load_character(image) is None for image in images)
-    if lost:
-        log.warning("소식 카드 그림 %d/%d장 없음 — 글로 보냄", lost, len(images))
+
+
+async def _passing(
+    nexon: NexonClient, behind: str | None, ahead: str | None, *, wanted: bool
+) -> Passing | None:
+    """앞지르는 동안의 그림 여섯 장. 움직이지 않는 카드면 받지 않는다."""
+    if not wanted:
         return None
-    return [
-        Runner(
-            name=scene.names[ocid],
-            detail=_detail(ocid, scene),
-            value=scene.roster[ocid].progress,
-            image=image,
-            alt_name=scene.current[ocid].nickname,
-            accent_name=ocid == name,
-            accent_dot=ocid == dot,
-        )
-        for (ocid, _), image in zip(cast, images, strict=True)
-    ]
+    before, jump, walk = await asyncio.gather(
+        pose_image(nexon, behind, *_STAND_SMILE),
+        pose_image(nexon, ahead, *_WINNER_JUMP),
+        walk_frames(nexon, ahead, _WINNER_JUMP[1]),
+    )
+    return Passing(before, walk, jump)
 
 
 async def _render(draw: Callable[..., bytes], *args, **kwargs) -> bytes | None:
@@ -306,26 +298,47 @@ def _badge(realm: Realm) -> str | None:
     return realm.value if realm is Realm.CHALLENGERS else None
 
 
-async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes | None:
-    ahead, behind = (
-        (event.others[0], event.actor)
-        if event.kind is Kind.APPROACH
-        else (event.actor, event.others[0])
+async def _event_card(
+    nexon: NexonClient, event: Event, scene: Scene, *, motion: bool
+) -> bytes | None:
+    """두 사람의 카드. 멈춘 뒤의 그림을 하나라도 못 받거나 깨졌으면 None."""
+    pair = (event.others[0], event.actor)  # 뒤 → 앞
+    if event.kind is Kind.APPROACH:
+        pair = pair[::-1]
+    urls = [scene.current[ocid].image_url for ocid in pair]
+    poses = reversed(_POSES[event.kind])
+    overtook = event.kind in (Kind.OVERTAKE, Kind.RECLAIM)
+    *images, passing = await asyncio.gather(
+        *(pose_image(nexon, url, *pose) for url, pose in zip(urls, poses, strict=True)),
+        _passing(nexon, *urls, wanted=overtook and motion),
     )
-    ahead_pose, behind_pose = _POSES[event.kind]
-    cast = [(behind, behind_pose), (ahead, ahead_pose)]
-    runners = await _runners(nexon, scene, cast, dot=ahead)
-    if runners is None:
+    lost = sum(load_character(image) is None for image in images)
+    if lost:
+        log.warning("소식 카드 그림 %d/%d장 없음 — 글로 보냄", lost, len(images))
         return None
-    if event.kind in (Kind.OVERTAKE, Kind.RECLAIM):
-        gap = "역전!" if event.kind is Kind.OVERTAKE else "다시 역전!"
-        caption = scene.caption
-    else:
-        gap = gap_label(event.gap)
-        caption = texts.NEWS_CAPTION_BEFORE.format(gap=gap_label(event.previous_gap))
+    behind, ahead = (
+        _racer(ocid, scene, image, accent=ocid == pair[1])
+        for ocid, image in zip(pair, images, strict=True)
+    )
+    challengers = scene.realm is Realm.CHALLENGERS
+    if overtook:
+        return await _render(
+            render_overtake,
+            behind,
+            ahead,
+            passing,
+            again=event.kind is Kind.RECLAIM,
+            note=scene.caption,
+            motion=motion,
+            challengers=challengers,
+        )
+    title = {
+        Kind.APPROACH: texts.NEWS_CARD_APPROACH,
+        Kind.WIDEN: texts.NEWS_CARD_WIDEN,
+    }[event.kind]
+    gaps = gap_label(event.previous_gap), gap_label(event.gap)
     return await _render(
-        render_race_card,
-        RaceCard(runners, [Gap(gap, True)], caption=caption, badge=_badge(scene.realm)),
+        render_gap, behind, ahead, title, *gaps, challengers=challengers
     )
 
 
@@ -394,7 +407,7 @@ async def build_message(
         card = await _enhance_card(nexon, top, motion=motion)
         compare = compare_id("luck", None)
     else:
-        card = await _event_card(nexon, top, scene)
+        card = await _event_card(nexon, top, scene, motion=motion)
         compare = compare_id("level", scene.realm)
         if card is None:  # 그림 없이도 두 사람의 수치는 보여 준다
             pair = (top.actor, top.others[0])

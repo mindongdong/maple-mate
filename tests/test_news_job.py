@@ -10,8 +10,8 @@ import httpx
 import pytest
 
 from maple_mate.news import broadcast, service
-from maple_mate.news.messages import Message
-from maple_mate.news.rules import DAY_START_HOUR, Entry, PairState
+from maple_mate.news.messages import Message, Scene
+from maple_mate.news.rules import DAY_START_HOUR, Entry, Event, Kind, PairState
 from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
@@ -183,11 +183,30 @@ async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     assert await _check() is not None
     events, scene, overnight, _ = built[0]
     assert [e.actor for e in events] == ["o2"]
-    assert scene.caption == "67일 만에 바뀐 순위"
+    assert scene.caption == "67일 만에"
     assert scene.names == {"o1": "예린", "o2": "서준"}
     assert overnight is False
     # 같은 값으로 다시 확인하면(봇 재시작 포함) 되풀이하지 않는다.
     assert await _check() is None
+
+
+@pytest.mark.parametrize(
+    ("event", "led", "caption"),
+    [
+        (Event(Kind.OVERTAKE, "o2", ("o1",)), 67, "67일 만에"),
+        (Event(Kind.OVERTAKE, "o2", ("o1",)), None, "이제 1위"),
+        # 되찾은 날은 소식의 첫 줄과 같은 말이다. 기록을 다시 세지 않는다
+        (Event(Kind.RECLAIM, "o2", ("o1",), days=3), 67, "사흘 만에"),
+    ],
+)
+async def test_the_line_under_an_overtake(monkeypatch, event, led, caption):
+    async def days_led(*_):
+        return led
+
+    monkeypatch.setattr(service, "days_led", days_led)
+    roster = {"o1": Entry(288, 288.3), "o2": Entry(288, 288.34)}
+    scene = Scene(Realm.MAIN, {}, {}, roster, NOW)
+    assert await broadcast._caption(DEPS, event, scene) == caption
 
 
 async def test_alone_is_not_compared_or_fetched(store, built):

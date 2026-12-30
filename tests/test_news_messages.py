@@ -109,17 +109,124 @@ def first_cheer(monkeypatch):
 async def test_overtake_card_and_text():
     nexon = _Nexon()
     message = await build_message(
-        nexon, [OVERTAKE], _scene(caption="67일 만에 바뀐 1위"), overnight=False
+        nexon, [OVERTAKE], _scene(caption="67일 만에"), overnight=False
     )
     assert _sent(message) == (
         "**서준 님이 예린 님의 경험치를 앞질렀어요**\n"
         f"예린 님, 다시 따라잡을 수 있어요!\n{AS_OF}"
     )
-    assert message.files[0][0] == "news-main.png"
-    assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 840)
-    # 뒤처진 사람은 엎드려 울고 앞선 사람은 점프한다. 무기는 뺀다.
-    assert "action=A04&emotion=E03&wmotion=W04" in nexon.urls[0]
-    assert "action=A06&emotion=E09&wmotion=W04" in nexon.urls[1]
+    [(name, card)] = message.files
+    assert name == "news-main.gif"
+    assert Image.open(io.BytesIO(card)).size == (1560, 892)
+    # 뒤처진 사람은 웃다가 엎드려 울고, 앞선 사람은 걷고 뛰고 선다. 무기는 뺀다.
+    assert _poses(nexon) == {
+        "a": {"A00&emotion=E02", "A04&emotion=E03"},
+        "b": {"A00&emotion=E09", "A06&emotion=E09"}
+        | {f"A02.{i}&emotion=E09" for i in range(4)},
+    }
+    assert len(nexon.urls) == 8 and all("wmotion=W04" in url for url in nexon.urls)
+
+
+def _poses(nexon: _Nexon) -> dict[str, set[str]]:
+    """그림을 받은 사람 → 자세와 표정."""
+    poses: dict[str, set[str]] = {}
+    for url in nexon.urls:
+        ocid, _, query = url.removeprefix("https://img/").partition("?")
+        pose = query.removeprefix("action=").partition("&wmotion")[0]
+        poses.setdefault(ocid, set()).add(pose)
+    return poses
+
+
+@pytest.fixture
+def cards(monkeypatch) -> list[tuple]:
+    """그린 순위 소식 카드의 (함수, 값들, 이름 붙은 값들)."""
+    made: list[tuple] = []
+    for name in ("render_overtake", "render_gap"):
+
+        def draw(*args, kind=name, **kwargs):
+            made.append((kind, args, kwargs))
+            return b"PNG"
+
+        monkeypatch.setattr(messages, name, draw)
+    return made
+
+
+@pytest.mark.parametrize("realm", Realm)
+@pytest.mark.parametrize(
+    ("kind", "again", "pose"),
+    [(Kind.OVERTAKE, False, "A04"), (Kind.RECLAIM, True, "A07")],
+)
+async def test_the_card_of_an_overtake(cards, kind, again, pose, realm):
+    nexon = _Nexon()
+    event = Event(kind, "b", ("a",), gap=0.04, days=3)
+    scene = _scene(realm, caption="사흘 만에")
+    await build_message(nexon, [event], scene, overnight=False)
+    [(name, (behind, ahead, passing), given)] = cards
+    assert name == "render_overtake" and len(passing.walk) == 4
+    assert given == {
+        "again": again,
+        "note": "사흘 만에",
+        "motion": True,
+        "challengers": realm is Realm.CHALLENGERS,
+    }
+    # 서버 별명, 레벨과 순위. 주황은 앞선 사람이다
+    assert (behind.owner, behind.level, behind.rank) == ("예린", 288, "2위")
+    assert (ahead.owner, ahead.level, ahead.rank) == ("서준", 288, "1위")
+    assert ahead.ratio == pytest.approx(0.34)
+    assert ahead.accent and not behind.accent
+    assert f"{pose}&emotion=E03" in _poses(nexon)["a"]
+
+
+@pytest.mark.parametrize(
+    ("event", "title", "people", "poses"),
+    [
+        (
+            Event(Kind.APPROACH, "a", ("b",), gap=0.31, previous_gap=0.8),
+            "레벨 · 추격",
+            ("예린", "서준"),
+            {"a": {"A02.1&emotion=E07"}, "b": {"A02.1&emotion=E00"}},
+        ),
+        (
+            Event(Kind.WIDEN, "b", ("a",), gap=0.31, previous_gap=0.8),
+            "레벨 · 벌리기",
+            ("예린", "서준"),
+            {"a": {"A07&emotion=E03"}, "b": {"A02.1&emotion=E01"}},
+        ),
+    ],
+)
+async def test_the_card_of_a_gap_has_before_and_now(cards, event, title, people, poses):
+    nexon = _Nexon()
+    await build_message(nexon, [event], _scene(), overnight=False)
+    [(name, (behind, ahead, *words), given)] = cards
+    assert name == "render_gap" and given == {"challengers": False}
+    assert (behind.owner, ahead.owner) == people and ahead.accent
+    assert words == [title, "0.8레벨 차", "0.3레벨 차"]
+    assert _poses(nexon) == poses  # 움직이지 않으니 한 장씩만 받는다
+
+
+async def test_without_motion_only_two_pictures_are_asked():
+    nexon = _Nexon()
+    message = await build_message(
+        nexon, [OVERTAKE], _scene(), overnight=False, motion=False
+    )
+    assert message.files[0][0] == "news-main.png" and len(nexon.urls) == 2
+
+
+@pytest.mark.parametrize("lost", ["A02.3", "A06", "E02"])
+async def test_a_lost_moving_picture_stops_the_card(lost):
+    nexon = _Nexon()
+    nexon.lost = lost
+    message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
+    [(name, card)] = message.files
+    assert name == "news-main.png" and card.startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("lost", ["A04", "action=A00&emotion=E09"])
+async def test_a_lost_standing_picture_leaves_words(lost):
+    nexon = _Nexon()
+    nexon.lost = lost
+    message = await build_message(nexon, [OVERTAKE], _scene(), overnight=False)
+    assert message.files == () and "서준 Lv.288 (34%)" in _body(message)
 
 
 def test_three_cheers_take_turns_for_each_kind():

@@ -24,7 +24,7 @@ SHOTS = {
     "compare.gif": "사이트, 시상대",
     "level.png": "레벨, 1위 있음",
     "item.png": "소개, 아이템",
-    "news.png": "소식, 역전",
+    "news.png": "소식, 역전 걷는 그림 없음",
     "characters.png": "캐릭터 목록, 3명",
     "scheduler.png": "스케줄러 홈, 3명",
 }

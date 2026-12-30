@@ -393,11 +393,14 @@ NEWS_WIDEN_CHEERS = (
 )
 NEWS_FORECAST = "이 속도면 {days}쯤 뒤에 역전이에요"
 
-# ── 소식 카드의 한 줄 설명 ──────────────────────────────────────────────────
+# ── 순위 소식 카드 (#299) ───────────────────────────────────────────────────
 
-NEWS_CAPTION_LED = "{days}일 만에 바뀐 순위"
-NEWS_CAPTION_PLACE = "이제 {place}위"
-NEWS_CAPTION_BEFORE = "전에는 {gap}"
+NEWS_CARD_OVERTAKE = "역전!"
+NEWS_CARD_AGAIN = "다시"  # `역전!` 위에
+NEWS_CARD_AFTER = "{days} 만에"  # 그 아래에
+NEWS_CARD_PLACE = "이제 {place}위"
+NEWS_CARD_APPROACH = "레벨 · 추격"
+NEWS_CARD_WIDEN = "레벨 · 벌리기"
 
 # ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
 

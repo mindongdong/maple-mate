@@ -1,125 +1,150 @@
-"""서버 소식 카드 PNG 렌더 (전달-무관 순수 렌더, `asyncio.to_thread` 호출 전제, ADR-0031).
+"""순위 소식 카드 — 앞지르는 장면이 보이는 역전, 전과 지금의 차이를 적는 추격과 벌리기 (순수 렌더, ADR-0031).
 
-캐릭터들이 바닥선 위에 나란히 서고, 아래 막대에 실제 값의 위치를 찍는다. 앞선 사람이 항상
-오른쪽이다. 두 명(추격·역전·벌리기)과 세 명(내 위치), `/비교` 의 레벨 카드가 같은 함수를 쓴다.
-이름, 막대 점, 격차의 주황은 부르는 쪽이 따로 정한다.
+뒤처진 사람이 왼쪽, 앞선 사람이 오른쪽이다. 바닥선 아래의 사람마다의 배치는 `/비교` 의 레벨 카드와 같다.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from PIL import Image
+
+from . import texts
 from .canvas import (
     ACCENT,
-    BADGE_BG,
-    BADGE_ROW,
-    CHALLENGERS,
-    DARK,
     LINE,
     MUTED,
-    NAME,
-    NEUTRAL,
-    SIZE_BODY,
+    SIZE_MOMENT,
     SIZE_NAME,
-    SIZE_NOTE,
-    SIZE_SMALL,
+    SIZE_TITLE,
+    SIZE_VALUE,
     TEXT,
     WIDTH,
     Canvas,
+    fade_sides,
+    foot_y,
     load_character,
 )
+from .card_parts import play_once, title_row
+from .level_card import Racer, draw_racer, percents
 from .tokens import PX
 
-# ── 치수(논리 픽셀) ────────────────────────────────
-_W, _H = WIDTH, 420
-_BASE_Y = 254  # 바닥선
-_BAR_Y = 364
-_BAR_X1, _BAR_X2 = 60, 720
-_ZOOM = 3  # 도트 그림 확대(정수배·최근접)
-_CENTERS = {2: (180, 600), 3: (138, 390, 642)}
-_HALF = {2: 60, 3: 42}  # 몸 중심에서 좌우로 남길 폭(원본 px) — 이웃·글자와 겹치지 않게
-_HEIGHT = 78  # 높은 장식은 카드 위로 넘치지 않게 자른다(원본 px)
-_NAME_WIDTH = {2: 300, 3: 236}
-_BETWEEN = 120  # 두 명 사이에서 캐릭터를 가리지 않는 알약 폭
+# ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
+_HEIGHT, _FLOOR = 446, 284
+_BEHIND, _AHEAD, _CENTER = 170, 610, WIDTH / 2
+_NAMES, _ROOM, _BAR = 14, 300, 240  # 바닥선에서 이름표까지, 이름표와 막대의 폭
+_ZOOM = 3
+_HALF, _TALL = 60, 78  # 캐릭터의 남길 좌우 폭과 키(원본 px)
+_FEET = 44  # 발의 자리를 재는 좌우 폭(원본 px). 날개와 펫을 발로 보지 않는다
+
+# 앞선 사람은 왼쪽 끝에서 점점 느리게 걸어와(장마다의 x) 한 번 폴짝 뛴다(가장 높을 때)
+_STEPS = tuple(_AHEAD * (1.55 * t - 0.55 * t * t) for t in (i / 8 for i in range(8)))
+_HOP = 26
+_MS = (260, *[95] * 7, *[80] * 4)
 
 
 @dataclass(frozen=True)
-class Runner:
-    """카드에 서는 캐릭터 1명. image = 자세 이미지 PNG(300×300)."""
+class Passing:
+    """앞지르는 동안에만 쓰는 그림. 하나라도 없으면 움직이지 않는다."""
 
-    name: str
-    detail: str  # "Lv.288 (34%) · 1위"
-    value: float  # 막대 위 위치
-    image: bytes | None  # 없거나 깨졌으면 실루엣
-    alt_name: str = ""  # name 에 그릴 수 있는 글자가 없을 때
-    accent_name: bool = False
-    accent_dot: bool = False
+    before: bytes | None  # 아직 앞서 있던 때의 뒤처진 사람
+    walk: Sequence[bytes]
+    jump: bytes | None
 
 
-@dataclass(frozen=True)
-class Gap:
-    """이웃한 두 사람 사이의 알약."""
+def render_overtake(
+    behind: Racer,
+    ahead: Racer,
+    passing: Passing | None,
+    *,
+    again: bool = False,
+    note: str = "",
+    motion: bool,
+    **marks,
+) -> bytes:
+    """앞선 사람이 왼쪽 끝에서 걸어와 상대를 지나 제자리에서 멈춘다. 약 1.2초의 GIF 다.
 
-    text: str
-    accent: bool = False
+    두 사람의 image 는 멈춘 뒤의 자세, note 는 `67일 만에`, marks 는 `title_row` 에 넘기는 표시다.
+    passing 이 없거나 motion 이 꺼졌으면 마지막 장의 PNG 다.
+    """
+    base = _base(behind, ahead, "레벨", **marks)
+    lost, stand = _load(behind.image), _load(ahead.image)
+
+    def frame(rival, image, x: float, *, up: int = 0, foot: int | None = None):
+        c = Canvas(WIDTH, _HEIGHT)
+        c.image.paste(base.image)
+        _body(c, rival, _BEHIND)
+        _body(c, image, x, up=up, foot=foot)
+        if again:
+            c.outlined(_CENTER, 80, texts.NEWS_CARD_AGAIN, SIZE_NAME, ACCENT)
+        c.outlined(_CENTER, 118, texts.NEWS_CARD_OVERTAKE, SIZE_MOMENT, ACCENT)
+        c.outlined(_CENTER, 192, note, SIZE_TITLE, TEXT)
+        return c.image
+
+    frames = []
+    if motion and passing:
+        before, jump = _load(passing.before), _load(passing.jump)
+        walk = [_load(image) for image in passing.walk]
+        if walk and None not in (lost, stand, before, jump, *walk):
+            foot = max(foot_y(image, _FEET) for image in walk)
+            for i, x in enumerate(_STEPS):
+                rival = before if x < _BEHIND else lost
+                frames.append(frame(rival, walk[i % len(walk)], x, foot=foot))
+            for up in (_HOP - 10, _HOP, _HOP - 10):
+                frames.append(frame(lost, jump, _AHEAD, up=up))
+    moves = bool(frames)
+    frames.append(frame(lost, stand, _AHEAD))
+    return play_once(frames, _MS[-len(frames) :], motion=moves)
 
 
-@dataclass(frozen=True)
-class RaceCard:
-    runners: Sequence[Runner]  # 뒤 → 앞(왼쪽 → 오른쪽), 2명 또는 3명
-    gaps: Sequence[Gap]  # 이웃 사이 — runners 보다 1개 적다
-    caption: str = ""  # 막대 아래 한 줄
-    badge: str | None = None  # "챌린저스", "… 지금 값이 아니에요"
-
-
-def render_race_card(card: RaceCard) -> bytes:
-    """카드 → PNG 바이트."""
-    count = len(card.runners)
-    centers = _CENTERS[count]
-    # 표시 자리: 두 명 사이, 좁으면 막대 아래 설명 자리, 설명도 있으면 그 밑에 한 줄을 더한다.
-    badge_width = Canvas(1, 1).pill_width(card.badge or "", SIZE_NOTE)
-    between = count == 2 and badge_width <= _BETWEEN
-    own_row = bool(card.badge and card.caption and not between)
-    c = Canvas(_W, _H + (BADGE_ROW - PX["space-2"] if own_row else 0))
-    c.box(40, _BASE_Y - 1, 740, _BASE_Y + 2, 1, LINE)
-
-    for runner, x in zip(card.runners, centers, strict=True):
-        image = load_character(runner.image)
-        c.character(image, x, _BASE_Y, zoom=_ZOOM, half=_HALF[count], height=_HEIGHT)
-    for i, runner in enumerate(card.runners):
-        limit = _NAME_WIDTH[count]
-        name = c.printable(runner.name) or runner.alt_name
-        name = c.fit(name, SIZE_NAME, True, limit)
-        color = ACCENT if runner.accent_name else NAME
-        c.text(centers[i], _BASE_Y + 14, name, SIZE_NAME, color, bold=True)
-        c.text(centers[i], _BASE_Y + 50, runner.detail, SIZE_BODY, TEXT)
-
-    size = SIZE_NAME if count == 2 else SIZE_BODY
-    for i, gap in enumerate(card.gaps):
-        color = ACCENT if gap.accent else NEUTRAL
-        c.pill((centers[i] + centers[i + 1]) / 2, 30, gap.text, size, DARK, color)
-    if own_row:
-        c.badge(card.badge)
-    elif card.badge:
-        y = 84 if between else _BAR_Y + 12
-        c.pill(_W / 2, y, card.badge, SIZE_NOTE, CHALLENGERS, BADGE_BG)
-
-    values = [r.value for r in card.runners]
-    low, high = math.floor(min(values)), math.floor(max(values)) + 1
-
-    def bar_x(value: float) -> float:
-        return _BAR_X1 + (value - low) / (high - low) * (_BAR_X2 - _BAR_X1)
-
-    c.box(_BAR_X1, _BAR_Y - 5, _BAR_X2, _BAR_Y + 5, 5, LINE)
-    if count == 2:
-        c.box(bar_x(values[0]), _BAR_Y - 5, bar_x(values[1]), _BAR_Y + 5, 0, ACCENT)
-    for runner in sorted(card.runners, key=lambda r: r.accent_dot):  # 강조할 점을 위에
-        color = ACCENT if runner.accent_dot else NEUTRAL
-        c.dot(bar_x(runner.value), _BAR_Y, 10, color)
-    c.text(_BAR_X1, _BAR_Y + 16, f"Lv.{low}", SIZE_SMALL, MUTED, anchor="la")
-    c.text(_BAR_X2, _BAR_Y + 16, f"Lv.{high}", SIZE_SMALL, MUTED, anchor="ra")
-    c.text(_W / 2, _BAR_Y + 16, card.caption, SIZE_SMALL, TEXT)
-
+def render_gap(
+    behind: Racer, ahead: Racer, title: str, before: str, now: str, **marks
+) -> bytes:
+    """before 와 now 는 `0.8레벨 차` 나 `거의 동률`. 움직이지 않는 PNG 다."""
+    c = _base(behind, ahead, title, **marks)
+    _body(c, _load(behind.image), _BEHIND)
+    _body(c, _load(ahead.image), _AHEAD)
+    c.outlined(_CENTER, 82, before, SIZE_TITLE, MUTED)
+    c.arrow_down(_CENTER, 120, MUTED)
+    number, unit, rest = now.partition("레벨")
+    if unit:
+        c.outlined(_CENTER, 142, number, SIZE_MOMENT, ACCENT)
+        c.outlined(_CENTER, 206, unit + rest, SIZE_TITLE, TEXT)
+    else:
+        c.outlined(_CENTER, 150, now, SIZE_VALUE, ACCENT)
     return c.png()
+
+
+def _base(behind: Racer, ahead: Racer, title: str, **marks) -> Canvas:
+    """캐릭터와 가운데 글을 뺀 나머지."""
+    c = Canvas(WIDTH, _HEIGHT)
+    pad = PX["space-4"]
+    c.box(pad, _FLOOR - 1, WIDTH - pad, _FLOOR + 2, 1, LINE)
+    people = (behind, ahead)
+    percent = percents([(racer.level, racer.ratio) for racer in people])
+    for racer, cx, text in zip(people, (_BEHIND, _AHEAD), percent, strict=True):
+        draw_racer(c, racer, text, cx, _FLOOR + _NAMES, room=_ROOM, bar=_BAR)
+    title_row(c, title, **marks)
+    return c
+
+
+def _load(png: bytes | None) -> Image.Image | None:
+    image = load_character(png)
+    return image and fade_sides(image, _HALF)
+
+
+def _body(
+    c: Canvas,
+    image: Image.Image | None,
+    x: float,
+    *,
+    up: int = 0,
+    foot: int | None = None,
+) -> None:
+    """바닥에서 up 만큼 뜬 전신. foot 은 걷는 장마다 흔들리지 않게 고정한 발의 자리(원본 y)."""
+    if image is not None and foot is None:
+        foot = foot_y(image, _FEET) or None
+    c.character(
+        image, x, _FLOOR - up, zoom=_ZOOM, half=_HALF, height=_TALL, bottom=foot
+    )
