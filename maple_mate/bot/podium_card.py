@@ -31,7 +31,7 @@ from .canvas import (
     load_character,
 )
 from .card_parts import name_tag, same_palette, same_size, title_row
-from .rank_card import CELL_HEIGHT, RankCell, draw_rank_cell
+from .rank_card import CELL_HEIGHT, RankCell, draw_rank_cells
 from .tokens import PX
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
@@ -169,11 +169,12 @@ def _draw_still(
             size=min(SIZE_NAME, _value_size(c, stands, layout)),
         )
     width = (WIDTH - _PAD * 2 - _GAP * 2) / 3
+    spots = []
     for i, row in enumerate(rows):
         x = (WIDTH - len(row) * width - (len(row) - 1) * _GAP) / 2
         y = bottom - 4 + i * (CELL_HEIGHT + _GAP)
-        for j, cell in enumerate(row):
-            draw_rank_cell(c, cell, x + j * (width + _GAP), y, width)
+        spots += [(x + j * (width + _GAP), y) for j in range(len(row))]
+    draw_rank_cells(c, cells, spots, width)
     return c.image
 
 

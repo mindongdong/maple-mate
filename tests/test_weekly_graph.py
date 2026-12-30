@@ -227,7 +227,7 @@ async def test_monday_posts_the_last_seven_days_once(world):
     buttons = {b.label: b.custom_id for b in message["view"].children}
     assert [*buttons.items()] == [
         ("비교하기", "mm:compare:level:main"),
-        ("30일 보기", "mm:graph:main:30:0"),
+        ("30일 보기", "mm:graph:main:30:0:news"),
         ("내 설정", "mm:me:home"),
     ]
     [file] = message["files"]
@@ -352,7 +352,7 @@ async def test_the_ten_highest_levels_are_drawn(world, count):
 async def test_each_world_gets_its_own_message(world):
     world.joined[9] = [1, 2, 3, 4, 5]
     world.world = {3: CHALLENGER, 4: CHALLENGER}
-    assert await world.run() == {9: [TITLE, f"🏆 챌린저스 {TITLE}"]}
+    assert await world.run() == {9: [TITLE, f"챌린저스 {TITLE}"]}
     assert [world.names(i) for i in (0, 1)] == [
         ["별명1", "별명2", "별명5"],
         ["별명3", "별명4"],
@@ -361,7 +361,7 @@ async def test_each_world_gets_its_own_message(world):
     ids = [m["view"].children[0].custom_id for m in world.sent[9]]
     assert ids == ["mm:compare:level:main", "mm:compare:level:chal"]
     ids = [m["view"].children[1].custom_id for m in world.sent[9]]
-    assert ids == ["mm:graph:main:30:0", "mm:graph:chal:30:0"]
+    assert ids == ["mm:graph:main:30:0:news", "mm:graph:chal:30:0:news"]
     assert world.counted == 2
 
 

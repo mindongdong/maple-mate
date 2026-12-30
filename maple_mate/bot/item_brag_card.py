@@ -17,11 +17,11 @@ _BODY_X, _BODY_ZOOM = 150, 3  # 몸 중심, 배율
 _BODY_HALF = 44  # 남길 좌우(원본 px)
 _X = 290  # 오른쪽 글과 칸의 왼쪽 끝
 _OWNER_Y, _ITEM_Y = 42, 84  # 글자 가운데
-_TILE, _ICON, _TEXT_X = 128, 104, 424
+_TILE, _ICON, _SIDE, _TEXT_X = 144, 104, 12, 424  # 칸의 높이, 그림, 그림 옆 여백
 
 
 def render_brag(person: Wearer, *, challengers: bool = False) -> bytes:
-    """왼쪽에 전신, 오른쪽에 별명과 아이템의 전체 이름, 그 아래 칸에 장비 그림과 줄 화면의 글 세 줄."""
+    """왼쪽에 전신, 오른쪽에 별명과 아이템의 전체 이름, 그 아래 칸에 장비 그림과 줄 화면의 글(`summary_of`)."""
     gear = person.gear
     c = Canvas(WIDTH, _HEIGHT)
     body = load_character(person.image)
@@ -36,8 +36,10 @@ def render_brag(person: Wearer, *, challengers: bool = False) -> bytes:
     c.text(_X, _ITEM_Y, name, SIZE_TITLE, TEXT, anchor="lm")
     y = floor - _TILE
     lines = summary_of(c, gear, _TEXT_X, WIDTH - _S3 - _S2 - _TEXT_X)
-    end = WIDTH - _S3 if lines else _X + _TILE  # 적을 것이 없으면 그림만 담는다
+    end = (
+        WIDTH - _S3 if lines else _X + _ICON + _SIDE * 2
+    )  # 적을 것이 없으면 그림만 담는다
     c.box(_X, y, end, y + _TILE, PX["radius-md"], IMG_BG)
-    draw_icon(c, gear, _X + (_TILE - _ICON) / 2, y + (_TILE - _ICON) / 2, _ICON)
+    draw_icon(c, gear, _X + _SIDE, y + (_TILE - _ICON) / 2, _ICON)
     draw_lines(c, lines, y, _TILE)
     return c.png()

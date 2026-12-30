@@ -152,7 +152,7 @@ async def test_opens_where_i_am(server, cards):
     assert not any(cell.accent for cell in cells)
     assert custom_ids(click.result) == {
         texts.COMPARE_RANK_PREVIOUS: "mm:rank:power:main:1",
-        texts.COMPARE_RANK_BACK: "mm:compare:power:main",
+        texts.BACK: "mm:compare:power:main",
     }
 
 
@@ -161,16 +161,16 @@ async def test_page_buttons(server, cards):
     first = await _press(server, 23, "mm:rank:level:main:1")
     assert custom_ids(first.result) == {
         texts.COMPARE_RANK_NEXT: "mm:rank:level:main:2",
-        texts.COMPARE_RANK_BACK: "mm:compare:level:main",
+        texts.BACK: "mm:compare:level:main",
     }
     second = await _press(server, 23, "mm:rank:level:main:2")
     assert labels(second.result) == [
         texts.COMPARE_RANK_PREVIOUS,
         texts.COMPARE_RANK_NEXT,
-        texts.COMPARE_RANK_BACK,
+        texts.BACK,
     ]
     last = await _press(server, 1, "mm:rank:level:main:99")
-    assert labels(last.result) == [texts.COMPARE_RANK_PREVIOUS, texts.COMPARE_RANK_BACK]
+    assert labels(last.result) == [texts.COMPARE_RANK_PREVIOUS, texts.BACK]
     title, count, cells = cards[-1]
     assert (title, count, len(cells)) == ("레벨 전체 순위", 23, 3)
 
@@ -179,7 +179,7 @@ async def test_one_page_only_goes_back(server, cards):
     server.fill(10)
     server.members[99] = "참여하지 않은 친구"  # `친구 초대하기` 는 없다
     click = await _press(server, 4, "mm:rank:power:main:0")
-    assert labels(click.result) == [texts.COMPARE_RANK_BACK]
+    assert labels(click.result) == [texts.BACK]
 
 
 async def test_someone_else_sees_their_own_page_alone(server, cards):
@@ -259,7 +259,7 @@ async def test_few_values_stand_alone(server, cards, count):
     assert (_names(stands), cells) == (["캐릭2", "캐릭1"][-count:], [])
     assert not any(stand.sub for stand in stands)
     assert "갱신되기 전" in click.result["embed"].description
-    assert labels(click.result) == [texts.COMPARE_RANK_BACK]
+    assert labels(click.result) == [texts.BACK]
 
 
 async def test_drawn_colors(server, monkeypatch):

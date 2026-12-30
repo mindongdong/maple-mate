@@ -155,7 +155,7 @@ async def test_alerts_have_everything_but_the_way_to_the_dm(mine):
         "스케줄러 켜짐": "mm:me:alert:sch:off",
         "썬데이 켜짐": "mm:me:alert:sunday:off",
         "공지 꺼짐": "mm:me:alert:notice:on",
-        "뒤로": me.HOME_ID,
+        "돌아가기": me.HOME_ID,
     }
     assert _menu(clicked, me.HOUR_ID)[1] == ["21"]
     assert len(_menu(clicked, me.BUCKET_ID)[1]) == 4
@@ -192,7 +192,7 @@ async def test_without_a_key_only_the_scheduler_alert_waits(mine):
     mine.key = NO_KEY
     clicked = await press(mine, "mm:me:alert:sch:on")
     assert mine.calls == [] and clicked.text == texts.ME_ALERT_NEEDS_KEY
-    assert clicked.buttons == {**KEY_BUTTON, "뒤로": me.ALERT_ID}
+    assert clicked.buttons == {**KEY_BUTTON, "돌아가기": me.ALERT_ID}
     await press(mine, "mm:me:alert:notice:on")
     assert mine.calls == [("subscribe_dm", "notice")]
 
@@ -224,7 +224,7 @@ async def test_alerts_that_could_not_come_are_told_with_an_invite(mine, custom_i
     assert "client_id=1234" in invite.url
     others = [b.to_component_dict() for b in clicked.items if b is not invite]
     assert others == [b.to_component_dict() for b in usual.items]
-    assert invite.row == usual.items[-1].row  # `사용법` 이나 `뒤로` 의 옆
+    assert invite.row == usual.items[-1].row  # `사용법` 이나 `돌아가기` 의 옆
     mine.apart = False  # 서버가 없다는 것만으로는 말하지 않는다
     assert (await press(mine, custom_id)).text == usual.text
 
@@ -312,7 +312,7 @@ async def test_without_characters_i_am_told_what_to_do(mine, key, text, buttons)
     mine.characters, mine.key = [], key
     clicked = await press(mine, me.CHARACTER_ID)
     assert clicked.text == text
-    assert clicked.buttons == {**buttons, "뒤로": me.HOME_ID}
+    assert clicked.buttons == {**buttons, "돌아가기": me.HOME_ID}
 
 
 @pytest.mark.parametrize("guild_id", [None, 1], ids=["봇 DM", "서버"])
@@ -348,7 +348,7 @@ async def test_the_key_is_deleted_only_after_confirming(mine):
     assert opened.buttons == {
         "키 바꾸기": "mm:start:key",
         "키 삭제": me.DELETE_ID,
-        "뒤로": me.HOME_ID,
+        "돌아가기": me.HOME_ID,
     }
     asked = await press(mine, opened.buttons["키 삭제"])
     assert asked.text == (

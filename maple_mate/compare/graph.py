@@ -20,6 +20,7 @@ from ..leaderboard import service as exp
 from ..metrics.service import Item
 from ..news.messages import percent
 from ..nexon.client import KST
+from ..registration.realm import Realm
 from . import cast, data, ids, rank
 from .cast import RANKING
 from .context import Context, Screen
@@ -36,11 +37,11 @@ def button(ctx: Context) -> discord.ui.Button | None:
 
 
 async def show(ctx: Context, values: list[str]) -> Screen | None:
-    """`mm:graph:<월드>:<기간>:<쪽>`"""
+    """`mm:graph:<월드>:<기간>:<쪽>`. 소식에서 열었으면 끝에 `:news` 가 붙는다"""
     found = ids.read_graph(values)
     if found is None:
         return None
-    world, period, page = found
+    world, period, page, news = found
     ctx = enter(replace(ctx, world=world or ctx.world), level.KEY)
     if len(ctx.players) < _FEWEST:  # 버튼이 나온 뒤에 인원이 줄었다
         return None
@@ -59,7 +60,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        buttons=_buttons(ctx, period, page, mine, count),
+        buttons=_buttons(ctx, period, page, mine, count, news),
         counted=Item.GRAPH_VIEW,
     )
 
@@ -109,31 +110,34 @@ async def _face(ctx: Context, loaded: data.Loaded, place: cast.Place) -> bytes |
 
 
 def _buttons(
-    ctx: Context, period: int, page: int, mine: int, count: int
+    ctx: Context, period: int, page: int, mine: int, count: int, news: bool
 ) -> list[discord.ui.Button]:
-    """첫째 줄은 기간과 `돌아가기`, 둘째 줄은 쪽과 월드."""
+    """첫째 줄은 기간과 `돌아가기`, 둘째 줄은 쪽과 월드. 소식에서 열었으면 `돌아가기` 대신 `비교하기`."""
+
+    def to(world: Realm, days: int, page: int) -> str:
+        return ids.graph_id(world, days, page, news=news)
+
     # 내 쪽을 보고 있으면 기간 버튼에 쪽을 담지 않는다. 남이 누르면 그 사람의 쪽이 열린다.
     here = 0 if page == mine else page
     made = [
         _button(
             texts.GRAPH_PERIOD.format(days=days),
-            ids.graph_id(ctx.world, days, here),
+            to(ctx.world, days, here),
             primary=days == period,
         )
         for days in ids.GRAPH_DAYS
     ]
     back = ids.compare_id(level.KEY, ctx.world)
-    made.append(_button(texts.COMPARE_RANK_BACK, back))
+    made.append(_button(texts.NEWS_COMPARE if news else texts.BACK, back))
     if page > 1:
-        to = ids.graph_id(ctx.world, period, page - 1)
-        made.append(_button(texts.COMPARE_RANK_PREVIOUS, to, row=1))
+        previous = to(ctx.world, period, page - 1)
+        made.append(_button(texts.COMPARE_RANK_PREVIOUS, previous, row=1))
     if page * RANKING < count:
-        to = ids.graph_id(ctx.world, period, page + 1)
-        made.append(_button(texts.COMPARE_RANK_NEXT, to, row=1))
+        following = to(ctx.world, period, page + 1)
+        made.append(_button(texts.COMPARE_RANK_NEXT, following, row=1))
     [other] = ctx.people.keys() - {ctx.world}
     if len(ctx.people[other]) >= _FEWEST:
-        to = ids.graph_id(other, period, 0)
-        made.append(_button(other.value, to, row=1))
+        made.append(_button(other.value, to(other, period, 0), row=1))
     return made
 
 

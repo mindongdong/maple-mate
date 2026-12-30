@@ -513,7 +513,7 @@ async def test_someone_with_only_a_challenger_is_in_that_world(party):
     town.did(2, LIMBO)  # 두 월드의 사람은 한 카드에 서지 않는다
     assert await town.news(now) == [
         "하늘 님이 노멀 림보를 처음 잡았어요",
-        "🏆 챌린저스 민지 님이 노멀 림보를 처음 잡았어요",
+        "챌린저스 민지 님이 노멀 림보를 처음 잡았어요",
     ]
     ids = town.sent[9][-1]["view"].children[0].custom_id
     assert ids == "mm:compare:power:main"

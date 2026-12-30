@@ -412,7 +412,7 @@ async def test_characters_show_the_picture_and_two_menus(mine):
         ("o2", True),
         ("o3", False),
     ]
-    assert list(opened.buttons) == ["내 캐릭터 레벨", "내 캐릭터 전투력", "뒤로"]
+    assert list(opened.buttons) == ["내 캐릭터 레벨", "내 캐릭터 전투력", "돌아가기"]
 
 
 async def test_menus_hold_the_top_twenty_five(mine):
@@ -462,7 +462,7 @@ async def test_without_a_key_and_characters_i_am_led_to_start(mine):
     mine.characters, mine.key = [], NO_KEY
     clicked = await press(mine, me.CHARACTER_ID)
     assert clicked.text == "API 키를 한 번 등록하면 캐릭터를 자동으로 가져와요"
-    assert clicked.buttons == {"시작하기": "mm:start:open", "뒤로": me.HOME_ID}
+    assert clicked.buttons == {"시작하기": "mm:start:open", "돌아가기": me.HOME_ID}
 
 
 async def test_characters_without_a_key_can_still_be_managed(mine):
@@ -592,7 +592,7 @@ async def test_alerts_show_what_is_on(mine):
         "썬데이 켜짐": "mm:me:alert:sunday:off",
         "공지 꺼짐": "mm:me:alert:notice:on",
         "DM에서 스케줄러 열기": "mm:sch:open",
-        "뒤로": me.HOME_ID,
+        "돌아가기": me.HOME_ID,
     }
     green, grey = discord.ButtonStyle.success, discord.ButtonStyle.secondary
     styles = [b.style for b in clicked.items if hasattr(b, "label")]
@@ -704,7 +704,7 @@ async def test_the_scheduler_alert_needs_a_key(mine):
     clicked = await press(mine, "mm:me:alert:sch:on")
     assert mine.calls == []
     assert clicked.text == "스케줄러 알림은 API 키가 있어야 받을 수 있어요"
-    assert clicked.buttons == {"시작하기": "mm:start:open", "뒤로": me.ALERT_ID}
+    assert clicked.buttons == {"시작하기": "mm:start:open", "돌아가기": me.ALERT_ID}
     await press(mine, "mm:me:alert:notice:on")
     await press(mine, "mm:me:alert:sch:off")
     assert mine.calls == [("subscribe_dm", "notice"), ("clear_subscription",)]
@@ -733,7 +733,7 @@ async def test_enhancement_and_destruction_news_are_separate(mine):
         "파괴 소식 꺼짐": "mm:me:join:destroy:on",
         "업적 소식 켜짐": "mm:me:join:achievement:off",
         "참여 취소": me.LEAVE_ID,
-        "뒤로": me.HOME_ID,
+        "돌아가기": me.HOME_ID,
     }
     await press(mine, "mm:me:join:enhance:off")
     await press(mine, "mm:me:join:destroy:on")
@@ -783,7 +783,7 @@ async def test_the_switches_and_the_rest_are_two_rows(mine, key):
         "파괴 소식",
         "업적 소식",
     ]
-    assert rows[1][-2:] == ["참여 취소", "뒤로"]
+    assert rows[1][-2:] == ["참여 취소", "돌아가기"]
     assert len(rows[1]) == (2 if key.state is KeyState.READY else 3)
     assert rows.keys() == {0, 1} and max(map(len, rows.values())) <= 5
 
@@ -793,7 +793,7 @@ async def test_leaving_and_joining_again(mine):
     clicked = await press(mine, me.LEAVE_ID)
     assert mine.calls == [("leave", GUILD_ID)]
     assert clicked.text == "아직 이 서버에 참여하지 않았어요"
-    assert clicked.buttons == {"참여하기": "mm:start:open", "뒤로": me.HOME_ID}
+    assert clicked.buttons == {"참여하기": "mm:start:open", "돌아가기": me.HOME_ID}
 
 
 async def test_a_participant_without_a_key_is_told_why_they_are_missing(mine):
@@ -817,7 +817,7 @@ async def test_a_dead_key_leads_to_registering_it_again(mine):
         assert list(clicked.buttons.items()) == [
             ("키 다시 등록", "mm:start:key"),
             ("키 발급 방법", None),
-            ("뒤로", back),
+            ("돌아가기", back),
         ]
         how = clicked.button("키 발급 방법")
         assert how.url == "https://maplemate.site/getting-started#api-key"
@@ -850,7 +850,7 @@ async def test_the_key_shows_its_state_and_day(mine):
     assert clicked.buttons == {
         "키 바꾸기": "mm:start:key",
         "키 삭제": me.DELETE_ID,
-        "뒤로": me.HOME_ID,
+        "돌아가기": me.HOME_ID,
     }
     assert me._day(datetime.now(timezone.utc)).count("년") == 0
 
@@ -869,7 +869,7 @@ async def test_without_a_key_my_saved_data_can_be_deleted(mine):
     assert clicked.buttons == {
         "API 키 등록": "mm:start:open",
         "내 정보 삭제": me.DELETE_ID,
-        "뒤로": me.HOME_ID,
+        "돌아가기": me.HOME_ID,
     }
     asked = await press(mine, me.DELETE_ID)
     assert asked.text.startswith("내 정보를 삭제할까요?")

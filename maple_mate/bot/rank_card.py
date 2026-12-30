@@ -29,6 +29,7 @@ CELL_HEIGHT = 72
 _FACE = 52
 _PAD, _GAP = PX["space-4"], PX["space-2"]
 _HEADER = 60  # 제목 줄
+_LEFT = 102  # 칸의 왼쪽 끝에서 별명까지
 _VALUE = 132  # 넓은 칸에서 값이 이보다 길면 글자를 줄인다
 _ME = 32, 22  # `나` 알약의 폭과 높이
 
@@ -45,11 +46,43 @@ class RankCell:
     tied: bool = False
     accent: bool = False  # 순위 숫자를 주황으로 (1위)
     mine: bool = False
-    shorter: Sequence[str] = ()  # value 가 칸을 넘으면 차례로 대신 쓰는 글
+    shorter: str = ""  # 한 칸이라도 value 가 넘치는 카드에서 대신 쓰는 글
 
 
-def draw_rank_cell(
-    c: Canvas, cell: RankCell, x: float, y: float, width: float, *, wide: bool = False
+def draw_rank_cells(
+    c: Canvas,
+    cells: Sequence[RankCell],
+    spots: Sequence[tuple[float, float]],
+    width: float,
+    *,
+    wide: bool = False,
+) -> None:
+    """한 카드의 얼굴 칸 모두. spots = 칸마다 왼쪽 위.
+
+    값의 꼴과 글자 크기는 모든 칸을 보고 하나로 정한다. 칸마다 고르면 한 카드에 섞인다(#354).
+    """
+    room = _VALUE if wide else width - _LEFT - _GAP
+    sizes = (SIZE_TITLE, SIZE_BODY) if wide else (SIZE_BODY, SIZE_SMALL)
+    values = [cell.value for cell in cells]
+    if any(
+        cell.shorter and c.width(cell.value, sizes[-1], wide) > room for cell in cells
+    ):
+        values = [cell.shorter or cell.value for cell in cells]
+    size = same_size(c, values, room, sizes, bold=wide)
+    for cell, value, (x, y) in zip(cells, values, spots, strict=True):
+        _draw_cell(c, cell, value, size, x, y, width, wide=wide)
+
+
+def _draw_cell(
+    c: Canvas,
+    cell: RankCell,
+    value: str,
+    value_size: int,
+    x: float,
+    y: float,
+    width: float,
+    *,
+    wide: bool,
 ) -> None:
     """좁은 칸은 별명 아래에 값, 넓은 칸(wide)은 별명 아래에 캐릭터 이름이고 값은 오른쪽 끝이다."""
     c.box(x, y, x + width, y + CELL_HEIGHT, PX["radius-md"], TILE)
@@ -62,34 +95,23 @@ def draw_rank_cell(
     c.text(center, rank_y, str(cell.rank), size, color, bold=True, anchor="mm")
     c.face(load_character(cell.image), x + 42, y + 10, _FACE)
 
-    left, right = x + 102, x + width - _GAP
+    left, right = x + _LEFT, x + width - _GAP
     name = c.printable(cell.name)
     owner = c.printable(cell.owner) or name
     if not wide:
         _draw_owner(c, owner, cell.mine, left, y + 32, right - left)
-        sizes = (SIZE_BODY, SIZE_SMALL)
-        value = _value(c, cell, right - left, SIZE_SMALL, bold=False)
-        size = same_size(c, [value], right - left, sizes, bold=False)
-        value = c.fit(value, size, False, int(right - left))
-        c.text(left, y + 58, value, size, TEXT, anchor="ls")
+        value = c.fit(value, value_size, False, int(right - left))
+        c.text(left, y + 58, value, value_size, TEXT, anchor="ls")
         return
-    value = _value(c, cell, _VALUE, SIZE_BODY, bold=True)
-    size = same_size(c, [value], _VALUE, (SIZE_TITLE, SIZE_BODY))
     right -= 4
-    c.text(right, y + CELL_HEIGHT / 2, value, size, NAME, bold=True, anchor="rm")
-    room = right - c.width(value, size, True) - 12 - left
+    c.text(right, y + CELL_HEIGHT / 2, value, value_size, NAME, bold=True, anchor="rm")
+    room = right - c.width(value, value_size, True) - 12 - left
     if name == owner:  # 두 이름이 같거나 별명을 그릴 수 없다
         _draw_owner(c, owner, cell.mine, left, y + 44, room)
         return
     _draw_owner(c, owner, cell.mine, left, y + 32, room)
     name = c.fit(name, SIZE_SMALL, False, int(room))
     c.text(left, y + 57, name, SIZE_SMALL, MUTED, anchor="ls")
-
-
-def _value(c: Canvas, cell: RankCell, room: float, size: int, *, bold: bool) -> str:
-    """가장 작은 글자 size 로 room 안에 드는 첫 글. 다 넘치면 마지막 것."""
-    texts = (cell.value, *cell.shorter)
-    return next((t for t in texts if c.width(t, size, bold) <= room), texts[-1])
 
 
 def _draw_owner(
@@ -119,9 +141,10 @@ def render_rank_page(
     c = Canvas(WIDTH, _HEADER + per_column * (CELL_HEIGHT + _GAP) - _GAP + 20)
     title_row(c, title, count=count, **marks)
     width = (WIDTH - _PAD * 2 - _GAP) / 2
-    for i, cell in enumerate(cells):
+    spots = []
+    for i in range(len(cells)):
         column, row = divmod(i, per_column)
         x = _PAD + column * (width + _GAP)
-        y = _HEADER + row * (CELL_HEIGHT + _GAP)
-        draw_rank_cell(c, cell, x, y, width, wide=True)
+        spots.append((x, _HEADER + row * (CELL_HEIGHT + _GAP)))
+    draw_rank_cells(c, cells, spots, width, wide=True)
     return c.png()

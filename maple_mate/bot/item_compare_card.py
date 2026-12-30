@@ -43,7 +43,13 @@ _NAME_X, _NAME_WIDTH = 148, 164
 _ICON_X, ICON = 320, 72
 _TEXT_X, _TEXT_WIDTH = 404, 352
 _STAR_WIDTH, _GRADE_WIDTH = 64, 108  # 등급이 줄마다 같은 자리에서 시작한다
-_INK = {SIZE_TITLE: 22.5, SIZE_NAME: 29.5, SIZE_HERO: 29.5}  # 글자가 차지하는 높이
+_LABELS = "잠재", "에디셔널"  # 등급 위에 적는 이름
+_INK = {
+    SIZE_BODY: 18.5,
+    SIZE_TITLE: 22.5,
+    SIZE_NAME: 29.5,
+    SIZE_HERO: 29.5,
+}  # 글자가 차지하는 높이
 
 
 class _Word(NamedTuple):
@@ -96,7 +102,7 @@ def render_items(
     c = Canvas(WIDTH, top + len(people) * (_ROW + _S2) - _S2 + _S3)
     title_row(c, slot, challengers=challengers, note=note, stale=stale)
     if graded:
-        for i, label in enumerate(("잠재", "에디셔널")):
+        for i, label in enumerate(_LABELS):
             x, y = grade_x + i * _GRADE_WIDTH, _HEAD_Y + lower
             c.text(x, y, label, SIZE_TITLE, MUTED, anchor="lm")
     for i, person in enumerate(people):
@@ -195,10 +201,20 @@ def draw_icon(
 
 
 def summary_of(c: Canvas, gear: Gear, x: float, room: int) -> list[list[_Word]]:
-    """줄 화면 밖의 장비 하나에 적는 글 세 줄. 이름 말고는 적을 것이 없는 장비(훈장, 뱃지)면 비어 있다."""
+    """줄 화면 밖의 장비 하나에 적는 글. 등급이 있으면 그 위에 두 잠재의 이름을 얹는다.
+
+    이름 말고는 적을 것이 없는 장비(훈장, 뱃지)면 비어 있다.
+    """
     grade_x = x + (_STAR_WIDTH if gear.star else 0)
-    head = bool(gear.star or gear.potential or gear.additional)
-    return _lines(c, gear, x, grade_x, room, head)
+    graded = bool(gear.potential or gear.additional) and not gear.ring_level
+    lines = _lines(c, gear, x, grade_x, room, bool(gear.star or graded))
+    if graded:
+        labels = [
+            _Word(grade_x + i * _GRADE_WIDTH, label, SIZE_BODY, MUTED, False)
+            for i, label in enumerate(_LABELS)
+        ]
+        lines.insert(0, labels)
+    return lines
 
 
 def _lines(
@@ -248,7 +264,7 @@ def draw_lines(
 ) -> None:
     """높이 room 의 가운데로 모은다."""
     heights = [_INK[words[0].size] for words in lines]
-    gap = 7 if len(lines) == 3 else 10
+    gap = 7 if len(lines) >= 3 else 10
     y += (room - sum(heights) - gap * (len(lines) - 1)) / 2
     for words, height in zip(lines, heights, strict=True):
         for x, text, size, color, bold in words:

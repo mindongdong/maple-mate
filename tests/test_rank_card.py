@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from maple_mate.bot.canvas import ACCENT, DARK, NAME, TEXT, TILE, WIDTH, Canvas
-from maple_mate.bot.rank_card import RankCell, draw_rank_cell, render_rank_page
+from maple_mate.bot.rank_card import RankCell, draw_rank_cells, render_rank_page
 from maple_mate.compare.data import Luck
 from maple_mate.compare.fields import luck
 
@@ -59,7 +59,7 @@ def test_the_list_has_both_names_and_the_narrow_cell_only_the_nickname(monkeypat
     size = {value: size for value, _, _, size, _ in drawn}
     assert size["친구1"] == size["1억"] > size["캐릭1"]
     drawn.clear()
-    draw_rank_cell(Canvas(300, 80), cell, 0, 0, _NARROW)
+    draw_rank_cells(Canvas(300, 80), [cell], [(0, 0)], _NARROW)
     size = {value: size for value, _, _, size, _ in drawn}
     assert size["친구1"] > size["1억"] and "캐릭1" not in size
 
@@ -78,7 +78,7 @@ def test_the_longest_words_stay_inside_the_cell(monkeypatch, wide):
     boxes = text_boxes(monkeypatch)
     cell = RankCell(100, _LONG, _LONG, "1234억 5678만", tied=True, mine=True)
     width = 362 if wide else _NARROW
-    draw_rank_cell(Canvas(400, 80), cell, 0, 0, width, wide=wide)
+    draw_rank_cells(Canvas(400, 80), [cell], [(0, 0)], width, wide=wide)
     at = {value: box for value, box, _ in boxes}
     assert "1234억 5678만" in at
     assert all(4 <= x1 / 2 and x2 / 2 <= width - 6 for x1, _, x2, _ in at.values())
@@ -110,27 +110,42 @@ def test_picture_is_optional_and_marks_keep_the_height():
 
 @pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize(
-    ("top", "tries", "shown"),
+    ("people", "shown"),
     [
-        (8, 7, "상위 8% · 7번"),
-        (42, 128, "42% · 128번"),
-        (42, 1000, "42% · 999번+"),
-        (100, 128, "상위 99% 초과"),
+        ([(8, 7), (9, 6)], ["상위 8% · 7번", "상위 9% · 6번"]),
+        # 한 칸이라도 넘치면 모두 `상위` 를 뺀다
+        ([(8, 7), (42, 128)], ["8% · 7번", "42% · 128번"]),
+        ([(8, 7), (99, 1000)], ["8% · 7번", "99% · 999번+"]),
+        # 양 끝의 값은 늘 같은 글이고 다른 칸의 꼴을 바꾸지 않는다
+        ([(8, 7), (100, 128)], ["상위 8% · 7번", "상위 99% 초과"]),
+        ([(0, 999), (42, 128)], ["상위 1% 미만", "42% · 128번"]),
     ],
 )
-def test_a_long_luck_drops_words_not_letters(monkeypatch, wide, top, tries, shown):
-    """강화 운의 값이 칸을 넘으면 말줄임표 대신 짧은 글을 쓴다."""
+def test_luck_is_written_one_way_on_a_card(monkeypatch, wide, people, shown):
+    """강화 운의 값은 꼴과 글자 크기가 칸마다 같고, 넘치면 말줄임표 대신 짧은 글을 쓴다(#354)."""
     drawn = texts(monkeypatch)
-    full, *shorter = luck.cell(Luck(100 - top, tries))
-    cell = RankCell(5, "캐릭", "별명", full, shorter=shorter)
+    cells = []
+    for rank, (top, tries) in enumerate(people, 4):
+        value, shorter = luck.cell(Luck(100 - top, tries))
+        cells.append(RankCell(rank, "캐릭", "별명", value, shorter=shorter))
+    if wide:
+        render_rank_page("순위", 20, cells)
+    else:
+        spots = [(i * _NARROW, 0) for i in range(len(cells))]
+        draw_rank_cells(Canvas(500, 80), cells, spots, _NARROW)
+    words = {value: size for value, _, _, size, _ in drawn if "%" in value}
+    assert list(words) == shown and len(set(words.values())) == 1
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_one_long_value_shrinks_them_all(monkeypatch, wide):
+    drawn = texts(monkeypatch)
+    cells = [
+        RankCell(4 + i, "캐릭", "별명", value)
+        for i, value in enumerate(("1억", "1234억 5678만"))
+    ]
+    spots = [(0, 0), (400, 0)]
     width = 362 if wide else _NARROW
-    draw_rank_cell(Canvas(400, 80), cell, 0, 0, width, wide=wide)
-    assert [value for value, *_ in drawn if "%" in value] == [shown]
-
-
-def test_one_digit_of_tries_fits_the_narrow_cell(monkeypatch):
-    drawn = texts(monkeypatch)
-    full, *shorter = luck.cell(Luck(58, 7))
-    cell = RankCell(5, "캐릭", "별명", full, shorter=shorter)
-    draw_rank_cell(Canvas(400, 80), cell, 0, 0, _NARROW)
-    assert "상위 42% · 7번" in {value for value, *_ in drawn}
+    draw_rank_cells(Canvas(800, 80), cells, spots, width, wide=wide)
+    size = {value: size for value, _, _, size, _ in drawn}
+    assert size["1억"] == size["1234억 5678만"]
