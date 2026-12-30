@@ -336,6 +336,7 @@ async def after_key(
 
 async def _join(deps: Deps, interaction: discord.Interaction) -> None:
     from ..news import newcomer  # 비교의 안내도 이 파일을 쓴다
+    from ..settings import notices
 
     stage = await stage_of(deps, interaction)
     if stage is Standing.NO_KEY:  # 그 사이 키를 지웠다
@@ -353,6 +354,8 @@ async def _join(deps: Deps, interaction: discord.Interaction) -> None:
     finally:  # 본인이 화면을 닫았어도 환영은 한다
         if stage is Standing.NOT_JOINED:
             await newcomer.greet(deps, interaction)
+    if stage is Standing.NOT_JOINED and not await notices.show_stops(deps, interaction):
+        await notices.show_next(deps, interaction)
 
 
 async def after_join(deps: Deps, interaction: discord.Interaction) -> None:

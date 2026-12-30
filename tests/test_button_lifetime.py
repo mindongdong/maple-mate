@@ -99,7 +99,9 @@ async def test_my_start_goes_on_after_a_restart(server, account, step):
     server.has_key.add(ME)
     _restart()
     click = await _press(server, Start(server, custom_id=step))
-    assert click.steps[0] == "change" and set(click.steps[1:]) <= {"edit"}
+    screen, told = click.steps[: len(click.steps) - len(click.after)], click.after
+    assert screen[0] == "change" and set(screen[1:]) <= {"edit"}
+    assert len(told) == (step == "mm:start:join")  # 참여한 뒤의 안내(#281)
 
 
 async def test_the_news_opens_the_same_gear_after_a_restart(server, monkeypatch):

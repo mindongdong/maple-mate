@@ -181,6 +181,22 @@ BUTTONS = [
     ),
     # 서버 설정
     Button("mm:server:home", MANAGER, SERVER),
+    Button(
+        "mm:server:quiet",
+        MANAGER,
+        SERVER,
+        (_CHANNELS, "news_state", "news_pending", "notice_state"),
+    ),
+    Button(  # 소식이 꺼져 있던 서버에서 고른다. 켜진 채널을 바꾸면 채널에 올리는 글은 없다
+        "mm:server:news",
+        MANAGER,
+        SERVER,
+        (_CHANNELS, "notice_state"),
+        values=(f"{NEW_CHANNEL}",),
+        before=("mm:server:quiet",),
+        public="새로 켠 소식 채널에 참여자를 한 번 알린다(#286)",
+        members=True,
+    ),
     *(
         Button(
             f"mm:server:{kind}",
@@ -189,7 +205,7 @@ BUTTONS = [
             (_CHANNELS,),
             values=(f"{NEW_CHANNEL}",),
         )
-        for kind in ("news", "notice", "sunday")
+        for kind in ("notice", "sunday")
     ),
     Button("mm:server:graph:off", MANAGER, SERVER, ("notice_state",)),
     Button(

@@ -58,9 +58,11 @@ _OPEN_COOLDOWNS = {
 # ── 스케줄러 열기 ───────────────────────────────────────────────────────────
 
 
-def open_button(label: str = texts.SCHEDULER_OPEN) -> discord.ui.Button:
+def open_button(
+    label: str = texts.SCHEDULER_OPEN, *, primary: bool = False
+) -> discord.ui.Button:
     """스케줄러를 여는 버튼. 봇 DM 에서는 새 메시지로, 서버에서는 누른 사람의 DM 으로 연다."""
-    return button(label, OPEN_ID)
+    return button(label, OPEN_ID, primary=primary)
 
 
 def settings_button(tab: str, label: str) -> discord.ui.Button:

@@ -24,7 +24,7 @@ from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM
 from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.news import service as news
 from maple_mate.scheduler import fetch as scheduler
-from maple_mate.settings import me
+from maple_mate.settings import me, notices
 
 from ..card_helpers import texts as drawn_texts
 from ..compare_helpers import FakeNexon
@@ -132,6 +132,7 @@ def world(seeded, monkeypatch):
             )
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, limits._busy, solo._invited, me._looks
+    kept += (notices._told,)
     for memory in (*kept, brag._posted, scheduler._loaded, scheduler._today):
         memory.clear()
     Press.drawn = drawn_texts(monkeypatch)
@@ -389,7 +390,8 @@ def _press(url: str, button: Button, user: int, place: Place, **kwargs) -> Press
     kwargs = {"values": button.values, "manager": user == FRIEND} | kwargs
     for custom_id in button.before:
         first = find(custom_id)
-        _act(url, Press(custom_id, user, values=first.values, own=True))
+        may = {"values": first.values, "manager": kwargs["manager"]}
+        _act(url, Press(custom_id, user, own=True, **may))
     return _act(url, Press(button.pressed, user, place=place, **kwargs))
 
 
@@ -405,9 +407,12 @@ def _only_mine(press: Press, button: Button) -> None:
     for table, rows in press.changed.items():
         for row in rows:
             if button.who is Who.MANAGER:
-                assert _owners(row) == set(), (table, row)
+                # 소식을 끄면 이 서버의 앞의 값과 보낼 소식도 버린다
+                memory = table in ("news_state", "news_pending")
+                assert memory or _owners(row) == set(), (table, row)
                 if table == "notice_state":  # 이름의 끝이 서버다
-                    assert row["category"] == f"exp-graph:{GUILD}", row
+                    marks = f"exp-graph:{GUILD}", f"news-off:{GUILD}"
+                    assert row["category"] in marks, row
             else:
                 assert _owners(row) == {press.user.id}, (table, row)
             if "guild_id" in row and not button.everywhere:
@@ -518,11 +523,13 @@ def test_a_channel_of_another_server_is_not_picked(world, kind):
 
 def test_a_manager_changes_only_this_server(world):
     """메뉴를 비우면 끈다. 소식을 끄면 이 서버의 앞의 값과 보낼 소식도 버린다. 다른 서버는 그대로다."""
-    silent = {"news": {"news_state", "news_pending"}}
+    silent = {"news": {"news_state", "news_pending", "notice_state"}}
     for kind in ("news", "notice", "sunday"):
         off = Press(f"mm:server:{kind}", FRIEND, own=True, manager=True)
         _act(world, off)
         assert off.changed.keys() == {"channel_settings"} | silent.get(kind, set())
+        for mark in off.changed.pop("notice_state", ()):
+            assert mark["category"] == f"news-off:{GUILD}"
         rows = [row for rows in off.changed.values() for row in rows]
         assert {row["guild_id"] for row in rows} == {GUILD}
 

@@ -2,6 +2,7 @@
 
 봇이 초대된 직후의 환영 메시지(`onboarding/welcome.py`)와 다르다. 환영은 서버마다 한 사람에 한 번이고,
 참여자가 둘이 되는 순간에는 `/비교` 의 두 사람 카드를 서버마다 한 번 붙이고, 그 밖에는 새 친구 카드(#301)를 붙인다.
+채널을 뒤늦게 고른 서버에는 그동안 참여한 친구를 한 장으로 알린다(#286).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from ..compare import data, ids
 from ..compare.context import Context, Screen
 from ..compare.fields import power
 from ..dependencies import Deps
+from ..registration.participants import participant_ids
 from ..registration.realm import Realm
 from . import service
 from .broadcast import _send
@@ -33,6 +35,9 @@ _CARD_LIMIT = 5.0  # 새 친구 카드를 기다리는 시간(초, 임시값). �
 _SMILE = "E02"  # 걷기, 점프, 서기가 모두 웃는 얼굴이다 (DESIGN.md 의 `자세와 표정`)
 # 키를 삭제하면 환영한 기록도 지워진다. 지우고 다시 참여하기를 되풀이해도 채널에는 하루 한 번만 올린다.
 _ONCE_A_DAY = cooldowns.ComponentCooldown(86400.0)
+# 껐다 켜기를 되풀이해도 채널의 첫 글은 하루 한 번이다.
+_OPENED_TODAY = cooldowns.ComponentCooldown(86400.0, key=cooldowns.per_guild)
+_NAMES = 3  # 첫 글에 이름을 모두 적는 인원
 
 
 async def greet(deps: Deps, interaction: discord.Interaction) -> None:
@@ -52,11 +57,7 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
     channels = await service.enabled_channels(sf, guild_id)
     if not channels:
         return
-    try:
-        pair = await _first_pair(deps, interaction)
-    except Exception:  # 카드 때문에 환영을 버리지 않는다
-        log.warning("첫 비교 카드를 그리지 못함 (guild=%s)", guild_id, exc_info=True)
-        pair = None
+    pair = await _try_first_pair(deps, interaction)
     if (
         again and pair is None
     ):  # 첫 비교 카드는 서버에 한 번뿐이라 그날 다시 온 사람이어도 올린다
@@ -81,6 +82,43 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
             ((_FILE, screen.picture),),
             ids.compare_id("power", world),
         )
+    await _send(interaction.client, deps, channels, [message])
+
+
+async def open_channel(deps: Deps, interaction: discord.Interaction) -> None:
+    """소식이 올라가지 않던 서버에서 방금 고른 채널의 첫 글(#286). 실패해도 고른 채널은 그대로다."""
+    try:
+        await _open_channel(deps, interaction)
+    except Exception:
+        log.exception("소식 채널의 첫 글 실패 (guild=%s)", interaction.guild_id)
+
+
+async def _open_channel(deps: Deps, interaction: discord.Interaction) -> None:
+    sf, guild = deps.session_factory, interaction.guild
+    if not await service.enabled_channels(sf, guild.id):  # 고른 채널이 거절됐다
+        return
+    people = await data.participants(deps, guild)
+    here = {p.discord_user_id: p.owner for world in people.values() for p in world}
+    joined = await participant_ids(sf, guild.id)
+    names = [safe_name(here[user]) for user in joined if user in here]
+    if not names or _OPENED_TODAY.retry_after(interaction) is not None:
+        return
+    if len(names) > _NAMES:
+        who = texts.NEWS_OPENED_MANY.format(name=names[0], count=len(names) - 1)
+    else:
+        listed = ", ".join(f"{name} 님" for name in names)
+        who = texts.NEWS_OPENED_WHO.format(names=listed)
+    world, screen = await _try_first_pair(deps, interaction) or (None, None)
+    message = Message(
+        texts.NEWS_OPENED,
+        (who, texts.NEWS_OPENED_PAIR) if screen else (who,),
+        screen and screen.as_of,
+        ((_FILE, screen.picture),) if screen else (),
+        ids.compare_id("power", world),
+        bundled=True,
+    )
+    # 그리는 사이 채널을 또 바꿨을 수 있다
+    channels = await service.enabled_channels(sf, guild.id)
     await _send(interaction.client, deps, channels, [message])
 
 
@@ -139,6 +177,18 @@ async def _own_card(
         motion=motion,
     )
     return got.at, card
+
+
+async def _try_first_pair(
+    deps: Deps, interaction: discord.Interaction
+) -> tuple[Realm, Screen] | None:
+    """`_first_pair`. 카드 때문에 글을 버리지 않는다."""
+    try:
+        return await _first_pair(deps, interaction)
+    except Exception:
+        guild_id = interaction.guild_id
+        log.warning("첫 비교 카드를 그리지 못함 (guild=%s)", guild_id, exc_info=True)
+        return None
 
 
 async def _first_pair(

@@ -23,7 +23,7 @@ from maple_mate.metrics import service as metrics
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import fetch as scheduler
-from maple_mate.settings import me
+from maple_mate.settings import me, notices
 
 from ..card_helpers import texts as drawn_texts
 from ..compare_helpers import attempt, custom_ids
@@ -208,6 +208,7 @@ def forgotten(monkeypatch):
     """간격과 하루 한도를 없애고, 메모리에 둔 값을 비운다."""
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, data._locks, limits._busy, solo._invited
+    kept += (notices._told,)
     for memory in (*kept, brag._posted, me._looks, scheduler._loaded, scheduler._today):
         memory.clear()
     metrics._followed.clear()
@@ -242,6 +243,11 @@ async def everyone_joins(w: Walk) -> None:
         [[card]] = [_files(m) for m in cards]
         kind = "first-pair" if n == 2 else "newcomer"
         assert card.filename.startswith(kind), f"{n}명째의 카드"
+        # 카드와 환영 다음에 본인만 보는 안내 한 장
+        assert done.messages[-1][0] == "본인만"
+        assert done.labels == ["DM에서 스케줄러 열기", "내 설정"]
+        opened = await w.press("mm:sch:open", user, own=True)
+        assert opened.public == [] and opened.labels == ["DM으로 가기"]
 
 
 async def everyone_compares(w: Walk) -> None:

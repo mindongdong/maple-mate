@@ -1,4 +1,5 @@
-"""새 친구 환영 (#175, #301) — 처음 참여할 때 새 친구 카드, 둘이 되면 첫 비교 카드. 디스코드·넥슨·DB 는 가짜다.
+"""새 친구 환영 (#175, #301) — 처음 참여할 때 새 친구 카드, 둘이 되면 첫 비교 카드. 뒤늦게 고른 채널의 첫 글(#286).
+디스코드·넥슨·DB 는 가짜다.
 
 한 번만 적는 SQL 은 `tests/db/test_news_newcomer.py` 가 실제 Postgres 에서 본다.
 """
@@ -17,6 +18,7 @@ from maple_mate.compare.fields import power
 from maple_mate.news import newcomer, service
 from maple_mate.onboarding import start
 from maple_mate.registration.realm import Realm
+from maple_mate.settings import server as settings
 
 from .compare_helpers import CHANNEL_ID, GUILD_ID, custom_ids
 from .news_helpers import news_in
@@ -49,6 +51,32 @@ class News:
             self.first_pairs.add(guild_id)
             return new
 
+        async def enable_channel(sf, guild_id, channel_id):
+            self.channels = [(guild_id, channel_id)]
+
+        async def disable_channel(sf, guild_id):
+            self.channels = []
+
+        async def participant_ids(sf, guild_id):
+            """참여를 누른 순서."""
+            targets = [t for ts in server.targets.values() for t in ts]
+            return list(dict.fromkeys(t.discord_user_id for t in targets))
+
+        newcomer._OPENED_TODAY._buckets.clear()
+        for cooldown in settings._COOLDOWNS.values():
+            cooldown._buckets.clear()
+        server.guild.me = None
+        server.guild.get_channel = {
+            CHANNEL_ID: SimpleNamespace(
+                id=CHANNEL_ID,
+                type=discord.ChannelType.text,
+                mention=f"<#{CHANNEL_ID}>",
+                permissions_for=lambda me: discord.Permissions.all(),
+            )
+        }.get
+        monkeypatch.setattr(service, "enable_channel", enable_channel)
+        monkeypatch.setattr(service, "disable_channel", disable_channel)
+        monkeypatch.setattr(newcomer, "participant_ids", participant_ids)
         monkeypatch.setattr(service, "enabled_channels", enabled_channels)
         monkeypatch.setattr(service, "welcome", welcome)
         monkeypatch.setattr(service, "mark_first_pair", mark_first_pair)
@@ -67,6 +95,15 @@ class News:
         click.user.display_name = name
         click.client.get_channel = self.get_channel
         await start.handle_component(click)
+        return click
+
+    async def press(self, custom_id, *values, at=0.0, **kwargs) -> Start:
+        """서버 관리 권한자가 채널을 공개된 환영 메시지에서 고르거나 소식을 끈다."""
+        kwargs = {"ephemeral": False, "manager": True, "at": at} | kwargs
+        click = Start(self.server, 1, custom_id, **kwargs)
+        click.data["values"] = [str(value) for value in values]
+        click.client.get_channel = self.get_channel
+        await settings.handle_component(click)
         return click
 
     @property
@@ -404,3 +441,146 @@ async def test_closing_my_screen_does_not_cancel_the_welcome(server, news, monke
     assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
     assert _text((await news.join()).log[0][1])
     assert len(news.sent) == 1
+
+
+# ── 뒤늦게 고른 채널의 첫 글 (#286) ─────────────────────────────────────────
+
+NEWS, QUIET = settings.NEWS_ID, "mm:server:quiet"
+OPENED = "이제 이 채널에 소식을 올려요"
+
+
+@pytest.fixture
+def late(news):
+    """채널을 고르지 않은 서버."""
+    news.channels = []
+    return news
+
+
+@pytest.mark.parametrize(
+    ("count", "who"),
+    [
+        (1, "별명1 님이"),
+        (3, "별명1 님, 별명2 님, 별명3 님이"),
+        (4, "별명1 님 외 3명이"),
+        (20, "별명1 님 외 19명이"),
+    ],
+)
+async def test_a_late_channel_hears_who_is_here(server, late, count, who):
+    server.fill(count)
+    clicked = await late.press(NEWS, CHANNEL_ID)
+    assert _text(clicked.log[0][1]) == f"이제 <#{CHANNEL_ID}>에 소식을 올려요"
+    assert late.lines == [(OPENED, f"지금 {who} 참여하고 있어요", 0)]
+    [message] = late.sent
+    assert len(message["embeds"]) == 1 and "content" not in message  # 안내는 임베드다
+    assert custom_ids(message) == {
+        "비교하기": "mm:compare:power:-",
+        "내 설정": "mm:me:home",
+    }
+
+
+async def test_nobody_here_is_quiet(server, late):
+    await late.press(NEWS, CHANNEL_ID)
+    assert late.channels and late.sent == []
+    await late.join()  # 하루 한 번은 올린 것만 센다
+    await late.press(QUIET, at=5)
+    await late.press(NEWS, CHANNEL_ID, at=10)
+    assert [title for title, *_ in late.lines] == ["민지 님이 참여했어요", OPENED]
+
+
+async def test_two_friends_get_the_card_they_missed(server, late):
+    server.fill(1)
+    await late.join()
+    assert late.sent == []
+    await late.press(NEWS, CHANNEL_ID)
+    who = "지금 별명1 님, 별명9 님이 참여하고 있어요"
+    assert late.lines == [(OPENED, f"{who}\n이제 둘이 비교할 수 있어요", 1)]
+    [message] = late.sent
+    assert _files(message) == ["first-pair.gif"]
+    [embed] = message["embeds"]
+    assert embed.image.url == "attachment://first-pair.gif"
+    assert "NEXON Open API" in embed.footer.text
+    assert custom_ids(message)["비교하기"] == "mm:compare:power:main"
+    assert late.first_pairs == {GUILD_ID}
+    # 그 뒤에 다시 둘이 되어도 첫 비교 카드는 또 올라오지 않는다
+    _leave(server, 1)
+    server.has_key.add(30)
+    await late.join(30, "하늘")
+    assert late.lines[1:] == [("하늘 님이 참여했어요", LINE, 1)]
+
+
+async def test_an_outage_keeps_the_first_card_for_later(server, late):
+    server.fill(2)
+    server.nexon.fail |= {"o1": "OPENAPI00001", "o2": "OPENAPI00001"}
+    await late.press(NEWS, CHANNEL_ID)
+    who = "지금 별명1 님, 별명2 님이 참여하고 있어요"
+    assert late.lines == [(OPENED, who, 0)] and late.first_pairs == set()
+
+
+async def test_the_first_post_is_once_a_day(server, late):
+    server.fill(3)
+    await late.press(NEWS, CHANNEL_ID)
+    await late.press(NEWS, CHANNEL_ID, at=5)  # 이미 켜진 채널
+    for at in (10, 20):  # 껐다 켜기를 되풀이한다
+        await late.press(QUIET, at=at)
+        await late.press(NEWS, CHANNEL_ID, at=at + 5)
+    assert len(late.sent) == 1
+    await late.press(QUIET, at=90_000)
+    await late.press(NEWS, CHANNEL_ID, at=90_005)
+    assert len(late.sent) == 2
+
+
+async def test_a_refused_pick_does_not_use_up_the_day(server, late):
+    server.fill(3)
+    await late.press(NEWS, 777)
+    await late.press(NEWS, CHANNEL_ID, manager=False)
+    assert late.channels == [] and late.sent == []
+    await late.press(NEWS, CHANNEL_ID, at=5)
+    assert len(late.sent) == 1
+
+
+async def test_who_left_the_server_is_not_counted(server, late):
+    server.fill(5)
+    del server.members[1], server.members[4]
+    server.members[2] = "@everyone **<@1>**"
+    await late.press(NEWS, CHANNEL_ID)
+    [message] = late.sent
+    [embed] = message["embeds"]
+    assert "@everyone" not in embed.description and r"\<@1>" in embed.description
+    assert embed.description.count("님") == 3
+    allowed = message["allowed_mentions"]
+    assert (allowed.everyone, allowed.users, allowed.roles) == (False, False, False)
+
+
+async def test_a_post_that_fails_leaves_the_channel_picked(
+    server, late, monkeypatch, caplog
+):
+    server.fill(3)
+    late.broken = True
+    clicked = await late.press(NEWS, CHANNEL_ID)
+    assert late.channels == [(GUILD_ID, CHANNEL_ID)] and late.sent == []
+    assert clicked.steps == ["send"] and "소식을 올려요" in _text(clicked.result)
+    await late.press(QUIET, at=5)
+    monkeypatch.setattr(newcomer.data, "participants", None)
+    clicked = await late.press(NEWS, CHANNEL_ID, at=10)
+    assert late.channels and clicked.steps == ["send"]
+    assert "소식 채널의 첫 글 실패" in caplog.text
+
+
+async def test_the_post_goes_to_the_channel_picked_last(server, late, monkeypatch):
+    """둘의 카드를 그리는 사이 관리자가 채널을 또 바꿨다."""
+    server.fill(2)
+
+    async def slow(deps, interaction):
+        late.channels = [(GUILD_ID, 900)]
+
+    monkeypatch.setattr(newcomer, "_try_first_pair", slow)
+    seen = []
+    send = newcomer._send
+
+    async def spy(bot, deps, channels, messages):
+        seen.extend(channels)
+        return await send(bot, deps, channels, messages)
+
+    monkeypatch.setattr(newcomer, "_send", spy)
+    await late.press(NEWS, CHANNEL_ID)
+    assert seen == [(GUILD_ID, 900)]

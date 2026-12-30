@@ -162,6 +162,53 @@ def test_turning_a_stopped_channel_off_leaves_nothing_to_tell(user_db):
     assert bot(user_db, lambda sf: news.is_stopped(sf, GUILD)) is False
 
 
+# ── 채널을 고른 적 없는 서버 (#273) ─────────────────────────────────────────
+
+
+def _unset(url: str) -> bool:
+    return bot(url, lambda sf: news.channel_unset(sf, GUILD))
+
+
+def test_a_server_that_never_picked_is_unset_once_someone_joins(user_db):
+    settings = {"guild_id": GUILD, "channel_id": 5, "notice_alert": True}
+    insert(user_db, "channel_settings", [settings])  # 공지만 켰다
+    _on(user_db, (OTHER_GUILD, 6))
+    assert _unset(user_db) is False  # 참여자가 없다
+    add_profile(user_db, ME)
+    join(user_db, (OTHER_GUILD, ME))
+    assert _unset(user_db) is False
+    join(user_db, (GUILD, ME))
+    assert _unset(user_db) is True
+    assert bot(user_db, lambda sf: news.channel_unset(sf, OTHER_GUILD)) is False
+    fetch(user_db, "UPDATE user_profile SET key_invalid_at = now() RETURNING 1")
+    assert _unset(user_db) is False  # 비교와 소식에 나올 사람이 없다
+
+
+@pytest.mark.parametrize("off", ["켜짐", "멈춤", "비공개", "고르지 않음"])
+def test_turning_the_news_off_is_remembered(user_db, off):
+    """`소식 없이 쓰기` 와 서버 설정의 빈 메뉴가 부르는 것이 같다. 표시는 DB 에 있어 다시 켜도 남는다."""
+    add_profile(user_db, ME)
+    join(user_db, (GUILD, ME), (OTHER_GUILD, ME))
+    if off != "고르지 않음":
+        _on(user_db, (GUILD, 5))
+    if off == "멈춤":
+        bot(user_db, lambda sf: news.stop_channel(sf, GUILD, 5))
+    if off == "비공개":
+        fetch(user_db, "UPDATE channel_settings SET news_private = true RETURNING 1")
+    assert _unset(user_db) is (off == "고르지 않음")
+    for _ in range(2):  # 두 번 눌러도 같다
+        bot(user_db, lambda sf: news.disable_channel(sf, GUILD))
+        assert _unset(user_db) is False
+    assert not bot(user_db, lambda sf: news.is_stopped(sf, GUILD))
+    assert not bot(user_db, lambda sf: news.needs_channel(sf, GUILD))
+    assert bot(user_db, lambda sf: news.channel_unset(sf, OTHER_GUILD)) is True
+
+    bot(user_db, lambda sf: news.enable_channel(sf, GUILD, 7))
+    assert bot(user_db, news.enabled_channels) == [(GUILD, 7)]
+    bot(user_db, lambda sf: news.stop_channel(sf, GUILD, 7))  # 다시 고른 뒤 막혔다
+    assert bot(user_db, lambda sf: news.is_stopped(sf, GUILD)) is True
+
+
 def test_the_job_stops_one_server_and_the_other_goes_on(user_db, monkeypatch):
     monkeypatch.setattr(daily, "due", lambda now, last: False)
     for user, ocid in ((ME, "me"), (FRIEND, "friend")):

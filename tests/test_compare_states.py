@@ -492,6 +492,17 @@ async def test_who_turned_luck_off_is_told_how_to_turn_it_on(
     assert now["전투력"].startswith(start)
 
 
+async def test_items_of_two_friends_open_from_the_notice(server):
+    """끈 내가 남 둘의 카드에서 받은 안내. `아이템` 에 나까지 담으면 셋이라 다른 화면이 열린다."""
+    server.fill(3)
+    server.luck_off = {1}
+    click = await _press(server, 1, "mm:pair:luck:-:2.3", opened_by=2)
+    item = custom_ids(click.result)["아이템"]
+    assert item == "mm:item:pair:luck:-:2.3:weapon"
+    opened = await _press(server, 1, item, at=60)
+    assert files(opened.result) and "돌아가기" in custom_ids(opened.result)
+
+
 async def test_turning_luck_off_changes_no_other_field(server):
     server.fill(3)
     server.luck_off = {1, 2}

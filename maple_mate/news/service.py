@@ -46,6 +46,7 @@ from .daily import HOUR, JUDGED, KINDS, LISTED, Feat
 from .models import (
     FIRST_PAIR_KEY,
     GRAPH_KEY,
+    NEWS_OFF_KEY,
     GuildWelcome,
     NewsBest,
     NewsCardDay,
@@ -254,6 +255,19 @@ async def needs_channel(session_factory: SessionFactory, guild_id: int) -> bool:
         return row.first() is not None
 
 
+async def channel_unset(session_factory: SessionFactory, guild_id: int) -> bool:
+    """참여자는 있는데 소식 채널을 고른 적도, 소식을 끈 적도 없는 서버인지(#273)."""
+    picked = select(ChannelSettings.channel_id).where(
+        ChannelSettings.guild_id == guild_id, ChannelSettings.news_alert.is_(True)
+    )
+    off = select(NoticeState.category).where(
+        NoticeState.category == f"{NEWS_OFF_KEY}{guild_id}"
+    )
+    unset = ~picked.exists() & ~off.exists() & participants(guild_id).exists()
+    async with session_factory() as session:
+        return bool(await session.scalar(select(unset)))
+
+
 async def stop_channel(
     session_factory: SessionFactory, guild_id: int, channel_id: int
 ) -> None:
@@ -333,7 +347,10 @@ async def _forget_if_silent(session_factory: SessionFactory, guild_id: int) -> N
 async def disable_channel(
     session_factory: SessionFactory, guild_id: int, channel_id: int | None = None
 ) -> bool:
-    """소식 끄기. 채널을 비우면 서버 전체다. 켜져 있던 채널(멈춘 것 포함)이면 True."""
+    """소식 끄기. 켜져 있던 채널(멈춘 것 포함)이면 True.
+
+    채널을 비우면 서버 전체이고, 소식 없이 쓰기로 한 서버로 적는다(#273).
+    """
     stmt = update(ChannelSettings).where(
         ChannelSettings.guild_id == guild_id, ChannelSettings.news_alert.is_(True)
     )
@@ -343,6 +360,12 @@ async def disable_channel(
         result = await session.execute(
             stmt.values(news_alert=False, news_stopped_at=None)
         )
+        if channel_id is None:
+            await session.execute(
+                pg_insert(NoticeState)
+                .values(category=f"{NEWS_OFF_KEY}{guild_id}")
+                .on_conflict_do_nothing()
+            )
         await session.commit()
     await _forget_if_silent(session_factory, guild_id)
     return (result.rowcount or 0) > 0
