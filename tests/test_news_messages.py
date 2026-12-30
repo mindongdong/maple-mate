@@ -515,7 +515,12 @@ async def test_daily_card_failure_falls_back_to_text(monkeypatch):
 
 
 def test_three_daily_cheers_take_turns():
-    for cheers in (messages.texts.DAILY_CHEERS, messages.texts.DAILY_SPILLED_CHEERS):
+    words = messages.texts
+    for cheers in (
+        words.DAILY_CHEERS,
+        words.DAILY_SPILLED_CHEERS,
+        words.DAILY_POWER_CHEERS,
+    ):
         assert len(set(cheers)) == 3
 
 
@@ -623,6 +628,80 @@ async def test_spilled_card_failure_falls_back_to_text(monkeypatch):
         "친구 1명의 소식을 모았어요",
         "민지 님: 서준 님을 역전 · 22성 성공",
     ]
+
+
+# ── 전투력 역전 (#285) ──────────────────────────────────────────────────────
+
+
+def _passed(*others, name="민지", more=(), **kwargs) -> Person:
+    return _busy(name, ("power_overtake", others), *more, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("others", "title"),
+    [
+        (("s",), "민지 님이 서준 님의 전투력을 앞질렀어요"),
+        (("s", "d"), "민지 님이 서준 님 외 1명의 전투력을 앞질렀어요"),
+    ],
+)
+async def test_power_overtake_text(others, title):
+    message = await _daily(_passed(*others))
+    assert _sent(message) == f"**{title}**\n서준 님, 다시 따라잡을 수 있어요!\n{AS_OF}"
+    assert message.compare == "mm:compare:power:main" and message.silent
+
+
+async def test_power_overtake_with_other_records():
+    alone = await _daily(_passed("s", more=[("power", 500_000_000)]))
+    assert alone.title == "민지 님이 새 기록을 2개나 세웠어요"
+    assert alone.lines == ("함께 축하해 주세요!",)
+    two = await _daily(_passed("s"), _person("하늘"))
+    assert two.title == "친구 2명이 새 기록을 세웠어요"
+    assert two.lines == ("민지, 하늘 님을 함께 축하해 주세요!",)
+    # 비교하기는 전투력 역전이 든 날에만 전투력 화면을 연다
+    assert alone.compare == two.compare == "mm:compare:power:main"
+    assert (await _daily(_person("하늘"))).compare == "mm:compare:level:main"
+    spilled = await _daily(_passed("s", more=[("star", 22)]))
+    assert spilled.title == "친구 1명의 소식을 모았어요"
+
+
+async def test_power_overtake_card_is_rows(monkeypatch):
+    """상대 이름이 든 긴 글은 전신 카드에 다 들어가지 않는다."""
+    drawn = []
+
+    def render(stars, *, badge, rows):
+        drawn.append((stars, rows))
+        return b"PNG"
+
+    monkeypatch.setattr(messages, "render_daily", render)
+    await _daily(_passed("s"))
+    await _daily(_passed("s", "d"), _person("하늘"))
+    [([alone], one), ([first, second], two)] = drawn
+    assert one and two
+    assert list(alone.feats) == ["전투력으로 서준 님을 역전"]
+    assert list(first.feats) == ["전투력으로 서준 님 외 1명을 역전"]
+    assert list(second.feats) == ["Lv.288"]
+
+
+async def test_power_overtake_without_a_card(monkeypatch):
+    monkeypatch.setattr(messages, "render_daily", _broken)
+    alone = await _daily(_passed("s"))
+    assert [alone.title, *alone.lines] == [
+        "민지 님이 서준 님의 전투력을 앞질렀어요",
+        "서준 님, 다시 따라잡을 수 있어요!",
+    ]
+    two = await _daily(_passed("s"), _person("하늘"))
+    assert list(two.lines) == [
+        "민지 님 전투력으로 서준 님을 역전",
+        "하늘 님 Lv.288",
+    ]
+
+
+async def test_power_overtake_names_are_only_letters():
+    friends = {"s": ("**{name}** <@1>", "캐릭s")}
+    message = await _daily(_passed("s", name="{who} @everyone", friends=friends))
+    assert "{who}" in message.title and "@everyone" not in message.title
+    for text in (message.title, message.lines[0]):
+        assert r"\*\*{name}\*\* \<@1>" in text
 
 
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────

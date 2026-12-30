@@ -174,8 +174,13 @@ async def test_warm_equipment_is_the_calculated_preset_without_a_call(server):
 async def test_giving_up_the_calculation_shows_what_is_worn(server):
     server.fill(1)
     _dress(server, "o1")
-    server.nexon.power["o1"] *= 3  # 점검에 걸린다
     await _warm(server)
+    assert data._values["power", "o1"].value.estimated
+    server.nexon.power["o1"] *= 3  # 점검에 걸린다
+    _age(41)
+    await _warm(server)
+    # 7일 최고값으로 대신했다는 표시. 일일 소식이 이 값을 최고값으로 적지 않는다 (#285)
+    assert not data._values["power", "o1"].value.estimated
     called = server.nexon.total
     assert _shown(await _load(server)) == FARM
     assert server.nexon.total == called
@@ -214,6 +219,7 @@ async def test_half_the_materials_keep_the_preset_but_not_the_equipment(
     await _half(server, monkeypatch, 41)
     power = data._values["power", "o1"].value
     assert (power.preset, power.preset_at, power.worn) == (2, first.preset_at, None)
+    assert first.estimated and not power.estimated
     assert data._values["item", "o1"].value is before.value
     called = server.nexon.total
     assert _shown(await _load(server)) == BOSS

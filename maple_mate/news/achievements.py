@@ -56,9 +56,4 @@ def reached(rule: Rule, best: int | None, now: int) -> int | None:
     return top if top > best else None
 
 
-def level_reached(best: int | None, level: int, level_from: int) -> int | None:
-    """레벨 업적. level_from(레벨업 소식이 나가는 레벨)부터는 그 소식이 대신한다."""
-    return None if level >= level_from else reached(RULES["level"], best, level)
-
-
 RULES = load(Path(__file__).with_name("achievements.toml"))

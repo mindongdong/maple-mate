@@ -3,7 +3,7 @@
 15분마다 참여자의 현재 경험치를 직전 확인과 비교해, 소식이 생긴 서버의 채널에 보낸다.
 확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서, 넥슨 장애 동안의 변화는 복구 뒤 첫 확인에서
 한 메시지로 묶인다. 같은 확인에서 참여자의 강화 이력도 받아 성공·레전드리·파괴를 함께 보낸다(#125).
-레벨업과 업적은 여기서 보내지 않고, 10시 이후의 첫 확인이 끝에서 일일 소식으로 모아 보낸다(#126).
+레벨업, 기록, 전투력 역전은 여기서 보내지 않고, 10시 이후의 첫 확인이 끝에서 일일 소식으로 모아 보낸다(#126).
 """
 
 from __future__ import annotations
@@ -52,8 +52,6 @@ from .rules import (
 log = logging.getLogger(__name__)
 
 MIN_MEMBERS = 2
-# 레벨업을 알리기 시작하는 레벨. 챌린저스는 시즌 서버라 285 를 넘는 사람이 적다.
-LEVEL_FROM = {Realm.MAIN: 285, Realm.CHALLENGERS: 280}
 FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
 _CHUNK_TIMEOUT = 30.0
@@ -524,7 +522,7 @@ async def collect(bot: discord.Client, deps: Deps) -> list[GuildPlan]:
 async def run_daily(
     bot: discord.Client, deps: Deps, check: Check, asked: Collection[str]
 ) -> None:
-    """새로 이룬 레벨과 업적을 서버마다 한 메시지로 보낸다.
+    """새로 이룬 레벨과 기록, 전투력 역전을 서버마다 한 메시지로 보낸다.
 
     asked = 이번 확인에서 이미 조회한 캐릭터. 비교 상대가 없어 빠진 캐릭터만 더 조회한다.
     """
@@ -549,10 +547,11 @@ async def run_daily(
     feats: dict[int, list[daily.Feat]] = {}
     for (guild_id, realm), team in teams.items():
         for ocid in (t.ocid for t in team if t.ocid in values):
-            new = daily.judge(bests.get(ocid, {}), values[ocid], LEVEL_FROM[realm])
+            new = daily.judge(bests.get(ocid, {}), values[ocid])
             feats.setdefault(guild_id, []).extend(
                 daily.Feat(realm, ocid, kind, value) for kind, value in new.items()
             )
+        feats.setdefault(guild_id, []).extend(_overtakes(realm, team, bests, values))
     # 발송이 실패하거나 봇이 다시 떠도 같은 소식을 되풀이하지 않도록 먼저 저장한다.
     await service.save_daily(sf, check.now, values, feats, keep=targets)
 
@@ -575,6 +574,25 @@ async def run_daily(
     log.info("일일 소식: 캐릭터 %d · 발송 %d", len(values), sent)
 
 
+def _overtakes(
+    realm: Realm,
+    team: Sequence[Target],
+    bests: Mapping[str, Mapping[str, int]],
+    values: Mapping[str, Mapping[str, int]],
+) -> list[daily.Feat]:
+    """한 서버·한 월드의 전투력 역전 (#285). bests 는 이번 값을 반영하기 전의 최고값이다."""
+    before = {
+        t.ocid: b["power"] for t in team if "power" in (b := bests.get(t.ocid, {}))
+    }
+    after = {
+        o: max(old, values.get(o, {}).get("power", 0)) for o, old in before.items()
+    }
+    return [
+        daily.Feat(realm, ocid, daily.POWER_OVERTAKE, others=others)
+        for ocid, others in daily.power_overtakes(before, after).items()
+    ]
+
+
 async def _daily_values(
     deps: Deps, targets: Sequence[Target], current: Mapping[str, service.Current]
 ) -> dict[str, dict[str, int]]:
@@ -587,7 +605,11 @@ async def _daily_values(
     for target in targets:
         # `/비교` 가 미리 받아 둔 값이 있으면 넥슨을 부르지 않는다. 두 화면의 숫자도 같다.
         got = await compare_data.refresh(deps, Player(**vars(target)), "power")
-        if isinstance(got.value, compare_data.Power):
+        if not isinstance(got.value, compare_data.Power):
+            continue
+        # 계산하지 못해 7일 최고값으로 대신한 날은 받지 못한 것으로 본다. 그 값이 첫 최고값이 되면, 계산이
+        # 돌아온 날 강해지지 않은 사람의 소식이 나온다. 챌린저스는 늘 7일 최고값이라 섞이지 않는다.
+        if got.value.estimated or is_challengers(target.world):
             values[target.ocid]["power"] = got.value.value
     return values
 
@@ -608,6 +630,7 @@ async def _daily_messages(
             continue
         team, names = await member_targets(deps, guild, realm)
         own = await _settle(deps, guild.id, own, team)
+        own = _still_ahead(own, names, bests)
         nicknames = {t.ocid: t.nickname for t in team}
         stars = daily.arrange(feat for feat in own if feat.ocid in names)
         if not stars:
@@ -631,6 +654,31 @@ async def _daily_messages(
     return messages
 
 
+def _still_ahead(
+    feats: Sequence[daily.Feat],
+    names: Collection[str],
+    bests: Mapping[str, Mapping[str, int]],
+) -> list[daily.Feat]:
+    """전투력 역전의 상대를 지금 참여 중이고 여전히 뒤에 있는 사람으로 줄인다. 남지 않는 줄은 버린다.
+
+    못 보내 하루 묵은 줄은 그사이 상대가 다시 앞질렀을 수 있다.
+    """
+
+    def power(ocid: str) -> int:
+        return bests.get(ocid, {}).get("power", 0)
+
+    kept = []
+    for feat in feats:
+        if feat.kind == daily.POWER_OVERTAKE:
+            mine = power(feat.ocid)
+            left = [o for o in feat.others if o in names and power(o) < mine]
+            if not left:
+                continue
+            feat = replace(feat, others=tuple(left))
+        kept.append(feat)
+    return kept
+
+
 async def _settle(
     deps: Deps, guild_id: int, feats: Sequence[daily.Feat], team: Sequence[Target]
 ) -> list[daily.Feat]:
@@ -647,7 +695,7 @@ async def _settle(
     owners = await service.owners(sf, seats, ocids)
     switches = await service.enhance_switches(sf, guild_id)
 
-    settled = [feat for feat in feats if feat.kind in daily.KINDS]
+    settled = [feat for feat in feats if feat.kind in daily.JUDGED]
     for feat in spilled:
         uid = owners.get(feat.ocid)
         if uid is None:

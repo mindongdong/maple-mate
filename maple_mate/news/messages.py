@@ -35,7 +35,7 @@ from ..compare.ids import compare_id
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
 from . import enhance
-from .daily import INSTANT, Feat
+from .daily import INSTANT, POWER_OVERTAKE, Feat
 from .enhance import FeatKind
 from .rules import Entry, Event, Kind, ranking
 from .service import Current
@@ -116,8 +116,9 @@ _FEATS: dict[str, Callable[[int], str]] = {
     FeatKind.LEGEND.value: lambda value: texts.NEWS_LEGEND_LABEL,
     FeatKind.DESTROY.value: lambda value: texts.NEWS_DESTROY_CARD.format(star=value),
 }
-# 하루 상한을 넘친 순위 소식 (#128)
+# 상대가 있는 일. 전투력 역전(#285)과 하루 상한을 넘친 순위 소식(#128)
 _RACES = {
+    POWER_OVERTAKE: texts.DAILY_POWER,
     Kind.OVERTAKE.value: texts.DAILY_OVERTAKE,
     Kind.RECLAIM.value: texts.DAILY_RECLAIM,
     Kind.APPROACH.value: texts.DAILY_APPROACH,
@@ -421,7 +422,7 @@ class Person:
     nickname: str  # 별명을 카드에 그릴 수 없을 때 대신 쓴다
     image_url: str | None
     feats: Sequence[Feat]
-    # 넘친 순위 소식의 상대: ocid → (서버 별명, 캐릭터)
+    # 전투력 역전과 넘친 순위 소식의 상대: ocid → (서버 별명, 캐릭터)
     friends: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     def labels(self, *, drawn: bool = False) -> tuple[list[str], str]:
@@ -442,6 +443,10 @@ class Person:
     def _label(self, feat: Feat, drawn: bool) -> str:
         if feat.kind not in _RACES:
             return _FEATS[feat.kind](feat.value)
+        return _RACES[feat.kind].format(who=self.who(feat, drawn=drawn))
+
+    def who(self, feat: Feat, *, drawn: bool = False) -> str:
+        """상대를 적은 글: "서준 님", "서준 님 외 1명"."""
         name, nickname = self.friends[feat.others[0]]
         if drawn:
             canvas = Canvas(1, 1)
@@ -451,7 +456,7 @@ class Person:
             name = safe_name(name)
         rest = len(feat.others) - 1
         who = texts.DAILY_WHO_MORE if rest else texts.DAILY_WHO
-        return _RACES[feat.kind].format(who=who.format(name=name, count=rest))
+        return who.format(name=name, count=rest)
 
 
 async def _daily_card(
@@ -482,13 +487,20 @@ async def build_daily(
     """
     names = [safe_name(person.name) for person in people]
     top = people[0]
-    spilled = any(feat.kind in INSTANT for person in people for feat in person.feats)
+    kinds = {feat.kind for person in people for feat in person.feats}
+    spilled = not kinds.isdisjoint(INSTANT)
+    # 한 사람이 전투력 역전 하나만 이룬 날 (#285)
+    overtook = len(people) == 1 and kinds == {POWER_OVERTAKE}
     if spilled:
         title = texts.DAILY_SPILLED.format(count=len(people))
     elif len(people) > 1:
         title = texts.DAILY_MANY.format(count=len(people))
     elif len(top.feats) > 1:
         title = texts.DAILY_ONE_MANY.format(name=names[0], count=len(top.feats))
+    elif overtook:
+        title = texts.DAILY_POWER_OVERTAKE.format(
+            name=names[0], who=top.who(top.feats[0])
+        )
     else:
         title = texts.DAILY_ONE.format(name=names[0], feat=top.line())
 
@@ -501,12 +513,18 @@ async def build_daily(
         )
     elif place is not None and place <= len(texts.DAILY_PLACES):
         second = texts.DAILY_PLACES[place - 1]
+    elif overtook:
+        other, _ = top.friends[top.feats[0].others[0]]
+        cheer = random.choice(texts.DAILY_POWER_CHEERS)
+        second = cheer.format(other=safe_name(other))
     else:
         second = random.choice(
             texts.DAILY_SPILLED_CHEERS if spilled else texts.DAILY_CHEERS
         )
 
-    card = await _daily_card(nexon, realm, people[:MAX_STARS], rows=spilled)
+    # 전투력 역전은 상대 이름이 들어 길다. 전신 카드에는 다 들어가지 않아 얼굴 줄에 적는다
+    rows = spilled or POWER_OVERTAKE in kinds
+    card = await _daily_card(nexon, realm, people[:MAX_STARS], rows=rows)
     lines = [second]
     if card is None and (len(people) > 1 or spilled):
         form = texts.DAILY_SPILLED_LINE if spilled else texts.DAILY_LINE
@@ -524,6 +542,6 @@ async def build_daily(
         tuple(lines),
         now,
         _files(realm, card),
-        compare_id("level", realm),
+        compare_id("power" if POWER_OVERTAKE in kinds else "level", realm),
         silent=True,
     )

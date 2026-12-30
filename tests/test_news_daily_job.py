@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -62,6 +63,8 @@ class _World:
     def __init__(self, monkeypatch) -> None:
         self.nexon = _Nexon()
         self.power: dict[str, int] = {}
+        # 전투력을 계산하지 못해 7일 최고값으로 대신한 캐릭터
+        self.fallback: set[str] = set()
         self.joined = {9: [1, 2]}
         self.world = dict.fromkeys(NAMES, "스카니아")
         self.names = {9: NAMES, 10: {uid: f"{name}이" for uid, name in NAMES.items()}}
@@ -115,7 +118,7 @@ class _World:
                 for kind, value in by_kind.items():
                     best[kind] = max(value, best.get(kind, 0))
             for guild_id, new in feats.items():
-                replaced = {(f.ocid, f.kind) for f in new}
+                replaced = {(f.ocid, f.kind) for f in new if f.kind in daily.KINDS}
                 old = self.pending.get(guild_id, [])
                 left = [f for f in old if (f.ocid, f.kind) not in replaced]
                 self.pending[guild_id] = left + list(new)
@@ -146,7 +149,8 @@ class _World:
             value = self.power.get(player.ocid)
             got = Missing.UNAVAILABLE
             if value is not None:
-                got = compare_data.Power(value, None, None)
+                computed = player.ocid not in self.fallback
+                got = compare_data.Power(int(value), None, None, computed)
             return compare_data.Got(got, self.now)
 
         class Clock(datetime):
@@ -261,14 +265,17 @@ async def test_without_a_channel_nexon_is_not_called(world):
 async def test_two_servers_share_one_fetch_and_keep_their_names(world):
     world.joined[10] = [1, 3]
     world.nexon.level["o3"] = 259.0
-    await _seed(world, o1=286.5)
-    world.nexon.level |= {"o1": 287.1, "o3": 260.1}
+    await _seed(world, o1=265.5)
+    world.nexon.level |= {"o1": 266.1, "o3": 260.1}
     world.nexon.calls.clear()
-    assert await world.run(TEN) == ["민지 님 Lv.287 달성!"]
+    assert await world.run(TEN) == ["민지 님 Lv.266 달성!"]
     assert set(world.nexon.calls.values()) == {1}
     [there] = world.sent[10]
     # 서버 9에 참여하지 않은 지우는 서버 10에만 나온다
     assert _lines([there]) == ["친구 2명이 새 기록을 세웠어요"]
+    world.nexon.level["o1"] = 267.1  # 어느 서버에서나 같은 레벨업이 나온다
+    assert await world.run(TEN + DAY) == ["민지 님 Lv.267 달성!"]
+    assert _lines(world.sent[10][1:]) == ["민지이 님 Lv.267 달성!"]
 
 
 async def test_both_realms_are_one_message(world):
@@ -319,7 +326,7 @@ async def test_power_is_read_from_what_compare_already_has(monkeypatch):
         return {}
 
     monkeypatch.setattr(service, "fetch_unions", no_unions)
-    power = compare_data.Power(5 * EOK, None, None)
+    power = compare_data.Power(5 * EOK, None, None, True)
     got = compare_data.Got(power, datetime.now(KST))
     monkeypatch.setitem(compare_data._values, ("power", "o1"), got)
     target = Target(9, 1, "닉1", "o1", "스카니아")
@@ -466,3 +473,298 @@ async def test_news_waits_for_a_server_whose_members_did_not_load(world):
     world.nexon.level["o1"] = 288.0  # 같은 종류는 높은 값 하나로
     assert await world.run(TEN + DAY) == ["민지 님 Lv.288 달성!"]
     assert await world.run(TEN + 2 * DAY) == []
+
+
+# ── 전투력 역전 (#285) ──────────────────────────────────────────────────────
+
+PASSED = "민지 님이 하늘 님의 전투력을 앞질렀어요"
+
+
+async def _behind(world, **power) -> None:
+    """민지(o1)가 하늘(o2)보다 1억 뒤에 있는 어제."""
+    world.power = {"o1": 6 * EOK, "o2": 7 * EOK} | power
+    await _seed(world)
+
+
+async def test_power_overtake_is_one_line_the_next_morning(world, monkeypatch):
+    monkeypatch.setattr("random.choice", lambda options: options[0])
+    await _behind(world)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN - QUARTER) == []  # 즉시 카드에는 없다
+    assert await world.run(TEN) == [PASSED]
+    [message] = world.sent[9]
+    assert news_in(message) == [(PASSED, "하늘 님, 다시 따라잡을 수 있어요!")]
+    assert message["view"].children[0].custom_id == "mm:compare:power:main"
+    assert message["silent"] is True and len(message["files"]) == 1
+    assert await world.run(TEN + QUARTER) == []
+    assert await world.run(TEN + DAY) == []
+
+
+async def test_passing_two_friends_is_one_line(world):
+    world.joined[9] = [1, 2, 3]
+    await _behind(world, o3=9 * EOK)
+    world.power["o1"] = 9.5 * EOK
+    assert await world.run(TEN) == ["민지 님이 지우 님 외 1명의 전투력을 앞질렀어요"]
+
+
+async def test_a_friend_who_got_weaker_is_not_passed(world):
+    await _behind(world)
+    world.power["o2"] = 3 * EOK  # 사냥 세팅으로 접속을 끝냈다
+    assert await world.run(TEN) == []
+    world.power["o1"] = 6.5 * EOK  # 올랐지만 하늘의 최고값에는 못 미친다
+    assert await world.run(TEN + DAY) == []
+
+
+async def test_wearing_the_old_set_again_is_not_a_second_overtake(world):
+    """작은 차이의 두 사람이 세팅을 바꿔 가며 오르내려도 한 번이다."""
+    await _behind(world, o1=700_000_000, o2=700_010_000)
+    news = []
+    for i, (o1, o2) in enumerate(
+        [
+            (700_020_000, 700_010_000),
+            (690_000_000, 700_010_000),
+            (700_020_000, 690_000_000),
+            (700_020_000, 700_020_000),  # 따라잡기만 했다
+            (700_010_000, 700_020_000),
+        ]
+    ):
+        world.power = {"o1": o1, "o2": o2}
+        news.append(await world.run(TEN + i * DAY))
+    assert news == [[PASSED], [], [], [], []]
+
+
+# 계산을 포기했다 돌아온 사람 — 7일 최고값은 계산값보다 훨씬 낮을 수 있다(ADR-0032)
+
+
+async def test_a_calculation_that_came_back_is_not_growth(world):
+    """첫 확인 때 계산하지 못한 사람. 대신 받은 값이 최고값으로 남으면 거짓 소식이 난다."""
+    world.fallback = {"o1"}
+    await _behind(world, o1=2 * EOK)
+    assert "power" not in world.bests["o1"]
+    world.fallback, world.power["o1"] = set(), 8 * EOK
+    assert await world.run(TEN) == []  # 전투력 5억 기록도 아니다
+    world.power["o2"] = 9 * EOK
+    assert await world.run(TEN + DAY) == ["하늘 님이 민지 님의 전투력을 앞질렀어요"]
+
+
+async def test_a_day_without_a_calculation_changes_nothing(world):
+    await _behind(world)
+    world.fallback, world.power["o1"] = {"o1"}, 2 * EOK
+    assert await world.run(TEN) == []
+    world.fallback, world.power["o1"] = set(), 6 * EOK
+    assert await world.run(TEN + DAY) == []
+    # 상대의 계산이 안 되는 날에는 상대의 예전 최고값과 견준다
+    world.fallback, world.power = {"o2"}, {"o1": 6.5 * EOK, "o2": 2 * EOK}
+    assert await world.run(TEN + 2 * DAY) == []
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN + 3 * DAY) == [PASSED]
+
+
+async def test_a_friend_never_calculated_is_not_passed(world):
+    world.fallback = {"o2"}
+    await _behind(world, o2=6.1 * EOK)
+    world.power["o1"] = 6.5 * EOK
+    assert await world.run(TEN) == []
+
+
+async def test_challengers_always_use_the_weekly_best(world):
+    world.world |= dict.fromkeys((1, 2), CHALLENGER)
+    world.fallback = {"o1", "o2"}
+    await _behind(world)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN) == [f"🏆 챌린저스 {PASSED}"]
+    [message] = world.sent[9]
+    assert message["view"].children[0].custom_id == "mm:compare:power:chal"
+
+
+# 처음 보는 사람
+
+
+async def test_a_new_member_neither_passes_nor_is_passed(world):
+    await _behind(world)
+    world.joined[9].append(3)
+    world.power |= {"o1": 6.5 * EOK, "o3": 6.2 * EOK}
+    assert await world.run(TEN) == []
+    world.power["o3"] = 6.6 * EOK
+    assert await world.run(TEN + DAY) == ["지우 님이 민지 님의 전투력을 앞질렀어요"]
+
+
+async def test_the_day_my_main_character_changes_is_silent(world, monkeypatch):
+    await _behind(world)
+    real = broadcast.get_targets
+
+    async def swapped(*args, **kwargs):
+        found = await real(*args, **kwargs)
+        return [replace(t, ocid="alt") if t.ocid == "o1" else t for t in found]
+
+    monkeypatch.setattr(broadcast, "get_targets", swapped)
+    world.nexon.level["alt"] = 250.0
+    world.power["alt"] = 20 * EOK
+    assert await world.run(TEN) == []
+    assert "o1" not in world.bests
+    # 먼저 캐릭터로 돌아온 날도 처음이다
+    monkeypatch.setattr(broadcast, "get_targets", real)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN + DAY) == []
+
+
+async def test_a_server_that_just_picked_a_channel_is_silent(world):
+    world.joined = {}
+    world.power = {"o1": 6 * EOK, "o2": 7 * EOK}
+    assert await world.run(TEN - DAY) == []
+    world.joined = {9: [1, 2]}
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN) == []
+
+
+# 넥슨이 멈춘 날, 봇이 꺼진 날
+
+
+async def test_missed_power_is_caught_the_next_day(world):
+    await _behind(world)
+    world.power = {}  # 전투력만 받지 못한 날
+    assert await world.run(TEN) == []
+    world.power = {"o1": 8 * EOK, "o2": 7 * EOK}
+    assert await world.run(TEN + DAY) == [PASSED]
+    assert await world.run(TEN + 2 * DAY) == []
+
+
+async def test_both_grew_during_an_outage(world):
+    """쉬는 동안 둘 다 올랐으면 끝난 뒤의 두 값만 견준다."""
+    await _behind(world)
+    levels, world.nexon.level, world.power = world.nexon.level, {}, {}
+    assert await world.run(TEN) == []
+    assert world.marked == (TEN - DAY).date()
+    world.nexon.level = levels
+    world.power = {"o1": 8 * EOK, "o2": 9 * EOK}
+    assert await world.run(TEN + 2 * QUARTER) == []
+
+
+async def test_two_days_off_is_one_message(world):
+    await _behind(world)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN + 2 * DAY) == [PASSED]
+    assert len(world.sent[9]) == 1
+
+
+# 서버와 월드
+
+
+async def test_every_server_with_both_gets_it_from_one_fetch(world, monkeypatch):
+    world.joined |= {10: [2, 1]}
+    asked = Counter()
+    real = broadcast.compare_data.refresh
+
+    async def counted(deps, player, kind, **kwargs):
+        asked[player.ocid] += 1
+        return await real(deps, player, kind, **kwargs)
+
+    monkeypatch.setattr(broadcast.compare_data, "refresh", counted)
+    await _behind(world)
+    asked.clear()
+    world.nexon.calls.clear()
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN) == [PASSED]
+    assert _lines(world.sent[10]) == ["민지이 님이 하늘이 님의 전투력을 앞질렀어요"]
+    assert asked == {"o1": 1, "o2": 1} and set(world.nexon.calls.values()) == {1}
+
+
+async def test_only_friends_of_that_server_are_compared(world):
+    world.joined |= {10: [1, 3]}
+    await _behind(world, o3=20 * EOK)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN) == [PASSED]
+    assert world.sent[10] == []
+
+
+async def test_worlds_are_not_compared_with_each_other(world):
+    world.world[2] = CHALLENGER
+    await _behind(world)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN) == []
+
+
+async def test_a_server_of_one_has_nobody_to_pass(world):
+    world.joined[9] = [1]
+    await _behind(world)
+    world.power["o1"] = 8 * EOK
+    assert await world.run(TEN) == []
+
+
+# 판정과 발송 사이
+
+
+async def test_a_friend_who_left_before_the_send_is_not_named(world):
+    world.joined[9] = [1, 2, 3]
+    await _behind(world, o3=7.5 * EOK)
+    world.power["o1"] = 8 * EOK
+    world.unready = {9}
+    assert await world.run(TEN) == []
+    world.unready, world.joined[9] = set(), [1, 2]
+    assert await world.run(TEN + DAY) == [PASSED]
+
+
+async def test_the_line_is_dropped_when_no_friend_is_left(world):
+    world.joined[9] = [1, 2, 3]
+    await _behind(world, o3=20 * EOK)
+    world.power["o1"] = 8 * EOK
+    world.unready = {9}
+    assert await world.run(TEN) == []
+    world.unready, world.joined[9] = set(), [1, 3]
+    assert await world.run(TEN + DAY) == []
+
+
+async def test_an_unsent_overtake_that_was_taken_back_is_not_told(world):
+    await _behind(world)
+    world.power["o1"] = 8 * EOK
+    world.unready = {9}
+    assert await world.run(TEN) == []
+    world.unready, world.power["o2"] = set(), 9 * EOK
+    assert await world.run(TEN + DAY) == ["하늘 님이 민지 님의 전투력을 앞질렀어요"]
+
+
+async def test_unsent_overtakes_of_two_days_are_one_line(world):
+    world.joined[9] = [1, 2, 3]
+    await _behind(world, o3=9 * EOK)
+    world.power["o1"] = 8 * EOK
+    world.unready = {9}
+    assert await world.run(TEN) == []
+    world.unready, world.power["o1"] = set(), 9.5 * EOK
+    [title] = await world.run(TEN + DAY)
+    assert title.endswith("외 1명의 전투력을 앞질렀어요")
+
+
+# 다른 소식과 함께
+
+
+async def test_with_a_record_it_comes_first(world, monkeypatch):
+    people = []
+    real = broadcast.build_daily
+
+    async def spy(nexon, realm, persons, *args, **kwargs):
+        people.extend(persons)
+        return await real(nexon, realm, persons, *args, **kwargs)
+
+    monkeypatch.setattr(broadcast, "build_daily", spy)
+    await _behind(world)
+    world.power["o1"] = 10 * EOK
+    assert await world.run(TEN) == ["민지 님이 새 기록을 2개나 세웠어요"]
+    [person] = people
+    assert person.line() == "전투력으로 하늘 님을 역전 · 전투력 10억"
+
+
+# ── 레벨업은 260부터 매 레벨 (#284) ─────────────────────────────────────────
+
+
+async def test_three_levels_in_a_day_are_one_line(world):
+    await _seed(world, o1=259.5)
+    world.nexon.level["o1"] = 262.1
+    assert await world.run(TEN) == ["민지 님 Lv.262 달성!"]
+    world.nexon.level["o1"] = 263.0
+    assert await world.run(TEN + DAY) == ["민지 님 Lv.263 달성!"]
+
+
+async def test_below_260_is_quiet(world):
+    await _seed(world, o1=257.5)
+    world.nexon.level["o1"] = 259.1
+    assert await world.run(TEN) == []
