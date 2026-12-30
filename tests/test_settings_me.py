@@ -42,7 +42,10 @@ class Mine:
         self.kinds: set[str] = {"sunday"}
         self.scheduler = scheduler.Subscription(ME, 21)
         self.member = SimpleNamespace(
-            enhance_news=True, destroy_news=False, achievement_news=True
+            luck_shown=True,
+            enhance_news=True,
+            destroy_news=False,
+            achievement_news=True,
         )
         self.saved = True
         self.stopped = False
@@ -692,9 +695,10 @@ async def test_enhancement_and_destruction_news_are_separate(mine):
     clicked = await press(mine, me.JOIN_ID)
     assert clicked.text == (
         "이 서버의 비교와 소식에 참여하고 있어요\n"
-        "강화 소식과 파괴 소식을 꺼도 강화 운 순위에는 나와요"
+        "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요"
     )
     assert clicked.buttons == {
+        "강화 운 켜짐": "mm:me:join:luck:off",
         "강화 소식 켜짐": "mm:me:join:enhance:off",
         "파괴 소식 꺼짐": "mm:me:join:destroy:on",
         "업적 소식 켜짐": "mm:me:join:achievement:off",
@@ -707,6 +711,17 @@ async def test_enhancement_and_destruction_news_are_separate(mine):
         ("set_history_news", GUILD_ID, ("enhance_news", False)),
         ("set_history_news", GUILD_ID, ("destroy_news", True)),
     ]
+
+
+async def test_luck_is_turned_on_and_off_alone(mine):
+    await press(mine, "mm:me:join:luck:off")
+    mine.member.luck_shown = False
+    clicked = await press(mine, "mm:me:join:luck:on")
+    assert mine.calls == [
+        ("set_history_news", GUILD_ID, ("luck_shown", False)),
+        ("set_history_news", GUILD_ID, ("luck_shown", True)),
+    ]
+    assert clicked.buttons["강화 운 꺼짐"] == "mm:me:join:luck:on"
 
 
 async def test_achievement_news_are_turned_on_and_off(mine):
@@ -732,7 +747,12 @@ async def test_the_switches_and_the_rest_are_two_rows(mine, key):
     rows: dict[int, list[str]] = {}
     for item in (await press(mine, me.JOIN_ID)).items:
         rows.setdefault(item.row or 0, []).append(item.label)
-    assert [label.split()[0] for label in rows[0]] == ["강화", "파괴", "업적"]
+    assert [label.rsplit(" ", 1)[0] for label in rows[0]] == [
+        "강화 운",
+        "강화 소식",
+        "파괴 소식",
+        "업적 소식",
+    ]
     assert rows[1][-2:] == ["참여 취소", "뒤로"]
     assert len(rows[1]) == (2 if key.state is KeyState.READY else 3)
     assert rows.keys() == {0, 1} and max(map(len, rows.values())) <= 5

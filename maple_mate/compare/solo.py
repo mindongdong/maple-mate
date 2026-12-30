@@ -21,8 +21,8 @@ _invited: dict[int, date] = {}
 
 
 def alone(ctx: Context) -> bool:
-    """이 월드의 참여자가 나 한 명인지. 그러면 분야가 없고 전투력만 보여 준다."""
-    return [p.discord_user_id for p in ctx.players] == [ctx.me]
+    """이 월드의 참여자가 나 한 명인지. 그러면 분야가 없고 전투력만 보여 준다. 강화 운을 끈 친구도 센다."""
+    return [p.discord_user_id for p in (*ctx.players, *ctx.hidden)] == [ctx.me]
 
 
 async def draw(

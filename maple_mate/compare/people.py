@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..leaderboard.models import UserExpSnapshot
+from ..news.models import NewsMember
 from ..news.service import is_member
 from ..registration.realm import Realm
 from ..registration.service import (
@@ -39,6 +40,18 @@ async def participants(
         world: await get_targets(session_factory, guild_id, realm=world)
         for world in Realm
     }
+
+
+async def luck_off(session_factory: SessionFactory, guild_id: int) -> set[int]:
+    """이 서버의 강화 운을 끈 참여자(#287)."""
+    async with session_factory() as session:
+        return set(
+            await session.scalars(
+                select(NewsMember.discord_user_id).where(
+                    NewsMember.guild_id == guild_id, ~NewsMember.luck_shown
+                )
+            )
+        )
 
 
 async def standing(

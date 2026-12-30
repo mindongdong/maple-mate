@@ -96,10 +96,11 @@ async def click(
 def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
     """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 전체 순위와 월드."""
 
-    card = isinstance(screen, Screen)  # 안내에서는 `다시 시도` 만 파랑이다
+    # 안내에서는 다음 행동(`다시 시도`, `내 설정`)만 파랑이다
+    card = isinstance(screen, Screen)
 
     def made() -> Iterator[discord.ui.Button | None]:
-        if len(ctx.players) < 2:
+        if len(ctx.players) + len(ctx.hidden) < 2:
             if card:
                 yield solo.button(ctx)
         else:
@@ -150,7 +151,8 @@ async def _drawn(interaction: discord.Interaction, draw: Draw) -> Screen | Notic
     except data.Unavailable as exc:
         return Notice(status.error(exc.text, mate=Mate.SLEEP), retry=True)
     except data.Nothing as exc:
-        return replace(exc.notice, buttons=buttons(exc.ctx, exc.notice))
+        notice = exc.notice
+        return replace(notice, buttons=[*buttons(exc.ctx, notice), *notice.buttons])
     except Exception:
         log.exception("비교 화면을 그리지 못함")
         return _broken()

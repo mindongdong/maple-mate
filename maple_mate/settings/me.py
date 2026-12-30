@@ -534,11 +534,15 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
     if member is None:
         embed = make_embed(description=texts.ME_NOT_JOINED)
         return _screen(embed, [start_button(texts.START_JOIN), _back()])
-    on = {"enhance": member.enhance_news, "destroy": member.destroy_news}
+    on = {
+        "luck": member.luck_shown,
+        "enhance": member.enhance_news,
+        "destroy": member.destroy_news,
+    }
     if deps.config.game_achievements:
         on["achievement"] = member.achievement_news
     switches = [
-        _switch(texts.ME_JOIN_NEWS[kind], f"{JOIN_ID}:{kind}", value)
+        _switch(texts.ME_JOIN_SWITCHES[kind], f"{JOIN_ID}:{kind}", value)
         for kind, value in on.items()
     ]
     items = [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
@@ -678,6 +682,7 @@ for _value, _on in (("on", True), ("off", False)):
         f"{ALERT_ID}:notice:{_value}": partial(
             _set_alert, notification.KIND_NOTICE, _on
         ),
+        f"{JOIN_ID}:luck:{_value}": partial(_set_news, "luck_shown", _on),
         f"{JOIN_ID}:enhance:{_value}": partial(_set_news, "enhance_news", _on),
         f"{JOIN_ID}:destroy:{_value}": partial(_set_news, "destroy_news", _on),
         f"{JOIN_ID}:achievement:{_value}": partial(_set_achievement_news, _on),

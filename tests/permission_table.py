@@ -129,6 +129,14 @@ BUTTONS = [
     ),
     Button("mm:me:join", ANYONE, SERVER),
     Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN,)),
+    Button("mm:me:join:luck:off", ANYONE, SERVER, (_JOIN,)),
+    Button(
+        "mm:me:join:luck:on",
+        ANYONE,
+        SERVER,
+        (_JOIN,),
+        before=("mm:me:join:luck:off",),
+    ),
     Button("mm:me:join:enhance:off", ANYONE, SERVER, (_JOIN,)),
     Button(
         "mm:me:join:enhance:on",

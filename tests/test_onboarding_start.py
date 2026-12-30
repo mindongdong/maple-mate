@@ -279,8 +279,7 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
         ("메이플 업적", ["보스 첫 격파와 1인 격파", "해방", "새로 이루면 알려요"]),
         ("메이플 업적", ["내 메이플 계정에서", "전에 이룬 것은 올리지 않고"]),
         ("메이플 업적", ["업적 소식은 내 설정에서 끌 수 있어요"]),
-        ("끄기", ["강화 성공과 파괴 소식", "내 설정에서 끌 수 있고"]),
-        ("끄기", ["꺼도 강화 운에는 그대로 나와요"]),
+        ("끄기", ["강화 운과", "강화 성공·파괴 소식", "내 설정에서 끌 수 있어요"]),
     ],
 )
 async def test_consent_says_what_the_others_will_see(server, account, part, words):

@@ -111,7 +111,9 @@ TABLES = {
     ),
     "news_card_day": Stored(SERVER, (_SERVER,), "realm day cards"),
     "news_member": Stored(
-        SERVER, ("참여 여부",), "created_at enhance_news destroy_news achievement_news"
+        SERVER,
+        ("참여 여부",),
+        "created_at luck_shown enhance_news destroy_news achievement_news",
     ),
     "guild_welcome": Stored(SERVER, ("환영한 기록",), "welcomed_at"),
     "news_state": Stored(SERVER, (_RIVALS,), "realm ocid level progress"),
@@ -217,9 +219,15 @@ def test_the_page_tells_about_achievements():
     """동의 화면의 `메이플 업적` 과 같은 말을 한다(#309)."""
     row = _rows(ME)["메이플 업적을 이뤘는지"]
     assert f"업적 {len(ACHIEVEMENTS)}개" in row
-    assert "강화·파괴·업적 소식을 켰는지" in _rows(SERVER)["참여 여부"]
+    assert "강화·파괴·업적 소식을" in _rows(SERVER)["참여 여부"]
     assert "새로 이룬 업적" in _section("out")
     assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
+
+
+def test_the_page_tells_how_to_leave_luck():
+    """참여는 두고 강화 운에서만 빠질 수 있다(#287)."""
+    assert "강화 운과 강화·파괴·업적 소식을 켰는지" in _rows(SERVER)["참여 여부"]
+    assert "강화 운은 내 설정의 참여에서 따로 끌 수 있어요" in _section("out")
 
 
 def test_the_page_tells_when_a_character_leaves():
@@ -309,6 +317,7 @@ def test_buttons_on_the_page_are_real():
     named = {*re.findall(r"`([^`]+)`", _section("delete"))}
     real = {texts.ME_KEY_DELETE, texts.ME_DATA_DELETE, texts.ME_KEY_CHANGE}
     real |= {texts.ME_LEAVE, texts.ME_SHOW, texts.SCHEDULER_SETTINGS}
+    real |= {texts.ME_JOIN_SWITCHES["luck"]}
     assert named == real
 
 

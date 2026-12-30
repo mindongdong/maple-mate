@@ -34,6 +34,8 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
         return None
     field, world, page = found
     ctx = enter(replace(ctx, world=world or ctx.world), field)
+    if field == luck.KEY:
+        luck.check(ctx)
     if not _has_ranking(ctx):  # 버튼이 나온 뒤에 인원이 줄었다
         return None
     if field == luck.KEY:
