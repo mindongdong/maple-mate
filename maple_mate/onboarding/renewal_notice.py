@@ -96,6 +96,14 @@ async def start(deps: Deps) -> None:
         log.exception("리뉴얼 안내의 표시를 넣지 못함")
 
 
+def settled() -> bool:
+    """이번에 켜진 지 한 시간이 지났는지. 다시 켜거나 다시 배포하면 처음부터 센다.
+
+    `notice_state` 의 시각은 되돌려도 남아, 다시 배포한 때를 알려 주지 못한다.
+    """
+    return _here.started is not None and time.monotonic() - _here.started >= HOLD
+
+
 async def run(bot: discord.Client, deps: Deps) -> None:
     """소식 확인(15분마다)이 부른다. 여기서 난 오류는 소식을 막지 않는다."""
     if _here.started is None or _here.closed:
@@ -125,7 +133,7 @@ async def _check(bot: discord.Client, deps: Deps, now: datetime) -> None:
         _here.closed = True
         log.warning("리뉴얼 안내: 기한이 지나 올리지 않고 닫음")
         return
-    if time.monotonic() - _here.started < HOLD or now.hour not in HOURS:
+    if not settled() or now.hour not in HOURS:
         return
     if hidden := sum(guild.unavailable for guild in bot.guilds):
         # 지금 올리고 닫으면 안 보이는 서버는 받지 못한다

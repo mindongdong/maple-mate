@@ -181,6 +181,7 @@ def test_dry_run_reports_counts_without_keys_or_nicknames(legacy_db):
     # 두 서버에 키가 있는 유저와 키가 아예 없는 유저는 세지 않는다
     assert "키가 없던 서버에 다른 서버의 키가 쓰이는 유저: 1" in lines
     assert "그중 그 서버에 참여 중이라 강화 운도 비교에 나오는 유저: 0" in lines
+    assert "같은 키를 등록한 유저: 0" in lines
     assert "복호화 실패: 1" in lines
     assert f"- 서버 2, 유저 {BROKEN}" in lines
     for secret in hidden:
@@ -193,6 +194,35 @@ def test_dry_run_counts_members_who_get_the_key_of_another_server(legacy_db):
     insert(legacy_db, "news_member", [{"guild_id": 2, "discord_user_id": ONE_KEY}])
     lines = dry_run(legacy_db, FERNET_MASTER_KEY=MASTER).stdout.splitlines()
     assert "그중 그 서버에 참여 중이라 강화 운도 비교에 나오는 유저: 1" in lines
+
+
+def test_dry_run_counts_users_who_share_a_key(legacy_db):
+    """옮긴 뒤에 남는 키로 센다. 한 사람이 여러 서버에 넣은 같은 키와, 밀려난 옛 키는 세지 않는다 (#355)."""
+    seed(legacy_db)
+
+    def register(guild, user, key, day):
+        return {
+            "guild_id": guild,
+            "discord_user_id": user,
+            "api_key_encrypted": KeyCipher(MASTER).encrypt(key),
+            "updated_at": datetime(2026, 12, day, tzinfo=UTC),
+        }
+
+    insert(
+        legacy_db,
+        "registration",
+        [
+            register(1, 901, "plain-key-shared", 1),
+            register(2, 901, "plain-key-shared", 2),
+            register(1, 902, "plain-key-shared", 1),
+            register(1, 903, "plain-key-shared", 1),
+            register(1, 904, "plain-key-shared", 1),
+            register(2, 904, "plain-key-other", 2),  # 이 키가 남는다
+        ],
+    )
+    run = dry_run(legacy_db, FERNET_MASTER_KEY=MASTER)
+    assert "같은 키를 등록한 유저: 3" in run.stdout.splitlines()
+    assert "plain-key" not in run.stdout + run.stderr
 
 
 def test_dry_run_fails_while_the_migration_would_stop(legacy_db):
