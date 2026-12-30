@@ -22,6 +22,7 @@ from maple_mate.registration.realm import Realm
 from .card_helpers import opened, text_boxes
 from .card_helpers import texts as drawn_texts
 from .compare_helpers import (
+    WRITERS,
     Click,
     custom_ids,
     files,
@@ -327,27 +328,8 @@ async def test_pictures_that_do_not_come_do_not_hold_it(town, cards, monkeypatch
 # ── 막는 때 ─────────────────────────────────────────────────────────────────
 
 
-def _thread(locked: bool = False) -> discord.Thread:
-    thread = object.__new__(discord.Thread)
-    thread.locked = locked
-    return thread
-
-
 @pytest.mark.parametrize(
-    ("thread", "given", "may"),
-    [
-        (None, {"send_messages": True}, True),
-        (None, {"send_messages_in_threads": True}, False),
-        (_thread(), {"send_messages_in_threads": True}, True),
-        (_thread(), {"send_messages": True}, False),
-        (_thread(True), {"send_messages_in_threads": True}, False),
-        (
-            _thread(True),
-            {"send_messages_in_threads": True, "manage_threads": True},
-            True,
-        ),
-    ],
-    ids=["채널", "읽기 채널", "스레드", "읽기 스레드", "잠긴 스레드", "스레드 관리자"],
+    ("thread", "given", "may"), WRITERS.values(), ids=WRITERS.keys()
 )
 async def test_only_where_i_can_write(town, cards, thread, given, may):
     """버튼을 놓을 때와 누를 때 모두 본다. 권한을 잃은 뒤의 옛 버튼도 올리지 않는다."""

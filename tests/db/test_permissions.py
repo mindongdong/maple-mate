@@ -330,6 +330,7 @@ def _guild(press: Press) -> SimpleNamespace:
         get_member=lambda user: (
             SimpleNamespace(display_name=f"별명{user}") if user in members else None
         ),
+        members=[SimpleNamespace(id=user, bot=False) for user in members],
     )
 
 

@@ -325,6 +325,10 @@ async def test_world_button(server, monkeypatch):
     click = await _run(server, 1)
     assert custom_ids(click.result)["챌린저스"] == "mm:compare:power:chal"
     assert labels(click.result, 1) == ["챌린저스"]
+    server.members[99] = "참여하지 않은 친구"
+    more = await _press(server, 1, "mm:compare:power:main", opened_by=1)
+    assert labels(more.result, 1) == ["챌린저스", "친구 초대하기"]
+    del server.members[99]
     words = _written(monkeypatch)
     click = await _press(server, 3, "mm:compare:power:chal", opened_by=3)
     assert custom_ids(click.result) == {

@@ -167,6 +167,25 @@ class FakeNexon:
         }[name]
 
 
+class _Guild:
+    """가짜 `discord.Guild`."""
+
+    def __init__(self, server: Server) -> None:
+        self._server = server
+        self.id, self.chunked = GUILD_ID, True
+
+    @property
+    def members(self) -> list[SimpleNamespace]:
+        bots = self._server.bots
+        return [
+            SimpleNamespace(id=uid, display_name=name, bot=uid in bots)
+            for uid, name in self._server.members.items()
+        ]
+
+    def get_member(self, uid: int) -> SimpleNamespace | None:
+        return next((m for m in self.members if m.id == uid), None)
+
+
 class Server:
     """한 디스코드 서버. 참여자는 `join` 으로 넣는다. 전투력은 사람마다 다르다."""
 
@@ -186,7 +205,10 @@ class Server:
         self.asked: list[int] = []  # 개인 키를 읽은 유저
         self.errors: list[dict] = []  # error_log 에 남은 줄
         self.targets: dict[Realm, list[Target]] = {realm: [] for realm in Realm}
-        self.members: dict[int, str] = {}
+        self.members: dict[
+            int, str
+        ] = {}  # 서버에 있는 사람. 참여하지 않은 사람은 직접 넣는다
+        self.bots: set[int] = set()  # members 가운데 봇
         self.has_key: set[int] = set()
         self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
         self.luck_off: set[int] = set()  # 강화 운을 끈 유저
@@ -201,15 +223,7 @@ class Server:
         self.weekly: float | None = None  # 7일 전 진행도
         # (유저, ocid) → 매일 10시 잡이 적어 둔 진행도
         self.records: dict[tuple[int, str], dict[date, float]] = {}
-        self.guild = SimpleNamespace(
-            id=GUILD_ID,
-            chunked=True,
-            get_member=lambda uid: (
-                SimpleNamespace(display_name=self.members[uid])
-                if uid in self.members
-                else None
-            ),
-        )
+        self.guild = _Guild(self)
 
     def join(
         self, user_id: int, power: int, level: float = 280.0, world: Realm = Realm.MAIN
@@ -501,3 +515,24 @@ def custom_ids(message: dict) -> dict[str, str]:
 
 def files(message: dict) -> list[discord.File]:
     return message.get("files") or message.get("attachments") or []
+
+
+def _thread(locked: bool = False) -> discord.Thread:
+    thread = object.__new__(discord.Thread)
+    thread.locked = locked
+    return thread
+
+
+# 이름 → (누른 스레드, 누른 사람의 권한, 채널에 글을 올릴 수 있는지)
+WRITERS = {
+    "채널": (None, {"send_messages": True}, True),
+    "읽기 채널": (None, {"send_messages_in_threads": True}, False),
+    "스레드": (_thread(), {"send_messages_in_threads": True}, True),
+    "읽기 스레드": (_thread(), {"send_messages": True}, False),
+    "잠긴 스레드": (_thread(True), {"send_messages_in_threads": True}, False),
+    "스레드 관리자": (
+        _thread(True),
+        {"send_messages_in_threads": True, "manage_threads": True},
+        True,
+    ),
+}

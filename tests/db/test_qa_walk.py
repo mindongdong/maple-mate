@@ -77,6 +77,7 @@ class Click(Press):
             self.guild.get_member = lambda user: (
                 SimpleNamespace(display_name=f"별명{user}") if user in members else None
             )
+            self.guild.members = [SimpleNamespace(id=u, bot=False) for u in members]
 
     def _answer(self, where: str, message: dict) -> None:
         self.messages.append((where, message))
@@ -258,7 +259,9 @@ async def everyone_compares(w: Walk) -> None:
         card = await w.command("비교", user)
         assert card.public and card.cards
         labels = set(card.labels)
-        assert labels >= (FIELDS if count >= 2 else {"친구 초대하기"})
+        assert labels >= FIELDS or count == 1
+        # 참여하지 않은 사람이 있으니 9명까지는 부를 수 있다
+        assert card.labels.count("친구 초대하기") == (count < 10)
         assert ("전체 순위" in labels) == (count >= 10)
         assert ("챌린저스" in labels) == (challengers > 0)
         assert card.says(user)
@@ -267,6 +270,9 @@ async def everyone_compares(w: Walk) -> None:
         for button in card.last["view"].children:
             opened = await w.press(button.custom_id, user, own=True)
             assert opened.messages, button.label
+            if button.label == "친구 초대하기":
+                assert not opened.touched, "보던 카드가 안내로 바뀌었다"
+                assert len(opened.public) == (user == users[0]), "하루 한 장이다"
             if button.label == "강화 운":  # 기록이 없는 사람은 카드 대신 안내
                 assert bool(opened.cards) == (user != users[-1])
             if button.label == "아이템":
@@ -376,7 +382,7 @@ async def settings_and_dm(w: Walk) -> None:
     assert not left.says(first), "참여를 취소한 사람이 나왔다"
     labels = set(left.labels)
     assert ("전체 순위" in labels) == (len(users) - 1 >= 10)
-    assert ("친구 초대하기" in labels) == (len(users) == 2)
+    assert ("친구 초대하기" in labels) == (len(users) - 1 < 10)
     await w.press("mm:me:key:delete:yes", user, own=True)
     w.joined.discard(user)
     gone = await w.command("비교", user)

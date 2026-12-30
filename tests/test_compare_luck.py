@@ -5,9 +5,9 @@ from __future__ import annotations
 import io
 import re
 import time
+from copy import copy
 from dataclasses import replace
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -518,7 +518,8 @@ async def test_my_luck_stays_out_of_a_server_i_did_not_join(server, cards, monke
     assert {s.name for s in stands} == {"캐릭1", "캐릭2"}
 
     click = Click(server, 4, LUCK, opened_by=4)
-    click.guild, click.guild_id = SimpleNamespace(**vars(server.guild) | {"id": 2}), 2
+    click.guild, click.guild_id = copy(server.guild), 2
+    click.guild.id = 2
     seen = drawn_texts(monkeypatch)
     await commands.handle_component(click)
     assert len(cards) == 1  # 기록이 있는 사람이 하나라 시상대가 아니다
