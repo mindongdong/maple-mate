@@ -1,6 +1,6 @@
 """내 캐릭터 레벨 그래프 + 매일 기록 잡 (작업지시서 빌드 단위 #5).
 
-`build_targets_payload` 는 기간(기본 30일) 레벨 추이 그래프 PNG 를 만든다.
+`build_targets_payload` 는 기간(기본 30일) 경험치 그래프 PNG 를 만든다.
 `run_exp_snapshot_job` 은 매일 10시에 캐릭터별 멱등 백필 → D-1 적재만 한다. 정기 발송은 없다
 (ADR-0034, #129). prune 는 09:00 운영 잡에 편승.
 """
@@ -17,7 +17,8 @@ from datetime import date, datetime
 import discord
 
 from ..bot import leaderboard_image
-from ..bot.embeds import DATA_SOURCE
+from ..bot.canvas import NEUTRAL
+from ..bot.embeds import append_source, format_footer, make_embed
 from ..character.motion import pose_image
 from ..dependencies import Deps
 from ..nexon.client import KST
@@ -29,13 +30,12 @@ from . import service
 log = logging.getLogger(__name__)
 
 
-# 첨부 파일명(임베드 image 매칭).
-_GRAPH_FILE = "leaderboard_graph.png"
+_GRAPH_FILE = "exp_graph.png"
 
 
 @dataclass(frozen=True)
 class LeaderboardPayload:
-    """`내 캐릭터 레벨` 산출물. 기간 레벨 추이 그래프 PNG 원시 바이트 + 임베드 + 기준일.
+    """`내 캐릭터 레벨` 산출물. 기간 경험치 그래프 PNG 원시 바이트 + 그 밑의 임베드 + 기준일.
 
     `discord.File` 은 `BytesIO` 를 소비하므로 채널당 신규 파일 객체가 필요하다.
     `to_files()` 로 매 발송마다 fresh `discord.File` 을 생성한다.
@@ -52,7 +52,7 @@ class LeaderboardPayload:
 
 def _footer_text(now_date: date) -> str:
     """기준일 라벨 — 표시 레벨이 character/basic 라이브(오늘 현재)임을 명시 + 넥슨 출처표시(ADR-0011)."""
-    return f"오늘({now_date:%m/%d}) 현재 · {DATA_SOURCE}"
+    return append_source(f"오늘({now_date:%m/%d}) 현재")
 
 
 # 그래프에 나오는 인원 상한. 1위만 환호하고 나머지는 웃는다(ADR-0033).
@@ -61,12 +61,9 @@ _FIRST_POSE = ("A00", "E09")
 _POSE = ("A00", "E02")
 
 
-def _build_embed(now_date: date, title: str) -> discord.Embed:
-    """그래프 임베드."""
-    embed = discord.Embed(title=title, color=discord.Color.from_rgb(255, 140, 0))
-    embed.set_image(url=f"attachment://{_GRAPH_FILE}")
-    embed.set_footer(text=_footer_text(now_date))
-    return embed
+def _build_embed(footer: str) -> discord.Embed:
+    """그림 밑의 기준 시각. 그림은 임베드에 넣으면 400×300까지 줄어 첨부로 보낸다."""
+    return make_embed(color=discord.Color.from_rgb(*NEUTRAL), footer=footer)
 
 
 async def _face(
@@ -88,17 +85,17 @@ async def build_targets_payload(
     targets: Sequence[Target],
     *,
     labels: dict[str, str],
-    title: str,
     period_days: int = service.DEFAULT_PERIOD_DAYS,
 ) -> LeaderboardPayload | None:
-    """Target 리스트 → 최근 스냅샷 게이트 → 라이브 레벨 덮어쓰기 → Top10 기간 추이 그래프.
+    """Target 리스트 → 최근 스냅샷 게이트 → 라이브 레벨 덮어쓰기 → Top10 경험치 그래프.
 
     내 설정의 `내 캐릭터 레벨`이 쓴다. 본서버와 챌린저스를 섞는다(ADR-0018 결정 7). labels =
     ocid → 표시 라벨. 수집이 등록 전 캐릭터로 확장돼도(결정 5) 스냅샷을 targets 의 (user, ocid)
     쌍으로 필터하므로 표시 대상은 호출측이 정한다. 기준일 = 대상들의 **가장 최근 스냅샷 일자**
     (보통 D-1 — 자정~넥슨 전일 데이터 생성 사이엔 D-2 로 자연 폴백, 특정 시각 가정 없음).
     **표시 레벨은 character/basic 라이브(오늘 현재)** 로 덮어쓰고, 그래프 끝에도 오늘 라이브
-    점을 붙여 선 끝과 얼굴 옆 레벨이 모두 '현재'로 일치한다(ADR-0011) — 폴백 시에도 신선도 무손실.
+    점을 붙여 선 끝과 적힌 레벨이 모두 '현재'로 일치한다(ADR-0011). 라이브 조회에 하나라도 실패하면
+    그 캐릭터는 스냅샷 값이라 `지금 값이 아니에요` 를 표시하고 기준일을 적는다.
     정렬·게이트·이력은 스냅샷 기반 유지. 렌더는 to_thread(루프 비차단).
 
     period_days(기본 30) = 그래프 기간. 이력은 달력 앵커 샘플 날짜만 조회·표시하고, 그 빈
@@ -145,33 +142,46 @@ async def build_targets_payload(
         deps, [t for t in targets if t.ocid in top_ocids], dates=dates
     )
 
-    # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 얼굴 순위와 같은 '현재'.
+    # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 적힌 레벨과 같은 '현재'.
+    # 오른 순위는 10위 밖까지 모두를 세야 맞아서 이력은 전원의 것을 읽는다.
     # 표시 이름은 겹칠 수 있어 캐릭터(ocid)를 키로 쓴다.
-    keys = {row.ocid: row.ocid for row in top_rows}
+    keys = {row.ocid: row.ocid for row in display_rows}
     series = await service.history_progress(deps.session_factory, keys, dates)
     series = service.append_live_point(series, keys, live, today)
-    faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
     blank = [(d, None) for d in [*dates, today]]
+    points = [series.get(row.ocid, blank) for row in display_rows]
+    ranks = [row.rank for row in display_rows]
+    climbed = service.climbs(points, ranks)
+    faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
     challengers = {t.ocid for t in targets if is_challengers(t.world)}
-    # 순위순 — 1위가 팔레트 선두색. 기간 내내 exp% 가 없는 사람은 선 없이 얼굴·레벨만 나온다.
     entries = [
         leaderboard_image.ExpEntry(
             name=row.nickname,
             level=row.level,
             percent=None if row.exp_rate is None else min(round(row.exp_rate), 99),
-            points=series.get(row.ocid, blank),
+            rank=row.rank,
+            points=points[i],
             face=face,
+            tied=ranks.count(row.rank) > 1,
+            climbed=climbed[i],
             challengers=row.ocid in challengers,
         )
-        for row, face in zip(top_rows, faces, strict=True)
+        for i, (row, face) in enumerate(zip(top_rows, faces, strict=True))
     ]
+    stale = any(row.ocid not in live for row in top_rows)
     graph_png = await asyncio.to_thread(
-        leaderboard_image.render_progress_graph, entries
+        leaderboard_image.render_progress_graph,
+        entries,
+        period=period_days,
+        stale=stale,
+    )
+    footer = (
+        append_source(format_footer(ref_date, now)) if stale else _footer_text(today)
     )
 
     return LeaderboardPayload(
         graph_png=graph_png,
-        embed=_build_embed(today, title),
+        embed=_build_embed(footer),
         ref_date=ref_date,
     )
 

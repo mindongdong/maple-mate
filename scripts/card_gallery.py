@@ -14,7 +14,7 @@ import argparse
 import io
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import discord
@@ -45,6 +45,7 @@ from maple_mate.bot.daily_card import (
     render_enhance,
 )
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
+from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
@@ -467,6 +468,123 @@ def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
     return _detail(row, "Lv.300 · 챌린저스4", *sections, **kwargs)
 
 
+_TODAY = date(2026, 12, 28)
+# 순위 순서대로 (30일 동안 오른 레벨, 오른 때)
+_GROWTH = [
+    (0.42, "꾸준히"),
+    (1.89, "막판"),
+    (0.17, "쉬다가"),
+    (1.05, "꾸준히"),
+    (2.31, "한 번에"),
+    (0.74, "꾸준히"),
+    (1.12, "막판"),
+    (0.0, "꾸준히"),
+    (1.6, "한 번에"),
+    (2.05, "막판"),
+]
+
+
+def _days_of(period: int) -> list[date]:
+    """봇이 뽑는 날짜 — 30일은 3일 간격과 어제, 7일은 매일. 끝은 오늘이다."""
+    days = [_TODAY - timedelta(days=i) for i in range(period, 0, -1)]
+    picked = days if period == 7 else [d for d in days if d.toordinal() % 3 == 0]
+    return sorted({*picked, days[-1], _TODAY})
+
+
+def _grown(when: str, part: float) -> float:
+    """기간의 part(0~1)까지 오른 비율."""
+    return {
+        "꾸준히": part,
+        "막판": part * 0.3 if part < 0.7 else 0.21 + (part - 0.7) / 0.3 * 0.79,
+        "쉬다가": min(part, 0.4) + max(0, part - 0.8) * 3,
+        "한 번에": 0.15 * part + 0.85 * min(1, max(0, (part - 0.45) / 0.15)),
+    }[when]
+
+
+def _exp(place: int, *, period=30, step=0.41, **kwargs) -> ExpEntry:
+    """place 위의 한 줄. step = 앞사람과의 레벨 차."""
+    name, *_, look, _ = _FRIENDS[(place - 1) % 10]
+    gain, when = _GROWTH[(place - 1) % 10]
+    gain = kwargs.pop("gain", gain)
+    now = 287.92 - (place - 1) * step
+    points = [
+        (day, now - gain * (1 - _grown(when, 1 - (_TODAY - day).days / period)))
+        for day in _days_of(period)
+    ]
+    given = {
+        "name": name,
+        "level": int(now),
+        "percent": int(now % 1 * 100),
+        "rank": place,
+        "points": points,
+        "face": _picture(look),
+    }
+    return ExpEntry(**given | kwargs)
+
+
+def _missing(entry: ExpEntry, *lost: int, keep: int = 99) -> ExpEntry:
+    """기록이 빠진 줄. lost = 빠진 점의 차례, keep = 끝에서 남길 점의 수."""
+    count = len(entry.points)
+    points = [
+        (day, None if i in lost or i < count - keep else value)
+        for i, (day, value) in enumerate(entry.points)
+    ]
+    return replace(entry, points=points)
+
+
+def _graph(*rows: ExpEntry, period=30, **kwargs) -> bytes:
+    return render_progress_graph(rows, period=period, **kwargs)
+
+
+def _climbing_graph(count: int, me: int = 0) -> bytes:
+    """레벨이 비슷해 순위가 바뀐 서버."""
+    climbed = {2: 2, 5: 2, 7: 1}
+    return _graph(
+        *(_exp(i, climbed=climbed.get(i, 0), mine=i == me) for i in range(1, count + 1))
+    )
+
+
+def _second_graph_page() -> bytes:
+    """11위부터. 주황이 없다."""
+    rows = [_exp(i, mine=i == 18) for i in range(11, 21)]
+    rows[1] = replace(rows[1], climbed=12)
+    rows[4:6] = [replace(row, rank=15, tied=True) for row in rows[4:6]]
+    return _graph(*rows)
+
+
+def _fallen_graph() -> bytes:
+    """레벨이 내려간 날이 있는 줄. 셋째는 첫날보다 낮아졌다."""
+
+    def moved(entry: ExpEntry, *moves: float) -> ExpEntry:
+        now, count = entry.points[-1][1], len(entry.points)
+        values = [now + moves[i * len(moves) // count] for i in range(count - 1)]
+        days = [day for day, _ in entry.points]
+        return replace(entry, points=list(zip(days, [*values, now], strict=True)))
+
+    return _graph(
+        _exp(1),
+        moved(_exp(2), -0.6, -0.5, -1.4, -0.8, -0.2),
+        moved(_exp(3), 0.9, 0.4, 0.6, 0.2),
+        _exp(4),
+    )
+
+
+def _hardest_graph(count: int, **kwargs) -> bytes:
+    """긴 이름, 그림 없음, 빠진 날, 그대로인 사람, 새 친구, 기록 없음, 하루뿐인 사람."""
+    rows = [
+        _exp(1, name=LONG * 2, face=None, mine=True, tied=True),
+        _missing(_exp(2, name="가나다라마바", face=None, tied=True), 3, 4, 5),
+        _exp(3, name="MapleMate123", gain=0, challengers=count == 5),
+        _missing(_exp(4), keep=2),
+        _missing(_exp(5), keep=0),
+        _missing(_exp(6), keep=1),
+        *(_exp(i, name=LONG, step=9, gain=9) for i in range(7, 10)),
+        _exp(10, name=LONG, gain=30, mine=True),
+    ]
+    rows[1] = replace(rows[1], rank=1)
+    return _graph(*rows[:count], stale=True, **kwargs)
+
+
 # 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
 # 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
@@ -541,6 +659,36 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], badge=STALE
     ),
     "전체 순위, 긴 이름과 그림 없음": _hardest_page,
+    "경험치 그래프, 한 명": lambda: _graph(_exp(1)),
+    "경험치 그래프, 두 명": lambda: _graph(_exp(1), _exp(2, mine=True)),
+    "경험치 그래프, 세 명": lambda: _graph(
+        *(_exp(i, period=7, gain=0.2 * i) for i in (1, 2, 3)), period=7
+    ),
+    "경험치 그래프, 다섯 명": lambda: _climbing_graph(5),
+    "경험치 그래프, 여섯 명": lambda: _climbing_graph(6),
+    "경험치 그래프, 10명": lambda: _climbing_graph(10, me=5),
+    "경험치 그래프, 11위부터": _second_graph_page,
+    "경험치 그래프, 공동 순위": lambda: _graph(
+        _exp(1, climbed=1),
+        _exp(2, tied=True),
+        replace(_exp(3), level=287, percent=51, rank=2, tied=True),
+        _exp(4, challengers=True),
+    ),
+    "경험치 그래프, 한 사람만 30레벨": lambda: _graph(
+        *(_exp(i, step=5) for i in range(1, 5)), _exp(5, step=5, gain=30)
+    ),
+    "경험치 그래프, 내려간 기록": _fallen_graph,
+    "경험치 그래프, 기록이 이틀": lambda: _graph(
+        *(_missing(_exp(i), keep=2) for i in (1, 2, 3))
+    ),
+    "경험치 그래프, 기록이 하루": lambda: _graph(
+        *(_missing(_exp(i), keep=1) for i in range(1, 6))
+    ),
+    "경험치 그래프, 한 명 기록이 하루": lambda: _graph(_missing(_exp(1), keep=1)),
+    "경험치 그래프, 긴 이름과 그림 없음": lambda: _hardest_graph(5),
+    "경험치 그래프, 10명 긴 이름과 그림 없음": lambda: _hardest_graph(
+        10, challengers=True
+    ),
     "아이템, 한 명": lambda: _items(6),
     "아이템, 두 명": lambda: _items(6, 1),
     "아이템, 네 명": lambda: _items(2, 1, 3, 6, badge=CHALLENGERS),

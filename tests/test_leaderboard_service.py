@@ -168,6 +168,32 @@ def test_with_live_levels_keeps_d1_when_live_missing():
     assert out.level == 287 and out.exp_rate == 79.0
 
 
+def test_with_live_levels_gives_the_same_rank_to_the_same_level():
+    rows = [_lrow(10, 272, 9.0), _lrow(20, 272, 9.0), _lrow(30, 271, 9.0)]
+    assert [r.rank for r in service.with_live_levels(rows, {})] == [1, 1, 3]
+
+
+def _history(*values: float | None) -> list[tuple[date, float | None]]:
+    return [(date(2026, 6, 1 + i), value) for i, value in enumerate(values)]
+
+
+def test_climbs_count_only_the_ranks_gained_since_the_first_day():
+    series = [_history(280.0, 283.0), _history(282.0, 282.5), _history(281.0, 281.1)]
+    assert service.climbs(series, [1, 2, 3]) == [2, 0, 0]
+
+
+def test_climbs_start_at_the_first_day_with_a_record():
+    series = [_history(None, 280.0, 283.0), _history(None, 282.0, 282.5)]
+    assert service.climbs(series, [1, 2]) == [1, 0]
+
+
+def test_climbs_are_unknown_when_one_first_day_is_missing():
+    """새 친구 한 명이라도 있으면 첫날의 순위를 알 수 없다."""
+    series = [_history(280.0, 283.0), _history(282.0, 282.5), _history(None, 281.1)]
+    assert service.climbs(series, [1, 2, 3]) == [0, 0, 0]
+    assert service.climbs([_history(None)], [1]) == [0]
+
+
 def test_append_live_point_adds_today_progress():
     today = date(2026, 6, 24)
     series = {"단풍이": [(date(2026, 6, 23), 287.7)]}
