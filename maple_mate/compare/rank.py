@@ -107,7 +107,7 @@ def _buttons(ctx: Context, page: int, *, last: bool) -> list[discord.ui.Button]:
 
 def _back(ctx: Context) -> discord.ui.Button:
     custom_id = ids.compare_id(ctx.field, _world(ctx))
-    return discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=custom_id)
+    return discord.ui.Button(label=texts.BACK, custom_id=custom_id)
 
 
 def _world(ctx: Context) -> Realm | None:

@@ -217,6 +217,21 @@ async def test_the_hero_finds_it_at_the_end_of_the_news(town):
     assert _button(friend) is None and texts.BRAG_BEFORE not in _said(friend)
 
 
+async def test_the_hero_is_told_when_two_reasons_take_the_lines(town, monkeypatch):
+    """빠진 친구의 이유가 두 줄이어도 버튼이 있으면 무엇이 보이는지 남는다(#354)."""
+    fetch = data._FETCH["item"]
+    gone = {"o1": data.Missing.NOT_UPDATED, "o3": data.Missing.NEW_CHARACTER}
+
+    async def missing(deps, ocid):
+        return gone.get(ocid) or await fetch(deps, ocid)
+
+    monkeypatch.setitem(data._FETCH, "item", missing)
+    data._values.clear()
+    click = await _press(town, 2, _news(), ephemeral=False)
+    lines = _said(click).split("\n")
+    assert _button(click) and len(lines) == 3 and lines[-1] == texts.BRAG_BEFORE
+
+
 @pytest.mark.parametrize("why", ["반영 전", "다른 세팅", "다시 시도", "권한 없음"])
 async def test_the_hero_without_it(town, why):
     """올라갈 것은 받은 값의 보여 줄 세팅이라, 화면과 다르면 버튼이 없다."""
@@ -264,7 +279,8 @@ async def test_nothing_else_of_mine_is_on_the_card(town, monkeypatch):
     drawn = drawn_texts(monkeypatch)
     [post] = _posts(await _press(town, 2))
     assert opened(post["files"][0].fp.read()).size == (1560, 552)
-    assert {word for word, *_ in drawn} == {"별명2", HAT, "22성", "레전드리", "-"}
+    words = {"별명2", HAT, "22성", "잠재", "에디셔널", "레전드리", "-"}
+    assert {word for word, *_ in drawn} == words
 
 
 @pytest.mark.parametrize("user", [1, 2, 3])
@@ -601,6 +617,18 @@ def test_the_card_has_the_whole_name_and_three_lines(monkeypatch):
     assert min(size for size, _ in written.values()) >= SIZE_BODY
 
 
+def test_each_grade_has_its_name_above(monkeypatch):
+    """등급 둘이 무엇인지 글로 가른다(#354)."""
+    boxes = text_boxes(monkeypatch)
+    written = _card(monkeypatch, replace(BEST, additional="레전드리"))
+    assert written["잠재"] == written["에디셔널"] == (SIZE_BODY, MUTED)
+    at = [(word, box) for word, box, _ in boxes]
+    names = [box for word, box in at if word in ("잠재", "에디셔널")]
+    grades = [box for word, box in at if word == "레전드리"]
+    for name, grade in zip(names, grades, strict=True):
+        assert name[0] == pytest.approx(grade[0], abs=4) and name[3] < grade[1]
+
+
 def test_a_special_ring_and_a_medal(monkeypatch):
     ring = _card(monkeypatch, Gear(RING, None, ring_level=4))
     assert ring.keys() == {"지우", RING, "특수 반지 4레벨"}
@@ -609,7 +637,7 @@ def test_a_special_ring_and_a_medal(monkeypatch):
         "칠요의 훈장",
     }
     plain = _card(monkeypatch, Gear("실버블라썸 링", None, 15))
-    assert plain["잠재 없음"][1] == MUTED
+    assert plain["잠재 없음"][1] == MUTED and "에디셔널" not in plain
 
 
 def test_a_name_that_can_not_be_drawn_is_the_character(monkeypatch):

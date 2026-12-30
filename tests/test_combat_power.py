@@ -685,7 +685,6 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
         SimpleNamespace(nexon=object()),
         outcomes,
         outcomes,
-        title="t",
         footer="최신 기준",
         caption=lambda t: f"@{t.nickname}",
     )
@@ -697,7 +696,7 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
         ("미상", "@미상", "—", ""),
     ]
     assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
-    assert file.filename == "spec.gif" and embed.image.url == "attachment://spec.gif"
+    assert file.filename == "spec.gif" and embed.image.url is None
     assert embed.description is None and embed.footer.text == "최신 기준"
 
 

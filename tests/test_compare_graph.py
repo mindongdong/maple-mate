@@ -19,7 +19,7 @@ from .compare_helpers import Click, custom_ids, files, forget_limits, labels
 
 CHAL = Realm.CHALLENGERS
 PREVIOUS, NEXT = texts.COMPARE_RANK_PREVIOUS, texts.COMPARE_RANK_NEXT
-BACK = texts.COMPARE_RANK_BACK
+BACK = texts.BACK
 
 
 async def _press(server, user_id: int, custom_id: str, **kwargs) -> Click:
@@ -96,6 +96,7 @@ async def test_alone_there_is_no_graph(server):
     [
         *([], ["main"], ["main", "30"], ["main", "14", "0"], ["mars", "30", "0"]),
         *(["main", "30", "-1"], ["main", "030", "0"], ["main", "30", "0", "1"]),
+        *(["main", "30", "news"], ["main", "30", "0", "news", "news"]),
     ],
 )
 async def test_unknown_values_are_buttons_that_are_gone(server, values):
@@ -230,10 +231,21 @@ async def test_someone_else_gets_their_own_page_alone(server, drawn):
 
 
 async def test_the_weekly_post_opens_for_me_alone(server, drawn):
+    """본 적 없는 카드로 돌아가지 않는다. 기간과 쪽과 월드를 바꿔도 `비교하기` 다(#354)."""
     server.fill(12)
-    click = await _press(server, 12, "mm:graph:main:30:0", opened_by=None)
+    for uid in (1, 2):
+        server.join(uid, 1, 270.0, CHAL)
+    first = "mm:graph:main:30:0:news"
+    click = await _press(server, 12, first, opened_by=None)
     assert click.steps == ["send", "edit"] and click.log[0][1]["ephemeral"]
     assert [e.rank for e in drawn[0].entries] == [11, 12]
+    assert _rows(click) == [["7일", "30일", "비교하기"], [PREVIOUS, "챌린저스"]]
+    to = custom_ids(click.result)
+    assert to.pop("비교하기") == "mm:compare:level:main"
+    for custom_id in to.values():
+        assert custom_id.endswith(":news")
+        again = await _press(server, 12, custom_id)
+        assert "비교하기" in labels(again.result) and BACK not in labels(again.result)
 
 
 async def test_worlds(server, drawn):

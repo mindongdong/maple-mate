@@ -136,7 +136,7 @@ def _back(asked: Asked) -> discord.ui.Button:
     else:
         custom_id = ids.compare_id(asked.field, asked.world)
     news = asked.screen == "news"
-    label = texts.NEWS_COMPARE if news else texts.COMPARE_RANK_BACK
+    label = texts.NEWS_COMPARE if news else texts.BACK
     return discord.ui.Button(label=label, custom_id=custom_id, row=1)
 
 

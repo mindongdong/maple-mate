@@ -439,7 +439,7 @@ def _tried(top: int, tries: int) -> dict:
 
 
 def _luck_cell(top: int, tries: int) -> dict:
-    value, *shorter = luck.cell(data.Luck(100 - top, tries))
+    value, shorter = luck.cell(data.Luck(100 - top, tries))
     return {"value": value, "shorter": shorter}
 
 

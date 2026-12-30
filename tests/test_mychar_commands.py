@@ -105,15 +105,11 @@ def _patch_spec_fetch(monkeypatch) -> dict:
 def _patch_spec_build(monkeypatch) -> dict:
     captured: dict = {}
 
-    async def fake(deps, successes, outcomes, *, title, footer, caption):
+    async def fake(deps, successes, outcomes, *, footer, caption):
         captured.update(
-            successes=successes,
-            outcomes=outcomes,
-            title=title,
-            footer=footer,
-            caption=caption,
+            successes=successes, outcomes=outcomes, footer=footer, caption=caption
         )
-        return make_embed(title, footer=footer), None
+        return make_embed(footer=footer), None
 
     monkeypatch.setattr(character, "build_spec_comparison", fake)
     return captured
@@ -148,12 +144,9 @@ async def test_power_compares_all_characters_privately(monkeypatch):
 
     assert interaction.response.deferred and interaction.response.private
     assert fetch["targets"] == targets
-    assert build["title"] == texts.ME_POWER
     # 이름 아래 작은 글씨 = 챌린저스 월드만
     assert [build["caption"](t) for t in targets] == ["", "챌린저스3"]
     assert build["footer"] == "최신 기준 · NEXON Open API"
-    [sent] = interaction.followup.sent
-    assert sent["embed"].description == "👤 <@10>"  # 모두 본인 캐릭터라 한 줄
 
 
 async def test_power_over_the_limit_shows_the_top_five_with_a_note(monkeypatch):
@@ -190,15 +183,50 @@ async def test_one_character_is_a_card_too(monkeypatch):
 
     [sent] = interaction.followup.sent
     assert sent["file"].filename == "spec.gif"
-    assert sent["embed"].title == texts.ME_POWER and sent["embed"].fields == []
+    # 임베드에 넣은 그림은 PC에서 400×300까지 줄어 첨부로만 보낸다. 글은 기준 시각뿐이다(#354)
+    embed = sent["embed"]
+    assert embed.image.url is embed.title is embed.description is None
+    assert embed.fields == [] and embed.footer.text == "최신 기준 · NEXON Open API"
 
 
-async def test_power_all_failed_lists_the_reasons(monkeypatch):
+async def test_power_says_who_is_missing_in_one_line(monkeypatch):
+    names = ["일", "별사탕", "삼"]
+    _patch_targets(monkeypatch, [_target(name, name) for name in names])
+
+    async def partly(deps, targets, *, command):
+        first, *others = targets
+        data = PowerInfo(date=None, image_url=None, best_power=BestPower(10**8, True))
+        lost = [TargetOutcome(target=t, error=texts.ME_NOT_UPDATED) for t in others]
+        return [TargetOutcome(target=first, data=data), *lost]
+
+    monkeypatch.setattr(character, "fetch_spec_outcomes", partly)
+    interaction = _interaction()
+
+    await handle_my_spec(_deps(), interaction, [])
+
+    [sent] = interaction.followup.sent
+    assert sent["file"].filename == "spec.gif"
+    assert sent["embed"].description == "별사탕 외 1개는 지금 불러올 수 없어요"
+    assert sent["embed"].title is None and sent["embed"].fields == []
+
+
+@pytest.mark.parametrize(
+    ("errors", "said"),
+    [
+        ([texts.COMPARE_UNAVAILABLE] * 2, texts.COMPARE_UNAVAILABLE),
+        (
+            [texts.ME_NOT_UPDATED, texts.ME_NOT_FOUND],
+            "일 외 1개는 지금 불러올 수 없어요",
+        ),
+    ],
+)
+async def test_power_all_failed_is_one_line_too(monkeypatch, errors, said):
+    """까닭이 모두 같으면 그것을, 다르면 누구인지를 적는다."""
     _patch_targets(monkeypatch, [_target("o1", "일"), _target("o2", "이")])
 
-    async def failing(deps, tgts, *, command):
-        error = texts.COMPARE_UNAVAILABLE
-        return [TargetOutcome(target=t, error=error) for t in tgts]
+    async def failing(deps, targets, *, command):
+        pairs = zip(targets, errors, strict=True)
+        return [TargetOutcome(target=t, error=error) for t, error in pairs]
 
     monkeypatch.setattr(character, "fetch_spec_outcomes", failing)
     interaction = _interaction()
@@ -206,16 +234,14 @@ async def test_power_all_failed_lists_the_reasons(monkeypatch):
     await handle_my_spec(_deps(), interaction, [])
 
     [sent] = interaction.followup.sent
-    assert sent["embed"].title == texts.ME_POWER
-    assert sent["embed"].description.count(texts.COMPARE_UNAVAILABLE) == 2
+    assert (sent["embed"].title, sent["embed"].description) == (None, said)
 
 
 # ── 내 캐릭터 레벨 (ADR-0018 결정 4·5) ───────────────────────────────────────
 
 
 def _payload_stub():
-    embed = make_embed("📈 내 캐릭터 경험치")
-    embed.description = "🥇 **본캐** — Lv.287 (79%)"
+    embed = make_embed(footer="오늘(12/30) 현재")
     return SimpleNamespace(embed=embed, to_files=lambda: ["graph.png"])
 
 
@@ -266,7 +292,7 @@ async def test_level_backfills_all_characters_without_truncation(monkeypatch):
     assert build["targets"] == targets  # Top10 파이프라인에도 전부 전달
 
 
-async def test_level_is_private_with_the_owner_line(monkeypatch):
+async def test_level_is_private_and_only_a_picture(monkeypatch):
     targets = [_target("o1", "본캐"), _target("o2", "챌캐", "챌린저스3")]
     _patch_targets(monkeypatch, targets)
     _patch_exp_backfill(monkeypatch)
@@ -279,8 +305,7 @@ async def test_level_is_private_with_the_owner_line(monkeypatch):
     assert interaction.response.private  # 본인에게만
     [sent] = interaction.followup.sent
     assert sent["files"] == ["graph.png"]
-    # 글은 소유자 한 줄 태그뿐이다(순위는 그림에).
-    assert sent["embed"].description == "👤 <@10>"
+    assert sent["embed"].description is None  # 순위는 그림에 있다
 
 
 async def test_level_without_records_yet(monkeypatch):

@@ -53,6 +53,7 @@ log = logging.getLogger(__name__)
 
 MAX_EVENTS = 5  # 한 메시지에 담는 소식 수. 넘치면 '외 N건'
 _MAX_DAILY_NAMES = 5  # 일일 소식의 글에 적는 사람 수. 넘치면 '외 N명'
+_MAX_TOLD = 3  # 그 밑에 업적과 역전을 적는 줄 수. 넘치면 마지막 줄은 '그 밖에 N명도'
 _MAX_FEATS = 3  # 일일 소식에서 한 사람에 적는 일. 넘치면 '외 N건'
 _TITLE_LIMIT = 256  # 임베드 제목의 한도. 본문의 첫 줄도 같이 자른다
 _CONTENT_LIMIT = 2000
@@ -722,6 +723,16 @@ def _told(people: Sequence[Person], *, spilled: bool) -> list[str]:
     return lines
 
 
+def _told_long(people: Sequence[Person], *, spilled: bool) -> list[str]:
+    """여럿이 선 카드는 긴 글의 끝을 줄여, 그런 일을 이룬 사람을 글로도 적는다."""
+    told = [person for person in map(_long, people) if person.feats]
+    shown = told if len(told) <= _MAX_TOLD else told[: _MAX_TOLD - 1]
+    lines = _told(shown, spilled=spilled)
+    if rest := len(told) - len(shown):
+        lines.append(texts.DAILY_ALSO.format(count=rest))
+    return lines
+
+
 async def build_daily(
     nexon: NexonClient,
     realm: Realm,
@@ -782,8 +793,8 @@ async def build_daily(
     lines = [second]
     if card is None and (len(people) > 1 or spilled):
         lines = _told(people, spilled=spilled)
-    elif len(people) > 1:  # 여럿이 선 카드는 긴 글의 끝을 줄인다
-        lines += _told([p for p in map(_long, people) if p.feats], spilled=spilled)
+    elif len(people) > 1:
+        lines += _told_long(people, spilled=spilled)
     elif card is None and len(top.feats) > 1:
         lines.insert(0, top.line())
     elif card is None and achieved:

@@ -325,7 +325,7 @@ async def test_challengers_title_prefix():
     message = await build_message(
         _Nexon(), [OVERTAKE], _scene(Realm.CHALLENGERS), overnight=False
     )
-    assert _sent(message).startswith("**🏆 챌린저스 서준 님이")
+    assert _sent(message).startswith("**챌린저스 서준 님이")
 
 
 @pytest.mark.parametrize(
@@ -903,12 +903,32 @@ async def test_the_words_say_what_the_card_may_cut(people):
 
 
 @pytest.mark.parametrize(
-    ("achieved", "rest"), [(5, ()), (6, ("외 1명",)), (20, ("외 15명",))]
+    ("achieved", "told", "rest"),
+    [(3, 3, ()), (4, 2, (2,)), (6, 2, (4,)), (20, 2, (18,))],
 )
-async def test_at_most_five_people_are_told_in_words(achieved, rest):
+async def test_what_they_did_is_told_in_three_lines(achieved, told, rest):
+    """세 명까지 한 줄씩, 넘치면 두 명과 나머지의 수(#354)."""
     named = [_person("먼저")] + [_achiever(f"친구{i}", SLIME) for i in range(achieved)]
     message = await _daily(*named)
-    assert message.lines[1:] == (*(f"친구{i} 님 {SLIME}" for i in range(5)), *rest)
+    assert message.lines[1:] == (
+        *(f"친구{i} 님 {SLIME}" for i in range(told)),
+        *(f"그 밖에 {count}명도 역전이나 업적이 있어요" for count in rest),
+    )
+
+
+async def test_a_day_of_seven_counts_the_others_once():
+    """7명 중 6명이 역전이나 업적인 날. 기준 줄을 빼고 다섯 줄이고 `외 N명` 은 한 번이다(#354)."""
+    did = [_passed("s", name=name) for name in ("민지", "지우", "하늘")]
+    did += [_achiever(name, SLIME) for name in ("도윤", "서연", "준호")]
+    *lines, as_of = _sent(await _daily(_person("예린"), *did)).split("\n")
+    assert lines == [
+        "**친구 7명이 새 기록을 세웠어요**",
+        "예린, 민지, 지우, 하늘, 도윤 님 외 2명을 함께 축하해 주세요!",
+        "민지 님 전투력으로 서준 님을 역전",
+        "지우 님 전투력으로 서준 님을 역전",
+        "그 밖에 4명도 역전이나 업적이 있어요",
+    ]
+    assert as_of == AS_OF
 
 
 async def test_records_do_not_push_an_achievement_out_of_the_words():

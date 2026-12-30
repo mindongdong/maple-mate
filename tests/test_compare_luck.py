@@ -126,8 +126,7 @@ async def test_same_percent_shares_the_rank(server, lucky, cards):
         ("상위 1% 미만", 1, True, True),
         ("상위 99%", 3, False, False),
     ]
-    assert (cell.value, cell.rank) == ("상위 99% 초과 · 999번", 4)
-    assert cell.shorter == ("99% 초과 · 999번", "상위 99% 초과")
+    assert (cell.value, cell.shorter, cell.rank) == ("상위 99% 초과", "", 4)
 
 
 async def test_drawn_words(server, lucky, monkeypatch):
@@ -264,7 +263,7 @@ async def test_ranking(server, lucky, cards):
     assert "별명12 님은 이 기간에" in second.result["embed"].description
     assert custom_ids(second.result) == {
         texts.COMPARE_RANK_PREVIOUS: "mm:rank:luck:-:1",
-        texts.COMPARE_RANK_BACK: LUCK,
+        texts.BACK: LUCK,
     }
     cards.clear()
 

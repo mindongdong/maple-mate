@@ -429,7 +429,7 @@ async def test_without_my_value_the_friends_are_not_shown(server, words, custom_
     assert now.pop(texts.RETRY) == ids.retry_id(custom_id)
     assert _blue(click.result) == [texts.RETRY]
     if custom_id == ITEM:
-        assert now == {texts.COMPARE_RANK_BACK: "mm:compare:power:main"}
+        assert now == {texts.BACK: "mm:compare:power:main"}
     else:
         now.pop("아이템")
         start = "mm:pair" if "pair" in custom_id else "mm:compare"

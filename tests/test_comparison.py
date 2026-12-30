@@ -1,9 +1,8 @@
-"""내 캐릭터 화면의 임베드 단위테스트 (실패필드·푸터·그림)."""
+"""내 캐릭터 전투력의 첨부 그림과 그 밑의 글 단위테스트."""
 
 from __future__ import annotations
 
 from maple_mate.bot import comparison
-from maple_mate.bot.embeds import make_embed
 from maple_mate.bot.names import safe_name
 from maple_mate.registration.service import Target, TargetOutcome
 
@@ -13,18 +12,16 @@ def _outcome(nick="닉", *, ok=True, error=None):
     return TargetOutcome(target=target, data={"x": 1} if ok else None, error=error)
 
 
-def test_attach_failures_adds_one_field():
-    embed = make_embed("T")
-    outcomes = [_outcome("성공"), _outcome("실패자", ok=False, error="닉 변경?")]
-    comparison.attach_failures(embed, outcomes)
-    [field] = embed.fields
-    assert "조회 실패" in field.name and "실패자" in field.value
+def _lost(nick: str) -> TargetOutcome:
+    return _outcome(nick, ok=False, error="닉 변경?")
 
 
-def test_attach_failures_noop_when_all_ok():
-    embed = make_embed("T")
-    comparison.attach_failures(embed, [_outcome(ok=True)])
-    assert embed.fields == []
+def test_who_is_missing_is_one_line_like_the_scheduler():
+    assert comparison.failure_line([_outcome()]) == ""
+    one = comparison.failure_line([_outcome(), _lost("별사탕")])
+    assert one == "별사탕은 지금 불러올 수 없어요"
+    many = comparison.failure_line([_lost("예티"), _outcome(), _lost("별사탕")])
+    assert many == "예티 외 1개는 지금 불러올 수 없어요"
 
 
 def test_data_footer_null_is_latest():
@@ -32,33 +29,21 @@ def test_data_footer_null_is_latest():
     assert comparison.data_footer("") == "최신 기준"
 
 
-def test_all_failed_embed_lists_reasons():
-    embed = comparison.all_failed_embed(
-        "내 캐릭터 전투력", [_outcome("떡볶이", ok=False, error="미등록")]
-    )
-    assert "떡볶이" in embed.description and "미등록" in embed.description
-
-
 def test_names_in_embed_text_are_escaped():
     """이름의 꾸밈·멘션·링크는 살아나지 않는다."""
     rough = "**<@1>** [a](https://b)"
-    outcomes = [_outcome(rough, ok=False, error="미등록")]
-    embed = comparison.all_failed_embed("내 캐릭터 전투력", outcomes)
-    assert embed.description == f"• **{safe_name(rough)}** — 미등록"
-    comparison.attach_failures(embed, outcomes)
-    assert embed.fields[0].value == f"• **{safe_name(rough)}** — 미등록"
+    line = comparison.failure_line([_lost(rough), _lost("예티")])
+    assert line == f"{safe_name(rough)} 외 1개는 지금 불러올 수 없어요"
 
 
-def test_image_message_wraps_prerendered_png_with_failures():
+def test_the_picture_is_attached_outside_the_embed():
     embed, file = comparison.image_message(
-        "내 캐릭터 전투력",
-        b"\x89PNG\r\n\x1a\n fake png bytes",
+        b"GIF89a fake",
         footer="최신 기준",
-        outcomes=[_outcome("단풍이"), _outcome("실패자", ok=False, error="닉 변경?")],
+        outcomes=[_outcome("단풍이"), _lost("실패자")],
         filename="spec.gif",
     )
-    assert file.filename == "spec.gif"
-    assert embed.image.url == "attachment://spec.gif"
-    assert embed.description is None
-    assert any("조회 실패" in f.name for f in embed.fields)
+    assert file.filename == "spec.gif" and embed.image.url is None
+    assert embed.title is None and embed.fields == []
+    assert embed.description == "실패자는 지금 불러올 수 없어요"
     assert embed.footer.text == "최신 기준"

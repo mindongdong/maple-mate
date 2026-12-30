@@ -289,7 +289,7 @@ async def test_both_realms_are_one_message(world):
     world.nexon.level |= {"o1": 287.1, "o3": 280.1}
     assert await world.run(TEN) == [
         "민지 님 Lv.287 달성!",
-        "🏆 챌린저스 지우 님 Lv.280 달성!",
+        "챌린저스 지우 님 Lv.280 달성!",
     ]
     [message] = world.sent[9]
     pictures = [e.image.url.removeprefix("attachment://") for e in message["embeds"]]
@@ -596,7 +596,7 @@ async def test_challengers_always_use_the_weekly_best(world):
     world.fallback = {"o1", "o2"}
     await _behind(world)
     world.power["o1"] = 8 * EOK
-    assert await world.run(TEN) == [f"🏆 챌린저스 {PASSED}"]
+    assert await world.run(TEN) == [f"챌린저스 {PASSED}"]
     [message] = world.sent[9]
     assert message["view"].children[0].custom_id == "mm:compare:power:chal"
 
