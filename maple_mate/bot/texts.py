@@ -136,9 +136,16 @@ ME_LEVEL = "내 캐릭터 레벨"
 ME_POWER = "내 캐릭터 전투력"
 ME_POWER_TOP = "레벨이 높은 {count}개만 보여 드려요"
 ME_LEVEL_EMPTY = "아직 레벨 기록이 없어요. 넥슨 기록은 하루 늦게 들어와요"
-ME_LEVEL_NO_POINTS = "아직 기록이 없어요"
 ME_NOT_UPDATED = "아직 넥슨 기록이 갱신되기 전이에요"
 ME_NOT_FOUND = "넥슨에서 기록을 찾을 수 없어요"
+
+# 경험치 그래프 (#268)
+GRAPH_TITLE = "경험치 그래프"
+GRAPH_DAYS = "지난 {days}일"
+GRAPH_LEVEL_UP = "레벨업"
+GRAPH_GAIN = "+{gain:.2f}레벨"
+GRAPH_NO_POINTS = "아직 기록이 없어요"
+GRAPH_FIRST_DAY = "기록을 모으고 있어요. 내일부터 선이 그려져요"
 
 ME_ALERT = "알림"
 ME_ALERT_TITLE = "DM으로 받을 알림"

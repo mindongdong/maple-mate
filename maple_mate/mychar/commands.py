@@ -94,7 +94,6 @@ async def handle_my_exp(
         deps,
         targets,
         labels={t.ocid: t.nickname for t in targets},
-        title=texts.ME_LEVEL,
         period_days=period_days,
     )
     if payload is None:

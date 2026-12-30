@@ -155,6 +155,49 @@ class Canvas:
         points = ((cx - 11, y), (cx + 11, y), (cx, y + 12))
         self.draw.polygon([(px * SCALE, py * SCALE) for px, py in points], fill=fill)
 
+    def curve(
+        self, points, width, fill, *, base=None, shade=None, dots=(), rim=PANEL
+    ) -> None:
+        """계단 없이 매끈한 꺾은선. base 를 주면 선에서 base 까지 shade 로 채운다.
+
+        dots 는 선 위의 점 (x, y, 반지름). 두께 2의 rim 색 테두리를 두른다.
+        """
+        fine = 2  # 이만큼 더 크게 그려 줄인다
+        reach = max([width, *(r + 2 for *_, r in dots)]) + 1
+        xs = [x for x, *_ in (*points, *dots)]
+        ys = [y for _, y, *_ in (*points, *dots)] + ([base] if base else [])
+        box = (
+            max(0, math.floor((min(xs) - reach) * SCALE)),
+            max(0, math.floor((min(ys) - reach) * SCALE)),
+            min(self.image.width, math.ceil((max(xs) + reach) * SCALE)),
+            min(self.image.height, math.ceil((max(ys) + reach) * SCALE)),
+        )
+        part = self.image.crop(box)
+        part = part.resize(
+            (part.width * fine, part.height * fine), Image.Resampling.NEAREST
+        )
+        draw = ImageDraw.Draw(part)
+
+        def at(x, y):
+            return (x * SCALE - box[0]) * fine, (y * SCALE - box[1]) * fine
+
+        def dot(x, y, r, color):
+            (cx, cy), r = at(x, y), r * SCALE * fine
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+
+        line = [at(*point) for point in points]
+        if len(line) > 1:
+            if base:
+                ends = at(points[-1][0], base), at(points[0][0], base)
+                draw.polygon([*line, *ends], fill=shade)
+            draw.line(line, fill=fill, width=width * SCALE * fine, joint="curve")
+        for point in (points[0], points[-1]):
+            dot(*point, width / 2, fill)
+        for x, y, r in dots:
+            dot(x, y, r + 2, rim)
+            dot(x, y, r, fill)
+        self.image.paste(part.reduce(fine), box[:2])
+
     def width(self, text: str, size: int, bold: bool) -> float:
         return self.draw.textlength(text, font=self.font(size, bold)) / SCALE
 

@@ -11,7 +11,7 @@ from maple_mate.bot.canvas import SCALE
 
 _CHARACTERS = Path(__file__).resolve().parents[1] / "site/scripts/characters"
 # 리뉴얼에서 없애거나 새로 그릴 카드. 갤러리와 토큰 검사에서 빠진다. 그 이슈가 줄을 뺀다.
-OLD_CARDS = {"leaderboard_image.py", "spec_card.py"}
+OLD_CARDS = {"spec_card.py"}
 PICTURE = (_CHARACTERS / "mage_A00_E02.png").read_bytes()  # 주황·회색이 없는 그림
 
 
