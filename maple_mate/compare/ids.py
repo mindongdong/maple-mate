@@ -39,7 +39,10 @@ def rank_id(field: str, world: Realm | None, page: int) -> str:
 def item_id(
     screen: str, field: str, world: Realm | None, user_ids: Iterable[int], slot: str
 ) -> str:
-    """screen 은 돌아갈 화면(`compare`, `pair`). 네 명이면 slot 은 11자까지 든다(`retry_id`)."""
+    """screen 은 돌아갈 화면(`compare`, `pair`), slot 은 `item.SLOTS` 의 키나 `pick`.
+
+    네 명이면 slot 은 11자까지 든다(`retry_id`). 다섯 명은 들지 않아 누른 사람은 담지 않는다.
+    """
     users = pack_users(user_ids)
     return f"mm:item:{screen}:{field}:{_WORLD_CODES[world]}:{users}:{slot}"
 

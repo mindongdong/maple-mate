@@ -24,6 +24,7 @@ class PotentialView:
 class ItemSlotView:
     slot: str
     item_name: str
+    part: str  # 장비의 종류. `상의` 칸의 `한벌옷` 을 가른다
     icon_url: str | None  # 장비 아이콘 이미지 URL(카드 렌더용)
     starforce: str | None  # None=스타포스 불가 부위(숨김) / 문자열=강화 단계
     potential: PotentialView | None  # None=잠재 없음/불가
@@ -52,7 +53,8 @@ def parse_item(
     starforce = raw.get("starforce") if capable else None
     return ItemSlotView(
         slot=slot,
-        item_name=raw.get("item_name", "?"),
+        item_name=raw.get("item_name") or "?",
+        part=raw.get("item_equipment_part") or "",
         icon_url=raw.get("item_icon"),
         starforce=starforce,
         potential=_potential(

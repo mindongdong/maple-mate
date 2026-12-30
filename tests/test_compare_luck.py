@@ -112,7 +112,7 @@ async def test_seven_people_are_all_on_the_card(server, lucky, cards):
     ]
     assert all(c.image for c in cells)
     # 아이템은 시상대의 셋과 나를 비교한다.
-    assert custom_ids(click.result)["아이템"] == "mm:item:compare:luck:-:2.1.3.5:main"
+    assert custom_ids(click.result)["아이템"] == "mm:item:compare:luck:-:2.1.3.5:weapon"
 
 
 async def test_same_percent_shares_the_rank(server, lucky, cards):
@@ -218,7 +218,7 @@ async def test_pair_keeps_the_rank_of_the_server(server, lucky, cards):
         "전투력": "mm:pair:power:main:4.3",
         "레벨": "mm:pair:level:main:4.3",
         "강화 운": "mm:pair:luck:-:4.3",
-        "아이템": "mm:item:pair:luck:-:4.3:main",
+        "아이템": "mm:item:pair:luck:-:4.3:weapon",
     }
 
 
@@ -292,7 +292,7 @@ async def test_ranking_without_any_record(server, lucky, cards):
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
         "강화 운": LUCK,
-        "아이템": "mm:item:compare:luck:-:1:main",
+        "아이템": "mm:item:compare:luck:-:1:weapon",
         texts.RETRY: "mm:retry:rank:luck:-:1",
     }
 
@@ -329,7 +329,7 @@ async def test_nobody_has_a_record(server, lucky, cards):
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
         "강화 운": LUCK,
-        "아이템": "mm:item:compare:luck:-:2:main",
+        "아이템": "mm:item:compare:luck:-:2:weapon",
         texts.RETRY: "mm:retry:compare:luck:-",
     }
 

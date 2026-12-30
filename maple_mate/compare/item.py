@@ -1,12 +1,13 @@
-"""카드에 나온 사람들의 아이템 (#118). 무기·보조무기·엠블렘을 먼저 보여 주고, 다른 부위는 메뉴로 고른다.
+"""카드에 나온 사람들의 아이템 (#118, #290). 부위 하나를 사람마다 한 줄로 보고, 버튼으로 넘기거나 메뉴로 고른다.
 
-비교할 사람은 버튼에 담겨 있어 누가 눌러도 같다. 누를 때마다 아직 이 서버의 참여자인지 다시 본다.
+비교할 사람은 버튼에 담겨 있어 누가 눌러도 같고, 거기에 없는 사람이 누르면 그 사람의 줄을 맨 아래에 더한다.
+누를 때마다 아직 이 서버의 참여자인지 다시 본다.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 import discord
@@ -14,8 +15,10 @@ import discord
 from ..bot import texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_compare_card import Gear, Wearer, render_items
+from ..bot.names import safe_name
 from ..character.item import ItemSlotView
 from ..character.motion import pose_image
+from ..metrics import service as metrics
 from ..nexon.client import NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration.realm import Realm
@@ -23,31 +26,34 @@ from . import data, ids
 from .context import Context, Notice, Player, Screen
 from .fields import FIELDS
 
-_MAIN, _PICK = "main", "pick"
-# custom_id 와 메뉴의 값 → 보여 줄 부위. `pick` 은 메뉴에서 고른 값을 읽으라는 뜻이다.
-SLOTS: dict[str, tuple[str, ...]] = {
-    _MAIN: ("무기", "보조무기", "엠블렘"),
-    "hat": ("모자",),
-    "face": ("얼굴장식",),
-    "eye": ("눈장식",),
-    "earring": ("귀고리",),
-    "top": ("상의",),
-    "bottom": ("하의",),
-    "shoes": ("신발",),
-    "gloves": ("장갑",),
-    "cape": ("망토",),
-    "belt": ("벨트",),
-    "shoulder": ("어깨장식",),
-    "pendant1": ("펜던트",),
-    "pendant2": ("펜던트2",),
-    "ring1": ("반지1",),
-    "ring2": ("반지2",),
-    "ring3": ("반지3",),
-    "ring4": ("반지4",),
-    "medal": ("훈장",),
-    "badge": ("뱃지",),
-    "pocket": ("포켓 아이템",),
-    "heart": ("기계 심장",),
+_FIRST, _PICK = "weapon", "pick"
+_OLD = {"main": _FIRST}  # 이미 올라간 카드의 부위
+# custom_id 와 메뉴의 값 → 부위. 넘기는 차례다. `pick` 은 메뉴에서 고른 값을 읽으라는 뜻이다.
+SLOTS: dict[str, str] = {
+    _FIRST: "무기",
+    "sub": "보조무기",
+    "emblem": "엠블렘",
+    "hat": "모자",
+    "top": "상의",
+    "bottom": "하의",
+    "shoes": "신발",
+    "gloves": "장갑",
+    "cape": "망토",
+    "shoulder": "어깨장식",
+    "face": "얼굴장식",
+    "eye": "눈장식",
+    "earring": "귀고리",
+    "belt": "벨트",
+    "pendant1": "펜던트",
+    "pendant2": "펜던트2",
+    "ring1": "반지1",
+    "ring2": "반지2",
+    "ring3": "반지3",
+    "ring4": "반지4",
+    "pocket": "포켓 아이템",
+    "badge": "뱃지",
+    "medal": "훈장",
+    "heart": "기계 심장",
 }
 
 
@@ -63,7 +69,7 @@ def button(ctx: Context, screen: Screen | Notice) -> discord.ui.Button | None:
         ctx.field,
         ctx.world if FIELDS[ctx.field].WORLDS else None,
         users,
-        _MAIN,
+        _FIRST,
     )
     return discord.ui.Button(label=texts.COMPARE_ITEM, custom_id=custom_id, row=0)
 
@@ -75,7 +81,8 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     screen, *spot, packed, slot = values
     spot, users = ids.read_spot(spot), ids.unpack_users(packed)
     if slot == _PICK:
-        [slot] = ctx.interaction.data.get("values") or [_MAIN]
+        [slot] = ctx.interaction.data.get("values") or [_FIRST]
+    slot = _OLD.get(slot, slot)
     if (
         screen not in ("compare", "pair")
         or spot is None
@@ -89,7 +96,13 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     players = _players(ctx, world, users)
     if not players:
         return None
-    ctx.interaction.extras["retry"] = ids.item_id(screen, field, world, users, slot)
+    mine = [] if ctx.me in users else _players(ctx, world, [ctx.me])
+    guest = mine[0] if mine else None
+
+    def at(slot: str) -> str:
+        return ids.item_id(screen, field, world, users, slot)
+
+    ctx.interaction.extras["retry"] = at(slot)
     # 이 사람들만 받는다. 월드를 나누지 않는 분야면 월드 표시도 없다.
     realm = world or Realm.MAIN
     ctx = replace(ctx, field=field, world=realm, people={realm: players})
@@ -97,23 +110,23 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         back = ids.pair_id(field, world, users)
     else:
         back = ids.compare_id(field, world)
-    go_back = discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=back)
+    go_back = discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=back, row=1)
     try:
-        loaded = await data.load(ctx, "item", SPEC_PER)
+        loaded = await data.load(ctx, "item", SPEC_PER, guest=guest)
     except data.Nothing as exc:
         return replace(exc.notice, buttons=[go_back])
     ctx = replace(ctx, stale=loaded.stale)
-    shown = [p for p in players if p in loaded.values]
+    shown = [p for p in (*players, *mine) if p in loaded.values]
+    worn = [loaded.values[player] for player in shown]
     return Screen(
-        await _draw(ctx, loaded, shown, SLOTS[slot]),
+        await _draw(ctx, slot, shown, worn),
         cast=shown,
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        buttons=[
-            _menu(ids.item_id(screen, field, world, users, _PICK), slot),
-            go_back,
-        ],
+        notes=_notes(slot, shown, worn),
+        buttons=[_menu(at(_PICK), slot), *_turns(at, slot, worn), go_back],
+        counted=metrics.Item.ITEM_VIEW,
     )
 
 
@@ -125,43 +138,83 @@ def _players(ctx: Context, world: Realm | None, users: list[int]) -> list[Player
 
 
 def _menu(custom_id: str, now: str) -> discord.ui.Select:
-    """고른 부위는 메뉴에 남는다."""
+    """부위 이름만 적는다. 친구들의 별이나 등급은 넣지 않는다(소유자 결정)."""
     return discord.ui.Select(
         custom_id=custom_id,
         placeholder=texts.COMPARE_ITEM_PICK,
         options=[
-            discord.SelectOption(
-                label=texts.COMPARE_ITEM_MAIN if key == _MAIN else slots[0],
-                value=key,
-                default=key == now != _MAIN,
-            )
-            for key, slots in SLOTS.items()
+            discord.SelectOption(label=name, value=key, default=key == now)
+            for key, name in SLOTS.items()
         ],
     )
 
 
+def _turns(
+    at: Callable[[str], str], now: str, worn: Sequence[data.Worn]
+) -> list[discord.ui.Button]:
+    """`이전` 과 `다음`. 아무도 끼지 않은 부위는 건너뛰고, 둘이 같은 부위를 가리키면 `다음` 만 둔다."""
+    keys = list(SLOTS)
+    start = keys.index(now)
+    around = keys[start + 1 :] + keys[:start]
+    seen = [key for key in around if any(SLOTS[key] in one.slots for one in worn)]
+    grey, blue = discord.ButtonStyle.secondary, discord.ButtonStyle.primary
+    turns = [(texts.COMPARE_RANK_PREVIOUS, seen[-1], grey)] if len(seen) > 1 else []
+    turns += [(texts.COMPARE_RANK_NEXT, seen[0], blue)] if seen else []
+    return [
+        discord.ui.Button(label=label, custom_id=at(key), style=style, row=1)
+        for label, key, style in turns
+    ]
+
+
+def _notes(
+    slot: str, players: Sequence[Player], worn: Sequence[data.Worn]
+) -> list[str]:
+    """직업을 몰라 뺀 값의 이유."""
+    names, left_out = [], set()
+    for player, one in zip(players, worn, strict=True):
+        item = one.slots.get(SLOTS[slot])
+        if item is None or item.summary.knows_job:
+            continue
+        detail = item.summary.detail
+        lost = {"추옵"} if detail.flame.parts else set()
+        lost |= {"잠재 합"} if detail.potential or detail.additional else set()
+        if lost:
+            names.append(player.owner)
+            left_out |= lost
+    if not names:
+        return []
+    others = f" 외 {len(names) - 1}명" if len(names) > 1 else ""
+    who = f"{safe_name(names[0])} 님{others}"
+    what = {1: f"{min(left_out)}을", 2: "추옵과 잠재 합을"}[len(left_out)]
+    return [texts.COMPARE_ITEM_NO_JOB.format(who=who, what=what)]
+
+
 async def _draw(
-    ctx: Context,
-    loaded: data.Loaded,
-    players: Sequence[Player],
-    slots: tuple[str, ...],
+    ctx: Context, slot: str, players: Sequence[Player], worn: Sequence[data.Worn]
 ) -> bytes:
     people = await asyncio.gather(
-        *(_wearer(ctx, player, loaded.values[player], slots) for player in players)
+        *(
+            _wearer(ctx, player, one, slot)
+            for player, one in zip(players, worn, strict=True)
+        )
     )
-    return await asyncio.to_thread(render_items, slots, people, badge=ctx.badge)
+    return await asyncio.to_thread(render_items, SLOTS[slot], people, **ctx.marks)
 
 
-async def _wearer(
-    ctx: Context, player: Player, worn: data.Worn, slots: tuple[str, ...]
-) -> Wearer:
-    nexon = ctx.deps.nexon
-    face, *gears = await asyncio.gather(
-        _face(ctx, player),
-        *(_gear(nexon, worn.slots.get(slot)) for slot in slots),
+async def _wearer(ctx: Context, player: Player, worn: data.Worn, slot: str) -> Wearer:
+    face, gear = await asyncio.gather(
+        _face(ctx, player), _gear(ctx.deps.nexon, worn.slots.get(SLOTS[slot]))
     )
-    mine = player.discord_user_id == ctx.me
-    return Wearer(player.nickname, face, gears, mine)
+    top = worn.slots.get(SLOTS["top"])
+    overall = slot == "bottom" and top is not None and top.part == "한벌옷"
+    return Wearer(
+        player.nickname,
+        player.owner,
+        face,
+        gear,
+        mine=player.discord_user_id == ctx.me,
+        empty=texts.CARD_OVERALL if overall else texts.CARD_NOT_WORN,
+    )
 
 
 async def _face(ctx: Context, player: Player) -> bytes | None:
@@ -172,11 +225,16 @@ async def _face(ctx: Context, player: Player) -> bytes | None:
 async def _gear(nexon: NexonClient, item: ItemSlotView | None) -> Gear | None:
     if item is None:
         return None
+    summary = item.summary
     return Gear(
+        item.item_name,
         await data.picture(_icon(nexon, item.icon_url), None),
         int(item.starforce or 0),
         item.potential and item.potential.grade,
         item.additional_potential and item.additional_potential.grade,
+        summary.potential,
+        tuple(filter(None, (summary.flame, summary.scroll))),
+        summary.ring_level,
     )
 
 

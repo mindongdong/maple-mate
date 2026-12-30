@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import math
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from .tokens import COLOR, PX, RGB
 
@@ -111,6 +111,26 @@ def foot_y(image: Image.Image, half: int) -> int:
     """좌우 half 폭 안에서 캐릭터가 끝나는 y(원본 px). 그 폭이 비었으면 0."""
     box = image.crop((_BODY_X - half, 0, _BODY_X + half, image.height)).getbbox()
     return box[3] if box else 0
+
+
+def fade_sides(image: Image.Image, half: int) -> Image.Image:
+    """좌우 half 폭을 넘는 그림(날개, 긴 머리)의 양 끝 10px(원본)을 점점 투명하게. 자른 자국이 남지 않는다.
+
+    빈 그림은 `load_character` 가 거른다.
+    """
+    left, _, right, _ = image.getbbox()
+    start, end, reach = _BODY_X - half, _BODY_X + half, 10
+    alpha = Image.new("L", (image.width, 1), 255)
+    draw = ImageDraw.Draw(alpha)
+    for i in range(reach):
+        if left < start:
+            draw.point((start + i, 0), 255 * i // reach)
+        if right > end:
+            draw.point((end - 1 - i, 0), 255 * i // reach)
+    faded = image.copy()
+    alpha = alpha.resize(image.size)
+    faded.putalpha(ImageChops.multiply(image.getchannel("A"), alpha))
+    return faded
 
 
 class Canvas:

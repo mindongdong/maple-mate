@@ -18,6 +18,7 @@ from ..bot.cooldowns import (
     per_channel,
     per_guild,
 )
+from . import ids
 
 
 class TooSoon(Exception):
@@ -26,8 +27,13 @@ class TooSoon(Exception):
         self.retry_after = retry_after
 
 
-# 화면을 그리는 모든 명령과 버튼. 한 사람이 쉬지 않고 눌러도 서버의 몫은 남는다.
+# 화면을 그리는 모든 명령과 버튼(아이템은 따로). 한 사람이 쉬지 않고 눌러도 서버의 몫은 남는다.
 _ACTIONS = ComponentCooldown(20.0, 10), ComponentCooldown(60.0, 60, per_guild)
+# 아이템 화면은 24부위를 차례로 넘겨 본다. 받아 둔 값으로 그려 넥슨을 부르지 않는다.
+_ITEM_ACTIONS = (
+    ComponentCooldown(20.0, 30),
+    ComponentCooldown(60.0, 120, per_guild),
+)
 # 채널에 공개로 올리는 카드와 초대 글
 _POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
 _cooldowns: dict[str, ComponentCooldown] = {}  # 분야 → 유저별 간격
@@ -36,7 +42,9 @@ _busy: set[tuple[int, int, str]] = set()  # 조회 중인 (메시지, 유저, �
 
 def act(interaction: discord.Interaction) -> None:
     """화면 하나를 센다. 너무 잦으면 TooSoon."""
-    retry_after = first_wait(interaction, *_ACTIONS)
+    pressed = ids.split((interaction.data or {}).get("custom_id") or "")
+    actions = _ITEM_ACTIONS if pressed and pressed[0] == "item" else _ACTIONS
+    retry_after = first_wait(interaction, *actions)
     if retry_after is not None:
         raise TooSoon(retry_after)
 

@@ -37,6 +37,7 @@ class Item(StrEnum):
     COMPARE_CARD = "compare_card"  # 채널에 올라간 비교 카드
     FOLLOW_PRESS = "follow_press"  # 남이 연 비교 카드의 버튼을 누름
     FOLLOWED_CARD = "followed_card"  # 남이 한 번이라도 누른 비교 카드
+    ITEM_VIEW = "item_view"  # 그려서 보여 준 아이템 화면. 본인만 보는 것도 센다
     NEWS_SENT = "news_sent"  # 채널에 올린 소식 메시지
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
 

@@ -107,8 +107,9 @@ def draw(promo: Promo) -> bytes:
         y -= SIZE_NOTE + PX["space-1"]
 
     cards = [_card(sample) for sample in promo.cards]
-    gap = PX["space-3"] * SCALE
-    top = (promo.height - sum(i.height for i in cards) - gap * (len(cards) - 1)) // 2
+    left = promo.height - sum(i.height for i in cards)
+    gap = min(PX["space-3"] * SCALE, left // (len(cards) + 1))
+    top = (left - gap * (len(cards) - 1)) // 2
     for image in cards:
         mask = Image.new("L", image.size, 0)
         corner = (0, 0, image.width - 1, image.height - 1)

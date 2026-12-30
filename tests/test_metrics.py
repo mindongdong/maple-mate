@@ -36,7 +36,7 @@ COMPARE_BUTTONS = [
     "mm:compare:luck:-",
     "mm:rank:power:main:0",
     "mm:pair:level:main:1.2",
-    "mm:item:compare:power:main:2.1.3:main",
+    "mm:item:compare:power:main:2.1.3:weapon",
     "mm:retry:compare:power:main",
     "mm:invite",
 ]

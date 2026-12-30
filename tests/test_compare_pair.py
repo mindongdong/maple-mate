@@ -112,7 +112,7 @@ async def test_field_buttons_are_the_same_as_with_three(server):
         "전투력": "mm:pair:power:main:1.3",
         "레벨": "mm:pair:level:main:1.3",
         "강화 운": "mm:pair:luck:-:1.3",
-        "아이템": "mm:item:pair:power:main:3.1:main",
+        "아이템": "mm:item:pair:power:main:3.1:weapon",
     }
     for click in (three, versus):
         styles = {b.label: b.style for b in click.result["view"].children}

@@ -1,15 +1,18 @@
-"""`/비교` 카드의 `아이템` (#118)."""
+"""`/비교` 카드의 `아이템` (#118, #290)."""
 
 from __future__ import annotations
 
 import time
+from datetime import datetime
 
 import discord
 import pytest
 
 from maple_mate.bot import texts
+from maple_mate.bot.status import Missing
 from maple_mate.character.equipment_slots import SLOT_CHOICES
-from maple_mate.compare import commands, data, ids, item
+from maple_mate.compare import commands, data, ids, item, respond
+from maple_mate.compare.context import Screen
 from maple_mate.registration.realm import Realm
 
 from .compare_helpers import Click, custom_ids, files, labels
@@ -17,7 +20,7 @@ from .compare_helpers import Click, custom_ids, files, labels
 CHAL = Realm.CHALLENGERS
 
 
-def _worn(slot: str, star: int = 0, potential=None, additional=None) -> dict:
+def _worn(slot: str, star: int = 0, potential=None, additional=None, **more) -> dict:
     return {
         "item_name": slot,
         "item_equipment_slot": slot,
@@ -25,7 +28,7 @@ def _worn(slot: str, star: int = 0, potential=None, additional=None) -> dict:
         "starforce": str(star),
         "potential_option_grade": potential,
         "additional_potential_option_grade": additional,
-    }
+    } | more
 
 
 WORN = [
@@ -58,30 +61,29 @@ def _forget_items() -> None:
         del data._values[key]
 
 
-def _id(*users: int, screen="compare", spot="power:main", slot="main") -> str:
+def _id(*users: int, screen="compare", spot="power:main", slot="weapon") -> str:
     return f"mm:item:{screen}:{spot}:{ids.pack_users(users)}:{slot}"
 
 
-def _parts(message: dict) -> tuple[discord.ui.Select, discord.ui.Button]:
-    menu, back = message["view"].children
-    return menu, back
+def _menu(message: dict) -> discord.ui.Select:
+    return message["view"].children[0]
 
 
 @pytest.fixture
-def tables(monkeypatch):
-    """그린 표 (부위들, 사람들, 표시)."""
+def cards(monkeypatch):
+    """그린 카드 (부위, 사람들, 표시)."""
     seen = []
 
-    def render(slots, people, *, badge=None):
-        seen.append((slots, people, badge))
+    def render(slot, people, **marks):
+        seen.append((slot, people, {name for name, on in marks.items() if on}))
         return b"PNG"
 
     monkeypatch.setattr(item, "render_items", render)
     return seen
 
 
-def _names(table) -> list[str]:
-    return [person.name for person in table[1]]
+def _names(card) -> list[str]:
+    return [person.owner for person in card[1]]
 
 
 # ── 버튼 ────────────────────────────────────────────────────────────────────
@@ -130,54 +132,120 @@ def test_the_longest_id_fits():
 # ── 첫 화면 ─────────────────────────────────────────────────────────────────
 
 
-async def test_weapon_secondary_and_emblem_come_first(server, tables):
+async def test_the_weapon_comes_first_one_row_for_each(server, cards):
     server.fill(8)
     _dress(server)
-    server.nexon.worn["o3"] = WORN[:2]
-    click = await _press(server, 6, _id(2, 1, 3, 6))
+    first = custom_ids((await _press(server, 6, None)).result)["아이템"]
+    click = await _press(server, 6, first)
     assert click.steps == ["defer", "edit"]
-    [table] = tables
-    slots, people, badge = table
-    assert (slots, badge) == (("무기", "보조무기", "엠블렘"), None)
-    assert _names(table) == ["캐릭2", "캐릭1", "캐릭3", "캐릭6"]
+    [(slot, people, marks)] = cards
+    assert (slot, marks) == ("무기", set())
+    assert [p.owner for p in people] == ["별명2", "별명1", "별명3", "별명6"]
+    assert [p.name for p in people] == ["캐릭2", "캐릭1", "캐릭3", "캐릭6"]
     assert [p.mine for p in people] == [False, False, False, True]
-    weapon, secondary, emblem = people[0].gears
-    assert (weapon.star, weapon.potential, weapon.additional) == (
+    gear = people[0].gear
+    assert (gear.name, gear.star) == ("무기", 22)
+    assert (gear.potential, gear.additional) == ("레전드리", "유니크")
+    assert gear.icon and people[0].image
+
+
+async def test_the_summary_is_on_the_row(server, cards):
+    server.fill(2)
+    weapon = _worn(
+        "무기",
         22,
         "레전드리",
-        "유니크",
+        potential_option_1="보스 몬스터 데미지 +40%",
+        potential_option_2="공격력 +12%",
+        item_add_option={"boss_damage": "14"},
+        scroll_upgrade="7",
+        scroll_upgradeable_count="2",
     )
-    assert (secondary.star, secondary.potential, secondary.additional) == (
-        0,
-        "유니크",
-        None,
-    )
-    assert (emblem.star, emblem.potential) == (0, "레전드리")
-    assert weapon.icon and people[0].image
-    assert people[2].gears[1:] == [None, None]
+    for ocid in ("o1", "o2"):
+        gear = {"character_class": "히어로", "item_equipment": [weapon]}
+        server.nexon.gear[ocid] = gear
+    await _press(server, 1, _id(2, 1))
+    gear = cards[0][1][0].gear
+    assert gear.total == ("보뎀40%", "공12%")
+    assert gear.notes == ("보뎀14%", "7/9작")
 
 
-async def test_someone_else_sees_the_same_people_alone(server, tables):
+async def test_a_special_ring_and_an_overall(server, cards):
+    server.fill(2)
+    ring = _worn("반지1", special_ring_level=4)
+    server.nexon.worn["o1"] = [ring, _worn("상의", item_equipment_part="한벌옷")]
+    server.nexon.worn["o2"] = [_worn("상의", item_equipment_part="상의")]
+    await _press(server, 1, _id(2, 1, slot="ring1"))
+    second, first = cards[0][1]
+    assert first.gear.ring_level == 4
+    assert second.gear is None and second.empty == texts.CARD_NOT_WORN
+    await _press(server, 1, _id(2, 1, slot="bottom"), at=1)
+    assert [p.empty for p in cards[1][1]] == [texts.CARD_NOT_WORN, texts.CARD_OVERALL]
+
+
+async def test_the_old_button_opens_the_weapon(server, cards):
+    """이미 올라간 카드의 `아이템` 과 메뉴의 첫 옵션."""
+    server.fill(3)
+    _dress(server)
+    await _press(server, 1, _id(2, 1, 3, slot="main"))
+    await _press(server, 1, _id(2, 1, 3, slot="pick"), "main", at=1)
+    assert [slot for slot, *_ in cards] == ["무기", "무기"]
+
+
+# ── 남이 연 카드 ────────────────────────────────────────────────────────────
+
+
+async def test_someone_else_sees_the_same_people_and_me_below(server, cards):
     server.fill(8)
     _dress(server)
     click = await _press(server, 8, _id(2, 1, 3, 6), opened_by=6)
     assert click.steps == ["send", "edit"]
     assert click.log[0][1]["ephemeral"] is True
-    assert _names(tables[0]) == ["캐릭2", "캐릭1", "캐릭3", "캐릭6"]
-    assert not any(person.mine for person in tables[0][1])
+    assert _names(cards[0]) == ["별명2", "별명1", "별명3", "별명6", "별명8"]
+    assert [person.mine for person in cards[0][1]] == [False] * 4 + [True]
+    # 버튼에는 처음의 네 사람만 있어, 넘겨도 그대로다.
+    turn = custom_ids(click.result)["다음"]
+    assert turn.split(":")[-2] == ids.pack_users((2, 1, 3, 6))
+    await _press(server, 8, turn, ephemeral=True)
+    assert _names(cards[1]) == _names(cards[0])
 
 
-async def test_the_other_world_has_its_mark(server, tables):
+@pytest.mark.parametrize("why", ["값 없음", "그 월드에 없음"])
+async def test_friends_are_shown_without_me(server, cards, why):
+    server.fill(4)
+    _dress(server)
+    if why == "값 없음":
+        server.nexon.fail["o4"] = "OPENAPI00009"
+    else:
+        [me] = [t for t in server.targets[Realm.MAIN] if t.discord_user_id == 4]
+        server.targets[Realm.MAIN].remove(me)
+        server.join(4, 1, world=CHAL)
+    click = await _press(server, 4, _id(2, 1, 3), opened_by=1)
+    assert _names(cards[0]) == ["별명2", "별명1", "별명3"]
+    said = click.result["embed"].description or ""
+    assert ("별명4" in said) is (why == "값 없음")
+
+
+async def test_the_pair_card_gives_me_a_row_too(server, cards):
+    server.fill(3)
+    _dress(server)
+    click = await _press(server, 3, _id(2, 1, screen="pair"), opened_by=1)
+    assert _names(cards[0]) == ["별명2", "별명1", "별명3"]
+    pair = ids.pair_id("power", Realm.MAIN, (2, 1))
+    assert custom_ids(click.result)["돌아가기"] == pair
+
+
+async def test_the_other_world_has_its_mark(server, cards):
     server.fill(2)
     server.join(1, 1, world=CHAL)
     server.join(2, 2, world=CHAL)
     _dress(server)
     await _press(server, 1, _id(1, 2, spot="power:chal"))
-    assert tables[0][2] == "챌린저스"
+    assert cards[0][2] == {"challengers"}
     assert server.nexon.calls["o1c"] and not server.nexon.calls["o1"]
 
 
-async def test_without_a_world_the_main_character_comes_first(server, tables):
+async def test_without_a_world_the_main_character_comes_first(server, cards):
     """강화 운은 월드를 나누지 않는다."""
     server.fill(2)
     server.join(2, 1, world=CHAL)
@@ -187,39 +255,80 @@ async def test_without_a_world_the_main_character_comes_first(server, tables):
     assert click.steps == ["defer", "edit"]
     assert server.nexon.calls["o2"] and server.nexon.calls["o3c"]
     assert not server.nexon.calls["o2c"]
-    assert tables[0][2] is None
-    assert _parts(click.result)[1].custom_id == "mm:compare:luck:-"
+    assert cards[0][2] == set()
+    assert custom_ids(click.result)["돌아가기"] == "mm:compare:luck:-"
 
 
 # ── 다른 부위 ───────────────────────────────────────────────────────────────
 
 
 def test_the_menu_covers_every_slot():
-    main, *others = item.SLOTS.values()
-    assert main == ("무기", "보조무기", "엠블렘")
-    assert [slot for [slot] in others] == [s for s in SLOT_CHOICES if s not in main]
+    assert list(item.SLOTS.values())[:4] == ["무기", "보조무기", "엠블렘", "모자"]
+    assert sorted(item.SLOTS.values()) == sorted(SLOT_CHOICES)
 
 
-async def test_the_menu_and_the_way_back(server, tables):
+async def test_the_menu_has_only_the_names(server, cards):
+    """친구들의 별이나 등급은 메뉴에 띄우지 않는다."""
     server.fill(3)
     _dress(server)
     click = await _press(server, 1, _id(2, 1, 3))
-    menu, back = _parts(click.result)
-    assert menu.placeholder == "다른 부위 고르기"
+    menu = _menu(click.result)
+    assert menu.placeholder == "부위 고르기"
     assert menu.custom_id == _id(2, 1, 3, slot="pick")
-    assert len(menu.options) == 22
-    assert menu.options[0].label == "무기·보조무기·엠블렘"
-    assert not any(option.default for option in menu.options)
-    assert (back.label, back.custom_id) == ("돌아가기", "mm:compare:power:main")
-    assert back.style is discord.ButtonStyle.secondary
+    assert len(menu.options) == 24
+    assert [option.label for option in menu.options] == list(item.SLOTS.values())
+    assert not any(option.description or option.emoji for option in menu.options)
+    assert [option.label for option in menu.options if option.default] == ["무기"]
+
+
+async def test_the_buttons_turn_the_slots_and_lead_back(server, cards):
+    server.fill(3)
+    _dress(server)
+    click = await _press(server, 1, _id(2, 1, 3))
+    assert labels(click.result, 1) == ["이전", "다음", "돌아가기"]
+    # 아무도 끼지 않은 부위는 건너뛰고, 처음에서 앞으로 가면 끝이다.
+    to = custom_ids(click.result)
+    assert to["다음"] == _id(2, 1, 3, slot="sub")
+    assert to["이전"] == _id(2, 1, 3, slot="hat")
+    assert to["돌아가기"] == "mm:compare:power:main"
+    styles = {b.label: b.style for b in click.result["view"].children[1:]}
+    assert styles["다음"] is discord.ButtonStyle.primary
+    assert styles["이전"] is styles["돌아가기"] is discord.ButtonStyle.secondary
 
     pair = _id(3, 1, screen="pair", spot="level:main")
     click = await _press(server, 1, pair, at=60)
-    back = _parts(click.result)[1]
-    assert back.custom_id == ids.pair_id("level", Realm.MAIN, (3, 1))
+    back = ids.pair_id("level", Realm.MAIN, (3, 1))
+    assert custom_ids(click.result)["돌아가기"] == back
 
 
-async def test_picking_a_slot_does_not_call_nexon_again(server, tables):
+@pytest.mark.parametrize(
+    ("worn", "now", "turns"),
+    [
+        (("무기",), "weapon", {}),
+        (("무기", "모자"), "weapon", {"다음": "hat"}),
+        (("무기", "모자"), "hat", {"다음": "weapon"}),
+        (("무기", "모자", "벨트"), "hat", {"이전": "weapon", "다음": "belt"}),
+        (("무기",), "belt", {"다음": "weapon"}),  # 메뉴로 빈 부위를 골랐다
+    ],
+)
+async def test_two_buttons_never_point_to_the_same_slot(
+    server, cards, worn, now, turns
+):
+    server.fill(3)
+    for ocid in ("o1", "o2"):
+        server.nexon.worn[ocid] = [_worn(slot) for slot in worn]
+    server.nexon.fail["o3"] = "OPENAPI00001"  # `다시 시도` 까지 붙은 줄
+    click = await _press(server, 1, _id(2, 1, 3, slot=now))
+    to = custom_ids(click.result)
+    assert {
+        k: v.split(":")[-1] for k, v in to.items() if k in ("이전", "다음")
+    } == turns
+    made = [part.custom_id for part in click.result["view"].children]
+    assert len(made) == len(set(made)) == len(turns) + 3
+    assert set(labels(click.result, 1)) == {*turns, "돌아가기", texts.RETRY}
+
+
+async def test_picking_a_slot_does_not_call_nexon_again(server, cards):
     server.fill(3)
     _dress(server)
     await _press(server, 1, None)
@@ -227,17 +336,17 @@ async def test_picking_a_slot_does_not_call_nexon_again(server, tables):
     before = server.nexon.total
     await _press(server, 1, _id(2, 1, 3))
     assert server.nexon.total == before + 3  # 한 사람에 한 번
-    for at, slot in enumerate(("hat", "cape", "main", "hat")):
+    for at, slot in enumerate(("hat", "cape", "weapon", "hat")):
         click = await _press(server, 1, _id(2, 1, 3, slot="pick"), slot, at=at)
         assert click.steps == ["defer", "edit"]
     assert server.nexon.total == before + 3
-    assert [slots for slots, *_ in tables[1:3]] == [("모자",), ("망토",)]
-    assert tables[-1][1][0].gears[0].star == 17
-    menu = _parts(click.result)[0]
+    assert [slot for slot, *_ in cards[1:3]] == ["모자", "망토"]
+    assert cards[-1][1][0].gear.star == 17
+    menu = _menu(click.result)
     assert [option.label for option in menu.options if option.default] == ["모자"]
 
 
-async def test_retry_opens_the_picked_slot(server, tables):
+async def test_retry_opens_the_picked_slot(server, cards):
     server.fill(3)
     for ocid in ("o1", "o2", "o3"):
         server.nexon.fail[ocid] = "OPENAPI00001"
@@ -249,41 +358,77 @@ async def test_retry_opens_the_picked_slot(server, tables):
     _dress(server)
     data._failed.clear()
     await _press(server, 1, retry, at=60)
-    assert tables[0][0] == ("모자",)
+    assert cards[0][0] == "모자"
 
 
 # ── 빠지는 사람 ─────────────────────────────────────────────────────────────
 
 
-async def test_a_friend_nexon_cannot_give_is_explained(server, tables):
+async def test_a_friend_nexon_cannot_give_is_explained(server, cards):
     server.fill(3)
     _dress(server)
     server.nexon.fail |= {"o2": "OPENAPI00001", "o3": "OPENAPI00009"}
     click = await _press(server, 1, _id(2, 1, 3))
-    assert _names(tables[0]) == ["캐릭1"]
+    assert _names(cards[0]) == ["별명1"]
     assert click.result["embed"].description.split("\n") == [
         "별명3 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요",
         "별명2 님 기록은 지금 불러올 수 없어요",
     ]
 
 
-async def test_people_who_are_not_here_are_left_out_quietly(server, tables):
+async def test_a_job_we_do_not_know_is_explained(server, cards):
+    """추옵과 잠재 합이 빠진 이유. 잃은 것이 없으면 적지 않는다."""
+    server.fill(3)
+    flame = {"item_add_option": {"str": "30"}}
+    line = {"potential_option_1": "STR +12%"}
+    hat = _worn("모자", 17, "유니크", **flame, **line)
+    ring = _worn("반지1", 17, "유니크", **line)
+    known = {"character_class": "히어로", "item_equipment": [hat, ring]}
+    server.nexon.gear["o1"] = known
+    server.nexon.worn |= {"o2": [hat, ring, _worn("훈장")], "o3": [hat]}
+    said = []
+    for at, slot in enumerate(("hat", "ring1", "medal")):
+        click = await _press(server, 1, _id(2, 1, 3, slot=slot), at=at)
+        said.append(click.result["embed"].description)
+    assert said == [
+        "별명2 님 외 1명의 직업을 아직 몰라서 추옵과 잠재 합을 뺐어요",
+        "별명2 님의 직업을 아직 몰라서 잠재 합을 뺐어요",
+        "",
+    ]
+    assert cards[0][1][0].gear.total == () and cards[0][1][1].gear.total
+
+
+def test_the_reason_of_a_job_gives_way_to_missing_friends(server):
+    """카드 밑의 글은 세 줄까지다."""
+    missing = [("서준", Missing.NOT_UPDATED), ("하늘", Missing.UNAVAILABLE)]
+    now = datetime.now(data.KST)
+    given = {"cast": (), "as_of": now, "notes": ["직업"]}
+    for outage, last in (("장애", "하늘"), (None, "직업")):
+        screen = Screen(b"PNG", missing=missing, outage=outage, **given)
+        text = respond._message(Click(server, 1, _id(1, 2)), screen)[
+            "embed"
+        ].description
+        lines = text.split("\n")
+        assert len(lines) == 3 and last in lines[-1]
+
+
+async def test_people_who_are_not_here_are_left_out_quietly(server, cards):
     """참여를 취소했거나, 서버를 떠났거나, 다른 서버의 사람."""
     server.fill(4)
     _dress(server)
     server.targets[Realm.MAIN].pop()
     del server.members[3]
     click = await _press(server, 1, _id(4, 1, 3, 999))
-    assert _names(tables[0]) == ["캐릭1"]
+    assert _names(cards[0]) == ["별명1"]
     assert not click.result["embed"].description
     assert server.nexon.calls.keys() == {"o1"}
 
 
-async def test_people_outside_the_comparison_see_only_a_notice(server, tables):
+async def test_people_outside_the_comparison_see_only_a_notice(server, cards):
     server.fill(3)
     click = await _press(server, 99, _id(2, 1, 3), opened_by=1)
     assert click.result["embed"].description == texts.COMPARE_NO_KEY
-    assert not tables and server.nexon.total == 0
+    assert not cards and server.nexon.total == 0
 
 
 @pytest.mark.parametrize(
@@ -303,26 +448,26 @@ async def test_people_outside_the_comparison_see_only_a_notice(server, tables):
         "mm:item:compare:power:main:-1:main",
     ],
 )
-async def test_unknown_values_are_buttons_that_are_gone(server, tables, custom_id):
+async def test_unknown_values_are_buttons_that_are_gone(server, cards, custom_id):
     server.fill(3)
     click = await _press(server, 1, custom_id)
     assert click.steps == ["defer", "followup"]
     assert click.result["ephemeral"] is True
     assert custom_ids(click.result)["전투력"] == "mm:compare:power:main"
-    assert not tables
+    assert not cards
 
 
-async def test_a_picked_value_outside_the_menu_is_refused(server, tables):
+async def test_a_picked_value_outside_the_menu_is_refused(server, cards):
     server.fill(3)
     click = await _press(server, 1, _id(1, 2, slot="pick"), "pick")
     assert click.steps == ["defer", "followup"]
-    assert not tables
+    assert not cards
 
 
 # ── 간격과 시간 ─────────────────────────────────────────────────────────────
 
 
-async def test_the_wait_counts_only_when_nexon_is_called(server, tables):
+async def test_the_wait_counts_only_when_nexon_is_called(server, cards):
     server.fill(4)
     _dress(server)
     await _press(server, 1, _id(2, 1))
@@ -335,18 +480,29 @@ async def test_the_wait_counts_only_when_nexon_is_called(server, tables):
     assert click.steps == ["defer", "edit"]
 
 
-async def test_slow_pictures_do_not_hold_the_table(server, tables, monkeypatch):
+async def test_slow_pictures_do_not_hold_the_table(server, cards, monkeypatch):
     server.fill(2)
     _dress(server)
     monkeypatch.setattr(data, "PICTURE_LIMIT", 0.05)
     server.nexon.picture_latency = 1.0
     await _press(server, 1, _id(2, 1))
-    [person, _] = tables[0][1]
-    assert person.image is None and person.gears[0].icon is None
-    assert person.gears[0].star == 22
+    [person, _] = cards[0][1]
+    assert person.image is None and person.gear.icon is None
+    assert person.gear.star == 22
 
 
-async def test_the_equipment_of_the_power_card_needs_no_call(server, tables):
+async def test_every_screen_that_is_drawn_is_counted(server, cards):
+    """본인만 보는 것도 센다. 안내는 세지 않는다."""
+    server.fill(3)
+    _dress(server)
+    await _press(server, 1, _id(2, 1))
+    await _press(server, 3, _id(2, 1), opened_by=1)
+    await _press(server, 1, "mm:compare:level:main")
+    await _press(server, 1, _id(8, 9))
+    assert server.counted["item_view"] == len(cards) == 2
+
+
+async def test_the_equipment_of_the_power_card_needs_no_call(server, cards):
     """전투력 카드를 본 뒤의 `아이템` 은 그때 받은 장비를 쓴다."""
     server.fill(3)
     _dress(server)
@@ -354,7 +510,7 @@ async def test_the_equipment_of_the_power_card_needs_no_call(server, tables):
     before = server.nexon.total
     await _press(server, 1, _id(2, 1, 3))
     assert server.nexon.total == before
-    assert tables[0][1][0].gears[0].star == 22
+    assert cards[0][1][0].gear.star == 22
 
 
 @pytest.mark.slow

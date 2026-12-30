@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 _MINE = {"ephemeral": True}
+_LINES = 3  # 카드 밑의 글. 넘으면 뒤에서부터 뺀다
 
 Draw = Callable[[], Awaitable[Screen | Notice]]
 
@@ -83,6 +84,9 @@ async def click(interaction: discord.Interaction, draw: Draw) -> None:
             await interaction.followup.send(files=files, **message, **_MINE)
         else:
             await interaction.edit_original_response(**message)
+    if isinstance(result, Screen) and result.counted:
+        deps = interaction.client.deps  # type: ignore[attr-defined]
+        await metrics.count(deps.session_factory, result.counted)
 
 
 def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
@@ -174,8 +178,8 @@ def _message(
     if isinstance(result, Notice):
         return {"embed": result.embed, "attachments": [], "view": view}
     lines = [line for line in (note, result.outage) if line]
-    lines += status.missing_lines(result.missing)
-    embed = status.notice("\n".join(lines))
+    lines += [*status.missing_lines(result.missing), *result.notes]
+    embed = status.notice("\n".join(lines[:_LINES]))
     embed.set_footer(text=append_source(format_footer(result.as_of, datetime.now(KST))))
     suffix = "gif" if result.picture.startswith(b"GIF") else "png"
     file = discord.File(io.BytesIO(result.picture), f"compare.{suffix}")

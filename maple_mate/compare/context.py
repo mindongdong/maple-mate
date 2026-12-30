@@ -11,6 +11,7 @@ import discord
 from ..bot import texts
 from ..bot.status import Missing
 from ..dependencies import Deps
+from ..metrics.service import Item
 from ..registration.realm import Realm
 from ..registration.service import Target
 
@@ -61,7 +62,7 @@ class Context:
 
     @property
     def badge(self) -> str | None:
-        """제목 줄이 없는 카드(레벨, 아이템)의 맨 아래 표시."""
+        """제목 줄이 없는 카드(레벨)의 맨 아래 표시."""
         marks = [self.world.value] if self.world is Realm.CHALLENGERS else []
         if at := self.stale:
             time = f"{at:%H:%M}"
@@ -82,6 +83,8 @@ class Screen:
     buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴
     private: bool = False  # 연 사람이 눌러도 그 메시지를 바꾸지 않고 본인에게만 답한다
     outage: str | None = None  # 마지막 값으로 그렸으면 카드 밑에 적을 넥슨 장애 안내
+    notes: Sequence[str] = ()  # 빠진 사람의 이유 다음에 적는 글
+    counted: Item | None = None  # 그려서 보여 주면 셀 사용 지표
 
     @property
     def retry(self) -> bool:
