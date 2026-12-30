@@ -27,7 +27,7 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm, in_realm
 from maple_mate.registration.service import Target
 
-from .news_helpers import news_in
+from .news_helpers import CONFIG, news_in
 
 NIGHT = datetime(2027, 1, 8, 21, 0, tzinfo=KST)
 QUARTER = timedelta(minutes=15)
@@ -238,7 +238,10 @@ class _World:
     @property
     def deps(self):
         return SimpleNamespace(
-            session_factory=object(), nexon=self.nexon, cipher=_Cipher()
+            config=CONFIG,
+            session_factory=object(),
+            nexon=self.nexon,
+            cipher=_Cipher(),
         )
 
     async def run(self, now: datetime) -> dict[int, list[str]]:

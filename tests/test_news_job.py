@@ -20,7 +20,7 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
-from .news_helpers import news_in
+from .news_helpers import CONFIG, news_in
 
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
 NAMES = {1: "예린", 2: "서준", 3: "지훈"}
@@ -146,7 +146,7 @@ def built(monkeypatch) -> list:
     """build_message 를 기록용으로 대체 — (이벤트, 장면, 밤사이?, 장애 뒤?)."""
     recorded: list = []
 
-    async def build_message(nexon, events, scene, *, overnight, recovered):
+    async def build_message(nexon, events, scene, *, overnight, recovered, motion):
         recorded.append((events, scene, overnight, recovered))
         name = f"{scene.realm.name}.png"
         return Message(
@@ -160,7 +160,7 @@ def built(monkeypatch) -> list:
     return recorded
 
 
-DEPS = SimpleNamespace(session_factory=object(), nexon=object())
+DEPS = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=object())
 
 
 async def _check(guild=None, realm=Realm.MAIN, now=NOW):
@@ -569,7 +569,9 @@ class _Servers:
         """잡을 한 번 돌리고 서버마다 지금까지 온 메시지 수를 돌려준다."""
         guilds = {id: _guild(names, id=id) for id, names in self.names.items()}
         bot = SimpleNamespace(get_guild=guilds.get, get_channel=self.dest.get)
-        deps = SimpleNamespace(session_factory=object(), nexon=self.nexon)
+        deps = SimpleNamespace(
+            config=CONFIG, session_factory=object(), nexon=self.nexon
+        )
         await broadcast.run_news_job(bot, deps)
         return {guild_id: len(dest.sent) for guild_id, dest in self.dest.items()}
 
@@ -723,7 +725,7 @@ async def test_checks_do_not_reuse_the_spec_cache():
         )
 
     nexon = NexonClient("k", throttle=0.0, transport=httpx.MockTransport(handler))
-    deps = SimpleNamespace(session_factory=object(), nexon=nexon)
+    deps = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=nexon)
     target = [Target(9, 1, "닉", "o1")]
     first = await service.fetch_current(deps, target)
     second = await service.fetch_current(deps, target)

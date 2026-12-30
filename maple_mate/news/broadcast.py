@@ -229,7 +229,12 @@ async def check_realm(
         scene = replace(scene, forecast=await _forecast(deps, top, scene, check))
     overnight = now.hour == DAY_START_HOUR and now.minute < 15
     return await build_message(
-        deps.nexon, news, scene, overnight=overnight, recovered=recovered
+        deps.nexon,
+        news,
+        scene,
+        overnight=overnight,
+        recovered=recovered,
+        motion=deps.config.card_motion,
     )
 
 

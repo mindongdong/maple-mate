@@ -23,7 +23,7 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
-from .news_helpers import news_in
+from .news_helpers import CONFIG, news_in
 
 TEN = datetime(2027, 1, 8, 10, 0, tzinfo=KST)
 DAY, QUARTER = timedelta(days=1), timedelta(minutes=15)
@@ -195,7 +195,9 @@ class _World:
         """이번에 서버 9에 온 소식의 첫 줄."""
         self.now, before = now, len(self.sent[9])
         bot = SimpleNamespace(get_guild=self._guild, get_channel=self._channel)
-        deps = SimpleNamespace(session_factory=object(), nexon=self.nexon)
+        deps = SimpleNamespace(
+            config=CONFIG, session_factory=object(), nexon=self.nexon
+        )
         await broadcast.run_news_job(bot, deps)
         return _lines(self.sent[9][before:])
 

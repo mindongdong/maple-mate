@@ -455,7 +455,7 @@ NEWS_DESTROY_CHEERS = (
     "오늘은 별이 조금 무거웠나 봐요. 다음 별은 가벼울 거예요",
 )
 # 카드의 첫 줄
-NEWS_STAR_CARD = "★ {star}성 성공!"
+NEWS_STAR_CARD = "★ {star}성"
 NEWS_LEGEND_CARD = "레전드리!"
 NEWS_DESTROY_CARD = "{star}성에서 파괴"
 # 여러 건일 때의 한 줄. 앞이 굵은 이름, 뒤가 내용

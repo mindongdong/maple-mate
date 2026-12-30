@@ -45,11 +45,12 @@ class _Nexon:
     def __init__(self, fail: bool = False, image: bytes | None = None) -> None:
         self.fail = fail
         self.image = image or _png()
+        self.lost = ""  # 이 동작의 그림만 받지 못한다
         self.urls: list[str] = []
 
     async def fetch_image(self, url, **_):
         self.urls.append(url)
-        if self.fail:
+        if self.fail or (self.lost and self.lost in url):
             raise NexonAPIError(
                 "IMAGE_FETCH", "x", http_status=None, error_class=ErrorClass.TIMEOUT
             )
@@ -729,43 +730,59 @@ def _quiet(realm=Realm.MAIN) -> Scene:
     return Scene(realm, {}, {}, {}, NOW)
 
 
-async def _enhance(*news, nexon=None, overnight=False):
+async def _enhance(*news, nexon=None, overnight=False, **kwargs):
     return await build_message(
-        nexon or _Nexon(), list(news), _quiet(), overnight=overnight
+        nexon or _Nexon(), list(news), _quiet(), overnight=overnight, **kwargs
     )
 
 
 @pytest.mark.parametrize(
-    ("news", "title", "body", "pose"),
+    ("news", "title", "body", "poses"),
     [
         (
             _enhanced(),
             "민지 님이 22성에 성공했어요",
             "앱솔랩스 케이프\n별이 하나 더 반짝여요. 축하해요!",
-            "action=A10&emotion=E22",
+            ["action=A10&emotion=E22", "action=A06&emotion=E22"],
         ),
         (
             LEGEND,
             "하늘 님이 레전드리를 띄웠어요",
             "아케인셰이드 완드\u00a0·\u00a0잠재\n초록빛이 반짝반짝해요. 축하해요!",
-            "action=A10&emotion=E22",
+            ["action=A10&emotion=E22", "action=A06&emotion=E22"],
         ),
         (
             DESTROYED,
             "도윤 님의 21성이 파괴됐어요",
             "파프니르 해머\n아이템이 별을 보러 먼저 떠났어요. 다음에는 꼭 붙을 거예요!",
-            "action=A33&emotion=E23",
+            ["action=A33&emotion=E23"],
         ),
     ],
 )
-async def test_enhance_title_item_and_cheer(news, title, body, pose):
+async def test_enhance_title_item_and_cheer(news, title, body, poses):
     nexon = _Nexon()
     message = await _enhance(news, nexon=nexon)
     assert _sent(message) == f"**{title}**\n{body}\n{AS_OF}"
-    assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 472)
+    assert Image.open(io.BytesIO(message.files[0][1])).size == (1560, 632)
     assert message.compare == "mm:compare:luck:-"
-    [url] = nexon.urls
-    assert pose in url
+    assert len(nexon.urls) == len(poses)
+    assert all(pose in url for pose, url in zip(poses, nexon.urls, strict=True))
+
+
+async def test_only_good_news_moves():
+    """움직이면 GIF, 파괴와 움직임을 끈 카드는 PNG. 임베드의 그림도 첨부 이름을 따라간다."""
+    for news, end in ((_enhanced(), "gif"), (LEGEND, "gif"), (DESTROYED, "png")):
+        message = await _enhance(news)
+        [(name, card)] = message.files
+        assert name == f"news-main.{end}"
+        assert Image.open(io.BytesIO(card)).format == end.upper()
+        assert message.to_embed().image.url == f"attachment://{name}"
+    still = await _enhance(_enhanced(), motion=False)
+    assert still.files[0][0] == "news-main.png"
+    # 뛰는 그림만 못 받았으면 멈춘 카드로 보낸다
+    nexon = _Nexon()
+    nexon.lost = "A06"
+    assert (await _enhance(_enhanced(), nexon=nexon)).files[0][0] == "news-main.png"
 
 
 def test_three_cheers_take_turns_for_each_enhance_kind():
@@ -807,7 +824,7 @@ async def test_enhance_without_a_picture_is_still_a_card():
 
 
 async def test_enhance_card_failure_loses_no_words(monkeypatch):
-    monkeypatch.setattr(messages, "render_enhance", _broken)
+    monkeypatch.setattr(messages, "render_success", _broken)
     message = await _enhance(_enhanced())
     assert message.files == ()
     assert _sent(message).split("\n")[1] == "앱솔랩스 케이프"

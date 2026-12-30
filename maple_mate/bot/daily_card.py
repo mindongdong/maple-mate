@@ -1,7 +1,6 @@
 """일일 소식 카드 PNG — 한 명은 뛰는 전신, 두세 명은 나란히, 네 명부터 얼굴 줄 (순수 렌더, #126).
 
 한 사람은 한 자리에만 나온다. 두 명부터는 모두 축하할 사람이라 아무도 주황으로 칠하지 않는다.
-강화 소식(#125)은 한 명 모양에 아이템과 캐릭터 이름을 더한다.
 """
 
 from __future__ import annotations
@@ -13,12 +12,9 @@ from .canvas import (
     ACCENT,
     BADGE_ROW,
     LINE,
-    MUTED,
     NAME,
-    SIZE_BODY,
     SIZE_HERO,
     SIZE_NAME,
-    SIZE_NOTE,
     SIZE_TITLE,
     TEXT,
     TILE,
@@ -26,7 +22,7 @@ from .canvas import (
     Canvas,
     load_character,
 )
-from .tokens import PX, RGB
+from .tokens import PX
 
 MAX_STARS = 10  # 넘친 사람은 부르는 쪽이 글로 적는다
 
@@ -54,19 +50,6 @@ class Star:
     rest: str = ""  # "외 1건". 얼굴 줄에서만 쓰고, 한 일이 길어도 남긴다
 
 
-@dataclass(frozen=True)
-class EnhanceStar:
-    """강화 소식의 주인공."""
-
-    name: str  # 서버 별명
-    character: str  # 강화한 캐릭터
-    first: str  # "★ 22성 성공!"
-    color: RGB  # 첫 줄의 분야색
-    item: str
-    tail: str  # 레전드리의 잠재 종류. 아이템 이름이 길어도 남긴다
-    image: bytes | None  # 없거나 깨졌으면 실루엣
-
-
 def render_daily(
     stars: Sequence[Star], *, badge: str | None = None, rows: bool = False
 ) -> bytes:
@@ -84,44 +67,16 @@ def _name(c: Canvas, star: Star, size: int, limit: int) -> str:
     return c.fit(c.printable(star.name) or star.alt_name, size, True, limit)
 
 
-def _alone(image: bytes | None, extra: int) -> Canvas:
-    c = Canvas(WIDTH, _SOLO_HEIGHT + extra)
-    body = load_character(image)
-    c.character(body, 150, _SOLO_FLOOR, zoom=2.5, half=44, height=78)
-    return c
-
-
-def _beside(c: Canvas, y: int, first: str, color: RGB, name: str) -> None:
-    """전신 옆의 한 일과 이름."""
-    c.text(_SOLO_TEXT_X, y, first, SIZE_TITLE, color, bold=True, anchor="la")
-    name = c.fit(name, SIZE_HERO, True, _SOLO_ROOM)
-    c.text(_SOLO_TEXT_X, y + 36, name, SIZE_HERO, NAME, bold=True, anchor="la")
-
-
 def _solo(stars: Sequence[Star], extra: int) -> Canvas:
     [star] = stars
-    c = _alone(star.image, extra)
+    c = Canvas(WIDTH, _SOLO_HEIGHT + extra)
+    body = load_character(star.image)
+    c.character(body, 150, _SOLO_FLOOR, zoom=2.5, half=44, height=78)
     first = f"{' · '.join(star.feats)} 달성!"
-    _beside(c, 80, first, ACCENT, c.printable(star.name) or star.alt_name)
+    c.text(_SOLO_TEXT_X, 80, first, SIZE_TITLE, ACCENT, bold=True, anchor="la")
+    name = _name(c, star, SIZE_HERO, _SOLO_ROOM)
+    c.text(_SOLO_TEXT_X, 116, name, SIZE_HERO, NAME, bold=True, anchor="la")
     return c
-
-
-def render_enhance(star: EnhanceStar, *, badge: str | None = None) -> bytes:
-    """강화 소식 한 건."""
-    c = _alone(star.image, BADGE_ROW if badge else 0)
-    name = c.printable(star.name) or star.character
-    note = star.character if star.character != name else ""  # 같은 이름은 한 번만
-    y = 52 if note else 66  # 글 묶음이 카드 가운데에 온다
-    _beside(c, y, star.first, star.color, name)
-    room = _SOLO_ROOM - c.width(star.tail, SIZE_BODY, False)
-    item = c.fit(star.item, SIZE_BODY, False, int(room)) + star.tail
-    c.text(_SOLO_TEXT_X, y + 84, item, SIZE_BODY, TEXT, anchor="la")
-    if note:
-        note = c.fit(note, SIZE_NOTE, False, _SOLO_ROOM)
-        c.text(_SOLO_TEXT_X, y + 114, note, SIZE_NOTE, MUTED, anchor="la")
-    if badge:
-        c.badge(badge)
-    return c.png()
 
 
 def _together(stars: Sequence[Star], extra: int) -> Canvas:

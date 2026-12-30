@@ -18,17 +18,16 @@ import discord
 
 from ..bot import texts
 from ..bot.canvas import SIZE_TITLE, Canvas, load_character
-from ..bot.daily_card import (
-    MAX_STARS,
-    EnhanceStar,
-    Star,
-    render_daily,
-    render_enhance,
-)
+from ..bot.daily_card import MAX_STARS, Star, render_daily
 from ..bot.embeds import append_source, format_footer, make_embed
+from ..bot.enhance_card import (
+    EnhanceStar,
+    render_destroy,
+    render_legend,
+    render_success,
+)
 from ..bot.names import safe_name
 from ..bot.news_card import Gap, RaceCard, Runner, render_race_card
-from ..bot.tokens import COLOR
 from ..character.motion import pose_image
 from ..character.service import format_eok
 from ..compare.ids import compare_id
@@ -93,12 +92,9 @@ _ENHANCE_LABELS = {
     FeatKind.LEGEND: texts.NEWS_LEGEND_LABEL,
     FeatKind.DESTROY: texts.NEWS_DESTROY_LABEL,
 }
-_ENHANCE_CARDS = {
-    FeatKind.STAR: (texts.NEWS_STAR_CARD, COLOR["starforce"]),
-    FeatKind.LEGEND: (texts.NEWS_LEGEND_CARD, COLOR["potential"]),
-    FeatKind.DESTROY: (texts.NEWS_DESTROY_CARD, COLOR["destroy"]),
-}
-_ENHANCE_HAPPY, _ENHANCE_SAD = ("A10", "E22"), ("A33", "E23")
+# 서 있는 자세와 뛰는 자세. 파괴는 움직이지 않는다
+_ENHANCE_HAPPY = (("A10", "E22"), ("A06", "E22"))
+_ENHANCE_SAD = (("A33", "E23"),)
 _DAY_WORDS = {
     1: "하루",
     2: "이틀",
@@ -333,28 +329,30 @@ async def _event_card(nexon: NexonClient, event: Event, scene: Scene) -> bytes |
     )
 
 
-async def _enhance_card(nexon: NexonClient, top: Enhanced) -> bytes | None:
-    first, color = _ENHANCE_CARDS[top.feat.kind]
-    pose = _ENHANCE_SAD if top.feat.kind is FeatKind.DESTROY else _ENHANCE_HAPPY
-    star = EnhanceStar(
-        name=top.name,
-        character=top.character,
-        first=first.format(star=top.feat.star),
-        color=color,
-        item=top.feat.item,
-        tail=top.tail,
-        image=await pose_image(nexon, top.image_url, *pose),
+async def _enhance_card(
+    nexon: NexonClient, top: Enhanced, *, motion: bool
+) -> bytes | None:
+    feat, badge = top.feat, _badge(top.realm)
+    poses = _ENHANCE_SAD if feat.kind is FeatKind.DESTROY else _ENHANCE_HAPPY
+    images = await asyncio.gather(
+        *(pose_image(nexon, top.image_url, *pose) for pose in poses)
     )
-    return await _render(render_enhance, star, badge=_badge(top.realm))
+    star = EnhanceStar(top.name, top.character, feat.item, *images)
+    if feat.kind is FeatKind.DESTROY:
+        return await _render(render_destroy, star, feat.star, badge=badge)
+    if feat.kind is FeatKind.LEGEND:
+        return await _render(render_legend, star, top.tail, badge=badge, motion=motion)
+    return await _render(render_success, star, feat.star, badge=badge, motion=motion)
 
 
-def _file_name(realm: Realm) -> str:
+def _file_name(realm: Realm, card: bytes) -> str:
     """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
-    return f"news-{realm.name.lower()}.png"
+    kind = "gif" if card.startswith(b"GIF") else "png"
+    return f"news-{realm.name.lower()}.{kind}"
 
 
 def _files(realm: Realm, card: bytes | None) -> tuple[tuple[str, bytes], ...]:
-    return () if card is None else ((_file_name(realm), card),)
+    return () if card is None else ((_file_name(realm, card), card),)
 
 
 async def build_message(
@@ -364,6 +362,7 @@ async def build_message(
     *,
     overnight: bool,
     recovered: bool = False,  # 넥슨 장애가 끝난 뒤의 첫 소식
+    motion: bool = True,  # `Config.card_motion`. 끄면 움직이는 카드도 PNG 로
 ) -> Message:
     """소식 1건 이상 → 메시지 1개. 맨 앞 소식만 카드로 그리고 나머지는 한 줄씩 쓴다."""
     escaped = {o: safe_name(n) for o, n in scene.names.items()}
@@ -392,7 +391,7 @@ async def build_message(
         lines.append(f"외 {len(events) - MAX_EVENTS}건")
 
     if isinstance(top, Enhanced):
-        card = await _enhance_card(nexon, top)
+        card = await _enhance_card(nexon, top, motion=motion)
         compare = compare_id("luck", None)
     else:
         card = await _event_card(nexon, top, scene)

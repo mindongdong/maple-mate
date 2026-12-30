@@ -17,7 +17,7 @@ from maple_mate.notification.scheduler import _run_once
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 
-from ..news_helpers import news_in
+from ..news_helpers import CONFIG, news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import CIPHER, add_characters, add_profile, join, register_key
 
@@ -240,7 +240,9 @@ def town(user_db, monkeypatch):
         clock[0], discord = now, Discord()
 
         async def go(sf):
-            deps = SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
+            deps = SimpleNamespace(
+                config=CONFIG, session_factory=sf, nexon=nexon, cipher=CIPHER
+            )
             job = "news", broadcast.run_news_job, discord, deps
             await asyncio.gather(_run_once(*job), _run_once(*job))
 
