@@ -17,6 +17,7 @@ from .canvas import (
     MUTED,
     NAME,
     NEUTRAL,
+    SIZE_BODY,
     SIZE_HERO,
     SIZE_NAME,
     SIZE_SMALL,
@@ -38,16 +39,19 @@ _WIDE_H, _WIDE_FACE = 96, 64
 _HALF_H, _HALF_FACE = 88, 52
 
 
-def left_text(count: int) -> str:
-    return texts.SCHEDULER_LEFT.format(count=count) if count else texts.SCHEDULER_DONE
+def left_text(today: int, later: int) -> str:
+    """마감이 오늘인 수. 없으면 주간·월간까지 다 끝냈는지."""
+    if today:
+        return texts.SCHEDULER_LEFT.format(count=today)
+    return texts.SCHEDULER_TODAY_DONE if later else texts.SCHEDULER_DONE
 
 
 def progress(c: Canvas, x1: float, x2: float, y: float, row: HomeRow) -> None:
     """진행 막대. 끝낸 수 ÷ 전체. 다 끝낸 막대는 한 단계 어둡게 물러난다."""
     c.box(x1, y, x2, y + _BAR, _BAR / 2, LINE)
     if row.done:
-        width = max(_BAR, (x2 - x1) * row.done / (row.done + row.count))
-        fill = TEXT if row.count else NEUTRAL
+        width = max(_BAR, (x2 - x1) * row.done / (row.done + row.left))
+        fill = TEXT if row.left else NEUTRAL
         c.box(x1, y, x1 + width, y + _BAR, _BAR / 2, fill)
 
 
@@ -55,7 +59,7 @@ def name_line(
     c: Canvas, row: HomeRow, x: float, right: float, y: float, size: int, color: RGB
 ) -> None:
     """왼쪽에 이름, 오른쪽 끝에 color 로 남은 수."""
-    left = left_text(row.count)
+    left = left_text(row.today, row.later)
     c.text(right, y, left, size, color, bold=True, anchor="ra")
     room = right - x - c.width(left, size, True) - _S3
     c.text(x, y, c.fit(row.name, size, True, room), size, NAME, bold=True, anchor="la")
@@ -73,7 +77,7 @@ def render_scheduler_home(
     lines, height = (len(rows), _WIDE_H) if wide else (-(-len(rows) // 2), _HALF_H)
     below = BADGE_ROW - _S2 if badge else 0
     c = Canvas(WIDTH, _TOP + lines * (height + _S2) - _S2 + _S4 + below)
-    _head(c, sum(row.count for row in rows), day)
+    _head(c, sum(row.today for row in rows), sum(row.later for row in rows), day)
     images = [load_character(faces.get(row.ocid)) for row in rows]
     if wide:
         note_width = max(c.width(_note(row), SIZE_TITLE, False) for row in rows)
@@ -107,22 +111,27 @@ def png(image: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def _head(c: Canvas, total: int, day: date) -> None:
+def _head(c: Canvas, today: int, later: int, day: date) -> None:
     c.text(_S4, 24, texts.SCHEDULER_TITLE, SIZE_TITLE, NAME, bold=True, anchor="la")
     weekday = "월화수목금토일"[day.weekday()]
-    today = f"{day.month}월 {day.day}일 {weekday}요일"
-    c.text(_S4, 58, today, SIZE_SMALL, MUTED, anchor="la")
-    color = ACCENT if total else NAME
-    c.text(WIDTH - _S4, 34, left_text(total), SIZE_HERO, color, bold=True, anchor="ra")
+    written = f"{day.month}월 {day.day}일 {weekday}요일"
+    c.text(_S4, 58, written, SIZE_SMALL, MUTED, anchor="la")
+    right, y = WIDTH - _S4, 20 if later else 34
+    color = ACCENT if today else NAME
+    c.text(right, y, left_text(today, later), SIZE_HERO, color, bold=True, anchor="ra")
+    if later:
+        rest = texts.SCHEDULER_LATER.format(count=later)
+        c.text(right, 62, rest, SIZE_BODY, MUTED, anchor="ra")
 
 
 def _note(row: HomeRow) -> str:
-    left = " · ".join(f"{bucket} {count}" for bucket, count in row.left)
-    return left or texts.SCHEDULER_COMPLETED.format(count=row.done)
+    if row.later:
+        return texts.SCHEDULER_LATER.format(count=row.later)
+    return "" if row.today else texts.SCHEDULER_COMPLETED.format(count=row.done)
 
 
 def _color(row: HomeRow) -> RGB:
-    return NAME if row.count else MUTED
+    return NAME if row.today else MUTED
 
 
 def _wide_row(c: Canvas, row: HomeRow, image, y: float, note_width: float) -> None:
@@ -132,11 +141,12 @@ def _wide_row(c: Canvas, row: HomeRow, image, y: float, note_width: float) -> No
     x, right = _S4 + _S3 * 2 + _WIDE_FACE, WIDTH - _S4 - _S3
     name_line(c, row, x, right, y + 14, SIZE_NAME, _color(row))
     c.text(right, y + 54, _note(row), SIZE_TITLE, MUTED, anchor="ra")
-    progress(c, x, right - note_width - _S3, y + 63, row)
+    end = right - note_width - _S3 if note_width else right
+    progress(c, x, end, y + 63, row)
 
 
 def _half_row(c: Canvas, row: HomeRow, image, x: float, y: float, width: float) -> None:
-    """한 줄에 둘. 묶음별 수는 막대 아래에."""
+    """한 줄에 둘. `주간·월간` 은 막대 아래에."""
     c.box(x, y, x + width, y + _HALF_H, PX["radius-md"], TILE)
     c.face(image, x + _S2, y + (_HALF_H - _HALF_FACE) / 2, _HALF_FACE)
     left, right = x + _S2 * 2 + _HALF_FACE, x + width - _S3

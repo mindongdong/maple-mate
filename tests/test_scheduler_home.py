@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,7 @@ from PIL import Image
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.nexon.client import KST
 from maple_mate.registration import key_state as registration
 from maple_mate.registration.key_state import KeyState
 from maple_mate.scheduler import commands, detail, fetch, home
@@ -30,10 +32,14 @@ from .test_scheduler_open import ME, Press
 REFRESH, SETTINGS = ("새로고침", "mm:sch:refresh"), ("설정", "mm:me:home")
 ALERT = ("알림 켜기", "mm:sch:alert")
 RETRY = ("다시 시도", "mm:sch:refresh")
+MONDAY = datetime(2026, 12, 28, 21, tzinfo=KST)
+WEDNESDAY = MONDAY.replace(day=30)
 
 
-def _state(name: str, *, daily=0, weekly=0, boss=0, guild=(), done=0) -> dict:
-    """넥슨의 응답. guild = 길드 콘텐츠마다 이번 주 점수."""
+def _state(
+    name: str, *, daily=0, weekly=0, boss=0, cycle="bossWeekly", guild=(), done=0
+) -> dict:
+    """넥슨의 응답. cycle = 보스의 주기, guild = 길드 콘텐츠마다 이번 주 점수."""
 
     def item(name, now=0, most=1):
         flags = {"registration_flag": "true", "type": "contents"}
@@ -49,6 +55,7 @@ def _state(name: str, *, daily=0, weekly=0, boss=0, guild=(), done=0) -> dict:
         "boss_contents": [
             {
                 "content_name": "스우",
+                "cycle": cycle,
                 "complete_flag": "false",
                 "registration_flag": "true",
             }
@@ -64,10 +71,12 @@ def bot() -> MapleMateBot:
 
 @pytest.fixture
 def mine(monkeypatch):
-    """누른 사람의 저장된 것과 넥슨. 처음에는 핑크빈 8개, 별사탕 6개, 초록달팽이 다 끝냄."""
+    """누른 사람의 저장된 것과 넥슨. 처음에는 월요일이고, 핑크빈은 오늘까지 3개와 그 밖에 5개, 별사탕은
+    2개와 4개, 초록달팽이는 다 끝냄."""
     nexon = Nexon()
     state = SimpleNamespace(
         nexon=nexon,
+        at=MONDAY,  # 값을 받는 시각
         has_key=True,
         invalid=False,  # 키가 무효로 표시됐는지
         dm_stopped=False,  # DM 이 막혀 알림이 멈췄는지
@@ -81,6 +90,11 @@ def mine(monkeypatch):
         "star": _state("별사탕", daily=2, weekly=1, boss=3, done=9),
         "snail": _state("초록달팽이", done=11),
     }
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return state.at
 
     async def has_personal_key(session_factory, user_id):
         return state.has_key and not state.invalid and user_id == ME
@@ -107,6 +121,8 @@ def mine(monkeypatch):
     async def dm_stopped(session_factory, user_id):
         return state.dm_stopped and user_id == ME
 
+    monkeypatch.setattr(fetch, "datetime", Clock)
+    monkeypatch.setattr(home, "datetime", Clock)
     monkeypatch.setattr(home, "dm_stopped", dm_stopped)
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home, "key_state", key_state)
@@ -180,16 +196,16 @@ async def test_home_is_one_card_with_every_character(mine, press):
     [card] = screen["attachments"]
     assert Image.open(io.BytesIO(card.fp.read())).format == "PNG"
     words = _words(mine)
-    assert "14개 남음" in words
+    assert {"5개 남음", "주간·월간 9개"} <= set(words)
     names = [word for word in words if word in {"핑크빈", "별사탕", "초록달팽이"}]
     assert names == ["핑크빈", "별사탕", "초록달팽이"]  # 저장된 순서와 다르다
-    assert {"일일 3 · 주간 2 · 보스 3", "완료 11개"} <= set(words)
+    assert {"3개 남음", "주간·월간 5개", "완료 11개"} <= set(words)
     assert screen["embed"].footer.text.endswith("기준 · NEXON Open API")
     assert not screen["embed"].description
     menu, buttons = _items(screen)
     assert menu == [
-        ("핑크빈 · 8개 남음", "bean"),
-        ("별사탕 · 6개 남음", "star"),
+        ("핑크빈 · 3개 남음", "bean"),
+        ("별사탕 · 2개 남음", "star"),
         ("초록달팽이 · 다 끝냈어요", "snail"),
     ]
     assert buttons == [REFRESH, SETTINGS]
@@ -224,11 +240,37 @@ async def test_all_done(mine, press):
     assert _items(screen) == (None, [REFRESH, SETTINGS])  # 고를 것이 없다
 
 
+async def test_today_is_done_but_the_week_is_not(mine, press):
+    """오늘 것이 없으면 `오늘은 끝` 이고 환호한다. 남은 것이 있으니 메뉴는 그대로 나온다."""
+    mine.characters = [("bean", "핑크빈"), ("snail", "초록달팽이")]
+    mine.nexon.answers["bean"] = _state("핑크빈", weekly=1, boss=2, done=3)
+    screen = _changed(await press())
+    words = _words(mine)
+    assert words.count("오늘은 끝") == words.count("주간·월간 3개") == 2  # 머리와 줄
+    assert not any("개 남음" in word for word in words)
+    assert not any(color == ACCENT for *_, color in mine.words)
+    menu = [("핑크빈 · 오늘은 끝", "bean"), ("초록달팽이 · 다 끝냈어요", "snail")]
+    assert _items(screen)[0] == menu
+    images = [url for kind, url in mine.nexon.calls if kind == "image"]
+    assert len(images) == 2 and all("emotion=E09" in url for url in images)
+
+
+async def test_a_wednesday_counts_the_weekly_bosses(mine, press):
+    """자정이 지나 목요일이 되면 받아 둔 값을 쓰지 않고 새 날짜로 센다."""
+    mine.at = WEDNESDAY.replace(hour=23, minute=59, second=59)
+    await press()
+    assert {"11개 남음", "주간·월간 3개", "6개 남음"} <= set(_words(mine))
+    mine.at = MONDAY.replace(day=31, hour=0)
+    await press()
+    assert _states(mine) == 6
+    assert {"5개 남음", "주간·월간 9개"} <= set(_words(mine))
+
+
 async def test_guild_counts_until_it_has_a_score(mine, press):
     mine.characters = [("bean", "핑크빈")]
     mine.nexon.answers["bean"] = _state("핑크빈", guild=(0, 0, 120))
     await press()
-    assert {"2개 남음", "길드 2"} <= set(_words(mine))
+    assert {"오늘은 끝", "주간·월간 2개"} <= set(_words(mine))
 
 
 # ── 뺀 캐릭터 ───────────────────────────────────────────────────────────────
@@ -240,7 +282,7 @@ async def test_guild_counts_until_it_has_a_score(mine, press):
 async def test_nothing_registered_is_dropped_without_a_word(mine, press, answer):
     mine.nexon.answers["star"] = answer
     screen = _changed(await press())
-    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)
+    assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)
     assert not screen["embed"].description
     assert [value for _, value in _items(screen)[0]] == ["bean", "snail"]
 
@@ -275,8 +317,18 @@ async def test_hidden_buckets_are_not_counted(mine, press):
     screen = _changed(await press())
     words = _words(mine)
     assert words.count("2개 남음") == 2  # 합계와 핑크빈
-    assert "별사탕" not in words and not any("길드" in word for word in words)
+    assert "별사탕" not in words
+    assert not any("주간·월간" in word for word in words)
     assert screen["embed"].description == "길드 숨김"
+
+
+async def test_only_hidden_ones_left_is_done(mine, press):
+    mine.characters = [("bean", "핑크빈")]
+    mine.nexon.answers["bean"] = _state("핑크빈", boss=2, done=1)
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_BOSS}))
+    screen = _changed(await press())
+    assert "다 끝냈어요" in _words(mine) and "오늘은 끝" not in _words(mine)
+    assert _items(screen)[0] is None
 
 
 async def test_hidden_buckets_apply_while_the_alert_is_off(mine, press):
@@ -284,7 +336,7 @@ async def test_hidden_buckets_apply_while_the_alert_is_off(mine, press):
     mine.subscription = Subscription(ME, 21, hidden, enabled=False)
     screen = _changed(await press())
     assert screen["embed"].description == "알림이 꺼져 있어요 · 주간·길드 숨김"
-    assert "11개 남음" in _words(mine)
+    assert {"5개 남음", "주간·월간 6개"} <= set(_words(mine))  # 보스만 남았다
 
 
 @pytest.mark.parametrize(
@@ -373,7 +425,7 @@ async def test_buttons_work_only_in_the_bot_dm(mine, press, custom_id):
 async def test_some_failures_leave_the_rest(mine, press):
     mine.nexon.answers["star"] = error("OPENAPI00011")
     screen = _changed(await press())
-    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)
+    assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)
     assert [value for _, value in _items(screen)[0]] == ["bean", "snail"]
 
 

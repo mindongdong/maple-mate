@@ -7,6 +7,9 @@ DB 함수(구독 토글·조회)·resolve_self 는 pg_insert/delete 통합 영�
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
+
+import pytest
 
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
@@ -24,10 +27,12 @@ from maple_mate.scheduler.service import (
     CYCLE_WEEKLY,
     BossItem,
     ContentItem,
+    HomeRow,
     Homework,
     bosses_by_cycle,
     bosses_other_cycle,
     difficulty_ko,
+    due_today,
     home_rows,
     parse_homework,
     strip_prefix,
@@ -323,29 +328,118 @@ def _character(name: str, *, left=(0, 0, 0, 0), done=0) -> Homework:
     )
 
 
-def test_home_row_counts_what_is_left_by_bucket():
-    [row] = home_rows([("o1", _character("핑크빈", left=(3, 2, 3, 0), done=9))], _NONE)
-    assert (row.ocid, row.name, row.count, row.done) == ("o1", "핑크빈", 8, 9)
-    assert row.left == ((BUCKET_DAILY, 3), (BUCKET_WEEKLY, 2), (BUCKET_BOSS, 3))
+MONDAY = date(2026, 12, 28)
+
+
+def _day(text: str) -> date:
+    return date.fromisoformat(text)
+
+
+@pytest.mark.parametrize(
+    ("day", "weekly", "monthly"),
+    [
+        ("2026-12-28", False, False),  # 월
+        ("2026-12-29", False, False),
+        ("2026-12-30", True, False),  # 수요일. 31일인 달의 30일은 마지막 날이 아니다
+        ("2026-12-31", False, True),  # 목요일 0시에 초기화된 뒤. 해가 바뀌는 말일
+        ("2027-01-01", False, False),
+        ("2027-01-06", True, False),
+        ("2027-01-07", False, False),
+        ("2027-01-30", False, False),
+        ("2027-01-31", False, True),
+        ("2027-02-28", False, True),  # 평년
+        ("2028-02-28", False, False),  # 윤년
+        ("2028-02-29", False, True),
+        ("2027-03-31", True, True),  # 말일인 수요일
+        ("2027-04-30", False, True),  # 30일인 달
+    ],
+)
+def test_what_is_due_today(day, weekly, monthly):
+    """내일 0시에 초기화되면 오늘까지다. 초기화 요일을 모르는 것은 어느 날도 아니다."""
+    content = ContentItem("이름", 0, 1)
+    due = {
+        "일일": due_today(BUCKET_DAILY, content, _day(day)),
+        "주간": due_today(BUCKET_WEEKLY, content, _day(day)),
+        "길드": due_today(BUCKET_GUILD, content, _day(day)),
+    }
+    for cycle in (CYCLE_DAILY, CYCLE_WEEKLY, CYCLE_MONTHLY, "bossSeason", ""):
+        boss = BossItem("이름", "hard", False, cycle)
+        due[cycle] = due_today(BUCKET_BOSS, boss, _day(day))
+    assert due == {
+        "일일": True,
+        "주간": False,
+        "길드": False,
+        CYCLE_DAILY: True,
+        CYCLE_WEEKLY: weekly,
+        CYCLE_MONTHLY: monthly,
+        "bossSeason": False,
+        "": False,
+    }
+
+
+def _bosses_only(world: str) -> Homework:
+    """일일 하나를 끝냈고 주간 보스와 월간 보스가 하나씩 남았다."""
+    flag = {"registration_flag": "true"}
+    boss = {"content_name": "보스", "complete_flag": "false", **flag}
+    return parse_homework(
+        {
+            "character_name": "서준",
+            "world_name": world,
+            "daily_contents": [
+                {"content_name": "몬스터파크", "now_count": 1, "max_count": 1, **flag}
+            ],
+            "boss_contents": [
+                {**boss, "cycle": "bossWeekly"},
+                {**boss, "cycle": "bossMonthly"},
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize("world", ["스카니아", "챌린저스4"])
+@pytest.mark.parametrize(
+    ("day", "today", "later"),
+    [
+        ("2026-12-28", 0, 2),
+        ("2026-12-30", 1, 1),  # 수요일
+        ("2026-12-31", 1, 1),  # 목요일이고 말일
+        ("2027-01-01", 0, 2),
+        ("2027-03-31", 2, 0),  # 수요일이고 말일
+    ],
+)
+def test_bosses_are_counted_today_only_on_their_last_day(world, day, today, later):
+    """챌린저스 월드도 초기화가 같다."""
+    [row] = home_rows([("o1", _bosses_only(world))], _NONE, _day(day))
+    assert (row.today, row.later, row.left, row.done) == (today, later, 2, 1)
+
+
+def test_home_row_counts_today_and_the_rest_apart():
+    given = [("o1", _character("핑크빈", left=(3, 2, 3, 0), done=9))]
+    [row] = home_rows(given, _NONE, MONDAY)
+    assert row == HomeRow("o1", "핑크빈", today=3, later=5, done=9)
 
 
 def test_home_row_counts_guild_until_it_has_a_score():
-    [row] = home_rows([("o1", _character("핑크빈", left=(0, 0, 0, 1)))], _NONE)
-    assert (row.left, row.done) == (((BUCKET_GUILD, 1),), 0)
+    given = [("o1", _character("핑크빈", left=(0, 0, 0, 1)))]
+    [row] = home_rows(given, _NONE, MONDAY)
+    assert (row.today, row.later, row.done) == (0, 1, 0)
     scored = replace(_character("핑크빈"), weekly=[ContentItem("[길드] 수로", 1, 0)])
-    [row] = home_rows([("o1", scored)], _NONE)
-    assert (row.left, row.done) == ((), 1)
+    [row] = home_rows([("o1", scored)], _NONE, MONDAY)
+    assert (row.left, row.done) == (0, 1)
 
 
-def test_home_rows_put_the_most_left_first():
-    """남은 수가 같으면 받은 순서(레벨이 높은 순)다."""
+def test_home_rows_put_the_most_due_today_first():
+    """오늘 것, 그 밖의 것이 많은 순서. 다 같으면 받은 순서(레벨이 높은 순)다."""
     given = [
         ("끝냄", _character("끝냄", done=5)),
-        ("둘", _character("둘", left=(1, 1, 0, 0))),
-        ("다섯", _character("다섯", left=(0, 0, 5, 0))),
-        ("또 둘", _character("또 둘", left=(0, 0, 2, 0))),
+        ("주간만", _character("주간만", left=(0, 9, 0, 0))),
+        ("둘", _character("둘", left=(2, 1, 0, 0))),
+        ("셋", _character("셋", left=(3, 0, 0, 0))),
+        ("둘과 셋", _character("둘과 셋", left=(2, 0, 3, 0))),
+        ("또 둘", _character("또 둘", left=(2, 0, 0, 1))),
     ]
-    assert [r.name for r in home_rows(given, _NONE)] == ["다섯", "둘", "또 둘", "끝냄"]
+    names = [row.name for row in home_rows(given, _NONE, MONDAY)]
+    assert names == ["셋", "둘과 셋", "둘", "또 둘", "주간만", "끝냄"]
 
 
 def test_home_rows_drop_characters_without_anything():
@@ -356,5 +450,5 @@ def test_home_rows_drop_characters_without_anything():
         ("길드만", _character("길드만", left=(0, 0, 0, 1))),
         ("보임", _character("보임", left=(1, 0, 0, 2), done=1)),
     ]
-    [row] = home_rows(given, frozenset({BUCKET_GUILD}))
-    assert (row.name, row.count, row.done) == ("보임", 1, 1)
+    [row] = home_rows(given, frozenset({BUCKET_GUILD}), MONDAY)
+    assert (row.name, row.left, row.done) == ("보임", 1, 1)

@@ -248,7 +248,8 @@ async def test_the_card_of_the_last_values(mine, press, clock):
     screen = await _down_with_values(mine, press, clock)
     assert len(screen["attachments"]) == 1
     words = _words(mine)
-    assert {"14개 남음", "핑크빈", "별사탕", "초록달팽이", _STALE} <= set(words)
+    assert {"5개 남음", "주간·월간 9개", _STALE} <= set(words)
+    assert {"핑크빈", "별사탕", "초록달팽이"} <= set(words)
     assert sum(color == ACCENT for *_, color in mine.words) == 1
     assert screen["embed"].description == _MAINTENANCE
     assert screen["embed"].footer.text == "NEXON Open API"  # 시각은 알약에만
@@ -274,7 +275,7 @@ async def test_only_characters_with_a_value_are_shown(mine, press, clock):
     clock(21, 4)
     _down(mine)
     await press()
-    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)
+    assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)
 
 
 @pytest.mark.parametrize("filled", [False, True])
@@ -344,7 +345,7 @@ async def test_the_reason_comes_first(mine, press, clock):
         "별사탕은 지금 불러올 수 없어요\n알림이 꺼져 있어요 · 길드 숨김"
     )
     assert screen["embed"].footer.text == "21:04 기준 · NEXON Open API"
-    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
+    assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
     menu, buttons = _items(screen)
     assert [ocid for _, ocid in menu] == ["bean", "snail"]
     assert buttons == [ALERT, REFRESH, SETTINGS]

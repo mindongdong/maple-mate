@@ -40,6 +40,7 @@ class Section:
     title: str
     due: str  # 마감. 없으면 빈 글
     items: tuple[tuple[str, str], ...]  # (이름, 덧붙는 값)
+    today: bool  # 마감이 오늘인지
 
     @property
     def height(self) -> int:
@@ -69,7 +70,7 @@ def render_scheduler_detail(
 def _head(c: Canvas, row: HomeRow, info: str, face: bytes | None) -> None:
     c.face(load_character(face), _S4, _S4, _FACE)
     x, right = _S4 + _FACE + _S3, WIDTH - _S4
-    name_line(c, row, x, right, 22, SIZE_NAME, ACCENT if row.count else NAME)
+    name_line(c, row, x, right, 22, SIZE_NAME, ACCENT if row.today else NAME)
     c.text(right, 63, info, SIZE_BODY, MUTED, anchor="ra")
     progress(c, x, right - c.width(info, SIZE_BODY, False) - _S3, 70, row)
 

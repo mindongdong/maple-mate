@@ -11,13 +11,16 @@ from maple_mate.scheduler.service import HomeRow
 from .card_helpers import PICTURE, opened, painted, text_boxes, texts
 
 INFO = "Lv.287 · 스카니아"
-BEAN = HomeRow("bean", "핑크빈", (("일일", 3), ("보스", 1)), 9)
-DONE = HomeRow("snail", "초록달팽이", (), 11)
+BEAN = HomeRow("bean", "핑크빈", today=3, later=1, done=9)
+DONE = HomeRow("snail", "초록달팽이", today=0, later=0, done=11)
 SECTIONS = [
     Section(
-        "일일", "오늘까지", (("유령선 EX", ""), ("몬스터파크", "7/14"), ("셋", ""))
+        "일일",
+        "오늘까지",
+        (("유령선 EX", ""), ("몬스터파크", "7/14"), ("셋", "")),
+        today=True,
     ),
-    Section("주간 보스", "수요일까지", (("루시드", "하드"),)),
+    Section("주간 보스", "수요일까지", (("루시드", "하드"),), today=False),
 ]
 LONG_BOSS = "이름이 아주 길어서 칸 하나에는 도저히 들어가지 않는 보스"
 
@@ -38,7 +41,7 @@ def test_items_stand_two_in_a_row_under_their_title(monkeypatch):
 
 def test_nothing_finished_has_no_completed_line(monkeypatch):
     drawn = texts(monkeypatch)
-    row = HomeRow("a", "가", (("일일", 3),), 0)
+    row = HomeRow("a", "가", today=3, later=0, done=0)
     render_scheduler_detail(row, INFO, SECTIONS[:1], None)
     assert not any("완료" in value for value, *_ in drawn)
 
@@ -46,9 +49,17 @@ def test_nothing_finished_has_no_completed_line(monkeypatch):
 def test_accent_is_only_what_is_left(monkeypatch):
     drawn = texts(monkeypatch)
     image = opened(render_scheduler_detail(BEAN, INFO, SECTIONS, PICTURE))
-    assert [d[0] for d in drawn if d[4] == ACCENT] == ["4개 남음"]
+    assert [d[0] for d in drawn if d[4] == ACCENT] == ["3개 남음"]
     left, top, right, bottom = painted(image, ACCENT)
     assert left > WIDTH / 2 and right <= WIDTH - 24 and 20 <= top and bottom <= 60
+
+
+def test_only_the_week_left_has_no_accent(monkeypatch):
+    drawn = texts(monkeypatch)
+    row = HomeRow("bean", "핑크빈", today=0, later=1, done=9)
+    image = opened(render_scheduler_detail(row, INFO, SECTIONS[1:], None))
+    assert drawn[0][0] == "오늘은 끝" and drawn[0][3:] == (SIZE_NAME, NAME)
+    assert painted(image, ACCENT) is None
 
 
 def test_a_finished_character(monkeypatch):
@@ -65,7 +76,7 @@ def test_a_long_name_is_cut_before_its_value(monkeypatch, extra):
     """긴 이름은 말줄임표로 줄고, 난이도와 횟수는 잘리지 않는다. 옆 칸으로 넘치지 않는다."""
     drawn = text_boxes(monkeypatch)
     items = ((LONG_BOSS, extra), ("옆", ""))
-    render_scheduler_detail(BEAN, INFO, [Section("보스", "", items)], None)
+    render_scheduler_detail(BEAN, INFO, [Section("보스", "", items, today=False)], None)
     boxes = {value: box for value, box, _ in drawn}
     [name] = [value for value in boxes if value.startswith("이름이 아주")]
     assert name.endswith("…")
@@ -78,5 +89,5 @@ def test_a_long_name_is_cut_before_its_value(monkeypatch, extra):
 def test_names_that_cannot_be_drawn_leave_no_broken_box(monkeypatch):
     drawn = texts(monkeypatch)
     items = (("윌 🎉", "하드"),)
-    render_scheduler_detail(BEAN, INFO, [Section("보스", "", items)], None)
+    render_scheduler_detail(BEAN, INFO, [Section("보스", "", items, today=False)], None)
     assert "윌" in [value for value, *_ in drawn]

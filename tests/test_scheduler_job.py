@@ -28,6 +28,7 @@ from .test_scheduler_home import (  # noqa: F401
     REFRESH,
     RETRY,
     SETTINGS,
+    WEDNESDAY,
     _changed,
     _items,
     _state,
@@ -89,10 +90,10 @@ def job(mine, monkeypatch):
 async def test_one_dm_that_looks_like_the_home(mine, job, press):
     [(user_id, sent)] = await job()
     assert user_id == ME
-    assert sent["content"] == "오늘 스케줄러가 14개 남았어요"
+    assert sent["content"] == "오늘 스케줄러가 5개 남았어요"
     assert Image.open(io.BytesIO(sent["file"].fp.read())).format == "PNG"
     words = _words(mine)
-    assert "14개 남음" in words
+    assert {"5개 남음", "주간·월간 9개"} <= set(words)
     menu, buttons = _items(sent)
     assert buttons == [REFRESH, SETTINGS]  # 켠 사람이라 `알림 켜기` 는 없다
 
@@ -118,8 +119,24 @@ async def test_all_done_is_one_dm(mine, job):
     assert _items(sent) == (None, [REFRESH, SETTINGS])
 
 
+async def test_only_the_week_left_is_one_dm_too(mine, job):
+    """오늘 것을 끝낸 날에도 보낸다. 오지 않는 날이 생기면 고장과 구별되지 않는다."""
+    left = _state("부캐", weekly=1, boss=2, done=1)
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), left)
+    [(_, sent)] = await job()
+    said = "오늘 스케줄러는 끝냈어요. 주간·월간은 9개 남았어요"
+    assert sent["content"] == said
+    assert "오늘은 끝" in _words(mine)
+
+
+async def test_a_wednesday_counts_the_weekly_bosses(mine, job):
+    mine.at = WEDNESDAY
+    [(_, sent)] = await job()
+    assert sent["content"] == "오늘 스케줄러가 11개 남았어요"
+
+
 async def test_the_line_above_goes_away_when_the_message_changes(mine, job, press):
-    """`14개 남았어요` 가 새로 받은 수 위에 남지 않게 한다."""
+    """`5개 남았어요` 가 새로 받은 수 위에 남지 않게 한다."""
     [(_, sent)] = await job()
     assert sent["content"]
     assert _changed(await press("mm:sch:refresh"))["content"] is None
@@ -145,7 +162,7 @@ async def test_only_hidden_ones_left_is_done(mine, job):
 async def test_some_failures_leave_the_rest(mine, job):
     mine.nexon.answers["star"] = error("OPENAPI00011")
     [(_, sent)] = await job()
-    assert sent["content"] == "오늘 스케줄러가 8개 남았어요"
+    assert sent["content"] == "오늘 스케줄러가 3개 남았어요"
 
 
 # ── 보내지 않는 것 ──────────────────────────────────────────────────────────

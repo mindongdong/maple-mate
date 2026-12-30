@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,8 @@ from .test_scheduler_home import (  # noqa: F401
     press,
 )
 
+MONDAY, WEDNESDAY = date(2026, 12, 28), date(2026, 12, 30)
+MONTH_END, BOTH = date(2026, 12, 31), date(2027, 3, 31)  # BOTH = 말일인 수요일
 _PACKAGE = Path(__file__).resolve().parents[1] / "maple_mate"
 _FLAG = {"registration_flag": "true"}
 
@@ -55,7 +58,7 @@ def _boss(name, cycle, difficulty="hard", done=False, order=0) -> dict:
 
 
 def _full() -> dict:
-    """묶음마다 남은 것과 끝낸 것이 있다. 남은 것 9개, 끝낸 것 7개."""
+    """묶음마다 남은 것과 끝낸 것이 있다. 남은 것 9개(월요일에는 오늘까지 3개), 끝낸 것 7개."""
     quest = {"type": "quest"}
     return {
         "character_name": "핑크빈",
@@ -88,7 +91,7 @@ def _full() -> dict:
 
 
 def _sections(data: dict, *hidden: str) -> list[tuple]:
-    kept = detail.sections(parse_homework(data), frozenset(hidden))
+    kept = detail.sections(parse_homework(data), frozenset(hidden), MONDAY)
     return [(s.title, s.due, list(s.items)) for s in kept]
 
 
@@ -167,10 +170,24 @@ def test_deadlines_are_written_in_one_place():
                 assert due not in source, path
 
 
+@pytest.mark.parametrize(
+    ("day", "bosses"),
+    [
+        (MONDAY, set()),
+        (WEDNESDAY, {"주간 보스"}),
+        (MONTH_END, {"월간 보스"}),
+        (BOTH, {"주간 보스", "월간 보스"}),
+    ],
+)
 @pytest.mark.parametrize("hidden", [(), *((bucket,) for bucket in ALL_BUCKETS)])
-def test_the_count_is_the_one_on_the_home(hidden):
-    [row] = home_rows([("bean", parse_homework(_full()))], frozenset(hidden))
-    assert row.count == sum(len(items) for *_, items in _sections(_full(), *hidden))
+def test_the_counts_are_the_ones_on_the_home(hidden, day, bosses):
+    hw, off = parse_homework(_full()), frozenset(hidden)
+    [row] = home_rows([("bean", hw)], off, day)
+    found = detail.sections(hw, off, day)
+    today = {"일일", "일간 보스"} | bosses
+    assert all(section.today is (section.title in today) for section in found)
+    assert row.today == sum(len(s.items) for s in found if s.today)
+    assert row.later == sum(len(s.items) for s in found if not s.today)
 
 
 # ── 고른 캐릭터 ─────────────────────────────────────────────────────────────
@@ -192,14 +209,14 @@ async def test_picking_changes_the_message_and_back(full, press):
     screen = _changed(await press("mm:sch:char", value="bean", at=1))
     assert len(screen["attachments"]) == 1
     words = _words(full)
-    assert {"핑크빈", "9개 남음", "Lv.287 · 스카니아", "완료 7개"} <= set(words)
+    assert {"핑크빈", "3개 남음", "Lv.287 · 스카니아", "완료 7개"} <= set(words)
     assert not any("끝낸" in word or "못 하는" in word for word in words)
     assert [word for word in words if word in {t for t, *_ in FULL}] == [
         title for title, *_ in FULL
     ]
     menu, buttons = _items(screen)
     assert [value for _, value in menu] == ["bean", "star", "snail"]
-    assert _picked(screen) == ["핑크빈 · 9개 남음"]
+    assert _picked(screen) == ["핑크빈 · 3개 남음"]
     assert buttons == [("전체 보기", "mm:sch:home"), ("새로고침", "mm:sch:char:bean")]
     assert screen["embed"].footer.text.endswith("기준 · NEXON Open API")
     assert not screen["embed"].description
@@ -222,12 +239,21 @@ async def test_a_finished_character(mine, press):
     assert "snail" in face and "emotion=E09" in face
 
 
+async def test_only_the_week_is_left(mine, press):
+    mine.nexon.answers["bean"] = _state("핑크빈", boss=2, done=1)
+    screen = _changed(await press("mm:sch:char", value="bean"))
+    assert {"오늘은 끝", "주간 보스", "완료 1개"} <= set(_words(mine))
+    assert _picked(screen) == ["핑크빈 · 오늘은 끝"]
+    [face] = [url for kind, url in mine.nexon.calls if kind == "image"]
+    assert "emotion=E09" in face
+
+
 async def test_hidden_buckets(full, press):
     hidden = frozenset({BUCKET_BOSS, BUCKET_GUILD})
     full.subscription = Subscription(ME, 21, hidden, enabled=False)
     screen = _changed(await press("mm:sch:char", value="bean"))
     words = _words(full)
-    assert {"3개 남음", "완료 3개"} <= set(words)
+    assert {"2개 남음", "완료 3개"} <= set(words)
     assert not any("보스" in word or "길드" in word for word in words)
     assert screen["embed"].description == "보스·길드 숨김"  # 꺼진 알림은 홈에만 적는다
 

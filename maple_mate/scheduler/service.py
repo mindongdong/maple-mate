@@ -11,7 +11,7 @@ import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -259,34 +259,59 @@ def visible_remaining(hw: Homework, excluded: frozenset[str]) -> tuple[int, int]
 # ── 홈의 줄(순수, ADR-0036 결정 4) ───────────────────────────────────────────
 
 
+def due_today(bucket: str, item: ContentItem | BossItem, day: date) -> bool:
+    """day 가 그 항목의 마지막 날인지. 순수.
+
+    초기화는 일일과 일간 보스가 매일 0시, 주간 보스가 목요일 0시, 월간 보스가 매월 1일 0시다. 주간과 길드,
+    모르는 주기의 보스는 넥슨이 초기화 요일을 주지 않아 어느 날도 아니다.
+    """
+    if bucket == BUCKET_BOSS:
+        tomorrow = day + timedelta(days=1)
+        resets = {
+            CYCLE_DAILY: True,
+            CYCLE_WEEKLY: tomorrow.weekday() == 3,
+            CYCLE_MONTHLY: tomorrow.day == 1,
+        }
+        return resets.get(item.cycle, False)
+    return bucket == BUCKET_DAILY
+
+
 @dataclass(frozen=True)
 class HomeRow:
-    """홈에서 캐릭터 하나. left 는 남은 것이 있는 묶음만 (묶음, 수) 로 담는다."""
+    """홈에서 캐릭터 하나. 남은 수는 마감이 오늘인 today 와 그 밖의 later 로 나눈다."""
 
     ocid: str
     name: str
-    left: tuple[tuple[str, int], ...]
+    today: int
+    later: int
     done: int
 
     @property
-    def count(self) -> int:
-        return sum(count for _, count in self.left)
+    def left(self) -> int:
+        return self.today + self.later
 
 
 def home_rows(
-    characters: Iterable[tuple[str, Homework]], excluded: frozenset[str]
+    characters: Iterable[tuple[str, Homework]], excluded: frozenset[str], day: date
 ) -> list[HomeRow]:
-    """(ocid, 받은 값)들 → 남은 것이 많은 순서의 줄. 수가 같으면 받은 순서, 보여 줄 것이 없으면 뺀다. 순수."""
+    """(ocid, 받은 값)들 → 마감이 오늘인 것, 그 밖의 것이 많은 순서의 줄. day = 값을 받은 날.
+
+    수가 같으면 받은 순서, 보여 줄 것이 없으면 뺀다. 순수.
+    """
     rows = []
     for ocid, hw in characters:
-        buckets = by_bucket(hw, excluded)
-        if not any(buckets.values()):
+        done, total = visible_remaining(hw, excluded)
+        if not total:
             continue
-        left = {b: sum(not item.done for item in items) for b, items in buckets.items()}
-        kept = tuple((bucket, count) for bucket, count in left.items() if count)
-        done, _ = visible_remaining(hw, excluded)
-        rows.append(HomeRow(ocid, hw.character_name, kept, done))
-    return sorted(rows, key=lambda row: -row.count)
+        today = sum(
+            due_today(bucket, item, day)
+            for bucket, items in by_bucket(hw, excluded).items()
+            for item in items
+            if not item.done
+        )
+        later = total - done - today
+        rows.append(HomeRow(ocid, hw.character_name, today, later, done))
+    return sorted(rows, key=lambda row: (-row.today, -row.later))
 
 
 # ── 구독(DB) ─────────────────────────────────────────────────────────────────
