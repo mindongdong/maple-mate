@@ -22,7 +22,7 @@ export const SHOTS = {
   },
   scheduler: {
     file: 'scheduler.png', width: 1560, height: 856,
-    alt: '캐릭터 셋의 남은 일일, 주간, 보스 수를 보여 주는 스케줄러 카드',
+    alt: '캐릭터 셋의 오늘 남은 수와 주간·월간 남은 수를 보여 주는 스케줄러 카드',
   },
   'invite-server': {
     file: 'invite-1.png', width: 948, height: 1268,

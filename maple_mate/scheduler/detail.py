@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import date
 from typing import NamedTuple
 
 from ..bot import texts
@@ -27,8 +28,7 @@ def _cycle(cycle: str) -> Callable[[list], list]:
     return lambda bosses: service.bosses_by_cycle(bosses, cycle)
 
 
-# 그리는 순서. 초기화는 일일과 일간 보스가 매일 0시, 주간 보스가 목요일 0시, 월간 보스가 매월 1일 0시다.
-# 주간과 길드, 모르는 주기의 보스는 넥슨이 초기화 요일을 주지 않아 마감을 적지 않는다.
+# 그리는 순서. 초기화는 `service.due_today` 에 있다. 요일을 모르는 것은 마감을 적지 않는다.
 SECTIONS = (
     _Kind(texts.SCHEDULER_DAILY, texts.SCHEDULER_DUE_TODAY, BUCKET_DAILY),
     _Kind(texts.SCHEDULER_WEEKLY, "", BUCKET_WEEKLY),
@@ -55,15 +55,16 @@ SECTIONS = (
 )
 
 
-def sections(hw: Homework, excluded: frozenset[str]) -> list[Section]:
-    """남은 것이 있는 제목들. 항목의 수를 더하면 홈의 남은 수와 같다. 순수."""
+def sections(hw: Homework, excluded: frozenset[str], day: date) -> list[Section]:
+    """남은 것이 있는 제목들. 마감이 오늘인 제목의 항목 수를 더하면 홈의 `N개 남음` 과 같다. 순수."""
     buckets = service.by_bucket(hw, excluded)
     found = []
     for title, due, bucket, pick in SECTIONS:
         left = [item for item in pick(buckets.get(bucket, [])) if not item.done]
         if left:
             items = tuple((service.strip_prefix(i.name), _extra(i)) for i in left)
-            found.append(Section(title, due, items))
+            today = service.due_today(bucket, left[0], day)  # 한 제목은 마감이 같다
+            found.append(Section(title, due, items, today))
     return found
 
 
@@ -83,7 +84,9 @@ async def detail(deps: Deps, user_id: int, ocid: str, *, fresh: bool = False) ->
     got = await fetch.load(deps, user_id, fresh=fresh)
     saved = await service.get_subscription(deps.session_factory, user_id)
     excluded = saved.excluded if saved else frozenset()
-    rows = service.home_rows(((c.ocid, c.homework) for c in got.characters), excluded)
+    day = got.at.date()
+    given = ((c.ocid, c.homework) for c in got.characters)
+    rows = service.home_rows(given, excluded, day)
     row = next((row for row in rows if row.ocid == ocid), None)
     if row is None:
         return await home.home(deps, user_id)
@@ -93,7 +96,7 @@ async def detail(deps: Deps, user_id: int, ocid: str, *, fresh: bool = False) ->
     info = " · ".join(filter(None, (level, hw.world_name)))
     faces = await fetch.faces(deps, got, {ocid: home.emotion(row)})
     picture = await asyncio.to_thread(
-        render_scheduler_detail, row, info, sections(hw, excluded), faces[ocid]
+        render_scheduler_detail, row, info, sections(hw, excluded, day), faces[ocid]
     )
     buttons = [
         home.menu(rows, picked=ocid),

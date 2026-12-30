@@ -44,7 +44,8 @@ class Screen:
     buttons: Sequence[discord.ui.Item] = ()
     picture: bytes | None = None
     content: str | None = None  # 카드 위의 한 줄 글
-    left: int | None = None  # 홈의 남은 수. 새로 받은 카드가 아니면 None
+    today: int | None = None  # 홈에서 마감이 오늘인 수. 새로 받은 카드가 아니면 None
+    later: int = 0  # 그 밖에 남은 수
     outage: bool = False  # 넥슨 장애의 두 화면
 
     def send(self) -> dict:
@@ -89,7 +90,9 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         return await no_key(deps, user_id)  # 받다가 죽은 키로 드러났다
     saved = await service.get_subscription(deps.session_factory, user_id)
     excluded = saved.excluded if saved else frozenset()
-    rows = service.home_rows(((c.ocid, c.homework) for c in got.characters), excluded)
+    day = got.at.date()
+    given = ((c.ocid, c.homework) for c in got.characters)
+    rows = service.home_rows(given, excluded, day)
     to_settings = button(texts.SCHEDULER_SETTINGS, SETTINGS_ID)
     if not rows and got.failed:
         retry = button(texts.RETRY, REFRESH_ID, primary=True)
@@ -104,10 +107,9 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
 
     emotions = {row.ocid: emotion(row) for row in rows}
     faces = await fetch.faces(deps, got, emotions)
-    picture = await asyncio.to_thread(render_scheduler_home, rows, faces, got.at.date())
+    picture = await asyncio.to_thread(render_scheduler_home, rows, faces, day)
     notes, items = [], []
-    left = sum(row.count for row in rows)
-    if left:
+    if any(row.left for row in rows):
         items.append(menu(rows))
     if await dm_stopped(deps.session_factory, user_id):
         notes.append(texts.ALERT_STOPPED)
@@ -118,7 +120,9 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
     notes.append(hidden(excluded))
     lines = [_missing(got.failed), " · ".join(filter(None, notes))]
     embed = notice("\n".join(filter(None, lines)), got.at)
-    return Screen(embed, [*items, refresh, to_settings], picture, left=left)
+    today, later = sum(row.today for row in rows), sum(row.later for row in rows)
+    buttons = [*items, refresh, to_settings]
+    return Screen(embed, buttons, picture, today=today, later=later)
 
 
 async def _outage(
@@ -128,7 +132,8 @@ async def _outage(
     buttons: Sequence[discord.ui.Item],
 ) -> Screen:
     """새로 받은 것으로 그릴 캐릭터가 없다. 오늘 받아 둔 값이 있으면 그 값의 카드, 없으면 오류."""
-    rows = service.home_rows(((c.ocid, c.homework) for c in got.last), excluded)
+    given = ((c.ocid, c.homework) for c in got.last)  # 모두 got.at 과 같은 날의 값이다
+    rows = service.home_rows(given, excluded, got.at.date())
     if not rows:
         embed = status.error(texts.SCHEDULER_UNAVAILABLE, mate=Mate.SLEEP)
         return Screen(embed, buttons, outage=True)
@@ -163,7 +168,7 @@ async def turn_on_alert(deps: Deps, user_id: int) -> Screen:
 
 
 def emotion(row: HomeRow) -> str:
-    return _LEFT_FACE if row.count else _DONE_FACE
+    return _LEFT_FACE if row.today else _DONE_FACE
 
 
 def hidden(excluded: frozenset[str]) -> str:
@@ -181,7 +186,7 @@ def menu(rows: Sequence[HomeRow], *, picked: str | None = None) -> discord.ui.Se
     """
     options = [
         discord.SelectOption(
-            label=f"{row.name} · {left_text(row.count)}",
+            label=f"{row.name} · {left_text(row.today, row.later)}",
             value=row.ocid,
             default=row.ocid == picked,
         )

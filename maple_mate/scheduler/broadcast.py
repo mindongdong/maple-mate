@@ -39,7 +39,7 @@ async def _alert(bot: discord.Client, deps: Deps, user_id: int, now: datetime) -
     """한 사람의 알림. 보냈으면 True."""
     sf = deps.session_factory
     screen = await home.home(deps, user_id, fresh=True)
-    if screen.left is None and not screen.outage:
+    if screen.today is None and not screen.outage:
         return False
     # 보내기 전에 표시한다. 보내다 멈추거나 DM 이 막혔어도 오늘은 다시 보내지 않는다
     if not await service.mark_alerted(sf, user_id, now):
@@ -47,6 +47,8 @@ async def _alert(bot: discord.Client, deps: Deps, user_id: int, now: datetime) -
     if screen.outage:  # 알림 대신 그 화면을 글 없이
         return await send_alert(bot, sf, user_id, **screen.send())
     text = texts.SCHEDULER_ALERT_DONE
-    if screen.left:
-        text = texts.SCHEDULER_ALERT_LEFT.format(count=screen.left)
+    if screen.today:
+        text = texts.SCHEDULER_ALERT_LEFT.format(count=screen.today)
+    elif screen.later:
+        text = texts.SCHEDULER_ALERT_TODAY_DONE.format(count=screen.later)
     return await send_alert(bot, sf, user_id, content=text, **screen.send())

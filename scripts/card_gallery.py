@@ -62,7 +62,6 @@ from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
 from maple_mate.compare.fields import level, luck
 from maple_mate.onboarding.key_notice import dead_key
-from maple_mate.scheduler.category_filter import ALL_BUCKETS
 from maple_mate.scheduler.service import HomeRow
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -607,19 +606,23 @@ def _row(name: str, *left: int, done: int = 0) -> HomeRow:
     return HomeRow(name, name, tuple((b, n) for b, n in pairs if n), done)
 
 
+def _row(name: str, today: int = 0, later: int = 0, *, done: int = 0) -> HomeRow:
+    return HomeRow(name, name, today, later, done)
+
+
 def _home(*rows: HomeRow, badge: str | None = None) -> bytes:
     """그림이 있는 직업만 다 끝낸 표정(E09)이 있다. 긴 이름은 그림 없이 그린다."""
     looks, faces = ("archer", "warrior", "arc", "pirate"), {}
     for i, row in enumerate(rows):
-        emotion = "E02" if row.count else "E09"
+        emotion = "E02" if row.today else "E09"
         picture = _CHARACTERS / f"{looks[i % 4]}_A00_{emotion}.png"
         faces[row.ocid] = None if row.name == LONG else picture.read_bytes()
     return render_scheduler_home(rows, faces, date(2026, 12, 28), badge=badge)
 
 
 _THREE_LEFT = (
-    _row("핑크빈", 3, 2, 3, done=9),
-    _row("별사탕", 2, 1, 3, done=9),
+    _row("핑크빈", 3, 5, done=9),
+    _row("별사탕", 2, 4, done=9),
     _row("초록달팽이", done=11),
 )
 
@@ -628,18 +631,18 @@ def _home_of(count: int) -> bytes:
     """뒤의 1/4 은 다 끝냈다."""
     rows = []
     for i in range(count):
-        left = [max(n - i // 3, 0) for n in (6, 3, 8, 1)] if i < count * 3 // 4 else []
+        left = [max(6 - i // 3, 0), 12 - i // 3] if i < count * 3 // 4 else []
         name = f"{_FRIENDS[i % 10][0]}{i // 10 or ''}"
         rows.append(_row(name, *left, done=3 + i * 5 % 9))
     return _home(*rows)
 
 
 def _hardest_home(*more: HomeRow) -> bytes:
-    """가장 긴 이름, 두 자리 수, 하나도 안 끝낸 캐릭터와 하나만 남은 캐릭터."""
+    """가장 긴 이름, 두 자리 수, 하나도 안 끝낸 캐릭터와 주간 하나만 남은 캐릭터."""
     return _home(
-        _row(LONG, 14, 12, 12, 3, done=8),
-        _row("가나다라마바", 10, 10, 12, 3),
-        _row("별사탕", 0, 0, 1, done=40),
+        _row(LONG, 14, 27, done=8),
+        _row("가나다라마바", 10, 25),
+        _row("별사탕", 0, 1, done=40),
         *more,
     )
 
@@ -647,6 +650,18 @@ def _hardest_home(*more: HomeRow) -> bytes:
 def _detail(row: HomeRow, info: str, *sections: Section, look="archer_A00_E02"):
     face = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
     return render_scheduler_detail(row, info, sections, face)
+
+
+_LATER = (
+    Section("주간", "", (("몬스터파크", "7/14"), ("에픽 던전", "")), today=False),
+    Section(
+        "주간 보스",
+        "수요일까지",
+        (("루시드", "하드"), ("윌", "하드")),
+        today=False,
+    ),
+    Section("월간 보스", "이달 말까지", (("검은 마법사", "하드"),), today=False),
+)
 
 
 def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
@@ -661,11 +676,17 @@ def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
         "길드": "",
     }
     sections = [
-        Section(title, due, tuple((f"{name}{i or ''}", "익스트림") for i in range(n)))
+        Section(
+            title,
+            due,
+            tuple((f"{name}{i or ''}", "익스트림") for i in range(n)),
+            due == "오늘까지",
+        )
         for i, (title, due) in enumerate(titles.items())
         if (n := count // 7 + (i < count % 7))
     ]
-    row = _row(LONG, count, done=3)
+    today = sum(len(section.items) for section in sections if section.today)
+    row = _row(LONG, today, count - today, done=3)
     return _detail(row, "Lv.300 · 챌린저스4", *sections, **kwargs)
 
 
@@ -1060,9 +1081,12 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "스케줄러 홈, 다 끝낸 날": lambda: _home(
         _row("핑크빈", done=17), _row("별사탕", done=15), _row("초록달팽이", done=11)
     ),
+    "스케줄러 홈, 오늘은 끝": lambda: _home(
+        _row("핑크빈", 0, 5, done=12), _row("별사탕", 0, 1), _row("초록달팽이", done=11)
+    ),
     "스케줄러 홈, 긴 이름과 그림 없음": _hardest_home,
     "스케줄러 홈, 한 줄에 둘 긴 이름": lambda: _hardest_home(
-        _row("다라마바사아", done=41), _row("주황버섯", 1, done=41)
+        _row("다라마바사아", 0, 12, done=41), _row("주황버섯", done=41)
     ),
     "스케줄러 상세": lambda: _detail(
         _THREE_LEFT[0],
@@ -1071,10 +1095,15 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
             "일일",
             "오늘까지",
             (("유령선 EX", ""), ("스타포스 필드", ""), ("경험치 획득", "")),
+            today=True,
         ),
-        Section("주간", "", (("몬스터파크", "7/14"), ("에픽 던전", ""))),
-        Section("주간 보스", "수요일까지", (("루시드", "하드"), ("윌", "하드"))),
-        Section("월간 보스", "이달 말까지", (("검은 마법사", "하드"),)),
+        *_LATER,
+    ),
+    "스케줄러 상세, 오늘은 끝": lambda: _detail(
+        _row("핑크빈", 0, 5, done=12),
+        "Lv.287 · 스카니아",
+        *_LATER,
+        look="archer_A00_E09",
     ),
     "스케줄러 상세, 다 끝냄": lambda: _detail(
         _THREE_LEFT[2], "Lv.285 · 스카니아", look="warrior_A00_E09"
