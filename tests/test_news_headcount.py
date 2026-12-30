@@ -303,7 +303,7 @@ async def test_another_character_of_mine_stands_in_my_place(town, monkeypatch):
     many.characters[2].append(Target(None, 2, "부캐", "alt", "스카니아"))
     now = await many.fill()
     many.success(2, now, who="부캐")
-    many.nexon.level["o2"] = 260.0  # 레벨 업적과 한 자리에
+    many.nexon.level["o2"] = 260.0  # 레벨업과 한 자리에
     assert await many.news(now) == []
     assert "alt" in {feat.ocid for feat in many.pending}
     assert many.nexon.calls["basic", "alt"] == 0  # 그림을 받지 않는다

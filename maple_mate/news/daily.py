@@ -11,14 +11,18 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from ..registration.realm import Realm
-from .achievements import RULES, level_reached, reached
+from .achievements import RULES, reached
 from .enhance import FeatKind
 from .rules import Kind
 
 HOUR = 10
-KINDS = ("level", "power", "union")  # 싣는 순서
+KINDS = ("level", "power", "union")  # 캐릭터마다 최고값을 저장하는 종류
+# 챌린저스 전투력의 최고값을 저장하는 이름. 7일 최고값이라 본서버의 계산값과 섞이면 안 된다 (#285)
+WEEKLY_POWER = "weekly_power"
+POWER_OVERTAKE = "power_overtake"  # 전투력 역전 (#285)
+JUDGED = (POWER_OVERTAKE, *KINDS)  # 10시 판정이 만드는 줄. 싣는 순서
 # 즉시 소식을 싣는 순서. 맨 앞이 카드가 된다 — 축하할 일이 먼저, 파괴는 끝.
-# 하루 상한을 넘치면(#128) 일일 소식에서 KINDS 뒤에 이 순서로 잇는다.
+# 하루 상한을 넘치면(#128) 일일 소식에서 JUDGED 뒤에 이 순서로 잇는다.
 INSTANT = (
     Kind.OVERTAKE,
     Kind.RECLAIM,
@@ -38,7 +42,7 @@ class Feat:
     ocid: str
     kind: str
     value: int = 0
-    others: tuple[str, ...] = ()  # 넘친 순위 소식의 상대
+    others: tuple[str, ...] = ()  # 전투력 역전과 넘친 순위 소식의 상대
 
 
 def due(now: datetime, last: date | None) -> bool:
@@ -46,32 +50,40 @@ def due(now: datetime, last: date | None) -> bool:
     return now.hour >= HOUR and last != now.date()
 
 
-def judge(
-    best: Mapping[str, int], now: Mapping[str, int], level_from: int
-) -> dict[str, int]:
+def judge(best: Mapping[str, int], now: Mapping[str, int]) -> dict[str, int]:
     """종류 → 새로 이룬 값. 최고값이 없는 종류는 첫 확인이라 만들지 않고, 이번에 못 받은 종류는 건너뛴다."""
     found = {}
     for kind, value in now.items():
-        old = best.get(kind)
-        if kind != "level":
-            feat = reached(RULES[kind], old, value)
-        elif old is not None and value > old and value >= level_from:
-            feat = value  # 레벨업
-        else:
-            feat = level_reached(old, value, level_from)
+        feat = reached(RULES[kind], best.get(kind), value)
         if feat is not None:
             found[kind] = feat
+    return found
+
+
+def power_overtakes(
+    before: Mapping[str, int], after: Mapping[str, int]
+) -> dict[str, tuple[str, ...]]:
+    """ocid → 이번에 앞지른 상대, 전투력이 높은 순서로. 한 서버의 한 월드마다 부른다 (#285).
+
+    before, after = 이번 값을 반영하기 전과 뒤의 최고값. before 에 없는 사람은 첫 확인이라 견주지 않는다.
+    최고값은 내려가지 않으므로, 상대가 약해져서 바뀐 순위는 나오지 않는다.
+    """
+    found = {}
+    for me, old in before.items():
+        passed = [o for o in before if old <= before[o] and after[me] > after[o]]
+        if passed:
+            found[me] = tuple(sorted(passed, key=lambda o: (-after[o], o)))
     return found
 
 
 def arrange(feats: Iterable[Feat]) -> list[tuple[str, list[Feat]]]:
     """(ocid, 한 일)의 목록. 한 사람은 한 자리이고, 사람의 순서는 각자의 첫 번째 일로 정한다.
 
-    여러 번 넘친 같은 종류의 순위 소식은 상대를 모아 하나로 잇는다.
+    상대가 있는 같은 종류의 줄이 여럿이면(넘친 순위 소식, 못 보낸 전투력 역전) 상대를 모아 하나로 잇는다.
     """
 
     def order(feat: Feat) -> tuple[int, int, str]:
-        return (KINDS + INSTANT).index(feat.kind), -feat.value, feat.ocid
+        return (JUDGED + INSTANT).index(feat.kind), -feat.value, feat.ocid
 
     people: dict[str, list[Feat]] = {}
     for feat in sorted(feats, key=order):

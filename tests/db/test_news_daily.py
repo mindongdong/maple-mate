@@ -11,11 +11,12 @@ from maple_mate.bot.status import Missing
 from maple_mate.news import broadcast, service
 from maple_mate.news.daily import Feat
 from maple_mate.nexon.client import KST
+from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 
 from ..news_helpers import news_in
 from .helpers import alembic, bot, fetch, insert
-from .test_accounts import add_characters, add_profile, join
+from .test_accounts import CIPHER, add_characters, add_profile, join, register_key
 
 pytestmark = pytest.mark.db
 
@@ -143,6 +144,33 @@ def test_unsent_line_is_replaced_and_dropped_after_two_days(user_db):
     assert fetch(user_db, PENDING) == [(GUILD, "me", "level", "287")]
 
 
+def test_unsent_power_overtakes_wait_together(user_db):
+    """상대가 다른 전투력 역전은 새 줄이 대신하지 않는다(#285). 버리는 때는 다른 줄과 같다."""
+
+    def passed(*others) -> Feat:
+        return Feat(Realm.MAIN, "me", "power_overtake", others=others)
+
+    save(user_db, {}, {GUILD: [passed("friend"), feat("me", "power", 5)]})
+    save(user_db, {}, {GUILD: [passed("a", "b")]}, now=TEN + DAY)
+    kinds = [kind for _, _, kind, _ in fetch(user_db, PENDING)]
+    assert kinds == ["power", "power_overtake", "power_overtake"]
+    save(user_db, now=TEN + 2 * DAY)
+    assert take(user_db) == [passed("a", "b")]
+
+
+def test_the_friend_i_passed_leaves_my_line_with_the_key(user_db):
+    register_key(user_db, FRIEND, "key")
+    add_characters(user_db, FRIEND, "friend")
+
+    def passed(ocid, *others) -> Feat:
+        return Feat(Realm.MAIN, ocid, "power_overtake", others=others)
+
+    lines = [passed("me", "friend", "other"), passed("you", "friend")]
+    save(user_db, {}, {GUILD: lines})
+    bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, FRIEND))
+    assert take(user_db) == [passed("me", "other")]
+
+
 def test_unreadable_lines_are_thrown_away(user_db):
     save(user_db, {}, {GUILD: [feat(value="287"), feat(kind="dojang"), feat("friend")]})
     assert take(user_db) == [feat("friend")]
@@ -215,11 +243,16 @@ def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
         def now(cls, tz=None):
             return clock[0]
 
-    async def no_power(deps, player, kind):
-        return broadcast.compare_data.Got(Missing.UNAVAILABLE, TEN)
+    power = {}
+
+    async def powers(deps, player, kind):
+        got = Missing.UNAVAILABLE
+        if player.ocid in power:
+            got = broadcast.compare_data.Power(power[player.ocid], None, None, True)
+        return broadcast.compare_data.Got(got, TEN)
 
     monkeypatch.setattr(broadcast, "datetime", Clock)
-    monkeypatch.setattr(broadcast.compare_data, "refresh", no_power)
+    monkeypatch.setattr(broadcast.compare_data, "refresh", powers)
 
     def run(now) -> dict[int, list[str]]:
         clock[0] = now
@@ -250,3 +283,11 @@ def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
         GUILD: [f"별명{GUILD}-{ME} 님 Lv.288 달성!"],
         OTHER_GUILD: [f"별명{OTHER_GUILD}-{ME} 님 Lv.288 달성!"],
     }
+    power |= {"me": 400_000_000, "friend": 450_000_000}
+    assert run(TEN + 3 * DAY) == quiet  # 전투력은 첫 확인
+    power["me"] = 460_000_000
+    assert run(TEN + 4 * DAY) == {  # 친구가 없는 서버에는 나오지 않는다
+        GUILD: [f"별명{GUILD}-{ME} 님이 별명{GUILD}-{FRIEND} 님의 전투력을 앞질렀어요"],
+        OTHER_GUILD: [],
+    }
+    assert run(TEN + 5 * DAY) == quiet

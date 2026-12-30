@@ -33,7 +33,7 @@ from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
 from . import enhance
-from .daily import INSTANT, KINDS, Feat
+from .daily import INSTANT, JUDGED, KINDS, Feat
 from .models import (
     FIRST_PAIR_KEY,
     GuildWelcome,
@@ -478,29 +478,30 @@ async def save_daily(
             delete(NewsPending).where(
                 NewsPending.created_at
                 < case(
-                    (NewsPending.kind.in_(KINDS), yesterday),
+                    (NewsPending.kind.in_(JUDGED), yesterday),
                     else_=yesterday - timedelta(days=1),
                 )
             )
         )
         for guild_id, lines in feats.items():
             for feat in lines:
-                await session.execute(
-                    delete(
-                        NewsPending
-                    ).where(  # 못 보낸 같은 종류의 줄은 새 줄이 대신한다
-                        NewsPending.guild_id == guild_id,
-                        NewsPending.ocid == feat.ocid,
-                        NewsPending.kind == feat.kind,
+                # 못 보낸 같은 종류의 줄은 새 줄이 대신한다. 전투력 역전은 상대가 달라 함께 싣는다(#285)
+                if feat.kind in KINDS:
+                    await session.execute(
+                        delete(NewsPending).where(
+                            NewsPending.guild_id == guild_id,
+                            NewsPending.ocid == feat.ocid,
+                            NewsPending.kind == feat.kind,
+                        )
                     )
-                )
+                others = {"others": feat.others} if feat.others else {}
                 await session.execute(
                     pg_insert(NewsPending).values(
                         guild_id=guild_id,
                         realm=feat.realm.value,
                         ocid=feat.ocid,
                         kind=feat.kind,
-                        detail={"value": feat.value},
+                        detail={"value": feat.value, **others},
                         created_at=now,
                     )
                 )
@@ -531,7 +532,7 @@ async def take_pending(session_factory: SessionFactory, guild_id: int) -> list[F
     return [
         Feat(Realm(realm), ocid, kind, detail["value"], tuple(detail.get("others", ())))
         for realm, ocid, kind, detail in rows
-        if kind in KINDS + INSTANT
+        if kind in JUDGED + INSTANT
         and isinstance(detail.get("value"), int)
         and isinstance(detail.get("others", []), list)
     ]

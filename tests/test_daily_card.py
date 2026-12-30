@@ -114,6 +114,16 @@ def test_the_rest_of_a_row_is_never_cut(monkeypatch):
     assert len(short) > len(long) and name == "민지"
 
 
+@pytest.mark.parametrize("count", [1, 2, 3, MAX_STARS])
+def test_a_power_overtake_fits_the_row(monkeypatch, count):
+    """긴 상대 이름은 `news/messages.py` 가 먼저 줄인다 (#285)."""
+    feat = "전투력으로 WWWW… 님 외 10명을 역전"
+    drawn = texts(monkeypatch)
+    png = render_daily([Star(_LONG, (feat,), PICTURE)] * count, rows=True)
+    assert [text for text, *_ in drawn][::2] == [feat] * count
+    assert len(png) < 300_000
+
+
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────
 
 

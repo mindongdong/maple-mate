@@ -85,6 +85,8 @@ class Power:
     value: int
     image_url: str | None
     entry: Entry | None
+    # 최고 프리셋 계산값인지. 아니면 7일 최고값으로 대신한 것이라 훨씬 낮을 수 있다(ADR-0032)
+    estimated: bool = False
     preset: int | None = None  # 계산값이 나온 장비 프리셋. 계산하지 못했으면 None
     preset_at: datetime | None = None  # 그 프리셋을 계산한 시각
     worn: Worn | None = None  # 계산에 쓴 장비. 재료를 일부만 받았거나 비었으면 None
@@ -388,7 +390,8 @@ async def _power(deps: Deps, ocid: str) -> Power | Missing:
         if born >= (today - timedelta(days=1)).isoformat():
             return Missing.NEW_CHARACTER
         return Missing.UNAVAILABLE
-    power = Power(best.value, basic.get("character_image"), to_entry(basic))
+    image, entry = basic.get("character_image"), to_entry(basic)
+    power = Power(best.value, image, entry, best.estimated)
     if complete:
         at = datetime.now(KST) if best.preset else None
         return replace(power, preset=best.preset, preset_at=at, worn=worn)

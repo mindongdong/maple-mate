@@ -90,7 +90,8 @@ class NewsBest(Base):
     __tablename__ = "news_best"
 
     ocid: Mapped[str] = mapped_column(String(128), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `daily.KINDS`
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    # `daily.KINDS`, 챌린저스의 전투력은 `daily.WEEKLY_POWER`
     value: Mapped[int] = mapped_column(BigInteger, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -98,7 +99,7 @@ class NewsBest(Base):
 
 
 class NewsPending(Base):
-    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. detail 은 `{"value": 값}` 이고, 상한을 넘친 순위 소식(#128)은 `others` 에 상대가 있다."""
+    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. detail 은 `{"value": 값}` 이고, 전투력 역전(#285)과 상한을 넘친 순위 소식(#128)은 `others` 에 상대가 있다."""
 
     __tablename__ = "news_pending"
     __table_args__ = (Index("ix_news_pending_guild_id_realm", "guild_id", "realm"),)
