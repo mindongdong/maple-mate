@@ -31,6 +31,8 @@ _CHEER_COOLDOWN = cooldowns.ComponentCooldown(
 )
 # 본문의 맨 아래 줄. 누가 축하했는지는 여기에만 있다. 별명의 `<` 는 `safe_name` 이 막아 섞이지 않는다
 _CHEERED = re.compile(r"\n-# <@\d+>.*$")
+# 고치기가 몰리면 디스코드가 몇십 분 뒤에 다시 보내라고 하고, 라이브러리는 그만큼 기다린다
+_EDIT_LIMIT = 5.0  # 임시값
 # 소식마다 한 번에 하나씩 고친다. 쓰는 동안만 남는다. 봇은 한 대만 돈다
 _editing: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
@@ -97,7 +99,8 @@ async def _cheer(interaction: discord.Interaction) -> dict | None:
         view = discord.ui.View(timeout=_VIEW_TIMEOUT)
         view.add_item(start.start_button())
         return {"embed": status.empty(texts.NEWS_CHEER_NOT_JOINED), "view": view}
-    async with _editing.setdefault(interaction.message.id, asyncio.Lock()):
+    lock = _editing.setdefault(interaction.message.id, asyncio.Lock())
+    async with lock, asyncio.timeout(_EDIT_LIMIT):
         # 누를 때 함께 온 글은 그사이 낡았을 수 있어 차례가 오면 다시 받는다
         news = await interaction.original_response()
         content = _toggled(news.content, me)

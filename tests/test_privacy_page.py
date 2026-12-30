@@ -242,6 +242,14 @@ def test_the_page_tells_how_many_rolls_go_out():
     assert "레전드리를 몇 번 만에 띄웠는지" in _section("out")
 
 
+def test_the_page_tells_about_cheers():
+    """누른 사람의 이름이 공개 소식에 남고, 참여자가 아니면 빼지 못한다(#304)."""
+    assert "`축하하기`를 누르면 그 소식에 내 이름이 남아요" in _section("out")
+    (line,) = re.findall(r"^- .*`축하하기`로 남긴 이름.*$", _section("delete"), re.M)
+    assert "참여를 취소하거나 키를 삭제해도 남고" in line
+    assert "스스로 뺄 수 없어요" in line
+
+
 def test_the_page_tells_when_a_character_leaves():
     """규칙은 `auto_sync._leaving`, 실제로 지우는 것은 `tests/db/test_auto_sync.py` 가 본다."""
     section = _section(ME)
@@ -332,7 +340,7 @@ def test_buttons_on_the_page_are_real():
     named = {*re.findall(r"`([^`]+)`", _section("delete"))}
     real = {texts.ME_KEY_DELETE, texts.ME_DATA_DELETE, texts.ME_KEY_CHANGE}
     real |= {texts.ME_LEAVE, texts.ME_SHOW, texts.SCHEDULER_SETTINGS}
-    real |= {texts.ME_JOIN_SWITCHES["luck"]}
+    real |= {texts.ME_JOIN_SWITCHES["luck"], texts.NEWS_CHEER}
     assert named == real
 
 

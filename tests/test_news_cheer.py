@@ -101,6 +101,7 @@ async def _press(server, user: int, post: Post, **kwargs) -> Press:
 @pytest.fixture(autouse=True)
 def forget_cheers():
     commands._CHEER_COOLDOWN._buckets.clear()
+    commands._editing.clear()  # 남은 로그의 자취가 앞 테스트의 잠금을 붙들고 있다
 
 
 @pytest.fixture
@@ -184,19 +185,22 @@ async def test_the_eleventh_can_come_in_after_someone_leaves(town):
     assert post.cheered == [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]
 
 
-async def test_two_news_do_not_wait_for_each_other(town, monkeypatch):
+async def test_two_news_do_not_wait_for_each_other(town):
     slow, quick = Post(message_id=1), Post(message_id=2)
-    held = asyncio.Event()
+    reading, held = asyncio.Event(), asyncio.Event()
     waiting = Press(town, 1, slow)
 
     async def hold():
+        reading.set()
         await held.wait()
         return SimpleNamespace(content=slow.content)
 
     waiting.original_response = hold
     bot = MapleMateBot(deps=town.deps, dev_guild_id=None)
     task = asyncio.create_task(bot.on_interaction(waiting))
-    await _press(town, 1, quick)
+    await reading.wait()  # 느린 쪽이 자기 소식의 잠금을 쥐었다
+    async with asyncio.timeout(2):
+        await _press(town, 1, quick)
     assert quick.cheered == [1] and slow.cheered == []
     held.set()
     await task
@@ -282,6 +286,31 @@ async def test_when_discord_refuses_the_one_who_pressed_is_told(town, refused):
     post.refuses = None  # 다음 누름을 막지 않는다
     await _press(town, 2, post)
     assert post.cheered == [2]
+
+
+@pytest.mark.parametrize("stuck", ["original_response", "edit_original_response"])
+async def test_a_request_that_never_returns_does_not_hold_the_others(
+    town, monkeypatch, stuck
+):
+    """디스코드가 몇십 분을 기다리라고 하면 라이브러리는 그만큼 잔다. 누른 사람은 안내를 받고 다음 사람이 이어서 한다."""
+    monkeypatch.setattr(commands, "_EDIT_LIMIT", 0.3)
+    post, reading = Post(), asyncio.Event()
+    first = Press(town, 1, post)
+
+    async def never(**_):
+        reading.set()
+        await asyncio.Event().wait()
+
+    setattr(first, stuck, never)
+    bot = MapleMateBot(deps=town.deps, dev_guild_id=None)
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(bot.on_interaction(first))
+        await reading.wait()
+        second = await _press(town, 2, post)  # 잠금 앞에서 기다리던 사람
+        await task
+        await _press(town, 3, post)
+    assert first.told == "지금은 표시할 수 없어요. 잠시 뒤에 다시 눌러 주세요"
+    assert second.told is None and post.cheered == [2, 3]
 
 
 async def test_a_closed_door_does_not_break_the_bot(town):
