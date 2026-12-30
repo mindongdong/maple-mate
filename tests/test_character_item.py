@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maple_mate.character.equipment_slots import SLOT_CHOICES, starforce_capable
 from maple_mate.character.item import (
-    find_slot_item,
+    choose_worn,
     parse_item,
 )
 
@@ -94,23 +96,123 @@ def test_parse_item_includes_icon_url():
     assert view.icon_url.endswith("/ABC")
 
 
-# ── 슬롯 매칭 ────────────────────────────────────────────────
+# ── 보여 줄 세팅 ────────────────────────────────────────────────────
 
 
-def test_find_slot_item_matches_by_slot_not_part():
-    payload = {
-        "item_equipment": [
-            {
-                "item_equipment_part": "반지",
-                "item_equipment_slot": "반지1",
-                "item_name": "반지A",
-            },
-            {
-                "item_equipment_part": "반지",
-                "item_equipment_slot": "반지2",
-                "item_name": "반지B",
-            },
-        ]
-    }
-    assert find_slot_item(payload, "반지2")["item_name"] == "반지B"
-    assert find_slot_item(payload, "반지4") is None
+def _raw(name: str, slot: str, part: str | None = None, **more) -> dict:
+    return {
+        "item_name": name,
+        "item_equipment_slot": slot,
+        "item_equipment_part": part or slot.rstrip("1234"),
+    } | more
+
+
+def _gear(preset_no, now, *presets, job="히어로") -> dict:
+    gear = {f"item_equipment_preset_{n}": items for n, items in enumerate(presets, 1)}
+    return {
+        "character_class": job,
+        "preset_no": preset_no,
+        "item_equipment": now,
+    } | gear
+
+
+def _names(worn) -> dict[str, str]:
+    return {slot: view.item_name for slot, view in worn.slots.items()}
+
+
+def _rest(worn) -> list[str]:
+    return sorted(view.item_name for view in worn.rest)
+
+
+_HAT = _raw("모자", "모자")
+_FARM = [_HAT, _raw("드롭 반지", "반지1"), _raw("드롭 펜던트", "펜던트")]
+_BOSS = [_HAT, _raw("보스 반지", "반지2")]
+
+
+def test_the_calculated_preset_is_shown_and_its_empty_slots_stay_empty():
+    worn = choose_worn(_gear(1, _FARM, _FARM, _BOSS), 2)
+    assert _names(worn) == {"모자": "모자", "반지2": "보스 반지"}
+    assert _rest(worn) == ["드롭 반지", "드롭 펜던트"]
+    assert worn.best is True
+
+
+def test_the_active_preset_is_what_is_worn_now():
+    worn = choose_worn(_gear(1, _FARM, _BOSS, _BOSS), 1)
+    assert _names(worn)["반지1"] == "드롭 반지" and worn.best is True
+
+
+@pytest.mark.parametrize(
+    ("preset_no", "preset"),
+    [(1, None), (None, 2), (1, 3)],
+    ids=["계산하지 못함", "프리셋 번호 없음", "그 프리셋을 비움"],
+)
+def test_otherwise_what_is_worn_now_is_shown(preset_no, preset):
+    worn = choose_worn(_gear(preset_no, _FARM, _FARM, _BOSS, []), preset)
+    assert _names(worn).keys() == {"모자", "반지1", "펜던트"}
+    assert _rest(worn) == ["보스 반지"] and worn.best is False
+
+
+@pytest.mark.parametrize("empty", [None, []])
+def test_no_equipment_at_all_is_no_value(empty):
+    gear = _gear(None, empty, empty, empty, empty, job=None)
+    assert choose_worn(gear, 2) is None
+    assert choose_worn({}, None) is None
+
+
+def test_a_ring_moved_to_another_slot_is_one_ring():
+    ring = _raw("보스 반지", "반지1", starforce="22")
+    moved = ring | {"item_equipment_slot": "반지3"}
+    weaker = ring | {"starforce": "17"}
+    worn = choose_worn(_gear(1, [ring], [ring], [moved], [weaker, moved]))
+    assert _names(worn) == {"반지1": "보스 반지"}
+    assert [view.starforce for view in worn.rest] == ["17"]
+
+
+def test_the_spare_ring_slot_is_not_worn():
+    spare = _raw("리스트레인트 링", "예비 특수 반지", "반지")
+    worn = choose_worn(_gear(1, [_HAT, spare], [_HAT, spare]))
+    assert _names(worn) == {"모자": "모자"} and worn.rest == ()
+
+
+def _zero_weapon(name: str, slot: str, part: str, base: int) -> dict:
+    return _raw(
+        name,
+        slot,
+        part,
+        item_base_option={"attack_power": str(base), "base_equipment_level": 250},
+        item_add_option={"attack_power": "270"},
+    )
+
+
+_LONG = _zero_weapon("태도", "무기", "태도", 370)
+_GREAT = _zero_weapon("대검", "보조무기", "대검", 375)
+_GLASS = _raw("아스트라 아워글라스", "보조무기", "모래시계")
+
+
+@pytest.mark.parametrize(
+    ("items", "shown", "rest"),
+    [
+        ([_LONG, _GREAT], "대검", []),
+        ([_LONG, _GREAT, _GLASS], "아스트라 아워글라스", ["대검"]),
+        ([_GLASS, _GREAT, _LONG], "아스트라 아워글라스", ["대검"]),
+    ],
+)
+@pytest.mark.parametrize("preset", [1, 2, None])
+def test_zero_shows_the_hourglass_and_reads_the_flame_with_the_great_sword(
+    items, shown, rest, preset
+):
+    worn = choose_worn(_gear(1, items, items, items, job="제로"), preset)
+    assert _names(worn) == {"무기": "태도", "보조무기": shown}
+    assert _rest(worn) == rest
+    # 태도의 추옵은 대검의 기본 공격력으로 계산한다
+    assert worn.slots["무기"].summary.flame == "1추"
+
+
+def test_a_zero_weapon_of_another_preset_uses_its_own_great_sword():
+    other = [
+        _LONG | {"item_name": "다른 태도"},
+        _GREAT | {"item_name": "다른 대검", "item_base_option": {}},
+    ]
+    worn = choose_worn(_gear(1, [_LONG, _GREAT], [_LONG, _GREAT], other, job="제로"))
+    flames = {view.item_name: view.summary.flame for view in worn.rest}
+    assert flames["다른 태도"] != "1추" and worn.slots["무기"].summary.flame == "1추"

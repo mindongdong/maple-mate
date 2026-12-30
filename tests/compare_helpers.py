@@ -54,6 +54,8 @@ class FakeNexon:
         self.power: dict[str, int] = {}
         self.fail: dict[str, str] = {}  # ocid → 넥슨 오류 코드
         self.worn: dict[str, list[dict]] = {}  # ocid → 아이템 비교가 받을 장비
+        self.gear: dict[str, dict] = {}  # ocid → 장비 응답 통째로
+        self.world: dict[str, str] = {}  # ocid → 월드. 없으면 스카니아
         self.born: dict[str, str] = {}  # ocid → 캐릭터 생성일
         self.latency = 0.0
         self.picture_latency = 0.0
@@ -132,7 +134,7 @@ class FakeNexon:
                 "character_class": "히어로",
                 "character_level": int(level),
                 "character_exp_rate": f"{level % 1 * 100:.2f}",
-                "world_name": "스카니아",
+                "world_name": self.world.get(ocid, "스카니아"),
                 "character_guild_name": f"길드{ocid}",
                 "character_image": f"https://{IMAGE_HOST}/static/{ocid}?w=1",
                 "character_date_create": self.born.get(ocid, "2015-04-23T00:00+09:00"),
@@ -140,7 +142,9 @@ class FakeNexon:
             },
             "character/stat": m.stat,
             "character/item-equipment": (
-                {"item_equipment": self.worn[ocid]} if self.worn else m.equipment
+                {"item_equipment": self.worn[ocid]}
+                if ocid in self.worn
+                else self.gear.get(ocid, m.equipment)
             ),
             "character/set-effect": m.set_effect,
             "character/hyper-stat": m.hyper_stat,

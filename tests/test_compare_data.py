@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from maple_mate.bot.status import Missing
 from maple_mate.compare import commands, data, people, warm
+from maple_mate.compare.context import Context
+from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
-from .compare_helpers import Click, files
+from .compare_helpers import Click, files, forget_limits
+from .test_combat_power import _item
 
 PER_POWER = 15  # 기본 1, 계산 재료 12, 길드 2
 
@@ -108,7 +113,260 @@ async def test_worn_items_are_summarized_for_the_job():
     )
     worn = await data._worn(SimpleNamespace(nexon=nexon), "zero")
     # 태도의 추옵은 대검의 기본 공격력으로 계산한다
-    assert [worn[slot].summary.flame for slot in ("무기", "보조무기")] == ["1추"] * 2
+    flames = [worn.slots[slot].summary.flame for slot in ("무기", "보조무기")]
+    assert flames == ["1추"] * 2
+
+
+# ── 전투력을 계산한 장비 ────────────────────────────────────────────────────
+
+
+def _dress(server, ocid: str) -> None:
+    """사냥 세팅(1번)으로 접속을 끊었다. 보스 세팅(2번)은 1.5배 세고 펜던트가 없다."""
+    attack = round(server.nexon.power[ocid] / 61.56)
+    farm = [
+        _item("드롭 반지", "반지1", attack_power=attack),
+        _item("드롭 펜던트", "펜던트"),
+    ]
+    boss = [_item("보스 반지", "반지1", attack_power=attack, options=["공격력 +50%"])]
+    server.nexon.gear[ocid] = {
+        "character_class": "히어로",
+        "preset_no": 1,
+        "item_equipment": farm,
+        "item_equipment_preset_1": farm,
+        "item_equipment_preset_2": boss,
+        "item_equipment_preset_3": None,
+    }
+
+
+async def _load(server, kind="item", *, at=0.0, user_id=1, world=Realm.MAIN, **options):
+    """카드를 그리지 않고 값만 모은다."""
+    people = await data.participants(server.deps, server.guild)
+    click = Click(server, user_id, at=at)
+    return await data.load(
+        Context(server.deps, click, people, world), kind, 10, **options
+    )
+
+
+def _shown(loaded, user_id=1) -> dict[str, str]:
+    [worn] = [w for p, w in loaded.values.items() if p.discord_user_id == user_id]
+    return {slot: view.item_name for slot, view in worn.slots.items()}
+
+
+BOSS, FARM = {"반지1": "보스 반지"}, {"반지1": "드롭 반지", "펜던트": "드롭 펜던트"}
+
+
+async def test_warm_equipment_is_the_calculated_preset_without_a_call(server):
+    server.fill(3)
+    _dress(server, "o1")
+    await _warm(server)
+    called = server.nexon.total
+    assert called == 3 * PER_POWER
+    loaded = await _load(server)
+    assert _shown(loaded) == BOSS
+    [mine, *_] = loaded.values.values()
+    assert mine.best and [v.item_name for v in mine.rest] == [
+        "드롭 반지",
+        "드롭 펜던트",
+    ]
+    assert server.nexon.total == called
+
+
+async def test_giving_up_the_calculation_shows_what_is_worn(server):
+    server.fill(1)
+    _dress(server, "o1")
+    server.nexon.power["o1"] *= 3  # 점검에 걸린다
+    await _warm(server)
+    called = server.nexon.total
+    assert _shown(await _load(server)) == FARM
+    assert server.nexon.total == called
+
+
+async def test_challengers_show_what_is_worn_with_one_call(server):
+    server.join(1, 50_000, world=Realm.CHALLENGERS)
+    server.nexon.world["o1c"] = "챌린저스"
+    _dress(server, "o1c")
+    await _warm(server)
+    called = server.nexon.total
+    assert _shown(await _load(server, world=Realm.CHALLENGERS)) == FARM
+    assert server.nexon.total == called + 1
+
+
+async def _half(server, monkeypatch, minutes: float) -> None:
+    """minutes 분 뒤, 재료를 일부만 받은 미리 받기."""
+
+    async def union_raider(ocid):
+        raise NexonAPIError("OPENAPI00001", "x", error_class=ErrorClass.NEXON_API)
+
+    _age(minutes)
+    with monkeypatch.context() as patch:
+        patch.setattr(server.client, "union_raider", union_raider)
+        await _warm(server)
+
+
+async def test_half_the_materials_keep_the_preset_but_not_the_equipment(
+    server, monkeypatch
+):
+    server.fill(1)
+    _dress(server, "o1")
+    await _warm(server)
+    before = data._values["item", "o1"]
+    first = data._values["power", "o1"].value
+    await _half(server, monkeypatch, 41)
+    power = data._values["power", "o1"].value
+    assert (power.preset, power.preset_at, power.worn) == (2, first.preset_at, None)
+    assert data._values["item", "o1"].value is before.value
+    called = server.nexon.total
+    assert _shown(await _load(server)) == BOSS
+    assert server.nexon.total == called + 1
+
+
+async def test_a_preset_is_carried_for_a_day_at_most(server, monkeypatch):
+    """덜 받는 일이 이어져도 처음 계산한 때부터 센다."""
+    server.fill(1)
+    _dress(server, "o1")
+    await _warm(server)
+    kept = data._values["power", "o1"].value
+    old = replace(kept, preset_at=kept.preset_at - timedelta(hours=24))
+    data._values["power", "o1"] = data.Got(old, data._values["power", "o1"].at)
+    await _half(server, monkeypatch, 41)
+    assert data._values["power", "o1"].value.preset is None
+    assert _shown(await _load(server)) == FARM
+
+
+async def test_empty_equipment_does_not_hide_the_last_good_one(server):
+    server.fill(2)
+    _dress(server, "o1")
+    await _warm(server)
+    server.nexon.gear["o1"] = {
+        "character_class": None,
+        "preset_no": None,
+        "item_equipment": None,
+        "item_equipment_preset_1": None,
+    }
+    _age(20)
+    await _warm(server)
+    assert data._values["power", "o1"].value.worn is None
+    assert _shown(await _load(server)) == BOSS
+    _age(25)
+    loaded = await _load(server, user_id=2, at=60)
+    assert [p.discord_user_id for p in loaded.values] == [2]
+    assert loaded.missing == [("별명1", Missing.NOT_UPDATED)]
+
+
+async def test_strange_equipment_does_not_cost_the_power(server, monkeypatch):
+    def broken(equipment, preset):
+        raise KeyError("모르는 모양")
+
+    server.fill(1)
+    monkeypatch.setattr(data, "choose_worn", broken)
+    loaded = await _load(server, "power")
+    [power] = loaded.values.values()
+    assert power.value and power.worn is None
+
+
+# ── 줄에 더한 나, 소식보다 새 값 ────────────────────────────────────────────
+
+
+async def _with_guest(server, **options):
+    """버튼에는 2번과 3번이 담겨 있고, 누른 1번을 더한다."""
+    people = await data.participants(server.deps, server.guild)
+    guest, *friends = people[Realm.MAIN]
+    ctx = Context(server.deps, Click(server, 1), {Realm.MAIN: friends}, Realm.MAIN)
+    return await data.load(ctx, "item", 10, guest=guest, **options)
+
+
+def _users(loaded) -> list[int]:
+    return [p.discord_user_id for p in loaded.values]
+
+
+async def test_a_guest_is_added_and_left_out_without_blocking(server):
+    server.fill(3)
+    assert _users(await _with_guest(server)) == [2, 3, 1]
+    data._values.clear()
+    forget_limits()
+    server.nexon.fail["o1"] = "OPENAPI00009"
+    loaded = await _with_guest(server)
+    assert _users(loaded) == [2, 3]
+    assert loaded.missing == [("별명1", Missing.NOT_UPDATED)]
+    # 버튼에 담긴 나는 지금처럼 막는다
+    with pytest.raises(data.Nothing) as raised:
+        await _load(server, at=60)
+    assert raised.value.missing == [("별명1", Missing.NOT_UPDATED)]
+
+
+@pytest.mark.parametrize(
+    ("code", "raised"),
+    [("OPENAPI00009", data.Nothing), ("OPENAPI00001", data.Unavailable)],
+)
+async def test_a_guest_alone_is_no_card(server, code, raised):
+    server.fill(3)
+    server.nexon.fail |= {"o2": code, "o3": code}
+    with pytest.raises(raised) as stopped:
+        await _with_guest(server)
+    if raised is data.Nothing:
+        assert [name for name, _ in stopped.value.missing] == ["별명2", "별명3"]
+
+
+async def test_a_guest_uses_the_last_value_in_maintenance(server):
+    server.fill(3)
+    await _with_guest(server)
+    forget_limits()
+    _age(60)
+    server.nexon.fail |= {f"o{uid}": "OPENAPI00010" for uid in (1, 2, 3)}
+    loaded = await _with_guest(server)
+    assert _users(loaded) == [2, 3, 1] and loaded.outage
+
+
+async def _since(server, minutes: float, *users: int) -> dict:
+    """이 사람들은 minutes 분 전의 소식보다 새 값이어야 한다."""
+    people = await data.participants(server.deps, server.guild)
+    at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    return {p: at for p in people[Realm.MAIN] if p.discord_user_id in users}
+
+
+async def test_values_before_since_are_fetched_again_in_one_go(server):
+    server.fill(3)
+    await _warm(server)
+    called = server.nexon.total
+    _age(10)
+    await _load(server, since=await _since(server, 11, 1, 2))
+    assert server.nexon.total == called
+    # 두 사람을 함께 새로 받아도 10초 간격은 한 번만 센다
+    await _load(server, since=await _since(server, 9, 1, 2))
+    assert server.nexon.total == called + 2
+    assert server.nexon.calls["o3"] == PER_POWER - 2
+
+
+async def test_since_never_makes_a_value_last_longer(server):
+    server.fill(1)
+    await _warm(server)
+    called = server.nexon.total
+    _age(41)
+    await _load(server, since=await _since(server, 300, 1))
+    assert server.nexon.total == called + 1
+
+
+@pytest.mark.parametrize("minutes", [0, -1], ids=["지금", "디스코드 시계가 빠름"])
+async def test_since_now_is_not_read_as_forty_minutes(server, minutes):
+    server.fill(1)
+    await _warm(server)
+    called = server.nexon.total
+    _age(1)
+    await _load(server, since=await _since(server, minutes, 1))
+    assert server.nexon.total == called + 1
+
+
+async def test_a_failure_before_the_last_value_is_not_the_answer(server):
+    """장비가 비어 있다가 돌아온 사람. 30분 기억하는 실패가 `since` 때 되살아나지 않는다."""
+    server.fill(2)
+    gear = server.nexon.gear
+    gear["o1"] = {"item_equipment": []}
+    assert (await _load(server, user_id=2)).missing
+    del gear["o1"]
+    await _warm(server)
+    _age(2)
+    loaded = await _load(server, at=60, since=await _since(server, 1, 1))
+    assert _users(loaded) == [1, 2]
 
 
 async def test_one_strange_answer_does_not_break_the_card(server, monkeypatch):

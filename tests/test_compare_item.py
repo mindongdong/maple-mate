@@ -52,6 +52,12 @@ def _dress(server) -> None:
         server.nexon.worn[target.ocid] = WORN
 
 
+def _forget_items() -> None:
+    """장비만 받아 두지 않은 때. 챌린저스가 그렇다."""
+    for key in [key for key in data._values if key[0] == "item"]:
+        del data._values[key]
+
+
 def _id(*users: int, screen="compare", spot="power:main", slot="main") -> str:
     return f"mm:item:{screen}:{spot}:{ids.pack_users(users)}:{slot}"
 
@@ -215,8 +221,9 @@ async def test_the_menu_and_the_way_back(server, tables):
 
 async def test_picking_a_slot_does_not_call_nexon_again(server, tables):
     server.fill(3)
-    await _press(server, 1, None)
     _dress(server)
+    await _press(server, 1, None)
+    _forget_items()
     before = server.nexon.total
     await _press(server, 1, _id(2, 1, 3))
     assert server.nexon.total == before + 3  # 한 사람에 한 번
@@ -339,18 +346,32 @@ async def test_slow_pictures_do_not_hold_the_table(server, tables, monkeypatch):
     assert person.gears[0].star == 22
 
 
+async def test_the_equipment_of_the_power_card_needs_no_call(server, tables):
+    """전투력 카드를 본 뒤의 `아이템` 은 그때 받은 장비를 쓴다."""
+    server.fill(3)
+    _dress(server)
+    await _press(server, 1, None)
+    before = server.nexon.total
+    await _press(server, 1, _id(2, 1, 3))
+    assert server.nexon.total == before
+    assert tables[0][1][0].gears[0].star == 22
+
+
 @pytest.mark.slow
-async def test_four_people_come_within_the_budget(server):
+@pytest.mark.parametrize("warm", [False, True], ids=["처음", "미리 받음"])
+async def test_four_people_come_within_the_budget(server, warm):
     """`PRODUCT.md` 의 성능 예산 — 95% 3초. 올리는 시간 0.3초는 뺀다."""
     server.client = server.deps.nexon = server.nexon.client(throttle=0.02)
     server.fill(8)
-    await _press(server, 6, None)
     _dress(server)
+    await _press(server, 6, None)
+    if not warm:
+        _forget_items()
     before = server.nexon.total
     server.nexon.latency = server.nexon.picture_latency = 0.3
     start = time.monotonic()
     click = await _press(server, 6, _id(2, 1, 3, 6))
     assert time.monotonic() - start < 2.7
-    assert server.nexon.total == before + 4
+    assert server.nexon.total == before + (0 if warm else 4)
     [picture] = files(click.result)
     assert picture.filename == "compare.png"
