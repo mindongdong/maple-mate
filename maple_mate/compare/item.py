@@ -158,7 +158,7 @@ async def _wearer(
     nexon = ctx.deps.nexon
     face, *gears = await asyncio.gather(
         _face(ctx, player),
-        *(_gear(nexon, worn.get(slot)) for slot in slots),
+        *(_gear(nexon, worn.slots.get(slot)) for slot in slots),
     )
     mine = player.discord_user_id == ctx.me
     return Wearer(player.nickname, face, gears, mine)

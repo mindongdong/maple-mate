@@ -14,6 +14,7 @@ from maple_mate.character import combat_power as cp
 from maple_mate.character import commands as char_commands
 from maple_mate.character import service
 from maple_mate.character.combat_power import (
+    Estimate,
     EstimateError,
     PowerMaterials,
     count_sets,
@@ -112,9 +113,13 @@ def _with_power(m: PowerMaterials, power: int) -> PowerMaterials:
 _HUNT_POWER = 61560
 
 
+def _best(m: PowerMaterials) -> int:
+    return estimate_best_power(m).power
+
+
 def test_best_preset_scales_actual_power_by_ratio():
     m = _with_power(_materials(), _HUNT_POWER)
-    assert estimate_best_power(m) == pytest.approx(_HUNT_POWER * 1.5, abs=2)
+    assert _best(m) == pytest.approx(_HUNT_POWER * 1.5, abs=2)
 
 
 def test_best_preset_combines_all_dimensions():
@@ -147,7 +152,28 @@ def test_best_preset_combines_all_dimensions():
     )
     # 장비 1.5배 × 하이퍼 2배 × 어빌리티 부스탯 100/4000 × 유니온 크뎀 2배
     expected = _HUNT_POWER * 1.5 * 2 * 1.025 * 2
-    assert estimate_best_power(m) == pytest.approx(expected, rel=1e-4)
+    assert _best(m) == pytest.approx(expected, rel=1e-4)
+
+
+_SAME_BOSS = [_item("다른 보스 모자", attack_power=1500)]  # _BOSS 와 점수가 같다
+
+
+@pytest.mark.parametrize(
+    ("active", "presets", "chosen"),
+    [
+        (1, (_HUNT, _BOSS, None), 2),
+        (1, (_HUNT, _HUNT, _BOSS), 3),
+        (3, (_BOSS, _HUNT, _SAME_BOSS), 3),  # 동점이면 지금 켜 둔 것
+        (2, (_HUNT, _HUNT, None), 2),
+        (1, (_HUNT, _BOSS, _SAME_BOSS), 2),  # 켜 둔 것이 동점에 없으면 작은 번호
+    ],
+)
+def test_the_preset_of_the_best_power(active, presets, chosen):
+    gear = {f"item_equipment_preset_{n}": items for n, items in enumerate(presets, 1)}
+    gear |= {"preset_no": active, "item_equipment": presets[active - 1]}
+    power = _HUNT_POWER * (1 if presets[active - 1] is _HUNT else 1.5)
+    m = _with_power(_materials(equipment=gear), round(power))
+    assert estimate_best_power(m).preset == chosen
 
 
 def test_never_lower_than_actual_power():
@@ -162,15 +188,15 @@ def test_never_lower_than_actual_power():
         ),
         92000,
     )
-    assert estimate_best_power(m) == 92000
+    assert estimate_best_power(m) == Estimate(92000, 2)
 
 
 def test_missing_guild_effect_is_detected_and_restored():
     # 길드 보뎀 100% 가 빠진 채 기록된 날 → 길드 포함 기준(2배)으로 되돌려 계산한다.
     off = _with_power(_materials(guild=_GUILD), _HUNT_POWER)
     on = _with_power(_materials(guild=_GUILD), _HUNT_POWER * 2)
-    assert estimate_best_power(off) == pytest.approx(_HUNT_POWER * 3, abs=3)
-    assert estimate_best_power(on) == pytest.approx(_HUNT_POWER * 3, abs=3)
+    assert _best(off) == pytest.approx(_HUNT_POWER * 3, abs=3)
+    assert _best(on) == pytest.approx(_HUNT_POWER * 3, abs=3)
 
 
 def test_low_but_normal_ratio_is_not_mistaken_for_missing_guild_effect():
@@ -179,7 +205,7 @@ def test_low_but_normal_ratio_is_not_mistaken_for_missing_guild_effect():
     guild = {"guild_skill": [{"skill_name": "", "skill_effect": "데미지 30% 증가"}]}
     power = round(54000 * 1.3) + 1
     m = _with_power(_materials(equipment=only, guild=guild), power)
-    assert estimate_best_power(m) == power
+    assert _best(m) == power
 
 
 def test_liberation_final_damage_follows_each_preset_weapon():
@@ -210,14 +236,14 @@ def test_liberation_final_damage_follows_each_preset_weapon():
                 else []
             },
         )
-        best = estimate_best_power(_with_power(m, round(power)))
+        best = _best(_with_power(m, round(power)))
         assert best == pytest.approx(expected, abs=2)
 
 
 def test_zero_attack_becomes_estimate_error():
     bare = {"preset_no": 1, "item_equipment": [_item("맨손 모자")]}
     with pytest.raises(EstimateError, match="ZeroDivisionError"):
-        estimate_best_power(_with_power(_materials(equipment=bare), 1000))
+        _best(_with_power(_materials(equipment=bare), 1000))
 
 
 @pytest.mark.parametrize(
@@ -232,15 +258,15 @@ def test_unknown_equipment_set_is_rejected_but_pet_set_is_not(option, known):
     }
     m = _with_power(_materials(set_effect={"set_effect": [entry]}), _HUNT_POWER)
     if known:
-        assert estimate_best_power(m) > _HUNT_POWER
+        assert _best(m) > _HUNT_POWER
     else:
         with pytest.raises(EstimateError, match="처음 보는 세트"):
-            estimate_best_power(m)
+            _best(m)
 
 
 def test_self_check_rejects_ratio_out_of_range():
     with pytest.raises(EstimateError, match="비율 이탈"):
-        estimate_best_power(_with_power(_materials(), _HUNT_POWER * 3))
+        _best(_with_power(_materials(), _HUNT_POWER * 3))
 
 
 def test_self_check_rejects_set_count_mismatch():
@@ -257,12 +283,12 @@ def test_self_check_rejects_set_count_mismatch():
         }
     )
     with pytest.raises(EstimateError, match="세트 개수 불일치"):
-        estimate_best_power(_with_power(m, _HUNT_POWER))
+        _best(_with_power(m, _HUNT_POWER))
 
 
 def test_unexpected_response_becomes_estimate_error():
     with pytest.raises(EstimateError, match="해석 실패"):
-        estimate_best_power(_materials(stat={}))
+        _best(_materials(stat={}))
 
 
 # ── 옵션 문구 해석 ───────────────────────────────────────────────────────────
@@ -409,7 +435,7 @@ def test_hourglass_does_not_break_the_ratio_check():
     items = _zero_items(_LAPIS, _HOURGLASS)
     m = _materials(job="제로", equipment={"preset_no": 1, "item_equipment": items})
     power = round(_HUNT_POWER * 2 * 1.287)
-    assert estimate_best_power(_with_power(m, power)) == pytest.approx(power, abs=1)
+    assert _best(_with_power(m, power)) == pytest.approx(power, abs=1)
 
 
 # ── 익셉셔널 강화 ────────────────────────────────────────────────────────────
@@ -441,7 +467,7 @@ def _two_presets(worn: dict, other: dict) -> PowerMaterials:
 def test_exceptional_in_one_preset_changes_that_preset(option, gain):
     plain = _item("모자", attack_power=1000)
     m = _two_presets(plain, plain | _exceptional(**option))
-    assert estimate_best_power(m) == pytest.approx(_HUNT_POWER * gain, abs=2)
+    assert _best(m) == pytest.approx(_HUNT_POWER * gain, abs=2)
 
 
 def test_exceptional_only_in_worn_preset_lowers_the_other():
@@ -449,7 +475,7 @@ def test_exceptional_only_in_worn_preset_lowers_the_other():
     worn = _item("모자", attack_power=1000) | _exceptional(attack_power=500)
     m = _two_presets(worn, _item("다른 모자", attack_power=1200))
     power = round(_HUNT_POWER * 1.5)
-    assert estimate_best_power(_with_power(m, power)) == power
+    assert _best(_with_power(m, power)) == power
 
 
 def test_exceptional_hp_counts_for_demon_avenger():
@@ -468,9 +494,7 @@ def test_exceptional_hp_counts_for_demon_avenger():
 )
 def test_missing_exceptional_option_counts_as_zero(missing):
     plain = _item("모자", attack_power=1000)
-    assert estimate_best_power(_two_presets(plain | missing, plain | missing)) == (
-        _HUNT_POWER
-    )
+    assert _best(_two_presets(plain | missing, plain | missing)) == (_HUNT_POWER)
 
 
 # ── 조회 + 대체 ──────────────────────────────────────────────────────────────
@@ -534,6 +558,7 @@ async def test_fetch_best_power_estimates_without_weekly_calls():
     assert best.estimated and best.issue is None
     assert best.value == pytest.approx(_HUNT_POWER * 1.5, abs=2)
     assert nexon.dated == 0
+    assert (best.preset, best.complete) == (2, True)
 
 
 async def test_fetch_best_power_falls_back_to_weekly_max_with_issue():
@@ -541,16 +566,18 @@ async def test_fetch_best_power_falls_back_to_weekly_max_with_issue():
     best = await fetch_best_power(nexon, "o", _TODAY)
     assert (best.value, best.estimated) == (90000, False)
     assert "비율 이탈" in best.issue
+    assert (best.preset, best.complete) == (None, True)  # 재료는 모두 받았다
 
 
 @pytest.mark.parametrize(
-    "basic", [{"world_name": "챌린저스2"}, {"access_flag": "false"}]
+    ("basic", "complete"),
+    [({"world_name": "챌린저스2"}, False), ({"access_flag": "false"}, True)],
 )
-async def test_expected_fallbacks_are_not_reported(basic):
+async def test_expected_fallbacks_are_not_reported(basic, complete):
     best = await fetch_best_power(
         _Nexon(_with_power(_materials(), 1000), **basic), "o", _TODAY
     )
-    assert best == BestPower(90000, estimated=False, issue=None)
+    assert best == BestPower(90000, estimated=False, issue=None, complete=complete)
 
 
 async def test_material_fetch_failure_falls_back():
@@ -562,6 +589,7 @@ async def test_material_fetch_failure_falls_back():
     nexon.union_raider = broken
     best = await fetch_best_power(nexon, "o", _TODAY)
     assert best.value == 90000 and not best.estimated and best.issue
+    assert (best.preset, best.complete) == (None, False)
     assert nexon.forgotten == ["o"]  # 일부만 받은 재료는 다음 조회에 섞지 않는다
 
 
@@ -574,7 +602,7 @@ async def test_stalled_material_falls_back_within_time_limit(monkeypatch):
 
     nexon.union_raider = stalled
     best = await fetch_best_power(nexon, "o", _TODAY)
-    assert best.value == 90000 and not best.estimated
+    assert best.value == 90000 and not best.estimated and not best.complete
     assert "시간 초과" in best.issue
 
 
@@ -680,7 +708,7 @@ async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
 
     def fake_estimate(materials):
         levels.append(materials.level)
-        return 5
+        return Estimate(5, 1)
 
     monkeypatch.setattr(client_module.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(service, "estimate_best_power", fake_estimate)

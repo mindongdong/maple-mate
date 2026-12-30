@@ -25,6 +25,8 @@ class BestPower:
     value: int | None
     estimated: bool  # True=최고 프리셋 계산값, False=7일 최고값(대체)
     issue: str | None = None  # 대체 사유 중 운영자가 봐야 할 것(없으면 None)
+    preset: int | None = None  # 계산값이 나온 장비 프리셋. 계산하지 못했으면 None
+    complete: bool = False  # 재료를 모두 받았는지. 계산을 포기했어도 참이다
 
 
 @dataclass(frozen=True)
@@ -185,17 +187,20 @@ async def fetch_best_power(
     """최고 프리셋 전투력. 계산할 수 없으면 7일 최고값으로 대체한다(ADR-0032)."""
     basic = await nexon.character_basic(ocid)
     issue: str | None = None
-    partial = False  # 재료를 일부만 받음
+    partial = complete = False  # 재료를 일부만, 모두 받음
     # 챌린저스 월드는 API 에 수치가 없는 시즌 버프가 있어 계산하지 않는다.
     if not is_challengers(basic.get("world_name")):
         try:
             async with asyncio.timeout(POWER_MATERIALS_TIMEOUT):
                 materials = await _fetch_power_materials(nexon, ocid, basic)
-            power = await asyncio.to_thread(estimate_best_power, materials)
-            return BestPower(power, estimated=True)
+            complete = True
+            best = await asyncio.to_thread(estimate_best_power, materials)
+            return BestPower(
+                best.power, estimated=True, preset=best.preset, complete=True
+            )
         except (EstimateError, NexonAPIError, TimeoutError) as exc:
             log.info("최고 프리셋 전투력 계산 불가(%s): %r", ocid, exc)
-            partial = not isinstance(exc, EstimateError)
+            partial = not complete
             # 7일 이상 미접속이면 스탯만 옛 기록이라 점검에 걸리는 게 정상 — 운영 기록 제외.
             if basic.get("access_flag") != "false":
                 issue = str(exc) or "계산 재료 조회 시간 초과"
@@ -205,7 +210,7 @@ async def fetch_best_power(
     value = await fetch_weekly_max_power(
         nexon, ocid, today, cache=cache, latest=_to_int(raw) if raw else None
     )
-    return BestPower(value, estimated=False, issue=issue)
+    return BestPower(value, estimated=False, issue=issue, complete=complete)
 
 
 async def fetch_power_info(nexon: NexonClient, ocid: str) -> PowerInfo:

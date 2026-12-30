@@ -560,8 +560,16 @@ def _score(t: _Total, job: str, main: str, kind: str, level: int) -> float:
     )
 
 
-def estimate_best_power(m: PowerMaterials) -> int:
+@dataclass(frozen=True)
+class Estimate:
+    power: int
+    preset: int  # 그 전투력이 나온 장비 프리셋
+
+
+def estimate_best_power(m: PowerMaterials) -> Estimate:
     """장비×하이퍼×어빌리티×유니온 전 조합 중 최고 전투력(현재값보다 낮으면 현재값).
+
+    장비 프리셋끼리 같으면 지금 켜 둔 것, 그것이 동점에 없으면 번호가 작은 것이다.
 
     자가 점검(현재 프리셋의 세트 개수·실제 전투력과의 비율)에 실패하거나 응답을 해석할 수
     없으면 EstimateError.
@@ -579,7 +587,7 @@ def estimate_best_power(m: PowerMaterials) -> int:
         raise EstimateError(f"응답 해석 실패: {exc!r}") from exc
 
 
-def _estimate(m: PowerMaterials) -> int:
+def _estimate(m: PowerMaterials) -> Estimate:
     final = {e["stat_name"]: e["stat_value"] for e in m.stat["final_stat"]}
     actual = _int(final["전투력"])
     applied = {s: _int(final[f"AP 배분 {s}"]) for s in STATS}
@@ -639,8 +647,19 @@ def _estimate(m: PowerMaterials) -> int:
     if not _RATIO_RANGE[0] <= ratio <= _RATIO_RANGE[1]:
         raise EstimateError(f"전투력 비율 이탈({m.job}): {ratio:.3f}")
 
-    best = max(
-        score(preset, guild)
-        for preset in itertools.product(equipment, hyper, ability, union)
-    )
-    return max(actual, round(ratio * zero * best))
+    powers = {
+        e: round(
+            ratio
+            * zero
+            * max(
+                score((e, *rest), guild)
+                for rest in itertools.product(hyper, ability, union)
+            )
+        )
+        for e in equipment
+    }
+    now = active[0]
+    powers[now] = max(actual, powers[now])
+    best = max(powers.values())
+    preset = now if powers[now] == best else min(e for e in powers if powers[e] == best)
+    return Estimate(best, preset)

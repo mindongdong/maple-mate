@@ -1,4 +1,4 @@
-"""장비 파싱 (전달-무관). item-equipment 응답에서 선택 슬롯 1개를 뽑아 수치 나열.
+"""장비 파싱 (전달-무관). item-equipment 응답에서 보여 줄 세팅을 고르고 장비마다 수치를 나열한다.
 추옵·작·잠재를 짧은 글로 줄이는 것은 `item_summary` 가 한다.
 
 **우열 판정 안 함**(design §3.2) — 표시만. 스타포스는 정적 부위표로 보정(0성 vs 불가),
@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from . import equipment_slots
@@ -35,14 +36,6 @@ def _potential(grade: str | None, options: list[str | None]) -> PotentialView | 
     if not grade:
         return None
     return PotentialView(grade=grade, options=tuple(o for o in options if o))
-
-
-def find_slot_item(item_equipment: dict, slot: str) -> dict | None:
-    """item_equipment.item_equipment 에서 슬롯명이 일치하는 장비(순수함수). 미착용 → None."""
-    for raw in item_equipment.get("item_equipment") or []:
-        if raw.get("item_equipment_slot") == slot:
-            return raw
-    return None
 
 
 def parse_item(
@@ -80,3 +73,75 @@ def parse_item(
         ),
         summary=summary,
     )
+
+
+# ── 보여 줄 세팅 ────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Worn:
+    slots: Mapping[str, ItemSlotView]  # 부위 → 보여 줄 세팅의 장비. 빈 부위는 없다
+    rest: tuple[ItemSlotView, ...]  # 지금 낀 것과 프리셋 1~3 가운데 slots 에 없는 장비
+    best: bool  # 전투력을 계산한 세팅인지. 거짓이면 지금 낀 것이다
+
+
+def choose_worn(equipment: dict, preset: int | None = None) -> Worn | None:
+    """장비 응답 → 보여 줄 장비(순수함수). preset 은 전투력을 계산한 프리셋. 장비가 하나도 없으면 None.
+
+    고른 프리셋에 없는 부위를 지금 낀 것으로 메우지 않는다 — 실제로 없는 세팅이 된다.
+    """
+    now = _in_slots(equipment.get("item_equipment"))
+    presets = {
+        n: _in_slots(equipment.get(f"item_equipment_preset_{n}")) for n in (1, 2, 3)
+    }
+    if not now and not any(presets.values()):
+        return None
+    if active := equipment.get("preset_no"):
+        presets[active] = now
+    best = bool(active and preset and presets.get(preset))
+    shown = presets[preset] if best else now
+
+    job = equipment.get("character_class")
+    # 제로는 `보조무기` 칸에 대검과 아스트라 아워글라스가 함께 올 수 있다. 게임에서 옵션이 적용되는
+    # 아워글라스가 남게 대검을 먼저 넣는다.
+    slots = {
+        raw["item_equipment_slot"]: raw
+        for raw in sorted(shown, key=_is_sword, reverse=True)
+    }
+    seen = [_without_slot(raw) for raw in slots.values()]
+    rest = []
+    for items in (shown, now, *presets.values()):
+        sub = _sword(items)
+        for raw in items:
+            if (same := _without_slot(raw)) not in seen:
+                seen.append(same)
+                rest.append(parse_item(raw, raw["item_equipment_slot"], job, sub))
+    sub = _sword(shown)
+    return Worn(
+        {slot: parse_item(raw, slot, job, sub) for slot, raw in slots.items()},
+        tuple(rest),
+        best,
+    )
+
+
+def _in_slots(items: list[dict] | None) -> list[dict]:
+    """비교하는 부위의 장비만. `예비 특수 반지` 처럼 끼지 않은 칸은 뺀다."""
+    return [
+        raw
+        for raw in items or []
+        if raw.get("item_equipment_slot") in equipment_slots.SLOT_CHOICES
+    ]
+
+
+def _is_sword(raw: dict) -> bool:
+    return raw.get("item_equipment_part") == "대검"
+
+
+def _sword(items: Iterable[dict]) -> dict | None:
+    """제로의 대검. 태도의 추옵도 대검의 기본 공격력으로 정해진다."""
+    return next(filter(_is_sword, items), None)
+
+
+def _without_slot(raw: dict) -> dict:
+    """같은 장비인지 볼 값. 칸만 바꿔 낀 반지는 같은 장비다."""
+    return {k: v for k, v in raw.items() if k != "item_equipment_slot"}

@@ -274,8 +274,8 @@ async def test_calls_do_not_grow_with_presses(server, clock):
         for uid in (1, 2, 3, 4):
             for kind in KINDS:
                 await _load(server, uid, kind, second)
-    # 40분마다: 전투력 13회(레벨이 함께 온다), 아이템 1회. 길드는 기억한다.
-    assert all(server.nexon.calls[f"o{uid}"] == 3 * 14 for uid in (1, 2, 3, 4))
+    # 40분마다: 전투력 13회. 레벨과 아이템이 함께 온다. 길드는 기억한다.
+    assert all(server.nexon.calls[f"o{uid}"] == 3 * 13 for uid in (1, 2, 3, 4))
 
 
 @pytest.mark.parametrize("why", ["갱신 전", "새 캐릭터"])
