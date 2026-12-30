@@ -13,6 +13,7 @@ from maple_mate.news import service
 from maple_mate.onboarding import start
 from maple_mate.registration import service as registration
 
+from ..news_helpers import news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import (
     CIPHER,
@@ -49,8 +50,8 @@ class Discord:
         self.sent: list[str] = []
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
-            self.sent += [e.title for e in embeds]
+        async def send(**message):
+            self.sent += [title for title, _ in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 
@@ -72,7 +73,12 @@ class Click:
         )
         self.user = SimpleNamespace(id=user_id, display_name=name)
         self.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True))
-        discord.deps = SimpleNamespace(session_factory=sf, nexon=None, cipher=CIPHER)
+        discord.deps = SimpleNamespace(
+            session_factory=sf,
+            nexon=None,
+            cipher=CIPHER,
+            config=SimpleNamespace(card_motion=True, game_achievements=True),
+        )
         self.client = discord
         self.response = SimpleNamespace(
             is_done=lambda: self.answered, edit_message=self.edit_original_response

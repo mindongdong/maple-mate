@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum, Flag, auto
 
+from maple_mate.compare.ids import gear_key
+
 # 표를 눌러 볼 때 나오는 사람과 서버. 캐릭터의 ocid 는 `a<유저>`, `b<유저>` 다.
 FRIEND, ME, OUTSIDER, ELSEWHERE = 101, 102, 103, 104
 GUILD, OTHER_GUILD = 1, 2
@@ -43,7 +45,9 @@ class Button:
     sample: str = ""  # 눌러 볼 때 id 뒤에 붙일 값
     values: tuple[str, ...] = ()  # 메뉴에서 고르거나 입력창에 넣을 값
     before: tuple[str, ...] = ()  # 바뀌는 것이 보이도록 먼저 눌러 둘 버튼
+    stopped: bool = False  # 소식이 올라가지 않는 서버(참여자만 보던 서버)에서 눌러 본다
     public: str = ""  # 모두에게 보이는 글을 올려도 되는 이유. 비면 답은 본인만 본다
+    edits: str = ""  # 남이 연 메시지를 고쳐도 되는 이유. 비면 그 메시지는 그대로다
     members: bool = False  # 답에 이 서버 참여자의 이름이 나온다
     everywhere: bool = False  # 이 서버의 것만이 아니라 내 것 전부를 바꾼다
 
@@ -61,6 +65,7 @@ _PROFILE, _CHARACTER = "user_profile", "user_character"
 _SCHEDULER, _ALERT = "user_scheduler_subscription", "user_notification"
 _BLOCK = "user_dm_block"  # DM 이 막혀 알림을 멈춘 사람(#131)
 _MARK = "news_enhance_mark"  # 어디까지 알린 강화인지. 키가 바뀌면 처음부터 다시 본다
+_ACHIEVED = "news_game_achievement"  # 이룬 메이플 업적. 다른 계정의 것이라 함께 지운다
 _JOIN, _CHANNELS = "news_member", "channel_settings"
 _GREETING = (
     "처음 참여한 사람을 소식 채널에서 환영한다(#175). 참여 동의 화면에 적혀 있다"
@@ -84,7 +89,7 @@ BUTTONS = [
         "mm:start:submit",
         ANYONE,
         BOTH,
-        (_PROFILE, _CHARACTER, _MARK, "registration"),
+        (_PROFILE, _CHARACTER, _MARK, _ACHIEVED, "registration"),
         values=("typed",),
         members=True,
         everywhere=True,
@@ -127,7 +132,15 @@ BUTTONS = [
         "mm:me:alert:resume", ANYONE, BOTH, (_BLOCK,)
     ),
     Button("mm:me:join", ANYONE, SERVER),
-    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN,)),
+    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN, "news_pending")),
+    Button("mm:me:join:luck:off", ANYONE, SERVER, (_JOIN,)),
+    Button(
+        "mm:me:join:luck:on",
+        ANYONE,
+        SERVER,
+        (_JOIN,),
+        before=("mm:me:join:luck:off",),
+    ),
     Button("mm:me:join:enhance:off", ANYONE, SERVER, (_JOIN,)),
     Button(
         "mm:me:join:enhance:on",
@@ -144,6 +157,14 @@ BUTTONS = [
         (_JOIN,),
         before=("mm:me:join:destroy:off",),
     ),
+    Button("mm:me:join:achievement:on", ANYONE, SERVER, (_JOIN,)),
+    Button(
+        "mm:me:join:achievement:off",
+        ANYONE,
+        SERVER,
+        (_JOIN,),
+        before=("mm:me:join:achievement:on",),
+    ),
     Button("mm:me:key", ANYONE, BOTH),
     Button("mm:me:key:delete", ANYONE, BOTH),
     Button(
@@ -152,7 +173,8 @@ BUTTONS = [
         BOTH,
         (
             *(_PROFILE, _CHARACTER, _ALERT, _BLOCK, _SCHEDULER, _JOIN),
-            *("user_exp_snapshot", _MARK, "news_state", "news_best", "news_pending"),
+            *("user_exp_snapshot", _MARK, _ACHIEVED),
+            *("news_state", "news_best", "news_pending"),
             # 이관 전 테이블
             *("registration", "character", "exp_snapshot"),
             *("scheduler_subscription", "notification_subscription"),
@@ -161,6 +183,23 @@ BUTTONS = [
     ),
     # 서버 설정
     Button("mm:server:home", MANAGER, SERVER),
+    Button(
+        "mm:server:quiet",  # 소식이 올라가는 서버에서는 아무것도 바꾸지 않는다(#348)
+        MANAGER,
+        SERVER,
+        (_CHANNELS, "news_state", "news_pending", "notice_state"),
+        stopped=True,
+    ),
+    Button(  # 소식이 꺼져 있던 서버에서 고른다. 켜진 채널을 바꾸면 채널에 올리는 글은 없다
+        "mm:server:news",
+        MANAGER,
+        SERVER,
+        (_CHANNELS, "news_state", "news_pending", "notice_state"),
+        values=(f"{NEW_CHANNEL}",),
+        stopped=True,
+        public="새로 켠 소식 채널에 참여자를 한 번 알린다(#286)",
+        members=True,
+    ),
     *(
         Button(
             f"mm:server:{kind}",
@@ -169,7 +208,15 @@ BUTTONS = [
             (_CHANNELS,),
             values=(f"{NEW_CHANNEL}",),
         )
-        for kind in ("news", "notice", "sunday")
+        for kind in ("notice", "sunday")
+    ),
+    Button("mm:server:graph:off", MANAGER, SERVER, ("notice_state",)),
+    Button(
+        "mm:server:graph:on",
+        MANAGER,
+        SERVER,
+        ("notice_state",),
+        before=("mm:server:graph:off",),
     ),
     # 스케줄러. 서버에서 열면 누른 사람의 DM 으로 간다
     Button("mm:sch:open", ANYONE, BOTH),
@@ -184,6 +231,7 @@ BUTTONS = [
     # 비교. 유저 ID 는 36진수다 — `2t`, `2u` 가 `FRIEND`, `ME`
     Button("mm:compare:", MEMBER, SERVER, sample="power:main", members=True),
     Button("mm:rank:", MEMBER, SERVER, sample="level:main:1", members=True),
+    Button("mm:graph:", MEMBER, SERVER, sample="main:30:0", members=True),
     Button("mm:pair:", MEMBER, SERVER, sample="power:main:2t.2u", members=True),
     Button(
         "mm:item:",
@@ -192,6 +240,30 @@ BUTTONS = [
         sample="pair:power:main:2t.2u:pick",
         values=("hat",),
         members=True,
+    ),
+    Button(
+        "mm:info:", MEMBER, SERVER, sample="pair:power:main:2t.2u:hat", members=True
+    ),
+    Button(  # 소식과 자랑 카드의 `내 것과 비교`. 뒤는 갑의 `모자` 를 이름으로 찾는 해시다
+        "mm:gear:",
+        MEMBER,
+        SERVER,
+        sample=f"main:2t:s22:{gear_key('a101', '모자')}",
+        members=True,
+    ),
+    Button(
+        "mm:news:cheer",
+        MEMBER,
+        SERVER,
+        edits="봇이 올린 소식의 맨 아래에 누른 사람의 이름만 더하거나 뺀다(#304)",
+    ),
+    Button(
+        "mm:brag:",
+        MEMBER,
+        SERVER,
+        sample="main:hat",
+        public="본인이 누른 자기 장비 하나다. 올라간다는 것을 버튼이 있는 카드 밑에 적고, 채널에 글을 쓸 수"
+        " 있는 사람만, 채널마다 하루 세 번(#293)",
     ),
     Button(
         "mm:invite",

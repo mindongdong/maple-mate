@@ -37,14 +37,21 @@ class Item(StrEnum):
     COMPARE_CARD = "compare_card"  # 채널에 올라간 비교 카드
     FOLLOW_PRESS = "follow_press"  # 남이 연 비교 카드의 버튼을 누름
     FOLLOWED_CARD = "followed_card"  # 남이 한 번이라도 누른 비교 카드
+    ITEM_VIEW = "item_view"  # 그려서 보여 준 아이템 화면. 본인만 보는 것도 센다
+    GRAPH_VIEW = "graph_view"  # 그려서 보여 준 경험치 그래프. 주간 글은 세지 않는다
     NEWS_SENT = "news_sent"  # 채널에 올린 소식 메시지
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
+    ITEM_NEWS = "item_news"  # 소식과 자랑 카드의 `내 것과 비교` 를 누름
+    BRAG = "brag"  # 채널에 올라간 자랑 카드
 
 
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값
 
-_COMPARE_SCREENS = ("compare", "rank", "pair", "item", "invite")
-_NEWS_PREFIX = "mm:news:"  # 옛 소식의 버튼
+_COMPARE_SCREENS = (
+    *("compare", "rank", "graph", "pair", "item", "info", "gear", "invite"),
+)
+_NEWS_PREFIX = "mm:news:"  # `축하하기` 와 옛 소식의 버튼
+_GEAR_PREFIX = "mm:gear:"
 _SETTINGS_ID = "mm:me:home"  # 새 소식에는 `비교하기` 와 이 버튼이 붙는다
 _WELCOME_PREFIX = "mm:server:"  # 환영 메시지에도 `내 설정` 이 있지만 소식이 아니다
 
@@ -98,6 +105,9 @@ def press_kind(
     """
     screen, _ = ids.split(custom_id) or ("", [])
     on_compare = screen in _COMPARE_SCREENS
+    # 자랑 카드의 버튼. 비교 카드의 이어 누름 비율(`follow_ratio`)에 넣지 않는다
+    if screen == "gear" and opener is not None:
+        return Item.ITEM_NEWS
     if opener is not None:
         return Item.FOLLOW_PRESS if on_compare and opener != presser else None
     if custom_id == _SETTINGS_ID:
@@ -122,6 +132,8 @@ async def pressed(
     await count(deps.session_factory, kind)
     if kind is Item.FOLLOW_PRESS and _is_first(interaction.message.id):
         await count(deps.session_factory, Item.FOLLOWED_CARD)
+    if kind is Item.NEWS_REACTION and custom_id.startswith(_GEAR_PREFIX):
+        await count(deps.session_factory, Item.ITEM_NEWS)
 
 
 def _kind_of(interaction: discord.Interaction, custom_id: str | None) -> Item | None:

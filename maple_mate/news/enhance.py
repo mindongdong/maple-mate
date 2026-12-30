@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
+from typing import NamedTuple
 
 from ..history.potential_service import (
     ADDITIONAL_KIND,
@@ -25,7 +26,9 @@ from ..history.service import CACHE_TYPE, KST, StarforceAttempt
 
 MIN_STAR = 20
 STAR_SOURCE = CACHE_TYPE
+ROLL_DAYS = 7  # 몇 번 만인지 셀 때 보는 날 수. 오늘을 넣는다(#306)
 SOURCES = (STAR_SOURCE, CUBE_TYPE, RESET_TYPE)  # 이력의 종류. 표시도 이 이름으로 둔다
+ROLLED = (CUBE_TYPE, RESET_TYPE)  # 잠재를 돌린 이력. 몇 번 만인지는 합쳐 센다
 
 Records = Mapping[str, Sequence[StarforceAttempt | CubeRecord | ResetRecord]]
 
@@ -38,6 +41,13 @@ class FeatKind(str, Enum):
     DESTROY = "destroy"
 
 
+class Rolls(NamedTuple):
+    """유니크에서 몇 번 돌려 레전드리가 됐는지(#306)."""
+
+    tries: int
+    started: bool  # 유니크가 된 기록까지 봤는지. 아니면 본 기록 안에서의 횟수다
+
+
 @dataclass(frozen=True)
 class Feat:
     """한 아이템에 일어난 일 하나."""
@@ -48,12 +58,40 @@ class Feat:
     at: datetime
     star: int = 0  # 성공은 강화 뒤, 파괴는 강화 전. 레전드리는 0
     additional: bool = False  # 레전드리: 에디셔널 잠재인지
+    # 레전드리: 등급이 오른 바로 그 기록과 몇 번 만인지. 셀 수 없으면 rolls 는 None
+    record: CubeRecord | ResetRecord | None = field(
+        default=None, compare=False, repr=False
+    )
+    rolls: Rolls | None = None
+
+
+class Success(NamedTuple):
+    """20성 이상에 성공한 기록 하나."""
+
+    character: str
+    item: str
+    star: int
+
+
+def successes(rows: Iterable[StarforceAttempt]) -> list[Success]:
+    """받은 기록의 20성 이상 성공 모두. 이미 소식으로 나간 것도 든다(#294)."""
+    return [
+        Success(row.character_name, row.target_item, row.after_star)
+        for row in rows
+        if row.result == "성공" and row.after_star >= MIN_STAR
+    ]
 
 
 def dates(now: datetime) -> list[date]:
     """받을 날짜. 이보다 오래된 강화는 늦은 소식이라 버린다."""
     today = now.astimezone(KST).date()
     return [today - timedelta(days=1), today]
+
+
+def earlier(now: datetime) -> list[date]:
+    """몇 번 만인지 셀 때 `dates` 다음으로 볼 날짜. 가까운 날부터다."""
+    today = now.astimezone(KST).date()
+    return [today - timedelta(days=back) for back in range(2, ROLL_DAYS)]
 
 
 def order(feat: Feat) -> tuple[int, int, datetime]:
@@ -113,4 +151,4 @@ def _judge(
     )
     if (_from_grade(before), _from_grade(after)) != ("유니크", "레전드리"):
         return None
-    return Feat(FeatKind.LEGEND, **base, additional=additional)
+    return Feat(FeatKind.LEGEND, **base, additional=additional, record=row)

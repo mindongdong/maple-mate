@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from maple_mate.history import service
 from maple_mate.history.expected_cost import expected_meso
 from maple_mate.history.service import (
     StarforceAttempt,
@@ -11,6 +12,7 @@ from maple_mate.history.service import (
     aggregate_starforce,
     parse_attempts,
 )
+from maple_mate.history.starforce_data import cost
 
 
 def _record(name: str, before: int, after: int, result: str, when: str) -> dict:
@@ -249,6 +251,67 @@ def test_aggregate_luck_uses_matched_items_only() -> None:
     assert s1.luck_score == s2.luck_score
     assert s2.matched_count == 1 and s2.total_count == 2
     assert s2.unmatched_items == ("unknown",)
+
+
+# ── 끝낸 구간과 끝내지 못한 구간 (#278) ────────────────────────────────────
+
+
+def _luck(*stars: int, level: int = 200) -> float:
+    """한 장비가 stars 순서로 오르내린 기록의 운."""
+    attempts = [
+        _attempt("itemA", before, after, f"2026-05-01T10:{at:02d}:00+09:00")
+        for at, (before, after) in enumerate(zip(stars, stars[1:]))
+    ]
+    luck = aggregate_starforce(attempts[::-1], lambda item: level).luck_score
+    assert luck is not None
+    return luck
+
+
+def test_failures_after_the_best_star_are_worse_but_not_the_worst() -> None:
+    once = _luck(17, 18)
+    more = [_luck(17, *[18] * n) for n in (2, 6, 21)]  # 18성에서 1, 5, 20번 실패
+    assert [once, *more] == sorted([once, *more], reverse=True)
+    assert once > more[0] and more[-1] > 1
+
+
+def test_climbing_back_after_a_destroy_costs_luck_little_by_little() -> None:
+    back = [22, 22, 12, 13, 14, 14, 15, 16, 16, 17, 17, 17, 18, 18, 18, 18]
+    scores = [_luck(*back[:n]) for n in (3, 8, 12, 16)]
+    assert scores == sorted(set(scores), reverse=True)
+    assert scores[-1] > 1
+
+
+@pytest.mark.parametrize(
+    ("stars", "climb", "finished"),
+    [
+        ([(17, 18)], (17, 18), 1),
+        ([(17, 17)], (17, 17), 0),
+        ([(17, 12)], (17, 17), 0),
+        ([(17, 18), (18, 18)], (17, 18), 1),
+        # 파괴된 뒤 시작 별로 돌아와도 끝낸 구간이 아니다.
+        ([(13, 12), (12, 13)], (13, 13), 0),
+        # 최고 별에 두 번 닿으면 처음까지가 끝낸 구간이다.
+        ([(17, 18), (18, 12), *((s, s + 1) for s in range(12, 18))], (17, 18), 1),
+        # 30성 위는 없다. 이름이 같은 다른 장비의 기록이 뒤에 있어도 한 구간이다.
+        ([(29, 30), (29, 29)], (29, 30), 2),
+    ],
+)
+def test_climbs_are_split_at_the_first_best_star(
+    monkeypatch, stars, climb, finished
+) -> None:
+    """climb 은 끝낸 구간의 시작 별과 최고 별, finished 는 거기에 든 시도 수다."""
+    seen: list = []
+    monkeypatch.setattr(service, "meso_luck_percentile", seen.extend)
+    attempts = [
+        _attempt("itemA", before, after, f"2026-05-01T10:{at:02d}:00+09:00")
+        for at, (before, after) in enumerate(stars)
+    ]
+    aggregate_starforce(attempts, lambda item: 200)
+    [item] = seen
+    paid = [cost(200, before) for before, _ in stars]
+    assert (item.start_star, item.end_star) == climb
+    assert item.actual_meso == sum(paid[:finished])
+    assert item.unfinished_meso == sum(paid[finished:])
 
 
 # ── 10성 필터 · 이벤트 마스크 · 실지불 (ADR-0016) ──────────────────────────

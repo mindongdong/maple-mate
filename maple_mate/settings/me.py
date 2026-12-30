@@ -19,7 +19,7 @@ import discord
 from discord import app_commands
 
 from ..bot import cooldowns, status, texts
-from ..bot.embeds import make_embed
+from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import limits
@@ -32,11 +32,19 @@ from ..notification.dm import (
     RESUME_COOLDOWN,
     RESUME_ID,
     Delivery,
+    invite_button,
+    is_apart,
     resume,
     resume_answer,
     resume_button,
 )
-from ..onboarding.key_notice import KEY_ID, again_button, dead_key, show_merge_notice
+from ..onboarding.key_notice import (
+    KEY_ID,
+    again_button,
+    dead_key,
+    dead_key_buttons,
+    show_merge_notice,
+)
 from ..onboarding.start import (
     OPEN_ID,
     SETTINGS_ID,
@@ -45,6 +53,7 @@ from ..onboarding.start import (
     _safely,
     _screen,
     _show,
+    _switch,
     _too_soon,
     start_button,
 )
@@ -110,15 +119,6 @@ def _red(label: str, custom_id: str) -> discord.ui.Button:
     return discord.ui.Button(label=label, custom_id=custom_id, style=style)
 
 
-def _switch(label: str, custom_id: str, on: bool) -> discord.ui.Button:
-    """켜져 있으면 초록이고 누르면 꺼진다."""
-    return discord.ui.Button(
-        label=f"{label} {texts.ME_ON if on else texts.ME_OFF}",
-        custom_id=f"{custom_id}:{'off' if on else 'on'}",
-        style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
-    )
-
-
 def _back(custom_id: str = HOME_ID) -> discord.ui.Button:
     return _grey(texts.ME_BACK, custom_id)
 
@@ -141,9 +141,9 @@ _KEY_STATES = {
 def _needs_key(state: KeyState, text: str, back: str = HOME_ID, *, in_dm: bool) -> dict:
     """쓸 수 있는 키가 없어 열 수 없는 칸. text = 키를 등록한 적이 없는 사람에게 하는 말."""
     if state is KeyState.INVALID:
-        return _screen(dead_key(), [again_button(), _back(back)])
+        return _screen(dead_key(), [*dead_key_buttons(), _back(back)])
     start = _button(texts.ME_KEY_REGISTER, KEY_ID) if in_dm else start_button()
-    return _screen(status.empty(text), [start, _back(back)])
+    return _screen(status.empty(text, mate=Mate.HELLO), [start, _back(back)])
 
 
 # ── 내 설정 ─────────────────────────────────────────────────────────────────
@@ -166,7 +166,7 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
     state = await key_state(sf, me)
     on = await _alerts_on(deps, me)
 
-    character = texts.ME_CHARACTER_NONE
+    character = _rows((texts.ME_CHARACTER, texts.ME_CHARACTER_NONE))
     if mine:
         top = next(c for c in mine if c.is_representative)
         name = f"{safe_name(top.nickname)}{_level(top)}"
@@ -176,12 +176,12 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
         ready = state is KeyState.READY
         joined = texts.ME_JOIN_SUMMARY if ready else texts.ME_JOIN_SUMMARY_PAUSED
     alerts_on = [label for kind, label in texts.ME_ALERTS.items() if on[kind]]
-    text = _rows(
-        (texts.ME_CHARACTER, character),
-        (texts.ME_JOIN, joined),
+    rows = _rows(  # 아래 버튼과 같은 차례
         (texts.ME_ALERT, ", ".join(alerts_on) or texts.ME_OFF),
+        (texts.ME_JOIN, joined),
         (texts.ME_KEY, _KEY_STATES[state]),
     )
+    text = f"{character}\n\n{rows}"
     buttons = [
         _grey(texts.ME_CHARACTER, CHARACTER_ID),
         _grey(texts.ME_ALERT, ALERT_ID),
@@ -198,13 +198,15 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
             text = f"{text}\n\n{texts.SERVER_PICK_AGAIN}"
         if await news.is_stopped(sf, guild_id):
             text = f"{text}\n\n{texts.NEWS_STOPPED}"
+        if await news.channel_unset(sf, guild_id):
+            text = f"{text}\n\n{texts.SERVER_NEWS_UNSET}"
         server = _grey(texts.SERVER, SERVER_ID)
         server.row = 1
         buttons.append(server)
     return _screen(make_embed(texts.ME, text), buttons)
 
 
-async def dm_home(deps: Deps, user_id: int) -> dict:
+async def dm_home(deps: Deps, user_id: int, bot: discord.Client) -> dict:
     """봇 DM 의 `설정`."""
     sf = deps.session_factory
     count = len(await service.get_characters(sf, user_id))
@@ -233,6 +235,11 @@ async def dm_home(deps: Deps, user_id: int) -> dict:
         again = resume_button()
         again.row = 1
         buttons.append(again)
+    elif await is_apart(bot, sf, user_id):
+        text = f"{texts.ALERT_APART}\n\n{text}"
+        invite = invite_button(bot)
+        invite.row = 1
+        buttons.append(invite)
     buttons.append(
         discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL, row=1)
     )
@@ -295,7 +302,8 @@ async def characters(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
         if state is not KeyState.READY:
             return _needs_key(state, texts.ME_CHARACTER_NO_KEY, in_dm=in_dm)
         again = start_button(texts.START_RELOAD)
-        return _screen(status.empty(texts.ME_CHARACTER_EMPTY), [again, _back()])
+        embed = status.empty(texts.ME_CHARACTER_EMPTY, mate=Mate.HELLO)
+        return _screen(embed, [again, _back()])
     mine = [c for c in everyone if not c.excluded]
     items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
     if mine and not in_dm:
@@ -435,7 +443,9 @@ def _clock(hour: int) -> str:
     return f"{hour:02}:00"
 
 
-async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
+async def alerts(
+    deps: Deps, user_id: int, bot: discord.Client, *, in_dm: bool = False
+) -> dict:
     on = await _alerts_on(deps, user_id)
     saved = await scheduler.get_subscription(deps.session_factory, user_id)
     hour = saved.hour if saved else scheduler.DEFAULT_HOUR
@@ -451,6 +461,9 @@ async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     if await notification.dm_stopped(deps.session_factory, user_id):
         links.insert(0, resume_button())
         guide = f"{texts.ALERT_STOPPED}\n\n{guide}"
+    elif in_dm and await is_apart(bot, deps.session_factory, user_id):
+        links.insert(0, invite_button(bot))
+        guide = f"{texts.ALERT_APART}\n\n{guide}"
     for link in links:
         link.row = 3
     # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
@@ -462,8 +475,9 @@ async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
 
 
 async def _open_alerts(deps: Deps, interaction: discord.Interaction) -> None:
-    in_dm = in_bot_dm(interaction)
-    await _show(interaction, await alerts(deps, interaction.user.id, in_dm=in_dm))
+    me, in_dm = interaction.user.id, in_bot_dm(interaction)
+    screen = await alerts(deps, me, interaction.client, in_dm=in_dm)
+    await _show(interaction, screen)
 
 
 async def _set_scheduler(
@@ -535,19 +549,29 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
     if member is None:
         embed = make_embed(description=texts.ME_NOT_JOINED)
         return _screen(embed, [start_button(texts.START_JOIN), _back()])
-    on = {"enhance": member.enhance_news, "destroy": member.destroy_news}
-    items = [
-        _switch(label, f"{JOIN_ID}:{kind}", on[kind])
-        for kind, label in texts.ME_JOIN_NEWS.items()
+    on = {
+        "luck": member.luck_shown,
+        "enhance": member.enhance_news,
+        "destroy": member.destroy_news,
+    }
+    if deps.config.game_achievements:
+        on["achievement"] = member.achievement_news
+    switches = [
+        _switch(texts.ME_JOIN_SWITCHES[kind], f"{JOIN_ID}:{kind}", value)
+        for kind, value in on.items()
     ]
-    items += [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
+    items = [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
     text = texts.ME_JOINED
     state = await key_state(sf, user_id)
     if state is not KeyState.READY:
         text = texts.ME_JOIN_PAUSED
         dead = state is KeyState.INVALID
         items.insert(0, again_button() if dead else start_button())
-    return _screen(make_embed(description=text), items)
+    if deps.config.game_achievements:
+        text = f"{text}\n{texts.ME_JOIN_ACHIEVEMENT}"
+    for item in items:
+        item.row = 1
+    return _screen(make_embed(description=text), [*switches, *items])
 
 
 async def _open_joining(deps: Deps, interaction: discord.Interaction) -> None:
@@ -565,6 +589,16 @@ async def _set_news(
         **{column: on},
     )
     await _open_joining(deps, interaction)
+
+
+async def _set_achievement_news(
+    on: bool, deps: Deps, interaction: discord.Interaction
+) -> None:
+    """업적 소식을 닫은 뒤(`GAME_ACHIEVEMENTS=0`) 앞서 띄운 버튼을 눌렀으면 바꾸지 않는다."""
+    if deps.config.game_achievements:
+        await _set_news("achievement_news", on, deps, interaction)
+    else:
+        await _open_joining(deps, interaction)
 
 
 async def _leave(deps: Deps, interaction: discord.Interaction) -> None:
@@ -633,7 +667,7 @@ async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
 
 async def _open_home(deps: Deps, interaction: discord.Interaction) -> None:
     if in_bot_dm(interaction):
-        screen = await dm_home(deps, interaction.user.id)
+        screen = await dm_home(deps, interaction.user.id, interaction.client)
     else:
         screen = await home(deps, interaction)
     await _show(interaction, screen)
@@ -665,8 +699,10 @@ for _value, _on in (("on", True), ("off", False)):
         f"{ALERT_ID}:notice:{_value}": partial(
             _set_alert, notification.KIND_NOTICE, _on
         ),
+        f"{JOIN_ID}:luck:{_value}": partial(_set_news, "luck_shown", _on),
         f"{JOIN_ID}:enhance:{_value}": partial(_set_news, "enhance_news", _on),
         f"{JOIN_ID}:destroy:{_value}": partial(_set_news, "destroy_news", _on),
+        f"{JOIN_ID}:achievement:{_value}": partial(_set_achievement_news, _on),
     }
 
 
@@ -699,9 +735,9 @@ async def _handle_in_dm(interaction: discord.Interaction, custom_id: str) -> Non
     await _safely(interaction, step, HOME_ID)
 
 
-async def open_tab(deps: Deps, user_id: int, tab: str) -> Screen:
+async def open_tab(deps: Deps, user_id: int, tab: str, bot: discord.Client) -> Screen:
     """봇 DM 에 새 메시지로 여는 설정의 한 칸(`scheduler.commands.TABS`)."""
-    draw = {"alert": alerts, "character": characters, "key": key}[tab]
+    draw = {"alert": partial(alerts, bot=bot), "character": characters, "key": key}[tab]
     screen = await draw(deps, user_id, in_dm=True)
     picture = next((file.fp.read() for file in screen["attachments"]), None)
     return Screen(screen["embed"], screen["view"].children, picture)

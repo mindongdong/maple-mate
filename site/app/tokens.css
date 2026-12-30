@@ -14,6 +14,7 @@
   --card-panel:      #2B2D31;
   --card-tile:       #232428;
   --card-line:       #42454C;
+  --card-stand:      #4E525B;
 
   /* 글자 */
   --card-name:       #F0F2F5;
@@ -42,12 +43,14 @@
   --card-grade-rare:      #4AA5E1;
 
   /* 글자 크기 */
-  --card-size-note:  16px;
+  --card-size-note:  18px;
   --card-size-small: 18px;
   --card-size-body:  20px;
   --card-size-title: 24px;
   --card-size-name:  28px;
   --card-size-hero:  32px;
+  --card-size-value: 36px;
+  --card-size-moment: 56px;
 
   /* 간격, 모서리, 폭 */
   --card-space-1:    4px;

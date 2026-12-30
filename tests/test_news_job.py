@@ -10,8 +10,8 @@ import httpx
 import pytest
 
 from maple_mate.news import broadcast, service
-from maple_mate.news.messages import Message
-from maple_mate.news.rules import DAY_START_HOUR, Entry, PairState
+from maple_mate.news.messages import Message, Scene
+from maple_mate.news.rules import DAY_START_HOUR, Entry, Event, Kind, PairState
 from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
@@ -19,6 +19,8 @@ from maple_mate.notification import scheduler
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
+
+from .news_helpers import CONFIG, news_in, nothing_achieved
 
 NOW = datetime(2027, 1, 8, 22, 45, tzinfo=KST)
 NAMES = {1: "예린", 2: "서준", 3: "지훈"}
@@ -116,6 +118,7 @@ class _Store:
                 monkeypatch.setattr(service, name, fake)
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
         monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
+        monkeypatch.setattr(broadcast, "find_achieved", nothing_achieved)
 
 
 @pytest.fixture
@@ -144,16 +147,21 @@ def built(monkeypatch) -> list:
     """build_message 를 기록용으로 대체 — (이벤트, 장면, 밤사이?, 장애 뒤?)."""
     recorded: list = []
 
-    async def build_message(nexon, events, scene, *, overnight, recovered):
+    async def build_message(nexon, events, scene, *, overnight, recovered, motion):
         recorded.append((events, scene, overnight, recovered))
         name = f"{scene.realm.name}.png"
-        return Message(discord.Embed(title=scene.realm.value), ((name, b"x"),))
+        return Message(
+            scene.realm.value,
+            files=((name, b"x"),),
+            bundled=len(events) > 1,
+            silent=overnight,
+        )
 
     monkeypatch.setattr(broadcast, "build_message", build_message)
     return recorded
 
 
-DEPS = SimpleNamespace(session_factory=object(), nexon=object())
+DEPS = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=object())
 
 
 async def _check(guild=None, realm=Realm.MAIN, now=NOW):
@@ -175,11 +183,46 @@ async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     assert await _check() is not None
     events, scene, overnight, _ = built[0]
     assert [e.actor for e in events] == ["o2"]
-    assert scene.caption == "67일 만에 바뀐 순위"
+    assert scene.caption == "67일 만에"
     assert scene.names == {"o1": "예린", "o2": "서준"}
     assert overnight is False
     # 같은 값으로 다시 확인하면(봇 재시작 포함) 되풀이하지 않는다.
     assert await _check() is None
+
+
+@pytest.mark.parametrize("motion", [True, False])
+async def test_the_card_moves_only_when_it_is_on(store, monkeypatch, motion):
+    asked = []
+
+    async def build_message(nexon, events, scene, **kwargs):
+        asked.append(kwargs["motion"])
+        return Message("소식")
+
+    monkeypatch.setattr(broadcast, "build_message", build_message)
+    monkeypatch.setattr(DEPS, "config", SimpleNamespace(card_motion=motion))
+    store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
+    store.progress["o2"] = 288.4
+    assert await _check() is not None
+    assert asked == [motion]
+
+
+@pytest.mark.parametrize(
+    ("event", "led", "caption"),
+    [
+        (Event(Kind.OVERTAKE, "o2", ("o1",)), 67, "67일 만에"),
+        (Event(Kind.OVERTAKE, "o2", ("o1",)), None, "이제 1위"),
+        # 되찾은 날은 소식의 첫 줄과 같은 말이다. 기록을 다시 세지 않는다
+        (Event(Kind.RECLAIM, "o2", ("o1",), days=3), 67, "사흘 만에"),
+    ],
+)
+async def test_the_line_under_an_overtake(monkeypatch, event, led, caption):
+    async def days_led(*_):
+        return led
+
+    monkeypatch.setattr(service, "days_led", days_led)
+    roster = {"o1": Entry(288, 288.3), "o2": Entry(288, 288.34)}
+    scene = Scene(Realm.MAIN, {}, {}, roster, NOW)
+    assert await broadcast._caption(DEPS, event, scene) == caption
 
 
 async def test_alone_is_not_compared_or_fetched(store, built):
@@ -357,7 +400,7 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
 ):
     async def check_realm(deps, guild_id, plan, check, **kwargs):
         if plan.realm is Realm.MAIN:
-            return Message(discord.Embed(title="본"))
+            return Message("본")
         raise RuntimeError("boom")
 
     monkeypatch.setattr(broadcast, "check_realm", check_realm)
@@ -368,7 +411,7 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
         get_guild=lambda gid: _guild(), get_channel={100: bad, 200: good}.get
     )
     await broadcast.run_news_job(bot, DEPS)
-    assert [[e.title for e in m["embeds"]] for m in good.sent] == [["본"]]
+    assert [news_in(m) for m in good.sent] == [[("본", "")]]
     ids = [b.custom_id for b in good.sent[0]["view"].children]
     assert ids == ["mm:me:home"]
     assert good.sent[0]["allowed_mentions"].users is False
@@ -390,6 +433,48 @@ async def test_news_of_both_realms_is_one_message(store, built):
     [sent] = await _run_job(store)
     assert [e.title for e in sent["embeds"]] == ["본서버", "챌린저스"]
     assert [f.filename for f in sent["files"]] == ["MAIN.png", "CHALLENGERS.png"]
+
+
+async def test_news_of_one_realm_is_in_the_content(store, built):
+    _both_realms(store)
+    store.progress["o2"] = 288.4
+    [sent] = await _run_job(store)
+    assert sent["content"] == "**본서버**" and "embeds" not in sent
+    assert sent["silent"] is False
+
+
+def _news(title, **kwargs) -> Message:
+    return Message(title, ("글",), NOW, ((f"{title}.png", b"x"),), **kwargs)
+
+
+def test_one_piece_of_news_is_content_and_a_bundle_is_an_embed():
+    one = broadcast.payload([_news("한 건")])
+    assert one["content"].startswith("**한 건**\n글\n-# <t:") and "embeds" not in one
+    assert [file.filename for file in one["files"]] == ["한 건.png"]
+    bundle = broadcast.payload([_news("묶음", bundled=True)])
+    [embed] = bundle["embeds"]
+    assert (embed.title, embed.description) == ("묶음", "글")
+    assert embed.footer.text == "22:45 기준 · NEXON Open API"
+    assert embed.image.url == "attachment://묶음.png"
+    # 임베드를 끄면 묶음이 빈 메시지가 된다
+    assert not {"content", "suppress_embeds"} & bundle.keys()
+
+
+def test_two_realms_show_both_cards():
+    both = broadcast.payload([_news("main"), _news("challengers")])
+    pictures = [embed.image.url for embed in both["embeds"]]
+    assert pictures == ["attachment://main.png", "attachment://challengers.png"]
+    assert [file.filename for file in both["files"]] == ["main.png", "challengers.png"]
+    assert "content" not in both
+
+
+@pytest.mark.parametrize(
+    ("silent", "expected"),
+    [([True], True), ([False], False), ([True, True], True), ([True, False], False)],
+)
+def test_one_loud_piece_makes_the_message_loud(silent, expected):
+    messages = [_news(str(i), silent=quiet) for i, quiet in enumerate(silent)]
+    assert broadcast.payload(messages)["silent"] is expected
 
 
 async def test_news_after_an_outage_is_one_message(store, built):
@@ -432,7 +517,7 @@ async def test_partial_recovery_does_not_wait_forever(store, built):
     assert await _run_job(store) == []
     store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
     [sent] = await _run_job(store)
-    assert [e.title for e in sent["embeds"]] == ["본서버"]
+    assert [title for title, _ in news_in(sent)] == ["본서버"]
 
 
 async def test_one_failed_friend_does_not_delay_the_news(store, built):
@@ -520,7 +605,9 @@ class _Servers:
         """잡을 한 번 돌리고 서버마다 지금까지 온 메시지 수를 돌려준다."""
         guilds = {id: _guild(names, id=id) for id, names in self.names.items()}
         bot = SimpleNamespace(get_guild=guilds.get, get_channel=self.dest.get)
-        deps = SimpleNamespace(session_factory=object(), nexon=self.nexon)
+        deps = SimpleNamespace(
+            config=CONFIG, session_factory=object(), nexon=self.nexon
+        )
         await broadcast.run_news_job(bot, deps)
         return {guild_id: len(dest.sent) for guild_id, dest in self.dest.items()}
 
@@ -674,7 +761,7 @@ async def test_checks_do_not_reuse_the_spec_cache():
         )
 
     nexon = NexonClient("k", throttle=0.0, transport=httpx.MockTransport(handler))
-    deps = SimpleNamespace(session_factory=object(), nexon=nexon)
+    deps = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=nexon)
     target = [Target(9, 1, "닉", "o1")]
     first = await service.fetch_current(deps, target)
     second = await service.fetch_current(deps, target)

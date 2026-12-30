@@ -65,8 +65,9 @@ class Rehearsal:
         """운영 이미지의 명령 그대로. 마지막 모듈만 가짜 세상으로 가는 입구로 바꾼다."""
         line = re.search(r"^CMD (\[.*\])$", (ROOT / "Dockerfile").read_text(), re.M)
         *shell, command = json.loads(line[1])
-        assert command.endswith(" -m maple_mate")
-        command = command.replace(" -m maple_mate", " -m tests.rehearsal.bot")
+        bot = " -m maple_mate"
+        assert command.endswith(bot)
+        command = command.removesuffix(bot) + " -m tests.rehearsal.bot"
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG")}
         through = self.db.set(host="127.0.0.1", port=self.world.db.port)
         env = keep | {
@@ -350,10 +351,20 @@ def test_a_silent_db_is_given_up(user_db, monkeypatch, then):
 
 
 def test_db_is_gone_when_the_bot_starts(stage):
+    """끝나지 않고 기다리다가, DB 가 돌아오면 저절로 이어서 뜬다(#266). 재시작 횟수를 쓰지 않는다."""
     stage.world.call(stage.world.db.cut)
     stage.start()
-    assert stage.exit_code() != 0
+    waiting = "DB에 붙지 못함(ConnectionRefusedError)"
+    stage.until(lambda: stage.bot_said(waiting) >= 2, "봇이 DB 를 기다림")
     assert stage.watch() == "**문제 발생**\n- 봇: 응답 없음"
+    assert stage.shell.poll() is None
+
+    stage.world.call(stage.world.db.start)
+    stage.note("DB 가 다시 켜짐")
+    stage.sees("ok")
+    assert stage.shell.poll() is None
+    assert [stage.watch(), stage.watch()] == ["", "**복구됨**\n- 봇"]
+    assert stage.compare().public
 
 
 def run_sql(url: str, sql: str) -> None:

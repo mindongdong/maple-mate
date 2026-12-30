@@ -1,24 +1,33 @@
-"""전투력 분야 — 누가 불러도 1·2·3위가 선 시상대와, 4위 아래인 나의 한 줄."""
+"""전투력 분야 — 누가 불러도 1·2·3위가 선 시상대와 그 밑의 얼굴 칸."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from typing import Any
 
+from ...bot import texts
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
 from ...bot.rank_card import RankCell
 from ...character.motion import FRAME_MS, pose_image, walk_frames
-from ...character.service import format_eok
-from ...news.messages import level_label
+from ...character.service import format_eok, format_power_gap
 from .. import cast, data, solo
 from ..context import Context, Player, Screen
+from . import level
 
 KEY = "power"
 LABEL = "전투력"
 READY = True
 WORLDS = True
+
+
+def label(power: data.Power) -> str:
+    return format_eok(power.value)
+
+
+gap = format_power_gap
 
 
 async def build(ctx: Context) -> Screen:
@@ -28,15 +37,23 @@ async def build(ctx: Context) -> Screen:
     if ctx.only:
         stands, cells = cast.pair(places, ctx.only), []
     else:
-        stands, cells = cast.podium(places), cast.below(places, ctx.me)
+        stands = cast.podium(places)
+        cells = cast.below(places, ctx.me, len(ctx.players))
     if len(stands) == 1:
         [only] = stands
         power = loaded.values[only.player]
-        detail = level_label(power.entry) if power.entry else ""
-        text = format_eok(only.value)
-        picture = await solo.draw(ctx, only, power.image_url, detail, LABEL, text)
+        picture = await solo.draw(
+            ctx,
+            only.player,
+            power.image_url,
+            label(power),
+            title=LABEL,
+            detail=level.label(power) if power.entry else "",
+        )
     else:
-        picture = await draw(ctx, loaded.values, stands, cells)
+        picture = await draw(
+            ctx, loaded.values, stands, cells, title=LABEL, label=label, gap=gap
+        )
     mine = [p for p in cells if p.player.discord_user_id == ctx.me]
     return Screen(
         picture,
@@ -49,66 +66,107 @@ async def build(ctx: Context) -> Screen:
 
 async def draw(
     ctx: Context,
-    values: Mapping[Player, data.Power | data.Luck],
+    values: Mapping[Player, Any],
     stands: Sequence[cast.Place],
-    cells: Sequence[cast.Place] = (),
+    cells: Sequence[cast.Place],
     *,
-    label: Callable[[float], str] = format_eok,
-    owner: Callable[[Player], str] = lambda player: player.owner,
-    top: float | None = None,
+    title: str,
+    label: Callable[[Any], str],
+    gap: Callable[[Any, Any], str],
+    sub: Callable[[Any], str] | None = None,
+    cell: Callable[[Any], Sequence[str]] | None = None,
+    count: int = 0,
 ) -> bytes:
-    """stands 를 왼쪽부터 단상에, cells 를 그 밑의 한 줄에 세운다.
+    """stands 를 왼쪽부터 단상에, cells 를 그 밑에 세운다. 어느 분야든 이 카드를 쓴다.
 
-    top 은 단상이 가장 높아지는 값이다. 비우면 이 카드에서 가장 높은 값이다.
+    label 은 값을 적는 법, gap 은 (앞선 값, 뒤의 값)의 차이를 적는 법이고 빈 글이면 적지 않는다.
+    차이는 셋이 서면 1위가 아닌 사람의 단상에, 둘이 서면 사이에 놓는다. sub 는 차이 대신 모두의 단상에
+    적는 글, cell 은 `draw_cells` 에 넘기는 것, count 는 제목 옆의 인원수다.
     """
-    nexon, top = ctx.deps.nexon, top or max(p.value for p in stands) or 1
-    walks = asyncio.gather(
-        *(
-            data.picture(
-                walk_frames(nexon, values[p.player].image_url, _emotion(p, stands)), []
+    nexon = ctx.deps.nexon
+    walks, faces = await asyncio.gather(
+        asyncio.gather(
+            *(
+                data.picture(
+                    walk_frames(nexon, values[p.player].image_url, _emotion(p, stands)),
+                    [],
+                )
+                for p in stands
             )
-            for p in stands
-        )
+        ),
+        draw_cells(ctx, values, cells, label, cell),
     )
-    faces = asyncio.gather(
-        *(
-            data.picture(
-                pose_image(nexon, values[p.player].image_url, "A00", "E02"), None
-            )
-            for p in cells
-        )
-    )
+    first = min(stands, key=lambda place: place.rank)
+
+    def under(place: cast.Place) -> str:
+        """단상의 값 아래 줄."""
+        if sub:
+            return sub(values[place.player])
+        if len(stands) != 3 or place.rank == first.rank:
+            return ""
+        behind = gap(first.value, place.value)
+        return texts.COMPARE_BEHIND.format(gap=behind) if behind else ""
+
     return await asyncio.to_thread(
         render_podium,
         [
             Stand(
                 place.player.nickname,
-                owner(place.player),
-                label(place.value),
-                ratio=place.value / top,
+                place.player.owner,
+                label(values[place.player]),
                 rank=place.rank,
                 tied=place.tied,
                 accent=place.rank == 1,
                 mine=place.player.discord_user_id == ctx.me,
+                sub=under(place),
                 frames=frames,
             )
-            for place, frames in zip(stands, await walks, strict=True)
+            for place, frames in zip(stands, walks, strict=True)
         ],
-        cells=[
+        title=title,
+        cells=faces,
+        gap=gap(stands[1].value, stands[0].value) if len(stands) == 2 else "",
+        count=count,
+        frame_ms=FRAME_MS,
+        **ctx.marks,
+    )
+
+
+async def draw_cells(
+    ctx: Context,
+    values: Mapping[Player, Any],
+    places: Sequence[cast.Place],
+    label: Callable[[Any], str],
+    cell: Callable[[Any], Sequence[str]] | None = None,
+) -> list[RankCell]:
+    """순위 얼굴 칸에 넣을 사람들. cell 은 칸에만 다르게 적을 글이고, 긴 것부터 준다."""
+    faces = await asyncio.gather(
+        *(
+            data.picture(
+                pose_image(ctx.deps.nexon, values[p.player].image_url, "A00", "E02"),
+                None,
+            )
+            for p in places
+        )
+    )
+    cells = []
+    for place, face in zip(places, faces, strict=True):
+        got = values[place.player]
+        words = cell(got) if cell else (label(got),)
+        cells.append(
             RankCell(
                 place.rank,
                 place.player.nickname,
-                label(place.value),
+                place.player.owner,
+                words[0],
                 face,
                 tied=place.tied,
                 accent=place.rank == 1,
                 mine=place.player.discord_user_id == ctx.me,
+                shorter=words[1:],
             )
-            for place, face in zip(cells, await faces, strict=True)
-        ],
-        badge=ctx.badge,
-        frame_ms=FRAME_MS,
-    )
+        )
+    return cells
 
 
 def _emotion(place: cast.Place, stands: Sequence[cast.Place]) -> str:

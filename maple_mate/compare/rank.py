@@ -3,33 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
 from dataclasses import replace
 
 import discord
 
 from ..bot import texts
 from ..bot.cooldowns import SPEC_PER
-from ..bot.podium_card import Stand, render_podium
-from ..bot.rank_card import RankCell, render_rank_page
-from ..character.motion import FRAME_MS, pose_image, walk_frames
-from ..character.service import format_eok
-from ..news.messages import level_label
+from ..bot.rank_card import render_rank_page
 from ..registration.realm import Realm
 from . import cast, data, ids
+from .cast import RANKING
 from .context import Context, Screen
 from .fields import FIELDS, enter, luck, power
-
-SIZE = 10  # 한 쪽의 인원이자 버튼이 나오는 인원
-
-# 순위가 있는 분야 → 값을 적는 법
-_LABELS = {
-    "power": lambda power: format_eok(power.value),
-    "level": lambda level: level_label(level.entry),
-    "luck": lambda got: luck.label(got.value),
-}
-# 레벨은 1위와의 비율이 모두 1에 가까워 순위로 단상 높이를 정한다.
-_LEVEL_HEIGHTS = {1: 1.0, 2: 0.65, 3: 0.35}
 
 
 def button(ctx: Context) -> discord.ui.Button | None:
@@ -49,6 +34,8 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
         return None
     field, world, page = found
     ctx = enter(replace(ctx, world=world or ctx.world), field)
+    if field == luck.KEY:
+        luck.check(ctx)
     if not _has_ranking(ctx):  # 버튼이 나온 뒤에 인원이 줄었다
         return None
     if field == luck.KEY:
@@ -58,18 +45,32 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
     ctx = replace(ctx, stale=loaded.stale)
     places = cast.rank({p: got.value for p, got in loaded.values.items()})
     page = page_of(len(places), cast.index_of(places, ctx.me), page)
-    shown = places[(page - 1) * SIZE : page * SIZE]
+    shown = places[(page - 1) * RANKING : page * RANKING]
     if field == luck.KEY:
         loaded = await data.with_images(ctx, loaded, [p.player for p in shown])
+    kind = FIELDS[field]
+    sub, cell = (luck.sub, luck.cell) if field == luck.KEY else (None, None)
+    title = texts.COMPARE_RANK_TITLE.format(field=kind.LABEL)
     if page == 1:
-        picture = await _draw_first(ctx, loaded, shown)
+        picture = await power.draw(
+            ctx,
+            loaded.values,
+            cast.podium(shown),
+            shown[3:],
+            title=title,
+            label=kind.label,
+            gap=kind.gap,
+            sub=sub,
+            cell=cell,
+            count=len(places),
+        )
     else:
         picture = await asyncio.to_thread(
             render_rank_page,
-            texts.COMPARE_RANK_TITLE.format(field=FIELDS[field].LABEL),
+            title,
             len(places),
-            await _cells(ctx, loaded, shown),
-            badge=ctx.badge,
+            await power.draw_cells(ctx, loaded.values, shown, kind.label, cell),
+            **ctx.marks,
         )
     return Screen(
         picture,
@@ -77,19 +78,19 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        buttons=_buttons(ctx, page, last=page * SIZE >= len(places)),
+        buttons=_buttons(ctx, page, last=page * RANKING >= len(places)),
     )
 
 
 def page_of(count: int, mine: int | None, page: int) -> int:
     """열 쪽. page 0 은 내가 있는 쪽이고, 순위에 없으면 첫 쪽이다. mine = 내 자리(0부터)."""
     if page == 0:
-        return 1 if mine is None else mine // SIZE + 1
-    return min(page, -(-count // SIZE))
+        return 1 if mine is None else mine // RANKING + 1
+    return min(page, -(-count // RANKING))
 
 
 def _has_ranking(ctx: Context) -> bool:
-    return ctx.field in _LABELS and len(ctx.players) >= SIZE
+    return len(ctx.players) >= RANKING
 
 
 def _buttons(ctx: Context, page: int, *, last: bool) -> list[discord.ui.Button]:
@@ -112,85 +113,3 @@ def _back(ctx: Context) -> discord.ui.Button:
 def _world(ctx: Context) -> Realm | None:
     """버튼에 담을 월드. 나누지 않는 분야면 None."""
     return ctx.world if FIELDS[ctx.field].WORLDS else None
-
-
-async def _draw_first(
-    ctx: Context, loaded: data.Loaded, places: Sequence[cast.Place]
-) -> bytes:
-    podium = cast.podium(places)
-    walks, cells = await asyncio.gather(
-        asyncio.gather(
-            *(
-                data.picture(
-                    walk_frames(
-                        ctx.deps.nexon,
-                        loaded.values[p.player].image_url,
-                        power._emotion(p, podium),
-                    ),
-                    [],
-                )
-                for p in podium
-            )
-        ),
-        _cells(ctx, loaded, places[3:]),
-    )
-    stands = [
-        Stand(
-            place.player.nickname,
-            _owner(ctx, place, loaded),
-            _LABELS[ctx.field](loaded.values[place.player]),
-            ratio=_height(ctx, place, places[0]),
-            rank=place.rank,
-            tied=place.tied,
-            accent=place.rank == 1,
-            mine=place.player.discord_user_id == ctx.me,
-            frames=frames,
-        )
-        for place, frames in zip(podium, walks, strict=True)
-    ]
-    return await asyncio.to_thread(
-        render_podium, stands, cells=cells, badge=ctx.badge, frame_ms=FRAME_MS
-    )
-
-
-def _owner(ctx: Context, place: cast.Place, loaded: data.Loaded) -> str:
-    if ctx.field == luck.KEY:
-        return luck.owner(place.player, loaded.values)
-    return place.player.owner
-
-
-def _height(ctx: Context, place: cast.Place, first: cast.Place) -> float:
-    """단상 높이의 비율."""
-    if ctx.field == "level":
-        return _LEVEL_HEIGHTS[place.rank]
-    if ctx.field == luck.KEY:
-        return place.value / 100
-    return place.value / (first.value or 1)
-
-
-async def _cells(
-    ctx: Context, loaded: data.Loaded, places: Sequence[cast.Place]
-) -> list[RankCell]:
-    faces = await asyncio.gather(
-        *(
-            data.picture(
-                pose_image(
-                    ctx.deps.nexon, loaded.values[p.player].image_url, "A00", "E02"
-                ),
-                None,
-            )
-            for p in places
-        )
-    )
-    return [
-        RankCell(
-            place.rank,
-            place.player.nickname,
-            _LABELS[ctx.field](loaded.values[place.player]),
-            face,
-            tied=place.tied,
-            accent=place.rank == 1,
-            mine=place.player.discord_user_id == ctx.me,
-        )
-        for place, face in zip(places, faces, strict=True)
-    ]

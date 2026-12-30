@@ -24,6 +24,7 @@ APP_KEY = "app_key"
 HOOK = "/hook/secret-token"
 _ALL = str((1 << 50) - 1)
 _NOW = "2026-12-29T00:00:00+00:00"
+_EPHEMERAL = 64  # 메시지 flags 의 `본인만 보기`
 
 
 @dataclass
@@ -52,6 +53,7 @@ class Asked:
 
     public: list[Post] = field(default_factory=list)
     private: Post | None = None  # 본인만 보는 메시지의 지금 모습
+    notes: list[Post] = field(default_factory=list)  # 그 뒤에 본인에게만 더 온 안내
     closed: bool = False  # 본인만 보는 메시지를 지웠는지
 
     @property
@@ -238,7 +240,9 @@ class World:
                 return _json(answer)
             case "POST", ["webhooks", _, token]:
                 post = Post(time.monotonic(), CHANNEL, body)
-                self.asked[token].public.append(post)
+                asked = self.asked[token]
+                mine = body.get("flags", 0) & _EPHEMERAL
+                (asked.notes if mine else asked.public).append(post)
                 return _json(self._message(CHANNEL, {}))
             case "PATCH", ["webhooks", _, token, "messages", _]:
                 self.asked[token].private = Post(time.monotonic(), CHANNEL, body)

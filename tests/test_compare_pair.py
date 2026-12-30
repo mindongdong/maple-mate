@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime
+from itertools import pairwise
 from types import SimpleNamespace
 
 import discord
@@ -58,8 +60,15 @@ class Drawn:
     @property
     def names(self) -> list[str]:
         """캐릭터 이름을 왼쪽부터."""
-        at = {value: x for value, x, *_ in self.seen if value.startswith("캐릭")}
+        at = {m[0]: x for v, x, *_ in self.seen if (m := re.search(r"캐릭\d+", v))}
         return sorted(at, key=at.get)
+
+    @property
+    def mine(self) -> set[str]:
+        """바로 뒤에 `(나)` 가 붙은 별명."""
+        return {
+            before[0] for before, (word, *_) in pairwise(self.seen) if word == " (나)"
+        }
 
     def color(self, word: str) -> set:
         return {color for value, *_, color in self.seen if value == word}
@@ -81,12 +90,13 @@ async def test_two_participants_stand_side_by_side(server, drawn, me):
     # 내가 앞서든 뒤지든 앞선 사람이 오른쪽이고 1위만 주황이다.
     assert drawn.names == ["캐릭2", "캐릭1"]
     assert drawn.color("1위") == {ACCENT} and ACCENT not in drawn.color("2위")
-    assert f"별명{me} (나)" in drawn.words
+    assert drawn.mine == {f"별명{me}"}
 
     drawn.seen.clear()
     await _press(server, me, "mm:compare:level:main", opened_by=me)
     assert drawn.names == ["캐릭2", "캐릭1"]
-    assert drawn.color("캐릭1") == {ACCENT} and drawn.color("캐릭2") == {NAME}
+    assert drawn.color("별명1") == {ACCENT} and drawn.color("별명2") == {NAME}
+    assert drawn.mine == {f"별명{me}"}
 
 
 async def test_field_buttons_are_the_same_as_with_three(server):
@@ -103,7 +113,7 @@ async def test_field_buttons_are_the_same_as_with_three(server):
         "전투력": "mm:pair:power:main:1.3",
         "레벨": "mm:pair:level:main:1.3",
         "강화 운": "mm:pair:luck:-:1.3",
-        "아이템": "mm:item:pair:power:main:3.1:main",
+        "아이템": "mm:item:pair:power:main:3.1:weapon",
     }
     for click in (three, versus):
         styles = {b.label: b.style for b in click.result["view"].children}
@@ -123,8 +133,9 @@ async def test_versus_posts_a_card_of_the_two(server, drawn):
     assert files(click.result)[0].filename == "compare.gif"
     # 둘만 서고, 순위는 서버 전체에서 센다. 1위가 없으니 주황도 없다.
     assert drawn.names == ["캐릭7", "캐릭6"]
-    assert {"7위", "6위", "별명7 (나)", "별명6"} <= drawn.words
+    assert {"7위", "6위", "별명6"} <= drawn.words and drawn.mine == {"별명7"}
     assert not any(ACCENT == color for *_, color in drawn.seen)
+    assert "1억 차" in drawn.words  # 둘 사이에는 두 사람의 차이를 적는다
     assert not {"승", "패", "나"} & drawn.words
     assert not click.result["embed"].description
 
@@ -132,8 +143,8 @@ async def test_versus_posts_a_card_of_the_two(server, drawn):
     level = await _press(server, 7, "mm:pair:level:main:7.6", opened_by=7)
     assert level.steps == ["defer", "edit"]
     assert drawn.names == ["캐릭7", "캐릭6"]
-    assert drawn.color("캐릭6") == drawn.color("캐릭7") == {NAME}
-    assert any(word.endswith("· 6위") for word in drawn.words)
+    assert drawn.color("별명6") == drawn.color("별명7") == {NAME}
+    assert "6위" in drawn.words and drawn.mine == {"별명7"}
 
 
 @pytest.mark.parametrize(("me", "other"), [(1, 5), (5, 1)])
@@ -149,12 +160,12 @@ async def test_versus_shows_the_same_two_to_everyone(server, drawn):
     level = custom_ids((await _versus(server, 4, 5)).result)["레벨"]
     power = custom_ids((await _versus(server, 4, 5)).result)["전투력"]
     data._values.clear()  # 재시작해도 버튼에 적힌 값만으로 그린다
-    for user_id, mine in ((4, {"별명4 (나)"}), (5, {"별명5 (나)"}), (2, set())):
+    for user_id, mine in ((4, {"별명4"}), (5, {"별명5"}), (2, set())):
         drawn.seen.clear()
         click = await _press(server, user_id, power, opened_by=4, at=60)
         assert click.steps == (["defer", "edit"] if user_id == 4 else ["send", "edit"])
         assert drawn.names == ["캐릭5", "캐릭4"]
-        assert {word for word in drawn.words if "(나)" in word} == mine
+        assert drawn.mine == mine
         assert custom_ids(click.result)["레벨"] == level
 
 
@@ -168,6 +179,7 @@ async def test_versus_has_no_ranking_button(server, monkeypatch):
 
 async def test_versus_worlds(server, drawn, monkeypatch):
     server.fill(3)
+    server.members[99] = "참여하지 않은 친구"  # `친구 초대하기` 는 없다
     server.join(1, 5_000, 281.0, CHAL)
     server.join(2, 9_000, 282.0, CHAL)
     # 둘 다 있는 쪽에만 전환 버튼이 있고, 강화 운에서는 숨긴다.

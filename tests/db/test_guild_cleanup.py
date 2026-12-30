@@ -14,6 +14,7 @@ from maple_mate.news import service as news
 from ..guild_helpers import BOT, NOT_GONE, OTHER_BOT, Bot, make_bot
 from .helpers import bot as with_db
 from .helpers import fetch, insert, on_db
+from .test_accounts import add_achieved
 
 pytestmark = pytest.mark.db
 
@@ -28,6 +29,7 @@ FORGOTTEN = {
     "news_pending",
     "news_card_day",
 }
+MARKS = ("first-pair", "exp-graph", "news-off")  # `notice_state` 의 이름에 서버가 든 행
 
 
 def seed(url: str) -> None:
@@ -74,7 +76,10 @@ def seed(url: str) -> None:
         ],
         "notice_state": [
             {"category": name}
-            for name in ("job:news", "sunday", *(f"first-pair:{g}" for g in (G, STAY)))
+            for name in (
+                *("job:news", "sunday"),
+                *(f"{key}:{g}" for key in MARKS for g in (G, STAY)),
+            )
         ],
     }
     for table, values in rows.items():
@@ -84,6 +89,7 @@ def seed(url: str) -> None:
         " VALUES (:guild_id, '본서버', 'a', 'level', '{}')"
     )
     on_db(url, lambda conn: conn.execute(pending, places))
+    add_achieved(url, USER)
 
 
 def tables(url: str) -> dict[str, set[str]]:
@@ -114,7 +120,7 @@ def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
             r
             for r in values
             if (table not in FORGOTTEN or str(guild_id) not in r)
-            and not r.startswith(f"(first-pair:{guild_id},")
+            and not r.startswith(tuple(f"({key}:{guild_id}," for key in MARKS))
         ]
         for table, values in rows.items()
     }
@@ -205,7 +211,8 @@ def test_leaving_removes_only_that_guilds_settings_and_participation(db):
     assert unmarked(after) == unmarked(without(before, G))
     for table in FORGOTTEN:
         assert len(after[table]) == 1, table
-    assert len(after["news_enhance_mark"]) == 1  # 유저 단위라 남는다
+    for table in ("news_enhance_mark", "news_game_achievement"):
+        assert len(after[table]) == 1  # 유저 단위라 남는다
 
 
 def test_the_mark_goes_when_nothing_is_left(db):
@@ -373,7 +380,7 @@ def test_what_is_set_up_after_the_invite_back_stays(db):
         bot.invite(G)
         await cleanup.joined(bot, bot.deps, G)
         await news.enable_channel(bot.deps.session_factory, G, 7)
-        await news.join(bot.deps.session_factory, G, USER)
+        await news.join(bot.deps.session_factory, G, USER, achievements=True)
         await cleanup.sync(bot, bot.deps)
 
     assert run(db, work).asked == [G]

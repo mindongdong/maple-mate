@@ -1,12 +1,14 @@
 import sys
 from collections.abc import Iterator
+from datetime import datetime
 
 import discord
 import pytest
 
 from maple_mate import switches
 from maple_mate.news import newcomer
-from maple_mate.onboarding import start
+from maple_mate.nexon.client import KST
+from maple_mate.onboarding import renewal_notice, start
 from maple_mate.registration import realm
 from maple_mate.scheduler import commands as scheduler
 
@@ -59,6 +61,23 @@ def forget_presses():
 def all_switches_on():
     """기능 스위치는 메모리에 남는다. 테스트마다 모두 켠 채로 시작한다."""
     switches._off = {}
+
+
+@pytest.fixture
+def turn_off(monkeypatch):
+    """부른 이름만 끈다. 이름 없이 부르면 모두 켠다."""
+
+    def turn(*names: str) -> None:
+        off = switches.Off(datetime.now(KST), "운영자만 보는 메모")
+        monkeypatch.setattr(switches, "_off", dict.fromkeys(names, off))
+
+    return turn
+
+
+@pytest.fixture(autouse=True)
+def forget_startup(monkeypatch):
+    """앞 테스트가 `setup_hook` 으로 켠 첫날 안내를 끈다. 켜진 채면 소식 테스트가 안내까지 확인한다."""
+    monkeypatch.setattr(renewal_notice, "_here", renewal_notice._Process())
 
 
 @pytest.fixture

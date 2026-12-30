@@ -21,10 +21,10 @@ import sqlalchemy as sa
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM
-from maple_mate.compare import data, ids, limits, solo
+from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.news import service as news
 from maple_mate.scheduler import fetch as scheduler
-from maple_mate.settings import me
+from maple_mate.settings import me, notices
 
 from ..card_helpers import texts as drawn_texts
 from ..compare_helpers import FakeNexon
@@ -132,7 +132,8 @@ def world(seeded, monkeypatch):
             )
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, limits._busy, solo._invited, me._looks
-    for memory in (*kept, scheduler._loaded, scheduler._today):
+    kept += (notices._told,)
+    for memory in (*kept, brag._posted, scheduler._loaded, scheduler._today):
         memory.clear()
     Press.drawn = drawn_texts(monkeypatch)
     return url
@@ -216,10 +217,11 @@ class Press:
         self.guild = _guild(self) if place is SERVER else None
         self.guild_id = self.guild and GUILD
         self.channel_id = CHANNEL if self.guild else 1
+        self.channel = None  # 스레드가 아닌 채널
         self.user = SimpleNamespace(
             id=user, display_name=f"별명{user}", send=self._direct_message
         )
-        self.permissions = discord.Permissions(manage_guild=manager)
+        self.permissions = discord.Permissions(manage_guild=manager, send_messages=True)
         self.dm = place is DM and not group_dm
         self.own = own or self.dm
         self.message = custom_id and _message(self, FRIEND if user != FRIEND else ME)
@@ -275,6 +277,10 @@ class Press:
         assert self._first is not None
         self._answer(self._first, message)
 
+    async def original_response(self) -> SimpleNamespace:
+        assert self._first == _PRESSED
+        return SimpleNamespace(content="**소식**")
+
     async def delete_original_response(self) -> None:
         assert self._first is not None
 
@@ -304,6 +310,7 @@ def _message(press: Press, opener: int) -> SimpleNamespace:
         flags=SimpleNamespace(ephemeral=press.own and not press.dm),
         interaction_metadata=SimpleNamespace(user=SimpleNamespace(id=opened)),
         components=[row],
+        created_at=press.created_at,
     )
 
 
@@ -327,6 +334,7 @@ def _guild(press: Press) -> SimpleNamespace:
         get_member=lambda user: (
             SimpleNamespace(display_name=f"별명{user}") if user in members else None
         ),
+        members=[SimpleNamespace(id=user, bot=False) for user in members],
     )
 
 
@@ -353,13 +361,16 @@ def _act(url: str, press: Press, command=None) -> Press:
     async def work(sf) -> None:
         async with Nexon().client() as nexon:
             deps = SimpleNamespace(
-                config=SimpleNamespace(cs=None),
                 session_factory=sf,
                 nexon=nexon,
                 cipher=CIPHER,
                 combat_power_cache={},
+                config=SimpleNamespace(
+                    cs=None, card_motion=True, game_achievements=True
+                ),
             )
             get_channel = press.guild and press.guild.get_channel
+            press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다
             press.client = SimpleNamespace(
                 deps=deps,
                 get_channel=get_channel,
@@ -385,9 +396,12 @@ def _act(url: str, press: Press, command=None) -> Press:
 
 def _press(url: str, button: Button, user: int, place: Place, **kwargs) -> Press:
     kwargs = {"values": button.values, "manager": user == FRIEND} | kwargs
+    if button.stopped:
+        _run(url, "UPDATE channel_settings SET news_private = news_alert")
     for custom_id in button.before:
         first = find(custom_id)
-        _act(url, Press(custom_id, user, values=first.values, own=True))
+        may = {"values": first.values, "manager": kwargs["manager"]}
+        _act(url, Press(custom_id, user, own=True, **may))
     return _act(url, Press(button.pressed, user, place=place, **kwargs))
 
 
@@ -403,7 +417,12 @@ def _only_mine(press: Press, button: Button) -> None:
     for table, rows in press.changed.items():
         for row in rows:
             if button.who is Who.MANAGER:
-                assert _owners(row) == set(), (table, row)
+                # 소식을 끄면 이 서버의 앞의 값과 보낼 소식도 버린다
+                memory = table in ("news_state", "news_pending")
+                assert memory or _owners(row) == set(), (table, row)
+                if table == "notice_state":  # 이름의 끝이 서버다
+                    marks = f"exp-graph:{GUILD}", f"news-off:{GUILD}"
+                    assert row["category"] in marks, row
             else:
                 assert _owners(row) == {press.user.id}, (table, row)
             if "guild_id" in row and not button.everywhere:
@@ -427,7 +446,7 @@ def test_a_button_changes_what_the_table_says(world, button, place):
     assert press.changed.keys() == set(button.writes)
     _only_mine(press, button)
     assert press.seen or press.modals
-    assert not (press.touched and not press.own)
+    assert (press.touched and not press.own) == bool(button.edits)
     assert bool(press.public) == bool(button.public)
     if not button.members:
         assert not press.says(ME if manager else FRIEND)
@@ -480,7 +499,7 @@ def test_when_nexon_is_down_the_answer_stays_private(world, monkeypatch, button)
     press = _press(world, button, ME, place, manager=button.who is Who.MANAGER)
     assert press.changed.keys() <= set(button.writes)
     _only_mine(press, button)
-    assert not press.touched or press.own
+    assert not press.touched or press.own or button.edits
     assert not press.public or button.public
     assert [i for i in press.ids if find(i) is None] == []
 
@@ -514,11 +533,13 @@ def test_a_channel_of_another_server_is_not_picked(world, kind):
 
 def test_a_manager_changes_only_this_server(world):
     """메뉴를 비우면 끈다. 소식을 끄면 이 서버의 앞의 값과 보낼 소식도 버린다. 다른 서버는 그대로다."""
-    silent = {"news": {"news_state", "news_pending"}}
+    silent = {"news": {"news_state", "news_pending", "notice_state"}}
     for kind in ("news", "notice", "sunday"):
         off = Press(f"mm:server:{kind}", FRIEND, own=True, manager=True)
         _act(world, off)
         assert off.changed.keys() == {"channel_settings"} | silent.get(kind, set())
+        for mark in off.changed.pop("notice_state", ()):
+            assert mark["category"] == f"news-off:{GUILD}"
         rows = [row for rows in off.changed.values() for row in rows]
         assert {row["guild_id"] for row in rows} == {GUILD}
 

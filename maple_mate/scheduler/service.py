@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -51,7 +51,6 @@ _GUILD_PREFIX_RE = re.compile(r"^\s*\[길드\]")
 CYCLE_WEEKLY = "bossWeekly"
 CYCLE_DAILY = "bossDaily"
 CYCLE_MONTHLY = "bossMonthly"
-_KNOWN_CYCLES = frozenset({CYCLE_WEEKLY, CYCLE_DAILY, CYCLE_MONTHLY})
 
 # 보스 난이도 영문 enum → 한글(라이브: easy/normal/hard/chaos; extreme 대비).
 _DIFFICULTY_KO = {
@@ -219,19 +218,6 @@ def strip_prefix(name: str) -> str:
     return _PREFIX_RE.sub("", name, count=1).strip()
 
 
-# ── 카테고리 버킷·집계(순수) ─────────────────────────────────────────────────
-
-
-def bosses_by_cycle(bosses: Sequence[BossItem], cycle: str) -> list[BossItem]:
-    """그 cycle 보스. 순수."""
-    return [b for b in bosses if b.cycle == cycle]
-
-
-def bosses_other_cycle(bosses: Sequence[BossItem]) -> list[BossItem]:
-    """알려진 3 cycle(일/주/월) 밖의 보스(폴백 필드용). 순수."""
-    return [b for b in bosses if b.cycle not in _KNOWN_CYCLES]
-
-
 # ── 카테고리 필터 재집계(순수, ADR-0014) ──────────────────────────────────────
 
 
@@ -259,34 +245,59 @@ def visible_remaining(hw: Homework, excluded: frozenset[str]) -> tuple[int, int]
 # ── 홈의 줄(순수, ADR-0036 결정 4) ───────────────────────────────────────────
 
 
+def due_today(bucket: str, item: ContentItem | BossItem, day: date) -> bool:
+    """day 가 그 항목의 마지막 날인지. 순수.
+
+    초기화는 일일과 일간 보스가 매일 0시, 주간 보스가 목요일 0시, 월간 보스가 매월 1일 0시다. 주간과 길드,
+    모르는 주기의 보스는 넥슨이 초기화 요일을 주지 않아 어느 날도 아니다.
+    """
+    if bucket == BUCKET_BOSS:
+        tomorrow = day + timedelta(days=1)
+        resets = {
+            CYCLE_DAILY: True,
+            CYCLE_WEEKLY: tomorrow.weekday() == 3,
+            CYCLE_MONTHLY: tomorrow.day == 1,
+        }
+        return resets.get(item.cycle, False)
+    return bucket == BUCKET_DAILY
+
+
 @dataclass(frozen=True)
 class HomeRow:
-    """홈에서 캐릭터 하나. left 는 남은 것이 있는 묶음만 (묶음, 수) 로 담는다."""
+    """홈에서 캐릭터 하나. 남은 수는 마감이 오늘인 today 와 그 밖의 later 로 나눈다."""
 
     ocid: str
     name: str
-    left: tuple[tuple[str, int], ...]
+    today: int
+    later: int
     done: int
 
     @property
-    def count(self) -> int:
-        return sum(count for _, count in self.left)
+    def left(self) -> int:
+        return self.today + self.later
 
 
 def home_rows(
-    characters: Iterable[tuple[str, Homework]], excluded: frozenset[str]
+    characters: Iterable[tuple[str, Homework]], excluded: frozenset[str], day: date
 ) -> list[HomeRow]:
-    """(ocid, 받은 값)들 → 남은 것이 많은 순서의 줄. 수가 같으면 받은 순서, 보여 줄 것이 없으면 뺀다. 순수."""
+    """(ocid, 받은 값)들 → 마감이 오늘인 것, 그 밖의 것이 많은 순서의 줄. day = 값을 받은 날.
+
+    수가 같으면 받은 순서, 보여 줄 것이 없으면 뺀다. 순수.
+    """
     rows = []
     for ocid, hw in characters:
-        buckets = by_bucket(hw, excluded)
-        if not any(buckets.values()):
+        done, total = visible_remaining(hw, excluded)
+        if not total:
             continue
-        left = {b: sum(not item.done for item in items) for b, items in buckets.items()}
-        kept = tuple((bucket, count) for bucket, count in left.items() if count)
-        done, _ = visible_remaining(hw, excluded)
-        rows.append(HomeRow(ocid, hw.character_name, kept, done))
-    return sorted(rows, key=lambda row: -row.count)
+        today = sum(
+            due_today(bucket, item, day)
+            for bucket, items in by_bucket(hw, excluded).items()
+            for item in items
+            if not item.done
+        )
+        later = total - done - today
+        rows.append(HomeRow(ocid, hw.character_name, today, later, done))
+    return sorted(rows, key=lambda row: (-row.today, -row.later))
 
 
 # ── 구독(DB) ─────────────────────────────────────────────────────────────────

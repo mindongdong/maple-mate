@@ -13,6 +13,7 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
+from maple_mate.bot.embeds import Mate
 from maple_mate.nexon.client import KST
 from maple_mate.onboarding import start
 from maple_mate.scheduler import fetch, home
@@ -27,6 +28,7 @@ from .test_scheduler_home import (  # noqa: F401
     SETTINGS,
     _changed,
     _items,
+    _picture,
     _state,
     _states,
     _words,
@@ -128,6 +130,11 @@ async def _alerts_stopped(mine, press, clock):
     return _changed(await press())
 
 
+async def _alerts_apart(mine, press, clock):
+    mine.apart, mine.guilds = True, []
+    return _changed(await press())
+
+
 async def _too_often(mine, press, clock):
     await press("mm:sch:refresh")
     clicked = await press("mm:sch:refresh", at=3)
@@ -163,16 +170,17 @@ _SITUATIONS = {
         _alerts_stopped,
         ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home"],
     ),
+    "정기 알림을 보내지 못했고 지금 함께 있는 서버가 없음": (
+        _alerts_apart,
+        [None, "mm:sch:refresh", "mm:me:home"],
+    ),
     "너무 자주 누름": (_too_often, ["mm:sch:refresh"]),
     "봇 내부 오류": (_broken, ["mm:sch:home"]),
-}
-_NOT_YET = {
-    "봇이 먼저 DM을 보낼 수 없는 사람 (결정 17에서 확인될 때만)",  # #179 의 결과
 }
 
 
 def test_every_row_of_the_table_is_here():
-    assert _table().keys() == _SITUATIONS.keys() | _NOT_YET
+    assert _table().keys() == _SITUATIONS.keys()
 
 
 @pytest.mark.parametrize("situation", _SITUATIONS)
@@ -199,6 +207,24 @@ async def test_the_table_and_the_screens_agree(
         assert set(re.findall(r"`(.+?)`", look)) <= set(_words(mine))
 
 
+@pytest.mark.parametrize(
+    ("situation", "mate"),
+    [
+        ("키 미등록", Mate.HELLO),
+        ("인게임 스케줄러에 등록한 것이 없음", Mate.HELLO),
+        ("키 무효", Mate.STUCK),
+        ("`DM에서 스케줄러 열기` 실패", Mate.STUCK),
+        ("넥슨 장애·점검, 오늘 받은 값 없음", Mate.SLEEP),
+        ("넥슨 장애·점검, 오늘 받은 값 있음", None),  # 카드가 이미 크다
+        ("일부 캐릭터를 불러오지 못함", None),
+    ],
+)
+async def test_the_mascot_tells_the_situation(mine, press, clock, situation, mate):
+    make, _ = _SITUATIONS[situation]
+    embed = (await make(mine, press, clock))["embed"]
+    assert embed.thumbnail.url == (mate and mate.value)
+
+
 # ── 키 무효 ─────────────────────────────────────────────────────────────────
 
 
@@ -206,7 +232,7 @@ async def test_the_table_and_the_screens_agree(
 async def test_a_dead_key_does_not_ask_nexon(mine, press, custom_id):
     mine.invalid = True
     screen = _changed(await press(custom_id, value="bean"))
-    assert screen["embed"].description == texts.KEY_DEAD
+    assert screen["embed"].title == texts.KEY_DEAD_TITLE
     assert screen["attachments"] == [] and mine.nexon.calls == []
 
 
@@ -218,7 +244,7 @@ async def test_a_key_that_dies_while_asking_is_not_an_outage(mine, press, clock,
         clock(21, 4)
     mine.nexon.answers["star"] = error("OPENAPI00005")
     screen = _changed(await press())
-    assert screen["embed"].description == texts.KEY_DEAD
+    assert screen["embed"].title == texts.KEY_DEAD_TITLE
     assert _items(screen)[1][0] == ("키 다시 등록", "mm:start:key")
 
 
@@ -229,10 +255,30 @@ async def test_the_card_of_the_last_values(mine, press, clock):
     screen = await _down_with_values(mine, press, clock)
     assert len(screen["attachments"]) == 1
     words = _words(mine)
-    assert {"14개 남음", "핑크빈", "별사탕", "초록달팽이", _STALE} <= set(words)
+    assert {"5개 남음", "주간·월간 9개", _STALE} <= set(words)
+    assert {"핑크빈", "별사탕", "초록달팽이"} <= set(words)
     assert sum(color == ACCENT for *_, color in mine.words) == 1
     assert screen["embed"].description == _MAINTENANCE
     assert screen["embed"].footer.text == "NEXON Open API"  # 시각은 알약에만
+    assert _items(screen) == (None, [RETRY, SETTINGS])
+
+
+@pytest.mark.parametrize("left", [True, False])
+@pytest.mark.parametrize("count", [1, 3])
+async def test_the_last_values_look_the_same(mine, press, clock, left, count):
+    """한 명의 할 일 목록과 다 끝낸 날에도 표시만 붙는다. 마지막 값으로는 움직이지 않는다."""
+    mine.characters = mine.characters[-count:]
+    if not left:
+        done = {ocid: _state(name, done=3) for ocid, name in mine.characters}
+        mine.nexon.answers |= done
+    clock(9, 40)
+    await press()
+    usual = _words(mine)
+    clock(21, 4)
+    _down(mine)
+    screen = _changed(await press())
+    assert _words(mine) == [*usual, _STALE]
+    assert _picture(screen) == ("scheduler.png", "PNG")
     assert _items(screen) == (None, [RETRY, SETTINGS])
 
 
@@ -255,7 +301,7 @@ async def test_only_characters_with_a_value_are_shown(mine, press, clock):
     clock(21, 4)
     _down(mine)
     await press()
-    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)
+    assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)
 
 
 @pytest.mark.parametrize("filled", [False, True])
@@ -291,7 +337,7 @@ async def test_retry_returns_to_the_usual_home(mine, press, clock):
 @pytest.mark.parametrize("code", ["OPENAPI00003", "OPENAPI00004"])
 async def test_characters_nexon_does_not_cover(mine, press, clock, code):
     mine.nexon.answers["star"] = error(code)
-    assert not _changed(await press())["embed"].description  # 이유를 적지 않는다
+    assert _changed(await press())["embed"] is None  # 이유를 적지 않는다
     clock(21, 10)
     mine.nexon.answers = dict.fromkeys(_ALL, error(code))
     assert _changed(await press())["embed"].description == texts.SCHEDULER_EMPTY
@@ -325,7 +371,7 @@ async def test_the_reason_comes_first(mine, press, clock):
         "별사탕은 지금 불러올 수 없어요\n알림이 꺼져 있어요 · 길드 숨김"
     )
     assert screen["embed"].footer.text == "21:04 기준 · NEXON Open API"
-    assert "8개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
+    assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
     menu, buttons = _items(screen)
     assert [ocid for _, ocid in menu] == ["bean", "snail"]
     assert buttons == [ALERT, REFRESH, SETTINGS]

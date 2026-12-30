@@ -16,18 +16,22 @@ from maple_mate import switches
 from maple_mate.bot import old_buttons, paused, texts, tokens
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import commands as compare
+from maple_mate.compare import ids
 from maple_mate.cs import intake
 from maple_mate.error_log.watch import readings
+from maple_mate.news import broadcast
+from maple_mate.news import commands as news_buttons
 from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler as jobs
 from maple_mate.notification.dm import RESUME_ID, Delivery
-from maple_mate.onboarding import start
+from maple_mate.onboarding import renewal_notice, start
+from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.settings import me
 from maple_mate.settings import server as server_settings
 
-from .compare_helpers import Click, custom_ids, files
+from .compare_helpers import CHANNEL_ID, Click, custom_ids, files
 from .test_news_newcomer import LINE, News
 from .test_onboarding_start import ME, Start, _dialog, _in_dm
 from .test_onboarding_start import account as account
@@ -35,15 +39,7 @@ from .test_scheduler_open import Press
 from .test_scheduler_open import mine as mine
 
 ITEM = "mm:item:compare:power:main:2.1.3:main"
-
-
-@pytest.fixture
-def turn_off(monkeypatch):
-    def turn(*names: str) -> None:
-        off = switches.Off(datetime.now(KST), "운영자만 보는 메모")
-        monkeypatch.setattr(switches, "_off", dict.fromkeys(names, off))
-
-    return turn
+GEAR = ids.gear_id(Realm.MAIN, 2, "s22", "o2", "모자")
 
 
 def _bot(deps=None) -> MapleMateBot:
@@ -125,6 +121,11 @@ async def test_other_features_keep_working(server, mine, turn_off):
         "mm:compare:luck:-",
         "mm:rank:power:main:0",
         "mm:pair:power:main:1.2",
+        "mm:graph:main:30:0",
+        "mm:info:compare:power:main:2.1.3:main",
+        "mm:info:compare:power:main:2.1.3:main:1",
+        GEAR,
+        "mm:brag:main:main",
         "mm:invite",
         ITEM,
         ITEM.replace(":main:2", ":chal:2"),
@@ -149,6 +150,31 @@ async def test_no_compare_button_gets_around(server, turn_off, custom_id, opened
     turn_off()
     back = await _press(Click(server, 1, again, ephemeral=True))
     assert back.log and not any(_is_paused(m) for _, m in back.log if "embed" in m)
+
+
+async def test_a_paused_gear_button_remembers_when_the_news_was_posted(
+    server, turn_off
+):
+    """안내의 `다시 시도` 를 누르면 안내가 올라온 때를 소식의 때로 읽을 수 있다."""
+    server.fill(3)
+    turn_off("compare")
+    news = Click(server, 1, GEAR, posted=3 * 24 * 60)
+    await _press(news)
+    again = custom_ids(news.log[0][1])[texts.RETRY]
+    _, values = ids.split(again)
+    *_, at = ids.read_gear(values)
+    assert timedelta(0) <= at - news.message.created_at <= timedelta(seconds=1)
+    still = await _press(Click(server, 1, again, ephemeral=True))
+    _assert_paused(still, again)
+
+
+async def test_cheering_is_paused_with_the_news(server, turn_off):
+    """소식을 고치지 않고, 안내에서는 고칠 소식이 없어 `다시 시도` 도 없다."""
+    turn_off("news")
+    click = await _press(Click(server, 1, news_buttons.CHEER_ID))
+    assert click.steps == ["send"]
+    [(_, sent)] = click.log
+    assert _is_paused(sent) and sent["ephemeral"] is True and "view" not in sent
 
 
 async def test_old_button_cannot_open_a_paused_screen(server, turn_off):
@@ -262,8 +288,9 @@ async def test_newcomer_is_welcomed_without_a_paused_comparison(
     news = News(server, monkeypatch)
     turn_off("compare")
     await news.join()
-    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
-    assert news.first_pairs == set() and server.nexon.total == 0
+    assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
+    [file] = news.sent[0]["files"]  # 비교 카드가 아니라 새 친구 카드다
+    assert file.filename.startswith("newcomer.") and news.first_pairs == set()
 
 
 async def test_paused_news_does_not_welcome(server, account, turn_off, monkeypatch):
@@ -274,12 +301,28 @@ async def test_paused_news_does_not_welcome(server, account, turn_off, monkeypat
     assert news.sent == [] and account.joined
 
 
+async def test_paused_news_does_not_open_a_channel(server, turn_off, monkeypatch):
+    """채널은 골라지고 첫 글만 없다. 그날의 한 번을 쓰지도 않는다."""
+    server.fill(3)
+    news = News(server, monkeypatch)
+    news.channels = []
+    turn_off("news")
+    await news.press(server_settings.NEWS_ID, CHANNEL_ID)
+    assert news.channels and news.sent == []
+
+    turn_off()
+    news.channels = []
+    await news.press(server_settings.NEWS_ID, CHANNEL_ID, at=10)
+    assert len(news.sent) == 1
+
+
 # ── 늘 열려 있는 것 ─────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
     "custom_id",
     [me.HOME_ID, me.LEAVE_ID, me.DELETE_ID, me.DELETE_YES_ID, server_settings.HOME_ID]
+    + [server_settings.QUIET_ID, *server_settings._GRAPH]
     + [f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS],
 )
 async def test_settings_never_stop(server, turn_off, custom_id):
@@ -304,6 +347,8 @@ def test_every_screen_has_a_switch_or_is_always_on():
         *start._STEPS,
         *me._STEPS,
         *(server_settings.HOME_ID, *server_settings._COOLDOWNS),
+        *(server_settings.QUIET_ID, *server_settings._GRAPH),
+        news_buttons.CHEER_ID,
         *(home.HOME_ID, home.REFRESH_ID, home.CHARACTER_ID, home.ALERT_ID),
         scheduler.OPEN_ID,
         *(intake.OPEN_ID, intake.SUBMIT_ID),
@@ -334,6 +379,41 @@ async def test_paused_job_does_not_run_or_touch_the_db(turn_off, job_id):
 
     turn_off(switches.JOBS[job_id])
     await jobs._run_once(job_id, job, object(), SimpleNamespace(session_factory=None))
+
+
+async def test_news_job_carries_the_achievements_and_the_renewal_notice(
+    turn_off, monkeypatch
+):
+    """둘은 따로 도는 잡이 아니다. 소식을 끄면 넥슨에 업적을 묻지도, 첫날 안내를 올리지도 않는다."""
+    ran = []
+
+    def note(name, answer=None):
+        async def fake(*args):
+            ran.append(name)
+            return answer
+
+        return fake
+
+    monkeypatch.setattr(broadcast, "_remove_boards", note("boards"))
+    monkeypatch.setattr(renewal_notice, "run", note("renewal"))
+    monkeypatch.setattr(broadcast, "collect", note("collect", []))
+    monkeypatch.setattr(broadcast.service, "fetch_current", note("current", {}))
+    monkeypatch.setattr(broadcast, "find_enhanced", note("enhanced", ({}, {})))
+    monkeypatch.setattr(broadcast, "find_achieved", note("achieved", {}))
+    monkeypatch.setattr(broadcast.service, "last_daily", note("daily"))
+    monkeypatch.setattr(broadcast.daily, "due", lambda now, last: False)
+    deps = SimpleNamespace(session_factory=None)
+    started = jobs.start_scheduler(object(), deps)
+    try:
+        job = started.get_job("news")
+    finally:
+        jobs.shutdown(started)
+
+    turn_off("news")
+    await job.func(*job.args)
+    assert ran == []
+    await job.args[1](object(), deps)  # 켜져 있으면 도는 본체
+    assert {"renewal", "achieved"} <= set(ran)
 
 
 async def test_cs_switch_stops_the_answer_job(turn_off):

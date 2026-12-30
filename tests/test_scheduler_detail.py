@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -34,6 +34,8 @@ from .test_scheduler_home import (  # noqa: F401
     press,
 )
 
+MONDAY, WEDNESDAY = date(2026, 12, 28), date(2026, 12, 30)
+MONTH_END, BOTH = date(2026, 12, 31), date(2027, 3, 31)  # BOTH = 말일인 수요일
 _PACKAGE = Path(__file__).resolve().parents[1] / "maple_mate"
 _FLAG = {"registration_flag": "true"}
 
@@ -55,7 +57,7 @@ def _boss(name, cycle, difficulty="hard", done=False, order=0) -> dict:
 
 
 def _full() -> dict:
-    """묶음마다 남은 것과 끝낸 것이 있다. 남은 것 9개, 끝낸 것 7개."""
+    """묶음마다 남은 것과 끝낸 것이 있다. 남은 것 9개(월요일에는 오늘까지 3개), 끝낸 것 7개."""
     quest = {"type": "quest"}
     return {
         "character_name": "핑크빈",
@@ -87,76 +89,65 @@ def _full() -> dict:
     }
 
 
-def _sections(data: dict, *hidden: str) -> list[tuple]:
-    kept = detail.sections(parse_homework(data), frozenset(hidden))
-    return [(s.title, s.due, list(s.items)) for s in kept]
+def _sections(data: dict, *hidden: str, day=MONDAY) -> tuple[list, list]:
+    today, later = detail.sections(parse_homework(data), frozenset(hidden), day)
+    return [tuple(item) for item in today], [tuple(item) for item in later]
 
 
-FULL = [
-    ("일일", "오늘까지", [("유령선 EX", ""), ("몬스터파크", "7/14")]),
-    ("주간", "", [("에픽 던전", "")]),
-    ("일간 보스", "오늘까지", [("자쿰", "노멀")]),
-    ("주간 보스", "수요일까지", [("루시드", "하드"), ("윌", "하드")]),
-    ("월간 보스", "이달 말까지", [("검은 마법사", "익스트림")]),
-    ("보스", "", [("새 보스", "카오스")]),
-    ("길드", "", [("지하 수로", "")]),
+GHOST, PARK = ("유령선 EX", "", ""), ("몬스터파크", "7/14", "")
+ZAKUM = ("자쿰", "노멀", "")
+LATER = [
+    ("루시드", "하드", "수요일까지"),
+    ("윌", "하드", "수요일까지"),
+    ("에픽 던전", "", "주간"),
+    ("지하 수로", "", "길드"),
+    ("검은 마법사", "익스트림", "이달 말까지"),
+    ("새 보스", "카오스", "보스"),
 ]
+FULL = ([GHOST, PARK, ZAKUM], LATER)
 
 
-# ── 묶음 ────────────────────────────────────────────────────────────────────
+# ── 두 덩어리 ───────────────────────────────────────────────────────────────
 
 
-def test_only_what_is_left_under_each_title():
+def test_only_what_is_left_in_two_blocks():
     assert _sections(_full()) == FULL
 
 
 @pytest.mark.parametrize(
     ("hidden", "gone"),
     [
-        (BUCKET_DAILY, {"일일"}),
-        (BUCKET_WEEKLY, {"주간"}),
-        (BUCKET_BOSS, {"일간 보스", "주간 보스", "월간 보스", "보스"}),
-        (BUCKET_GUILD, {"길드"}),
+        (BUCKET_DAILY, {"유령선 EX", "몬스터파크"}),
+        (BUCKET_WEEKLY, {"에픽 던전"}),
+        (BUCKET_BOSS, {"자쿰", "루시드", "윌", "검은 마법사", "새 보스"}),
+        (BUCKET_GUILD, {"지하 수로"}),
     ],
 )
-def test_a_hidden_bucket_takes_its_titles_away(hidden, gone):
-    assert _sections(_full(), hidden) == [s for s in FULL if s[0] not in gone]
-
-
-@pytest.mark.parametrize("title", [title for title, *_ in FULL])
-def test_a_finished_section_has_no_title(title):
-    """그 묶음의 것을 모두 끝내면 제목째 사라지고 나머지는 그대로다."""
-    done = {name for t, _, items in FULL if t == title for name, _ in items}
-    data = _full()
-    for item in (*data["daily_contents"], *data["weekly_contents"]):
-        if any(name in item["content_name"] for name in done):
-            item |= {"now_count": 14, "quest_state": "2"}
-    for boss in data["boss_contents"]:
-        if boss["content_name"] in done:
-            boss["complete_flag"] = "true"
-    assert _sections(data) == [s for s in FULL if s[0] != title]
+def test_a_hidden_bucket_takes_its_items_away(hidden, gone):
+    kept = tuple([item for item in part if item[0] not in gone] for part in FULL)
+    assert _sections(_full(), hidden) == kept
 
 
 @pytest.mark.parametrize("cycle", ["bossSeason", "", None])
 def test_a_boss_of_an_unknown_cycle_has_no_deadline(cycle):
     data = {"boss_contents": [_boss("새 보스", cycle)]}
-    assert _sections(data) == [("보스", "", [("새 보스", "하드")])]
+    assert _sections(data) == ([], [("새 보스", "하드", "보스")])
 
 
 def test_a_count_is_shown_even_before_it_starts():
     data = {"weekly_contents": [_content("몬스터파크", 0, 14)]}
-    assert _sections(data) == [("주간", "", [("몬스터파크", "0/14")])]
+    assert _sections(data) == ([], [("몬스터파크", "0/14", "주간")])
 
 
-def test_names_do_not_decide_the_section():
-    """이름을 모두 바꿔도 필드가 같으면 같은 묶음에 든다. `[길드]` 는 넥슨이 붙이는 분류다."""
+def test_names_do_not_decide_the_block():
+    """이름을 모두 바꿔도 필드가 같으면 같은 자리에 든다. `[길드]` 는 넥슨이 붙이는 분류다."""
     data = _full()
     for kind in ("daily_contents", "weekly_contents", "boss_contents"):
         for item in data[kind]:
             guild = item["content_name"].startswith("[길드]")
             item["content_name"] = "[길드] 수요일" if guild else "오늘 주간 보스"
-    renamed = [(title, due, len(items)) for title, due, items in _sections(data)]
-    assert renamed == [(title, due, len(items)) for title, due, items in FULL]
+    renamed = [[item[1:] for item in part] for part in _sections(data)]
+    assert renamed == [[item[1:] for item in part] for part in FULL]
 
 
 def test_deadlines_are_written_in_one_place():
@@ -167,10 +158,24 @@ def test_deadlines_are_written_in_one_place():
                 assert due not in source, path
 
 
+@pytest.mark.parametrize(
+    ("day", "bosses"),
+    [
+        (MONDAY, set()),
+        (WEDNESDAY, {"루시드", "윌"}),
+        (MONTH_END, {"검은 마법사"}),
+        (BOTH, {"루시드", "윌", "검은 마법사"}),
+    ],
+)
 @pytest.mark.parametrize("hidden", [(), *((bucket,) for bucket in ALL_BUCKETS)])
-def test_the_count_is_the_one_on_the_home(hidden):
-    [row] = home_rows([("bean", parse_homework(_full()))], frozenset(hidden))
-    assert row.count == sum(len(items) for *_, items in _sections(_full(), *hidden))
+def test_the_counts_are_the_ones_on_the_home(hidden, day, bosses):
+    hw, off = parse_homework(_full()), frozenset(hidden)
+    [row] = home_rows([("bean", hw)], off, day)
+    today, later = _sections(_full(), *hidden, day=day)
+    due = {"유령선 EX", "몬스터파크", "자쿰"} | bosses
+    assert all(name in due and not when for name, _, when in today)
+    assert all(name not in due and when for name, _, when in later)
+    assert (row.today, row.later) == (len(today), len(later))
 
 
 # ── 고른 캐릭터 ─────────────────────────────────────────────────────────────
@@ -192,17 +197,20 @@ async def test_picking_changes_the_message_and_back(full, press):
     screen = _changed(await press("mm:sch:char", value="bean", at=1))
     assert len(screen["attachments"]) == 1
     words = _words(full)
-    assert {"핑크빈", "9개 남음", "Lv.287 · 스카니아", "완료 7개"} <= set(words)
+    assert {"핑크빈", "3개 남음", "Lv.287 · 스카니아", "완료 7개"} <= set(words)
     assert not any("끝낸" in word or "못 하는" in word for word in words)
-    assert [word for word in words if word in {t for t, *_ in FULL}] == [
-        title for title, *_ in FULL
+    titles = [word for word in words if word in {"오늘까지", "주간·월간 6개"}]
+    assert titles == ["오늘까지", "주간·월간 6개"]
+    due = words[words.index("오늘까지") : words.index("주간·월간 6개")]
+    assert [w for w in due if w in {name for name, *_ in FULL[0]}] == [
+        name for name, *_ in FULL[0]
     ]
     menu, buttons = _items(screen)
     assert [value for _, value in menu] == ["bean", "star", "snail"]
-    assert _picked(screen) == ["핑크빈 · 9개 남음"]
+    assert _picked(screen) == ["핑크빈 · 3개 남음"]
     assert buttons == [("전체 보기", "mm:sch:home"), ("새로고침", "mm:sch:char:bean")]
-    assert screen["embed"].footer.text.endswith("기준 · NEXON Open API")
-    assert not screen["embed"].description
+    assert screen["content"] == "-# 21:00 기준 · NEXON Open API"
+    assert screen["embed"] is None
 
     home = _changed(await press("mm:sch:home", at=2))
     assert "오늘의 스케줄러" in _words(full) and _picked(home) == []
@@ -212,6 +220,7 @@ async def test_picking_changes_the_message_and_back(full, press):
 async def test_a_finished_character(mine, press):
     screen = _changed(await press("mm:sch:char", value="snail"))
     assert _words(mine) == [
+        "오늘의 스케줄러 · 12월 28일 월요일",
         "다 끝냈어요",
         "초록달팽이",
         "Lv.285 · 스카니아",
@@ -222,12 +231,21 @@ async def test_a_finished_character(mine, press):
     assert "snail" in face and "emotion=E09" in face
 
 
+async def test_only_the_week_is_left(mine, press):
+    mine.nexon.answers["bean"] = _state("핑크빈", boss=2, done=1)
+    screen = _changed(await press("mm:sch:char", value="bean"))
+    assert {"오늘은 끝", "수요일까지", "완료 1개"} <= set(_words(mine))
+    assert _picked(screen) == ["핑크빈 · 오늘은 끝"]
+    [face] = [url for kind, url in mine.nexon.calls if kind == "image"]
+    assert "emotion=E09" in face
+
+
 async def test_hidden_buckets(full, press):
     hidden = frozenset({BUCKET_BOSS, BUCKET_GUILD})
     full.subscription = Subscription(ME, 21, hidden, enabled=False)
     screen = _changed(await press("mm:sch:char", value="bean"))
     words = _words(full)
-    assert {"3개 남음", "완료 3개"} <= set(words)
+    assert {"2개 남음", "완료 3개"} <= set(words)
     assert not any("보스" in word or "길드" in word for word in words)
     assert screen["embed"].description == "보스·길드 숨김"  # 꺼진 알림은 홈에만 적는다
 
@@ -250,7 +268,7 @@ async def test_unknown_level_or_world_is_left_out(full, press, level, world, inf
 
 async def test_homework_is_not_said_anywhere(full, press):
     screen = _changed(await press("mm:sch:char", value="bean"))
-    said = [*_words(full), json.dumps(screen["embed"].to_dict(), ensure_ascii=False)]
+    said = [*_words(full), str(screen["content"])]
     said += [str(item.to_component_dict()) for item in screen["view"].children]
     assert not any("숙제" in text for text in said)
 

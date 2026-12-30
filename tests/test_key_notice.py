@@ -10,6 +10,7 @@ import pytest
 
 from maple_mate.bot import core, texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.bot.tokens import COLOR
 from maple_mate.onboarding import key_notice
 from maple_mate.registration import key_state
@@ -22,16 +23,19 @@ class Bot:
 
     def __init__(self, *blocked: int) -> None:
         self.blocked = blocked
+        self.guilds = ["서버"]  # 함께 있는 서버
         self.dms: list[tuple[int, dict]] = []
+        self.knocks: list[int] = []  # 보내 본 유저. 막힌 사람도 든다
 
     def get_user(self, user_id):
         async def send(**kwargs):
+            self.knocks.append(user_id)
             if user_id in self.blocked:
                 response = SimpleNamespace(status=403, reason="x")
                 raise discord.Forbidden(response, {"code": 50007, "message": "x"})
             self.dms.append((user_id, kwargs))
 
-        return SimpleNamespace(send=send, mutual_guilds=["서버"])
+        return SimpleNamespace(send=send, mutual_guilds=self.guilds)
 
 
 def buttons(message: dict) -> list[tuple]:
@@ -48,7 +52,8 @@ async def test_the_dead_key_dm():
     assert embed.description == (
         "새 키를 넣으면 설정과 참여가 그대로 돌아와요\n그동안 스케줄러 알림은 쉬어요"
     )
-    guide = "https://maplemate.site/getting-started"
+    assert embed.thumbnail.url == Mate.STUCK.value
+    guide = "https://maplemate.site/getting-started#api-key"
     assert buttons(message) == [
         ("키 다시 등록", "mm:start:key", discord.ButtonStyle.primary),
         ("키 발급 방법", guide, discord.ButtonStyle.link),
@@ -60,9 +65,9 @@ async def test_a_blocked_dm_is_not_an_error():
 
 
 def test_the_screen_says_what_product_md_says():
-    assert key_notice.dead_key().description == (
-        "API 키가 더는 동작하지 않아요. 새 키를 넣으면 설정과 참여가 그대로 돌아와요"
-    )
+    embed = key_notice.dead_key()
+    assert embed.title == "API 키가 더는 동작하지 않아요"
+    assert embed.description == "새 키를 넣으면 설정과 참여가 그대로 돌아와요"
 
 
 async def test_the_bot_tells_when_a_key_dies(monkeypatch):

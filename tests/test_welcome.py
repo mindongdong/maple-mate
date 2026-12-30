@@ -9,6 +9,7 @@ import discord
 import pytest
 
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.guilds import cleanup
 from maple_mate.metrics import service as metrics
 from maple_mate.news import service
@@ -58,6 +59,7 @@ async def test_the_welcome_has_the_channel_menu_and_the_start_button(news):
     assert set(message) == {"embed", "view"}  # 그림과 멘션이 없다
     embed = message["embed"]
     assert embed.title == "안녕하세요, 메이트예요"
+    assert embed.thumbnail.url == Mate.HELLO.value
     assert embed.description == (
         "친구들의 메이플 소식을 챙겨 드릴게요. 궁금할 때는 `/비교`로 불러 주세요"
     )

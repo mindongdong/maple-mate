@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from maple_mate.character.service import (
     extract_combat_power,
     fetch_combat_power_on,
     fetch_weekly_max_power,
     format_eok,
+    format_power_gap,
 )
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 
@@ -29,6 +32,20 @@ def test_extract_combat_power_missing_returns_none():
         is None
     )
     assert extract_combat_power({}) is None
+
+
+@pytest.mark.parametrize(
+    ("ahead", "behind", "gap"),
+    [
+        (482_100_000, 410_500_000, "7160만 차"),
+        (482_100_000, 410_509_999, "7160만 차"),  # 카드에 적힌 두 수를 뺀 값이다
+        (482_100_000, 324_000_000, "1억 5810만 차"),
+        (410_509_999, 410_500_000, "9999 차"),
+        (410_500_000, 410_500_000, "동률"),
+    ],
+)
+def test_format_power_gap(ahead, behind, gap):
+    assert format_power_gap(ahead, behind) == gap
 
 
 def test_format_eok():

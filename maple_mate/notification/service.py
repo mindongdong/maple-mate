@@ -28,7 +28,13 @@ from sqlalchemy.sql import func
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
 from ..scheduler.models import UserSchedulerSubscription
-from .models import ChannelSettings, NoticeState, UserDmBlock, UserNotification
+from .models import (
+    APART_KEY,
+    ChannelSettings,
+    NoticeState,
+    UserDmBlock,
+    UserNotification,
+)
 
 log = logging.getLogger(__name__)
 
@@ -348,6 +354,15 @@ def _wants_alerts(discord_user_id: int) -> ColumnElement[bool]:
     )
 
 
+async def lock_marks(session: AsyncSession, discord_user_id: int) -> None:
+    """이 유저의 못 보냄 표시를 적는 일과 키 삭제를 한 번에 하나만 하게 한다. 커밋하면 풀린다 (#348).
+
+    트랜잭션에서 가장 먼저 부른다. 다른 행을 잠근 뒤에 부르면 교착이 날 수 있다.
+    """
+    user = literal(discord_user_id, BigInteger)
+    await session.execute(select(func.pg_advisory_xact_lock(user)))
+
+
 async def block_dm(session_factory: SessionFactory, discord_user_id: int) -> None:
     """정기 알림을 멈춘다. 이미 멈췄으면 처음 시각이 남는다.
 
@@ -357,6 +372,7 @@ async def block_dm(session_factory: SessionFactory, discord_user_id: int) -> Non
         _wants_alerts(discord_user_id)
     )
     async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
         await session.execute(
             pg_insert(UserDmBlock)
             .from_select(["discord_user_id"], who)
@@ -380,6 +396,53 @@ async def dm_stopped(session_factory: SessionFactory, discord_user_id: int) -> b
             await session.scalar(
                 select(
                     exists().where(UserDmBlock.discord_user_id == discord_user_id)
+                    & _wants_alerts(discord_user_id)
+                )
+            )
+        )
+
+
+# ── 함께 있는 서버가 없어 알림을 못 받은 유저 (notice_state 의 `apart:`, #283) ──────
+#
+# 멈춤이 아니다. 대상 조회에서 빠지지 않고 다음 회차에도 보내 본다.
+
+
+async def mark_apart(session_factory: SessionFactory, discord_user_id: int) -> None:
+    """정기 알림을 못 보냈다고 적는다. 켜 둔 알림이 없으면 `block_dm` 처럼 적지 않는다."""
+    who = select(literal(f"{APART_KEY}{discord_user_id}")).where(
+        _wants_alerts(discord_user_id)
+    )
+    async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
+        await session.execute(
+            pg_insert(NoticeState)
+            .from_select(["category"], who)
+            .on_conflict_do_update(
+                index_elements=["category"], set_={"updated_at": func.now()}
+            )
+        )
+        await session.commit()
+
+
+async def clear_apart(session_factory: SessionFactory, discord_user_id: int) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            delete(NoticeState).where(
+                NoticeState.category == f"{APART_KEY}{discord_user_id}"
+            )
+        )
+        await session.commit()
+
+
+async def was_apart(session_factory: SessionFactory, discord_user_id: int) -> bool:
+    """켜 둔 알림이 있는데 마지막 정기 알림을 `mark_apart` 로 적었는지."""
+    async with session_factory() as session:
+        return bool(
+            await session.scalar(
+                select(
+                    exists().where(
+                        NoticeState.category == f"{APART_KEY}{discord_user_id}"
+                    )
                     & _wants_alerts(discord_user_id)
                 )
             )

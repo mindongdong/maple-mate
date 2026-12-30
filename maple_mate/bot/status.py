@@ -12,14 +12,14 @@ from enum import Enum
 import discord
 
 from . import emojis, texts
-from .embeds import make_embed
+from .embeds import Mate, make_embed
 from .names import safe_name
 from .tokens import COLOR
 
 
-def empty(text: str) -> discord.Embed:
+def empty(text: str, *, mate: Mate | None = None) -> discord.Embed:
     """빈 상태 — 키 없음, 내 데이터 없음."""
-    return make_embed(description=text)
+    return make_embed(description=text, mate=mate)
 
 
 def notice(text: str) -> discord.Embed:
@@ -31,8 +31,8 @@ def loading(text: str) -> discord.Embed:
     return notice(f"{emojis.get('loading')} {text}")
 
 
-def error(text: str) -> discord.Embed:
-    return make_embed(description=text, color=discord.Color.red())
+def error(text: str, *, mate: Mate | None = None) -> discord.Embed:
+    return make_embed(description=text, color=discord.Color.red(), mate=mate)
 
 
 class Missing(Enum):
@@ -41,6 +41,8 @@ class Missing(Enum):
     NOT_UPDATED = texts.MISSING_NOT_UPDATED
     NEW_CHARACTER = texts.MISSING_NEW_CHARACTER
     NO_HISTORY = texts.MISSING_NO_HISTORY
+    FEW_TRIES = texts.MISSING_FEW_TRIES
+    LUCK_OFF = texts.MISSING_LUCK_OFF
     UNAVAILABLE = texts.MISSING_UNAVAILABLE
 
 

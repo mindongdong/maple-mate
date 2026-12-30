@@ -1,4 +1,4 @@
-"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식, 강화 소식 (ADR-0031·0035)."""
+"""서버 소식 ORM — 참여 여부, 환영 기록, 직전 확인 값, 두 사람 사이의 기억, 일일 소식, 강화 소식, 메이플 업적 (ADR-0031·0035)."""
 
 from __future__ import annotations
 
@@ -39,6 +39,14 @@ class NewsMember(Base):
     destroy_news: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
+    # 메이플 업적 소식에 나올지(#309). 동의 화면에서 업적을 본 사람만 켜진 채 시작한다(`service.join`).
+    achievement_news: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    # `/비교` 의 강화 운에 나올지(#287). 소식 스위치와 상관없다.
+    luck_shown: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
 
 
 class GuildWelcome(Base):
@@ -55,6 +63,10 @@ class GuildWelcome(Base):
 
 # `notice_state` 의 이름. 뒤에 서버 ID 가 붙고, 행이 있으면 첫 비교 카드를 올린 서버다(#175)
 FIRST_PAIR_KEY = "first-pair:"
+# 뒤에 서버 ID 가 붙는다. 값은 주간 경험치 그래프를 마지막으로 끝낸 주의 월요일이고, 껐으면 앞에 `off` (#269)
+GRAPH_KEY = "exp-graph:"
+# 뒤에 서버 ID 가 붙고, 행이 있으면 관리자가 소식을 껐다. 채널을 고르라고 다시 권하지 않는다(#273)
+NEWS_OFF_KEY = "news-off:"
 
 
 class NewsState(Base):
@@ -90,7 +102,8 @@ class NewsBest(Base):
     __tablename__ = "news_best"
 
     ocid: Mapped[str] = mapped_column(String(128), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `daily.KINDS`
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    # `daily.KINDS`, 챌린저스의 전투력은 `daily.WEEKLY_POWER`
     value: Mapped[int] = mapped_column(BigInteger, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -98,7 +111,7 @@ class NewsBest(Base):
 
 
 class NewsPending(Base):
-    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. detail 은 `{"value": 값}` 이고, 상한을 넘친 순위 소식(#128)은 `others` 에 상대가 있다."""
+    """다음 일일 소식에 실을 줄. 보내기 전에 지운다. detail 은 `{"value": 값}` 이고, 전투력 역전(#285)과 상한을 넘친 순위 소식(#128)은 `others` 에 상대가, 메이플 업적(#310)은 `id` 에 업적이 있다."""
 
     __tablename__ = "news_pending"
     __table_args__ = (Index("ix_news_pending_guild_id_realm", "guild_id", "realm"),)
@@ -135,3 +148,20 @@ class NewsEnhanceMark(Base):
     )
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # `enhance.SOURCES`
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class NewsGameAchievement(Base):
+    """메이플 업적을 이뤘는지(#309). 행이 없으면 첫 확인이라 알리지 않는다. 서버와 상관없다."""
+
+    __tablename__ = "news_game_achievement"
+
+    discord_user_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    # 업적이 온 메이플 계정 수. 0 = 아직 기준을 믿지 않는다(`game_achievements.compare`)
+    accounts: Mapped[int] = mapped_column(Integer, nullable=False)
+    # 목록에 있는 업적의 id → 이뤘는지
+    states: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

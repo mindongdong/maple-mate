@@ -18,7 +18,20 @@ from ..metrics import service as metrics
 from ..onboarding.key_notice import show_merge_notice
 from ..registration.realm import Realm
 from ..settings.notices import show_stops
-from . import data, gate, ids, item, pair, rank, respond, solo
+from . import (
+    brag,
+    data,
+    gate,
+    gear,
+    graph,
+    ids,
+    item,
+    item_detail,
+    pair,
+    rank,
+    respond,
+    solo,
+)
 from .context import Context, Notice, Screen
 from .fields import FIELDS, enter
 
@@ -45,8 +58,12 @@ async def _compare(ctx: Context, values: list[str]) -> Screen | Notice | None:
 _ROUTES: dict[str, Route] = {
     "compare": _compare,
     "rank": rank.show,
+    "graph": graph.show,
     "pair": pair.show,
     "item": item.show,
+    "info": item_detail.show,
+    "gear": gear.show,
+    "brag": brag.show,
     "invite": solo.invite,
 }
 
@@ -109,15 +126,22 @@ async def handle_versus(
 
 async def handle_component(interaction: discord.Interaction) -> None:
     """비교 화면의 버튼이면 처리한다(그 외 컴포넌트는 무시)."""
-    screen, values = ids.split((interaction.data or {}).get("custom_id", "")) or (
-        "",
-        [],
-    )
+    custom_id = (interaction.data or {}).get("custom_id", "")
+    screen, values = ids.split(custom_id) or ("", [])
     route = _ROUTES.get(screen)
     if route is None or interaction.guild is None or in_uninvited_guild(interaction):
         return
     deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
-    await respond.click(interaction, partial(_open, deps, interaction, route, values))
+    # `자세히` 는 보던 화면을 두고 새 메시지로 연다. 그 안의 친구 넘기기(차례가 붙는다)와 `다시 시도` 는 그 메시지를 바꾼다.
+    # `자랑하기` 와 `친구 초대하기` 도 보던 화면을 두고 새 메시지로 답한다.
+    apart = screen == "brag" or custom_id == "mm:invite"
+    apart = apart or (screen == "info" and len(values) < 6)
+    apart = apart and not ids.is_retry(custom_id)
+    if screen == "gear":
+        values = ids.stamp(values, interaction.message.created_at)
+        interaction.extras["retry"] = ":".join(["mm", screen, *values])
+    draw = partial(_open, deps, interaction, route, values)
+    await respond.click(interaction, draw, apart=apart)
 
 
 def setup(bot: discord.Client) -> None:

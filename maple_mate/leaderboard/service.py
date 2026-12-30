@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -296,7 +296,7 @@ async def snapshots_on(
 
 
 def _rank_key(level: int, exp_rate: float | None) -> tuple[int, float]:
-    """통일 순위 키 — (레벨, 레벨 내 exp%). 그래프의 선 높이와 얼굴 순서가 **한 공식**을 공유한다.
+    """통일 순위 키 — (레벨, 레벨 내 exp%). 그래프의 줄 순서와 선이 **한 공식**을 공유한다.
 
     레벨 1차, 같은 레벨이면 exp%(레벨 내 진행) 2차(exp_rate None 은 레벨 내 최하 -1.0). total_exp 는
     쓰지 않는다 — 그래프(progress=레벨+exp%/100)가 볼 수 없는 키라, 두 표시면을 한 공식으로 맞춘다.
@@ -376,7 +376,7 @@ def with_live_levels(
     """rows 의 레벨·exp% 를 live(ocid 키)로 덮어쓰고 (레벨, exp%) 재정렬·재순위(순수).
 
     live 에 없는 행(라이브 조회 실패)은 D-1 스냅샷 값을 유지한다. 순위(rank)는 덮어쓴 값 기준으로
-    1부터 재부여 — 임베드 표시 순위가 라이브 레벨과 일치한다(`_rank_key` 통일 공식, 그래프와 동일).
+    1부터 재부여 — 표시 순위가 라이브 레벨과 일치한다(`_rank_key` 통일 공식). 값이 같으면 공동 순위다.
     """
     updated = [
         replace(r, level=live[r.ocid][0], exp_rate=live[r.ocid][1])
@@ -385,7 +385,27 @@ def with_live_levels(
         for r in rows
     ]
     updated.sort(key=lambda r: _rank_key(r.level, r.exp_rate), reverse=True)
-    return [replace(r, rank=i) for i, r in enumerate(updated, start=1)]
+    keys = [_rank_key(r.level, r.exp_rate) for r in updated]
+    return [replace(r, rank=keys.index(k) + 1) for r, k in zip(updated, keys)]
+
+
+def climbs(
+    series: Sequence[Sequence[tuple[date, float | None]]], ranks: Sequence[int]
+) -> list[int]:
+    """순수: 그래프의 첫날보다 오른 순위. 오르지 않았거나 내려갔으면 0.
+
+    series 와 ranks 는 그래프에 나오는 사람만이 아니라 **순위를 매긴 모두**의 것이다. 한 사람이라도
+    첫날 기록이 없으면 첫날의 순위를 알 수 없어 모두 0이다.
+    """
+    known = [{d: v for d, v in points if v is not None} for points in series]
+    start = min((min(days) for days in known if days), default=None)
+    firsts = [days.get(start) for days in known]
+    if None in firsts:
+        return [0] * len(firsts)
+    return [
+        max(0, 1 + sum(other > first for other in firsts) - rank)
+        for first, rank in zip(firsts, ranks, strict=True)
+    ]
 
 
 def append_live_point(
@@ -398,7 +418,7 @@ def append_live_point(
 
     labels = ocid → 표시 라벨(series 의 키), live = ocid → (레벨, exp%). progress =
     레벨 + exp%/100(스냅샷 이력과 동일 지표). 라이브 조회 실패거나 exp% None 이면
-    (today, None) 으로 선이 끊긴다(이력과 동일 규칙). 라벨로 ocid 를 못 찾으면 None.
+    (today, None) 이다(이력과 동일 규칙). 라벨로 ocid 를 못 찾으면 None.
     """
     label_to_ocid = {label: ocid for ocid, label in labels.items()}
     out: dict[str, list[tuple[date, float | None]]] = {}
@@ -438,7 +458,7 @@ async def history_progress(
     호출측이 정한다 — ADR-0018).
     `dates` = 그래프 기간의 샘플 날짜(`sample_dates`, 오름차순, 끝 = 기준일). 각 날짜 d 의
     progress = character_level + exp_rate/100(예: Lv.287 45.2% → 287.452) — 레벨업을 넘어
-    연속이다. exp_rate 가 없거나 그날 스냅샷이 없으면 None(선 끊김). 절대 progress 만 반환한다.
+    연속이다. exp_rate 가 없거나 그날 스냅샷이 없으면 None(그래프는 앞뒤 점을 잇는다). 절대 progress 만 반환한다.
     labels 의 캐릭터 전원을 키로 낸다.
     """
     display_dates = list(dates)
@@ -458,7 +478,7 @@ async def history_progress(
 
     by_ocid: dict[str, dict[date, float]] = {}
     for ocid, snap_date, level, exp_rate in rows:
-        if exp_rate is None:  # exp_rate 결손이면 진행도 미산출(그날 선 끊김)
+        if exp_rate is None:  # exp_rate 결손이면 진행도 미산출(그날 점 없음)
             continue
         by_ocid.setdefault(ocid, {})[snap_date] = level + exp_rate / 100
 
@@ -467,6 +487,34 @@ async def history_progress(
         progress_by_date = by_ocid.get(ocid, {})
         series[label] = [(d, progress_by_date.get(d)) for d in display_dates]
     return series
+
+
+async def history_of(
+    session_factory: async_sessionmaker[AsyncSession],
+    whose: Sequence[tuple[int, str]],
+    dates: Sequence[date],
+) -> dict[tuple[int, str], list[tuple[date, float | None]]]:
+    """(유저, 캐릭터)마다 `dates` 의 진행도. 값은 `history_progress` 와 같고, 기록이 없는 날은 None 이다.
+
+    기본 키가 유저부터라 쌍으로 찾는다. 두 사람이 같은 캐릭터를 두었어도 섞이지 않는다.
+    """
+    snap = UserExpSnapshot
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(
+                *(snap.discord_user_id, snap.ocid, snap.snapshot_date),
+                *(snap.character_level, snap.exp_rate),
+            ).where(
+                tuple_(snap.discord_user_id, snap.ocid).in_(whose),
+                snap.snapshot_date.in_(dates),
+            )
+        )
+        found = {
+            (user, ocid, day): level + rate / 100
+            for user, ocid, day, level, rate in rows
+            if rate is not None
+        }
+    return {key: [(day, found.get((*key, day))) for day in dates] for key in whose}
 
 
 # ── prune (09:00 운영 잡 편승) ───────────────────────────────────────────────

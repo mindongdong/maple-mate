@@ -81,7 +81,7 @@ async def test_other_errors_keep_the_key(seen, exc):
 
 
 async def test_a_cancelled_lookup_still_tells(seen):
-    """강화 운은 스타포스와 잠재를 함께 부르고 하나가 실패하면 다른 하나를 멈춘다. 시간 제한도 있다."""
+    """여럿을 함께 부르다 하나가 실패하면 나머지를 멈춘다. 시간 제한도 있다."""
     with pytest.raises(ExceptionGroup):
         async with asyncio.TaskGroup() as group:
             for _ in range(3):

@@ -10,6 +10,7 @@ import discord
 import pytest
 
 from maple_mate.bot import texts
+from maple_mate.bot.embeds import Mate
 from maple_mate.compare import commands, data, ids, people
 from maple_mate.compare.people import my_character
 from maple_mate.history.luck import Summary
@@ -18,13 +19,13 @@ from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
 from .card_helpers import texts as drawn_texts
-from .compare_helpers import Click, custom_ids, files, labels
+from .compare_helpers import Click, custom_ids, files, labels, remember_powers
 
 MAIN, CHAL = Realm.MAIN, Realm.CHALLENGERS
 DOWN, MAINTENANCE = "OPENAPI00001", "OPENAPI00011"
 FIELDS = ["전투력", "레벨", "강화 운", "아이템"]
 BLUE = discord.ButtonStyle.primary
-ITEM = "mm:item:compare:power:main:2.1.3:main"
+ITEM = "mm:item:compare:power:main:2.1.3:weapon"
 # 분야 넷과 둘이 선 카드, 전체 순위
 SCREENS = [
     "mm:compare:power:main",
@@ -47,7 +48,7 @@ def luck(server, monkeypatch):
     async def summarize(deps, target, now):
         if target.ocid in server.nexon.fail:
             raise RuntimeError("x")
-        return Summary(target.discord_user_id * 5, 0)
+        return Summary(target.discord_user_id * 5, 7)
 
     monkeypatch.setattr(data, "summarize", summarize)
 
@@ -112,11 +113,15 @@ async def test_a_rejected_key_asks_for_a_new_one(server, custom_id):
         click = await _run(server, 50)
     assert _is_private(click) and files(click.result) == []
     embed = click.result["embed"]
-    assert embed.description == (
-        "API 키가 더는 동작하지 않아요. 새 키를 넣으면 설정과 참여가 그대로 돌아와요"
-    )
+    assert embed.title == "API 키가 더는 동작하지 않아요"
+    assert embed.description == "새 키를 넣으면 설정과 참여가 그대로 돌아와요"
+    assert embed.thumbnail.url == Mate.STUCK.value
     assert embed.color == discord.Color.red()
-    assert custom_ids(click.result) == {"키 다시 등록": "mm:start:key"}
+    buttons = click.result["view"].children
+    assert [(b.label, b.custom_id or b.url) for b in buttons] == [
+        ("키 다시 등록", "mm:start:key"),
+        ("키 발급 방법", "https://maplemate.site/getting-started#api-key"),
+    ]
     assert server.nexon.total == 0
 
 
@@ -124,6 +129,7 @@ async def test_no_key_is_not_a_rejected_key(server):
     server.fill(2)
     click = await _run(server, 50)
     assert click.result["embed"].description == texts.COMPARE_NO_KEY
+    assert click.result["embed"].thumbnail.url == Mate.HELLO.value
     assert custom_ids(click.result) == {"시작하기": "mm:start:open"}
 
 
@@ -156,8 +162,9 @@ async def test_before_joining_i_see_only_my_card(server, words, custom_id):
         click = await _run(server, 50)
     assert click.steps == ["send", "edit"]
     assert files(click.result)[0].filename == "compare.png"
-    assert {"캐릭50", "2억 8700만", "참여하면 친구들과 비교할 수 있어요"} <= words()
-    assert not any(word.startswith(("캐릭1", "별명")) for word in words())
+    mine = {"별명50", "2억 8700만", "참여하면 친구들과 비교할 수 있어요"}
+    assert mine <= words()
+    assert not any("캐릭1" in word or "별명1" in word for word in words())
     assert not click.result["embed"].description
     assert custom_ids(click.result) == {"참여하기": "mm:start:open"}
     assert server.nexon.calls.keys() <= {"o50", "guild"}
@@ -219,16 +226,20 @@ async def test_my_character_prefers_the_main_world(monkeypatch):
 @pytest.mark.parametrize("custom_id", SCREENS)
 async def test_an_outage_shows_the_last_values(server, words, custom_id, code, line):
     server.fill(11)
+    if custom_id == ITEM:
+        remember_powers(server)
     before = await _press(server, 1, custom_id)
     at = _age(hours=3)
     _break(server, code, *range(1, 12))
     click = await _press(server, 1, custom_id, at=60)
     assert click.steps == ["defer", "edit"] and files(click.result)
-    pill = f"{at.month}월 {at.day}일 {at:%H:%M} 기준 · 지금 값이 아니에요"
-    assert any(word.endswith(pill) for word in words())
+    assert any(word.endswith(texts.CARD_STALE) for word in words())
+    # 받은 시각은 카드 밑의 기준 시각으로 읽는다.
+    assert f"{at:%H:%M} 기준" in click.result["embed"].footer.text
     # 강화 운은 앱 키를 쓰지 않아 점검인지는 모른다.
     want = texts.COMPARE_UNAVAILABLE if "luck" in custom_id else line
     assert click.result["embed"].description == want
+    assert click.result["embed"].thumbnail.url is None  # 카드가 이미 크다
     # 평소 버튼은 그대로 두고 둘째 줄에 더한다.
     usual, now = custom_ids(before.result), custom_ids(click.result)
     assert now == usual | {texts.RETRY: ids.retry_id(custom_id)}
@@ -266,8 +277,7 @@ async def test_the_pill_follows_the_world(server, words):
     _age(hours=1)
     server.nexon.fail |= {"o1c": DOWN, "o2c": DOWN}
     await _run(server, 1, at=60)
-    [pill] = {word for word in words() if "지금 값이 아니에요" in word}
-    assert pill.startswith("챌린저스 · ")
+    assert {"챌린저스", texts.CARD_STALE} <= words()
 
 
 async def test_a_friend_without_a_last_value_is_left_out(server):
@@ -292,7 +302,7 @@ async def test_a_blocked_app_key_is_an_outage(server, words):
     )
     _break(server, "OPENAPI00005", 3)
     click = await _run(server, 1, at=60)
-    assert "캐릭3" in words()
+    assert "별명3" in words()
     assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
 
 
@@ -309,6 +319,7 @@ async def test_an_outage_without_a_last_value(server, words, custom_id, hours):
     assert _is_private(click) and files(click.result) == [] and words() == drawn
     assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
     assert click.result["embed"].color == discord.Color.red()
+    assert click.result["embed"].thumbnail.url == Mate.SLEEP.value
     assert custom_ids(click.result) == {texts.RETRY: ids.retry_id(custom_id)}
 
 
@@ -374,6 +385,8 @@ async def test_one_failing_friend_is_left_out_without_the_last_value(
     server, words, custom_id
 ):
     server.fill(12)
+    if custom_id == ITEM:
+        remember_powers(server)
     await _press(server, 1, custom_id)
     _age(hours=1)
     _break(server, DOWN, 2)
@@ -434,7 +447,7 @@ async def test_without_my_value_the_command_posts_nothing(server):
         "별명1 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
     )
     assert custom_ids(click.result) == _COMPARE | {
-        "아이템": "mm:item:compare:power:main:1:main",
+        "아이템": "mm:item:compare:power:main:1:weapon",
         texts.RETRY: "mm:retry:compare:power:-",
     }
 
@@ -442,10 +455,87 @@ async def test_without_my_value_the_command_posts_nothing(server):
 @pytest.mark.parametrize("custom_id", SCREENS)
 async def test_someone_else_still_sees_the_card(server, custom_id):
     server.fill(12)
+    if custom_id == ITEM:
+        remember_powers(server)
     _break(server, DOWN, 1)
     click = await _press(server, 3, custom_id)
     assert click.steps == ["defer", "edit"] and files(click.result)
     assert click.result["embed"].description == "별명1 님 기록은 지금 불러올 수 없어요"
+
+
+# ── 강화 운을 끈 사람 (#287) ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("opened_by", [1, 2])
+@pytest.mark.parametrize(
+    "custom_id", ["mm:compare:luck:-", "mm:pair:luck:-:1.2", "mm:rank:luck:-:1"]
+)
+async def test_who_turned_luck_off_is_told_how_to_turn_it_on(
+    server, words, custom_id, opened_by
+):
+    """내 카드에서도 남의 카드에서도 본인만 본다. 남은 친구의 이름과 수는 나오지 않는다."""
+    server.fill(10)
+    server.luck_off = {1}
+    click = await _press(server, 1, custom_id, opened_by=opened_by)
+    assert _is_private(click) and files(click.result) == [] and words() == set()
+    assert server.asked == []
+    embed = click.result["embed"]
+    assert embed.description == (
+        "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
+    )
+    assert embed.thumbnail.url == Mate.HELLO.value
+    assert labels(click.result, 0) == FIELDS
+    assert labels(click.result, 1) == _blue(click.result) == ["내 설정"]
+    now = custom_ids(click.result)
+    assert now["내 설정"] == "mm:me:home"
+    start = "mm:pair" if "pair" in custom_id else "mm:compare"
+    assert now["전투력"].startswith(start)
+
+
+async def test_items_of_two_friends_open_from_the_notice(server):
+    """끈 내가 남 둘의 카드에서 받은 안내. `아이템` 에 나까지 담으면 셋이라 다른 화면이 열린다."""
+    server.fill(3)
+    server.luck_off = {1}
+    click = await _press(server, 1, "mm:pair:luck:-:2.3", opened_by=2)
+    item = custom_ids(click.result)["아이템"]
+    assert item == "mm:item:pair:luck:-:2.3:weapon"
+    opened = await _press(server, 1, item, at=60)
+    assert files(opened.result) and "돌아가기" in custom_ids(opened.result)
+
+
+async def test_turning_luck_off_changes_no_other_field(server):
+    server.fill(3)
+    server.luck_off = {1, 2}
+    for at, user in enumerate((1, 3)):
+        for custom_id in (*SCREENS[:2], ITEM, *SCREENS[4:6]):
+            click = await _press(server, user, custom_id, at=at * 60)
+            assert files(click.result), custom_id
+            assert not click.result["embed"].description
+
+
+async def test_alone_in_the_server_luck_opens_my_power(server, words):
+    """참여자가 나 하나면 분야가 없다. 껐어도 전과 같이 전투력을 연다."""
+    server.fill(1)
+    server.luck_off = {1}
+    click = await _press(server, 1, "mm:compare:luck:-")
+    assert files(click.result) and texts.SOLO_CAPTION in words()
+    assert labels(click.result) == [texts.INVITE_BUTTON]
+
+
+async def test_a_notice_has_no_invite(server):
+    """카드 대신 안내가 나오면 분야와 `다시 시도` 만 있다."""
+    server.fill(3)
+    server.members[99] = "참여하지 않은 친구"
+    _break(server, "OPENAPI00009", 1)
+    click = await _run(server, 1)
+    assert _is_private(click) and files(click.result) == []
+    assert labels(click.result) == [
+        "전투력",
+        "레벨",
+        "강화 운",
+        "아이템",
+        texts.RETRY,
+    ]
 
 
 async def test_alone_without_my_value_there_is_only_a_retry(server):

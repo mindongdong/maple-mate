@@ -65,7 +65,7 @@ OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE = 9, 0
 ACCOUNT_SYNC_HOUR, ACCOUNT_SYNC_MINUTE = 8, 20
 ACCOUNT_SYNC_MISFIRE_GRACE = 3600
 
-# 경험치 기록: 매일 10:00 KST(작업지시서 #7). 발송은 없다. 10:00 D-1 미준비면 그 캐릭만 그날 제외.
+# 경험치 기록: 매일 10:00 KST(작업지시서 #7). 이번 주의 경험치 그래프를 아직 올리지 않은 서버면 이어서 올린다(#269). 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
 # 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
 EXP_MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 59 * 60

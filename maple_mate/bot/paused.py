@@ -9,6 +9,7 @@ import discord
 from .. import switches
 from ..compare import ids
 from ..cs import intake
+from ..news.commands import CHEER_ID
 from ..onboarding import start
 from ..scheduler.commands import OPEN_COMMAND, OPEN_ID, TABS
 from . import status, texts
@@ -25,11 +26,12 @@ async def stop(interaction: discord.Interaction) -> bool:
         return False
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
     blue = discord.ButtonStyle.primary
-    again = _again(interaction)
-    view.add_item(discord.ui.Button(label=texts.RETRY, custom_id=again, style=blue))
+    if again := _again(interaction):
+        view.add_item(discord.ui.Button(label=texts.RETRY, custom_id=again, style=blue))
+    shown = {"view": view} if again else {}
     try:
         await interaction.response.send_message(
-            embed=status.notice(texts.PAUSED), view=view, ephemeral=True
+            embed=status.notice(texts.PAUSED), ephemeral=True, **shown
         )
     except discord.HTTPException:  # 그 사이 답할 시간이 지났다
         log.warning("꺼진 기능의 안내를 보내지 못함", exc_info=True)
@@ -46,8 +48,8 @@ def _switch(data: dict) -> str | None:
     return switches.SCREENS.get(screen)
 
 
-def _again(interaction: discord.Interaction) -> str:
-    """`다시 시도` 가 누르는 버튼. 부른 것과 같은 화면을 연다."""
+def _again(interaction: discord.Interaction) -> str | None:
+    """`다시 시도` 가 누르는 버튼. 부른 것과 같은 화면을 연다. 누른 소식에서만 되는 것이면 None."""
     data = interaction.data
     custom_id = data.get("custom_id")
     if custom_id is None:
@@ -61,6 +63,12 @@ def _again(interaction: discord.Interaction) -> str:
         return start.KEY_ID
     if custom_id == intake.SUBMIT_ID:
         return intake.OPEN_ID
-    if ids.split(custom_id)[0] == "sch":  # 누른 메시지를 바꾸는 버튼이라 새로 연다
+    if custom_id == CHEER_ID:  # 누른 소식을 고친다. 안내에서는 고칠 소식이 없다
+        return None
+    screen, values = ids.split(custom_id)
+    if screen == "sch":  # 누른 메시지를 바꾸는 버튼이라 새로 연다
         return OPEN_ID
+    if screen == "gear":  # 소식의 시각을 담는다. 안내가 올라온 시각으로 읽지 않게 한다
+        values = ids.stamp(values, interaction.message.created_at)
+        custom_id = ":".join(["mm", screen, *values])
     return ids.retry_id(custom_id)

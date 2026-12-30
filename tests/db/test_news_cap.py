@@ -17,6 +17,7 @@ from maple_mate.notification.scheduler import _run_once
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 
+from ..news_helpers import CONFIG, news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import CIPHER, add_characters, add_profile, join, register_key
 
@@ -60,6 +61,8 @@ def test_lines_come_back_as_they_were(user_db):
         _star(),  # 같은 사람의 같은 일도 모두
         Feat(Realm.CHALLENGERS, "me", "legend"),
         Feat(Realm.MAIN, "friend", "overtake", others=("me", "other")),
+        Feat(Realm.MAIN, "me", "game", id="어케했스우"),
+        Feat(Realm.MAIN, "me", "game", id="꿈깨"),  # 업적은 한 사람에 여러 줄 (#310)
     ]
     bot(user_db, lambda sf: service.add_overflow(sf, GUILD, feats, ELEVEN))
     assert bot(user_db, lambda sf: service.take_pending(sf, OTHER_GUILD)) == []
@@ -68,7 +71,9 @@ def test_lines_come_back_as_they_were(user_db):
     assert fetch(user_db, PENDING) == []
 
 
-@pytest.mark.parametrize("detail", ["{}", '{"value": 0, "others": "me"}'])
+@pytest.mark.parametrize(
+    "detail", ["{}", '{"value": 0, "others": "me"}', '{"value": 0, "id": 3}']
+)
 def test_unreadable_lines_are_thrown_away(user_db, detail):
     fetch(
         user_db,
@@ -81,14 +86,15 @@ def test_unreadable_lines_are_thrown_away(user_db, detail):
 def test_a_missed_day_does_not_lose_the_evening_before(user_db):
     """8일 밤에 넘쳤고 9일은 하루 종일 꺼져 있었다. 10일의 소식에 합친다."""
     night = ELEVEN.replace(hour=23)
-    bot(user_db, lambda sf: service.add_overflow(sf, GUILD, [_star()], night))
+    lines = [_star(), Feat(Realm.MAIN, "me", "game", id="꿈깨")]
+    bot(user_db, lambda sf: service.add_overflow(sf, GUILD, lines, night))
 
     def judge(day) -> int:
         now = ELEVEN.replace(hour=10) + day * DAY
         bot(user_db, lambda sf: service.save_daily(sf, now, {}, {}, keep=[]))
         return len(fetch(user_db, PENDING))
 
-    assert (judge(2), judge(3)) == (1, 0)
+    assert (judge(2), judge(3)) == (2, 0)
 
 
 def test_owner_is_found_only_among_those_asked(user_db):
@@ -141,6 +147,55 @@ def test_the_other_side_of_a_line_leaves_with_the_key(user_db):
     assert bot(user_db, lambda sf: service.take_pending(sf, OTHER_GUILD)) == [
         race("other")
     ]
+
+
+KINDS = ("star", "legend", "destroy", "overtake", "level", "game")
+
+
+@pytest.mark.parametrize(
+    ("change", "gone"),
+    [
+        ({"enhance_news": False}, {"star", "legend"}),
+        ({"destroy_news": False}, {"destroy"}),
+        ({"achievement_news": False}, {"game"}),
+        ({"luck_shown": False}, set()),
+        ({"enhance_news": True, "achievement_news": True}, set()),
+        (None, {*KINDS}),  # 참여 취소
+    ],
+)
+def test_what_i_switch_off_takes_only_my_lines_here(user_db, change, gone):
+    """대표가 아닌 캐릭터와 뺀 캐릭터의 줄도 함께 지운다 (#348)."""
+    for user, ocid in ((ME, "me"), (FRIEND, "friend")):
+        add_profile(user_db, user)
+        add_characters(user_db, user, ocid)
+        join(user_db, (GUILD, user), (OTHER_GUILD, user))
+    add_characters(user_db, ME, "alt")
+    add_characters(user_db, ME, "out", excluded=True)
+    insert(  # 채널이 없으면 취소할 때 서버의 줄을 모두 버린다
+        user_db,
+        "channel_settings",
+        [{"guild_id": GUILD, "channel_id": GUILD, "news_alert": True}],
+    )
+    ocids = ("me", "alt", "out", "friend")
+    lines = {
+        (guild, ocid, kind)
+        for guild in (GUILD, OTHER_GUILD)
+        for ocid in ocids
+        for kind in KINDS
+    }
+
+    async def work(sf):
+        for guild in (GUILD, OTHER_GUILD):
+            feats = [Feat(Realm.MAIN, o, kind) for o in ocids for kind in KINDS]
+            await service.add_overflow(sf, guild, feats, ELEVEN)
+        if change is None:
+            await service.leave(sf, GUILD, ME)
+        else:
+            await service.set_history_news(sf, GUILD, ME, **change)
+
+    bot(user_db, work)
+    left = set(fetch(user_db, "SELECT guild_id, ocid, kind FROM news_pending"))
+    assert lines - left == {(GUILD, o, kind) for o in ocids[:3] for kind in gone}
 
 
 # ── 잡 ──────────────────────────────────────────────────────────────────────
@@ -196,9 +251,9 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
+        async def send(**message):
             await asyncio.sleep(0.05)
-            self.sent += [f"{e.title}\n{e.description}" for e in embeds]
+            self.sent += ["\n".join(news) for news in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 
@@ -239,7 +294,9 @@ def town(user_db, monkeypatch):
         clock[0], discord = now, Discord()
 
         async def go(sf):
-            deps = SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
+            deps = SimpleNamespace(
+                config=CONFIG, session_factory=sf, nexon=nexon, cipher=CIPHER
+            )
             job = "news", broadcast.run_news_job, discord, deps
             await asyncio.gather(_run_once(*job), _run_once(*job))
 
@@ -265,8 +322,8 @@ def test_spilled_news_arrive_once_across_restarts_and_two_bots(town):
 
     ten = ELEVEN.replace(hour=10) + DAY
     [daily] = town.run(ten)
-    title, first, line = daily.split("\n")
-    assert (title, first) == ("오늘의 소식", "친구 1명의 소식을 모았어요")
+    title, line = daily.split("\n")
+    assert title == "친구 1명의 소식을 모았어요"
     assert line == f"별명{FRIEND} 님: 22성 성공 2번"
     assert town.run(ten + QUARTER) == town.run(ten + DAY) == []
     assert fetch(town.url, PENDING) == []
@@ -298,3 +355,28 @@ def test_nothing_goes_out_after_a_change_of_mind(town, how):
     bot(town.url, change)
     assert town.run(ELEVEN.replace(hour=10) + DAY) == []
     assert fetch(town.url, PENDING) == []
+
+
+@pytest.mark.parametrize("how", ["껐다 켰다", "취소하고 다시 참여했다"])
+def test_coming_back_before_ten_does_not_bring_back_what_was_caught(
+    town, monkeypatch, how
+):
+    """전에 이룬 것은 올리지 않는다고 동의 화면에 적혀 있다 (#348)."""
+    config = SimpleNamespace(card_motion=True, game_achievements=True)
+    monkeypatch.setitem(globals(), "CONFIG", config)
+    feats = [Feat(Realm.MAIN, f"o{user}", "game", id="꿈깨") for user in (ME, FRIEND)]
+
+    async def change(sf):
+        for user in (ME, FRIEND):
+            await service.set_history_news(sf, GUILD, user, achievement_news=True)
+        await service.add_overflow(sf, GUILD, feats, ELEVEN)
+        if how == "껐다 켰다":
+            for on in (False, True):
+                await service.set_history_news(sf, GUILD, FRIEND, achievement_news=on)
+        else:
+            await service.leave(sf, GUILD, FRIEND)
+            await service.join(sf, GUILD, FRIEND, achievements=True)
+
+    bot(town.url, change)
+    [daily] = town.run(ELEVEN.replace(hour=10) + DAY)
+    assert daily.startswith(f"별명{ME} 님 ") and f"별명{FRIEND}" not in daily

@@ -126,6 +126,57 @@ def test_compare_warm_takes_only_zero_or_one(value):
     assert exc.value.invalid == ["COMPARE_WARM"]
 
 
+# ── CARD_MOTION (#295) ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, True), ("", True), ("1", True), ("0", False)]
+)
+def test_card_motion_is_on_unless_zero(value, expected):
+    env = _VALID if value is None else {**_VALID, "CARD_MOTION": value}
+    assert Config.from_env(env).card_motion is expected
+
+
+def test_card_motion_takes_only_zero_or_one():
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, "CARD_MOTION": "off"})
+    assert exc.value.invalid == ["CARD_MOTION"]
+
+
+# ── GAME_ACHIEVEMENTS (#309) ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, True), ("", True), ("1", True), ("0", False)]
+)
+def test_game_achievements_are_on_unless_zero(value, expected):
+    env = _VALID if value is None else {**_VALID, "GAME_ACHIEVEMENTS": value}
+    assert Config.from_env(env).game_achievements is expected
+
+
+def test_game_achievements_take_only_zero_or_one():
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, "GAME_ACHIEVEMENTS": "off"})
+    assert exc.value.invalid == ["GAME_ACHIEVEMENTS"]
+
+
+# ── RENEWAL_NOTICE (#275) ────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, False), ("", False), ("1", True), ("0", False)]
+)
+def test_renewal_notice_is_off_unless_one(value, expected):
+    env = _VALID if value is None else {**_VALID, "RENEWAL_NOTICE": value}
+    assert Config.from_env(env).renewal_notice is expected
+
+
+def test_renewal_notice_takes_only_zero_or_one():
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, "RENEWAL_NOTICE": "on"})
+    assert exc.value.invalid == ["RENEWAL_NOTICE"]
+
+
 async def test_build_deps_injects_nexon_throttle():
     # 조립부(main.build_deps)가 NEXON_THROTTLE 을 NexonClient 앱 키 버킷 간격으로 주입.
     from cryptography.fernet import Fernet

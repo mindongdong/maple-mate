@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import io
+import math
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from .tokens import COLOR, PX, RGB
 
@@ -17,6 +18,7 @@ IMG_BG = COLOR["bg"]
 PANEL = COLOR["panel"]
 TILE = COLOR["tile"]  # 패널 안의 어두운 칸
 LINE = COLOR["line"]
+STAND = COLOR["stand"]  # 1위가 아닌 단상
 NAME = COLOR["name"]
 TEXT = COLOR["text"]
 MUTED = COLOR["muted"]
@@ -33,6 +35,8 @@ SIZE_BODY = PX["size-body"]
 SIZE_TITLE = PX["size-title"]
 SIZE_NAME = PX["size-name"]
 SIZE_HERO = PX["size-hero"]
+SIZE_VALUE = PX["size-value"]
+SIZE_MOMENT = PX["size-moment"]
 WIDTH = PX["width"]
 _PILL_PAD = PX["space-2"]  # 알약 안쪽 위아래
 BADGE_ROW = SIZE_NOTE + _PILL_PAD * 2 + PX["space-3"]  # 표시 알약과 그 아래 여백
@@ -109,6 +113,34 @@ def foot_y(image: Image.Image, half: int) -> int:
     return box[3] if box else 0
 
 
+def fade_sides(image: Image.Image, half: int) -> Image.Image:
+    """좌우 half 폭을 넘는 그림(날개, 긴 머리)의 양 끝 10px(원본)을 점점 투명하게. 자른 자국이 남지 않는다.
+
+    빈 그림은 `load_character` 가 거른다.
+    """
+    left, _, right, _ = image.getbbox()
+    start, end, reach = _BODY_X - half, _BODY_X + half, 10
+    alpha = Image.new("L", (image.width, 1), 255)
+    draw = ImageDraw.Draw(alpha)
+    for i in range(reach):
+        if left < start:
+            draw.point((start + i, 0), 255 * i // reach)
+        if right > end:
+            draw.point((end - 1 - i, 0), 255 * i // reach)
+    faded = image.copy()
+    alpha = alpha.resize(image.size)
+    faded.putalpha(ImageChops.multiply(image.getchannel("A"), alpha))
+    return faded
+
+
+def round_mask(r: float) -> Image.Image:
+    """반지름 r(논리 픽셀)의 동그라미만 옮겨 붙이는 마스크. 팔레트 그림에도 쓰게 가장자리가 칼같다."""
+    side = round(r * SCALE) * 2
+    mask = Image.new("L", (side, side))
+    ImageDraw.Draw(mask).ellipse((0, 0, side - 1, side - 1), fill=255)
+    return mask
+
+
 class Canvas:
     def __init__(self, width: int, height: int, background: RGB = PANEL) -> None:
         self.image = Image.new("RGB", (width * SCALE, height * SCALE), background)
@@ -133,6 +165,67 @@ class Canvas:
     def dot(self, x, y, r, fill) -> None:
         self.draw.ellipse([v * SCALE for v in (x - r, y - r, x + r, y + r)], fill=fill)
 
+    def star(self, cx, cy, r, fill) -> None:
+        """다섯 갈래 별. 꺼진 별은 `LINE` 으로 그린다."""
+        self.draw.polygon(
+            [
+                (
+                    (cx + reach * math.sin(i * math.pi / 5)) * SCALE,
+                    (cy - reach * math.cos(i * math.pi / 5)) * SCALE,
+                )
+                for i, reach in enumerate((r, r * 0.45) * 5)
+            ],
+            fill=fill,
+        )
+
+    def arrow_down(self, cx, y, fill) -> None:
+        """아래로 향한 작은 세모. 폭 22, 높이 12."""
+        points = ((cx - 11, y), (cx + 11, y), (cx, y + 12))
+        self.draw.polygon([(px * SCALE, py * SCALE) for px, py in points], fill=fill)
+
+    def curve(
+        self, points, width, fill, *, base=None, shade=None, dots=(), rim=PANEL
+    ) -> None:
+        """계단 없이 매끈한 꺾은선. base 를 주면 선에서 base 까지 shade 로 채운다.
+
+        dots 는 선 위의 점 (x, y, 반지름). 두께 2의 rim 색 테두리를 두른다.
+        """
+        fine = 2  # 이만큼 더 크게 그려 줄인다
+        reach = max([width, *(r + 2 for *_, r in dots)]) + 1
+        xs = [x for x, *_ in (*points, *dots)]
+        ys = [y for _, y, *_ in (*points, *dots)] + ([base] if base else [])
+        box = (
+            max(0, math.floor((min(xs) - reach) * SCALE)),
+            max(0, math.floor((min(ys) - reach) * SCALE)),
+            min(self.image.width, math.ceil((max(xs) + reach) * SCALE)),
+            min(self.image.height, math.ceil((max(ys) + reach) * SCALE)),
+        )
+        part = self.image.crop(box)
+        part = part.resize(
+            (part.width * fine, part.height * fine), Image.Resampling.NEAREST
+        )
+        draw = ImageDraw.Draw(part)
+
+        def at(x, y):
+            return (x * SCALE - box[0]) * fine, (y * SCALE - box[1]) * fine
+
+        def dot(x, y, r, color):
+            (cx, cy), r = at(x, y), r * SCALE * fine
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+
+        line = [at(*point) for point in points]
+        if len(line) > 1:
+            if base:
+                ends = at(points[-1][0], base), at(points[0][0], base)
+                draw.polygon([*line, *ends], fill=shade)
+            draw.line(line, fill=fill, width=width * SCALE * fine, joint="curve")
+        for point in (points[0], points[-1]):
+            dot(*point, width / 2, fill)
+        for x, y, r in dots:
+            dot(x, y, r + 2, rim)
+            dot(x, y, r, fill)
+        self.image.paste(part.reduce(fine), box[:2])
+
     def width(self, text: str, size: int, bold: bool) -> float:
         return self.draw.textlength(text, font=self.font(size, bold)) / SCALE
 
@@ -144,6 +237,19 @@ class Canvas:
             fill=fill,
             anchor=anchor,
         )
+
+    def outlined(self, x, y, text, size, fill, *, anchor="ma") -> None:
+        """카드 바탕색 테두리를 두른 굵은 글. 캐릭터가 뒤로 지나가도 읽힌다."""
+        self.draw.text(
+            (x * SCALE, y * SCALE),
+            text,
+            font=self.font(size, True),
+            fill=PANEL,
+            anchor=anchor,
+            stroke_width=3 * SCALE,
+            stroke_fill=PANEL,
+        )
+        self.text(x, y, text, size, fill, bold=True, anchor=anchor)
 
     def printable(self, text: str) -> str:
         """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다.

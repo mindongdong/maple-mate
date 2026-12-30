@@ -426,6 +426,10 @@ class NexonClient:
             count,
         )
 
+    async def user_achievement(self, api_key: str) -> dict:
+        """개인 키로 그 계정이 지금까지 이룬 메이플 업적 전부(1콜, docs/api/character.md)."""
+        return await self._request("maplestory/v1/user/achievement", api_key=api_key)
+
     # ── Phase 2 스펙류 (앱 키 + ocid, date 무지정=최신 ready) ──────────────
     #
     # Spike 0(handoff §3.1): "1AM 이후 D-1" 경계는 soft. 봇은 D-1 을 직접 계산해

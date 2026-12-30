@@ -11,6 +11,7 @@ from maple_mate.leaderboard.broadcast import run_exp_snapshot_job
 from maple_mate.news import daily
 from maple_mate.news.broadcast import run_news_job
 
+from ..news_helpers import CONFIG, news_in
 from .helpers import bot, fetch, insert
 from .test_accounts import add_characters, add_profile, join
 
@@ -49,8 +50,8 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
-            self.sent[channel_id] += [f"{e.title}\n{e.description}" for e in embeds]
+        async def send(**message):
+            self.sent[channel_id] += ["\n".join(news) for news in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 
@@ -83,7 +84,7 @@ def test_one_fetch_and_news_in_every_server_i_joined(two_guilds, monkeypatch):
         bot(
             two_guilds,
             lambda sf: run_news_job(
-                discord, SimpleNamespace(session_factory=sf, nexon=nexon)
+                discord, SimpleNamespace(config=CONFIG, session_factory=sf, nexon=nexon)
             ),
         )
         assert nexon.calls == {"me": 1, "friend": 1, "here": 1}
@@ -119,7 +120,7 @@ def test_exp_is_recorded_once_no_matter_how_many_servers(two_guilds):
     bot(
         two_guilds,
         lambda sf: run_exp_snapshot_job(
-            None, SimpleNamespace(session_factory=sf, nexon=nexon)
+            None, SimpleNamespace(config=CONFIG, session_factory=sf, nexon=nexon)
         ),
     )
     # 두 서버에 참여한 사람과 한 서버에만 참여한 사람의 조회 수가 같다

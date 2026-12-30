@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from maple_mate.compare import data, warm
+from maple_mate.compare.context import Context
 from maple_mate.nexon.client import NexonClient
+from maple_mate.registration.realm import Realm
+
+from .compare_helpers import Click
 
 _LATENCY = 0.1  # 가짜 넥슨 응답 지연
 _APP_THROTTLE = 0.05  # 앱 키 간격(시뮬용 — 실값 0.25 면 테스트가 5초+)
@@ -85,3 +91,21 @@ async def test_spec_commands_complete_while_cold_history_runs():
     spec_last = max(spec_done) - t0
     assert spec_last < 2.0
     assert spec_last < total - 0.2  # 스펙류 완료 시점에 cold 는 아직 진행 중
+
+
+async def test_twenty_people_open_their_items_without_a_call(server):
+    """미리 받기는 한 명에 15번 그대로이고(길드가 저마다 다르다), 모두가 `아이템` 을 열어도 0번이다."""
+    server.fill(20)
+    await warm.run_warm_job(SimpleNamespace(guilds=[server.guild]), server.deps)
+    assert server.nexon.total == 20 * 15
+    people = await data.participants(server.deps, server.guild)
+    loaded = await asyncio.gather(
+        *(
+            data.load(
+                Context(server.deps, Click(server, uid), people, Realm.MAIN), "item", 10
+            )
+            for uid in range(1, 21)
+        )
+    )
+    assert all(len(one.values) == 20 for one in loaded)
+    assert server.nexon.total == 20 * 15

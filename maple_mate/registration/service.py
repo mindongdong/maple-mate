@@ -40,6 +40,7 @@ from ..news.models import (
     GuildWelcome,
     NewsBest,
     NewsEnhanceMark,
+    NewsGameAchievement,
     NewsMember,
     NewsPairState,
     NewsPending,
@@ -47,7 +48,13 @@ from ..news.models import (
 )
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
-from ..notification.models import NoticeState, UserDmBlock, UserNotification
+from ..notification.models import (
+    APART_KEY,
+    NoticeState,
+    UserDmBlock,
+    UserNotification,
+)
+from ..notification.service import lock_marks
 from ..scheduler.models import ALERTED_KEY, UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from . import legacy
@@ -135,7 +142,7 @@ async def register_key(
     """개인 키 등록·교체. 유효성 검증 + Fernet 암호화 → user_profile upsert(키만).
 
     무효 표시와 키 통합 안내 표시를 지운다. 다른 키면 등록 시각을 새로 적고, 이전 키의 이력 캐시와
-    강화 소식이 어디까지 봤는지를 지운다.
+    강화 소식이 어디까지 봤는지, 이룬 메이플 업적을 지운다.
     """
     api_key_encrypted, err = await verify_and_encrypt_key(nexon, cipher, api_key)
     if api_key_encrypted is None:
@@ -157,11 +164,10 @@ async def register_key(
         }
         if old is None or _account_key(cipher, old) != account_key:
             values["key_registered_at"] = func.now()
-            await session.execute(
-                delete(NewsEnhanceMark).where(
-                    NewsEnhanceMark.discord_user_id == discord_user_id
+            for table in (NewsEnhanceMark, NewsGameAchievement):
+                await session.execute(
+                    delete(table).where(table.discord_user_id == discord_user_id)
                 )
-            )
         await session.execute(
             update(UserProfile)
             .where(UserProfile.discord_user_id == discord_user_id)
@@ -430,6 +436,7 @@ async def reset_representative(
 _OWNED = (
     NewsMember,
     NewsEnhanceMark,
+    NewsGameAchievement,
     GuildWelcome,
     UserNotification,
     UserDmBlock,
@@ -445,6 +452,8 @@ async def has_saved_data(
 ) -> bool:
     """이 유저에게 지울 것이 있는지. 키 없이 캐릭터나 알림만 있는 유저도 참이다."""
     found = [exists().where(t.discord_user_id == discord_user_id) for t in _OWNED]
+    apart = f"{APART_KEY}{discord_user_id}"  # 알림을 모두 꺼도 남는다
+    found.append(exists().where(NoticeState.category == apart))
     async with session_factory() as session:
         return bool(await session.scalar(select(or_(*found))))
 
@@ -470,7 +479,7 @@ async def delete_user(
     """키 삭제 — 이 유저의 모든 것을 한 트랜잭션에서 지운다(ADR-0035 결정 5). 키가 있었으면 True.
 
     유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값,
-    보낼 줄(남의 줄에 적힌 상대도), 강화 소식과 스케줄러 알림의 표시, 이력 캐시,
+    보낼 줄(남의 줄에 적힌 상대도), 강화 소식과 알림의 표시, 이력 캐시,
     보관 중인 서버별 테이블의 행이다.
     다시 등록하면 새 유저다.
     """
@@ -480,6 +489,7 @@ async def delete_user(
         NewsMember.discord_user_id == discord_user_id
     )
     async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
         had_key = profile is not None and profile.api_key_encrypted is not None
         await _forget_history(session, cipher, discord_user_id)
@@ -497,9 +507,9 @@ async def delete_user(
         for table in (NewsBest, NewsPending):
             await session.execute(delete(table).where(table.ocid.in_(ocids)))
         await _forget_rival(session, list(await session.scalars(ocids)))
-        alerted = f"{ALERTED_KEY}{discord_user_id}"
+        marks = [f"{key}{discord_user_id}" for key in (ALERTED_KEY, APART_KEY)]
         await session.execute(
-            delete(NoticeState).where(NoticeState.category == alerted)
+            delete(NoticeState).where(NoticeState.category.in_(marks))
         )
         for table in _OWNED:
             await session.execute(
@@ -808,6 +818,17 @@ async def get_all_character_targets(
     async with session_factory() as session:
         chars = (await session.execute(stmt)).scalars().all()
     return _all_character_targets(chars)
+
+
+async def get_representatives(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> list[Target]:
+    """어느 서버든 참여한 사람의 월드별 대표 캐릭터. 여러 서버에 참여해도 한 번이다."""
+    return [
+        target
+        for realm in Realm
+        for target in await _representatives(session_factory, participants(), realm)
+    ]
 
 
 async def refresh_ocid(

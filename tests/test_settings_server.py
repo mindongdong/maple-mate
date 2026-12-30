@@ -10,7 +10,8 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.news import service
+from maple_mate.bot.embeds import Mate
+from maple_mate.news import newcomer, service
 from maple_mate.notification import service as notification
 from maple_mate.settings import server
 
@@ -111,13 +112,29 @@ def fresh_cooldown():
         cooldown._buckets.clear()
 
 
+@pytest.fixture(autouse=True)
+def opened(monkeypatch) -> list[list[str]]:
+    """채널의 첫 글(#286)을 부른 때까지 누른 사람에게 간 답. 글은 `test_news_newcomer.py` 가 본다."""
+    calls: list[list[str]] = []
+
+    async def open_channel(deps, interaction):
+        calls.append([name for name, _ in interaction.log])
+
+    monkeypatch.setattr(newcomer, "open_channel", open_channel)
+    return calls
+
+
 @pytest.fixture
 def saved(monkeypatch) -> list[tuple]:
     calls: list[tuple] = []
 
+    async def enabled_channels(session_factory, guild_id):
+        return [call[1:] for call in calls]
+
     async def enable_channel(session_factory, guild_id, channel_id):
         calls.append((session_factory, guild_id, channel_id))
 
+    monkeypatch.setattr(service, "enabled_channels", enabled_channels)
     monkeypatch.setattr(service, "enable_channel", enable_channel)
     return calls
 
@@ -165,6 +182,7 @@ async def test_the_missing_permission_is_named_and_nothing_is_saved(saved, name,
         "권한을 추가한 뒤 다시 골라 주세요"
     )
     assert ids == [NEWS]
+    assert clicked.log[-1][1]["embed"].thumbnail.url == Mate.STUCK.value
 
 
 async def test_all_missing_permissions_are_named_together(saved):
@@ -195,7 +213,10 @@ async def test_a_click_in_a_dm_is_ignored(saved):
     assert not clicked.log and not saved
 
 
-@pytest.mark.parametrize("custom_id", ["mm:server", "mm:server:news:1", "mm:me"])
+@pytest.mark.parametrize(
+    "custom_id",
+    ["mm:server", "mm:server:news:1", "mm:server:graph", "mm:server:graph:x", "mm:me"],
+)
 async def test_other_buttons_are_left_alone(saved, custom_id):
     clicked = await _pick(make_guild(Channel(100)), "100", custom_id=custom_id)
     assert not clicked.log and not saved
@@ -225,7 +246,7 @@ async def test_two_seconds_between_picks(saved):
     assert len(saved) == 3
 
 
-async def test_a_failed_save_can_be_tried_again(monkeypatch):
+async def test_a_failed_save_can_be_tried_again(saved, monkeypatch):
     async def enable_channel(*args):
         raise RuntimeError("DB")
 
@@ -265,16 +286,17 @@ async def test_the_bot_routes_the_menu_here(saved):
 # ── 서버 설정 칸 (#111) ─────────────────────────────────────────────────────
 
 HOME, NOTICE, SUNDAY = "mm:server:home", "mm:server:notice", "mm:server:sunday"
+GRAPH = "mm:server:graph"
 
 
 @pytest.fixture
 def places(monkeypatch) -> dict[str, list[int]]:
     """종류 → 켜진 채널. `stopped` 가 있으면 참여자만 보던 방식으로, `closed` 가 있으면
-    글을 쓸 수 없어 멈춘 서버다."""
+    글을 쓸 수 없어 멈춘 서버다. `quiet` 가 있으면 주간 경험치 그래프를 껐다."""
     places: dict[str, list[int]] = {"news": [100], "notice": [], "sunday": []}
 
     async def enabled_channels(sf, guild_id):
-        return [(guild_id, channel) for channel in places["news"]]
+        return [(guild_id, channel) for channel in places["news"] or ()]
 
     async def needs_channel(sf, guild_id):
         return "stopped" in places
@@ -298,8 +320,20 @@ def places(monkeypatch) -> dict[str, list[int]]:
         assert guild_id == GUILD_ID
         places[kind] = [channel_id] if channel_id else []
 
+    async def graph_state(sf, guild_id):
+        assert guild_id == GUILD_ID
+        return "quiet" not in places, None
+
+    async def set_graph(sf, guild_id, on):
+        assert guild_id == GUILD_ID
+        places.pop("quiet", None)
+        if not on:
+            places["quiet"] = []
+
     for fake in (
         enabled_channels,
+        graph_state,
+        set_graph,
         needs_channel,
         is_stopped,
         enable_channel,
@@ -325,7 +359,10 @@ async def test_the_panel_shows_each_kind_and_its_channel(places):
     guild = make_guild(Channel(100), Channel(200))
     clicked = await _pick(guild, custom_id=HOME, ephemeral=True)
     how, text, ids = clicked.answer
-    assert how == "change" and ids == [NEWS, NOTICE, SUNDAY, "mm:me:home"]
+    assert how == "change" and ids == [
+        *(NEWS, NOTICE, SUNDAY),
+        *(f"{GRAPH}:off", "mm:me:home"),
+    ]
     assert clicked.log[0][1]["embed"].title == "채널에 올릴 소식"
     assert text == (
         "채널을 비우면 보내지 않아요\n\n"
@@ -339,6 +376,26 @@ async def test_the_panel_shows_each_kind_and_its_channel(places):
         "썬데이 채널",
     ]
     assert {(m.min_values, m.max_values) for m in menus} == {(0, 1)}
+
+
+def _graph(clicked: Pick) -> tuple[str, str, discord.ButtonStyle]:
+    """주간 경험치 그래프 버튼의 (글, custom_id, 색)."""
+    ((_, message),) = clicked.log
+    [button] = [i for i in message["view"].children if i.custom_id.startswith(GRAPH)]
+    return button.label, button.custom_id, button.style
+
+
+async def test_the_weekly_graph_is_on_until_a_manager_turns_it_off(places):
+    guild = make_guild(Channel(100))
+    on = ("주간 경험치 그래프 켜짐", f"{GRAPH}:off", discord.ButtonStyle.success)
+    off = ("주간 경험치 그래프 꺼짐", f"{GRAPH}:on", discord.ButtonStyle.secondary)
+    opened = await _pick(guild, custom_id=HOME, ephemeral=True)
+    assert _graph(opened) == on
+    # 적힌 값이 된다. 두 번 눌러도 같다
+    for button, shown in ((on[1], off), (on[1], off), (off[1], on)):
+        clicked = await _pick(guild, custom_id=button, ephemeral=True)
+        assert clicked.answer[0] == "change" and _graph(clicked) == shown
+    assert places["news"] == [100]
 
 
 async def test_every_old_channel_is_shown_and_none_is_preselected(places):
@@ -365,7 +422,10 @@ async def test_a_manager_changes_one_kind_and_stays_in_the_panel(places, kind):
     assert places == before | {kind: []}
 
 
-@pytest.mark.parametrize("custom_id", [HOME, NEWS, NOTICE, SUNDAY])
+@pytest.mark.parametrize(
+    "custom_id",
+    [HOME, NEWS, NOTICE, SUNDAY, f"{GRAPH}:on", f"{GRAPH}:off", "mm:server:quiet"],
+)
 @pytest.mark.parametrize("values", [("200",), ()], ids=["고름", "비움"])
 async def test_the_panel_is_for_managers_only(places, custom_id, values):
     before = dict(places)
@@ -392,6 +452,57 @@ async def test_a_refused_channel_can_be_picked_again(places, custom_id, value, r
     clicked = await _pick(guild, value, custom_id=custom_id, ephemeral=True)
     assert places == before
     assert reason in clicked.answer[1] and clicked.answer[2] == [custom_id, HOME]
+
+
+# ── 소식 없이 쓰기와 채널의 첫 글 (#273, #286) ──────────────────────────────
+
+QUIET = "mm:server:quiet"
+
+
+@pytest.mark.parametrize("before", [None, "stopped", "closed"])
+async def test_a_manager_can_go_without_the_news(places, opened, before):
+    """채널을 고르지 않은 서버, 참여자만 보던 서버, 글을 쓸 수 없어 멈춘 서버."""
+    places["news"] = None  # 끄면 빈 목록이 된다
+    if before:
+        places[before] = []
+    clicked = await _pick(make_guild(), custom_id=QUIET, ephemeral=True)
+    assert clicked.answer == (
+        "change",
+        "소식은 올리지 않을게요. 서버 설정에서 언제든 켤 수 있어요",
+        [HOME],
+    )
+    [button] = clicked.log[0][1]["view"].children
+    assert button.label == "서버 설정"
+    assert places["news"] == [] and opened == []
+
+
+async def test_a_late_quiet_does_not_turn_off_a_channel_picked_since(places, opened):
+    """안내를 받은 뒤 다른 관리자가 채널을 골랐다. 끄지 않고 지금 설정을 보여 준다 (#348)."""
+    guild = make_guild(Channel(100))
+    clicked = await _pick(guild, custom_id=QUIET, ephemeral=True)
+    assert places["news"] == [100] and opened == []
+    shown = await _pick(guild, custom_id=HOME, ephemeral=True)
+    assert clicked.answer == shown.answer and _chosen(clicked)[NEWS] == [100]
+
+
+@pytest.mark.parametrize("ephemeral", [True, False], ids=["안내", "환영 메시지"])
+async def test_the_first_post_follows_the_answer(places, opened, ephemeral):
+    places |= {"news": [], "closed": []}  # 멈췄던 서버도 켜진 채널이 없던 서버다
+    guild = make_guild(Channel(100), Channel(200))
+    clicked = await _pick(guild, "100", custom_id=NEWS, ephemeral=ephemeral)
+    assert places["news"] == [100] and len(clicked.log) == 1
+    assert opened == [["change" if ephemeral else "send"]]
+    await _pick(guild, "200", custom_id=NEWS, ephemeral=ephemeral, at=3)  # 채널만 바꿈
+    assert places["news"] == [200] and len(opened) == 1
+
+
+async def test_only_the_news_channel_has_a_first_post(places, opened):
+    places["news"] = []
+    guild = make_guild(Channel(100))
+    for menu in (NOTICE, SUNDAY):
+        await _pick(guild, "100", custom_id=menu, ephemeral=True)
+    await _pick(guild, "100", custom_id=NEWS, ephemeral=True, manager=False)
+    assert places["news"] == [] and opened == []
 
 
 async def test_three_menus_can_be_picked_in_a_row(places):

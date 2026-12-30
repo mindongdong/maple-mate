@@ -6,6 +6,7 @@ DB 까지 이은 흐름은 `tests/db/test_onboarding.py` 가 본다.
 from __future__ import annotations
 
 import logging
+import re
 from types import SimpleNamespace
 
 import discord
@@ -15,6 +16,7 @@ from cryptography.fernet import Fernet
 
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.database.core import make_engine, make_session_factory
 from maple_mate.nexon.client import NexonClient
 from maple_mate.onboarding import start
@@ -31,6 +33,8 @@ from .compare_helpers import GUILD_ID, Click, custom_ids, files, labels
 
 KEY = "live_fake0key0for0tests"
 REJECTED = f"{texts.START_KEY_REJECTED}\n{texts.START_KEY_RECOPY}"
+HOW = "https://maplemate.site/getting-started#api-key"
+DEAD = f"{texts.KEY_DEAD_TITLE}\n{texts.KEY_DEAD_GUIDE}"
 ME = 9
 
 
@@ -55,6 +59,20 @@ class Start(Click):
             await record(**kwargs)
 
         return call
+
+    @property
+    def result(self) -> dict:
+        """마지막 화면. 그 뒤에 따로 온 안내는 `after` 다."""
+        filled = {"send", "change", "edit"}
+        shown = [kwargs for name, kwargs in self.log if name in filled]
+        return shown[-1] if shown else super().result
+
+    @property
+    def after(self) -> list[dict]:
+        """화면 뒤에 본인에게만 온 안내."""
+        told = [kwargs for name, kwargs in self.log if name == "followup"]
+        assert all(kwargs["ephemeral"] is True for kwargs in told)
+        return told
 
     async def _modal(self, modal):
         assert not self.log and not self.modals
@@ -146,7 +164,7 @@ class Account:
         async def has_personal_key(session_factory, user_id):
             return user_id in server.has_key
 
-        async def scheduler_home(deps, user_id, *, fresh=False):
+        async def scheduler_home(deps, user_id, *, bot, fresh=False):
             """내용은 test_scheduler_home 이 본다."""
             if self.home_fails:
                 raise RuntimeError
@@ -154,8 +172,9 @@ class Account:
             refresh = home.button("새로고침", home.REFRESH_ID)
             return home.Screen(discord.Embed(), [refresh], b"png")
 
-        async def join(session_factory, guild_id, user_id):
+        async def join(session_factory, guild_id, user_id, *, achievements):
             self.joined.append((guild_id, user_id))
+            self.achievements = achievements
             server.join(user_id, 90_000_000)
 
         monkeypatch.setattr(service, "register_key", register_key)
@@ -220,6 +239,14 @@ def _text(message: dict) -> str:
     return "\n".join(filter(None, [embed.title, embed.description]))
 
 
+def _fields(message: dict) -> dict[str, str]:
+    return {field.name: field.value for field in message["embed"].fields}
+
+
+def _links(message: dict) -> list[tuple[str, str]]:
+    return [(b.label, b.url) for b in message["view"].children if b.url]
+
+
 # ── 한 흐름 ─────────────────────────────────────────────────────────────────
 
 
@@ -227,7 +254,7 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     server.fill(2)
     guide = await _press(server, start.OPEN_ID)
     assert guide.steps == ["change"]
-    assert labels(guide.result) == ["API 키 입력", "키 발급하러 가기", "내 설정"]
+    assert labels(guide.result) == ["API 키 입력", "키 발급 방법", "내 설정"]
 
     asked = await _press(server, start.KEY_ID)
     assert asked.log == [] and isinstance(asked.modals[0], start.KeyModal)
@@ -250,23 +277,67 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
 
     joined = await _press(server, start.JOIN_ID)
     assert account.joined == [(GUILD_ID, ME)]
-    assert joined.steps == ["change", "edit"]
+    assert joined.steps == ["change", "edit", "followup"]
     assert [f.filename for f in files(joined.result)][0].startswith("compare.")
     assert custom_ids(joined.result)["전투력"] == "mm:compare:power:main"
 
 
-async def test_consent_says_that_enhancement_results_are_posted(server, account):
+@pytest.mark.parametrize(
+    ("part", "words"),
+    [
+        # 무엇이: 처리방침의 `밖으로 나가는 것` 과 같다
+        ("비교", ["별명", "대표 캐릭터", "나도 친구를 볼 수"]),
+        ("비교", ["레벨", "경험치", "전투력", "별·추옵·작·잠재"]),
+        ("비교", ["계정 전체", "최근 7일 강화 운", "스타포스"]),
+        ("소식", ["참여 인사", "순위", "레벨업과 새 기록", "강화 성공과 파괴"]),
+        ("소식", ["대표가 아닌", "레전드리는 몇 번 만에"]),
+        ("메이플 업적", ["보스 첫 격파와 1인 격파", "해방", "새로 이루면 알려요"]),
+        ("메이플 업적", ["내 메이플 계정에서", "전에 이룬 것은 올리지 않고"]),
+        ("메이플 업적", ["업적 소식을 켠 친구 중 몇 번째인지도"]),
+        ("메이플 업적", ["업적 소식은 내 설정에서 끌 수 있어요"]),
+        ("끄기", ["강화 운과", "강화 성공·파괴 소식", "내 설정에서 끌 수 있어요"]),
+    ],
+)
+async def test_consent_says_what_the_others_will_see(server, account, part, words):
     server.has_key.add(ME)
-    text = _text((await _press(server, start.OPEN_ID)).result)
-    assert "강화 성공과 파괴도 올라가" in text and "내 설정에서 끌 수 있어요" in text
+    consent = (await _press(server, start.OPEN_ID)).result
+    assert list(_fields(consent)) == ["비교", "소식", "메이플 업적", "끄기"]
+    assert [word for word in words if word not in _fields(consent)[part]] == []
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_who_did_not_read_about_achievements_joins_with_them_off(
+    server, account, on
+):
+    """`GAME_ACHIEVEMENTS=0` 이면 동의 글에 업적이 없고, 그동안 참여한 사람은 업적 소식이 꺼진 채다."""
+    server.deps.config.game_achievements = on
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    assert ("업적" in str(consent["embed"].to_dict())) is on
+    await _press(server, start.JOIN_ID)
+    assert account.achievements is on
+
+
+async def test_consent_says_who_will_see_it(server, account):
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    assert consent["embed"].title == "이 서버의 비교와 소식에 참여할까요?"
+    assert consent["embed"].description == (
+        "채널에 올라오는 카드와 소식은 참여하지 않은 사람도 볼 수 있어요"
+    )
+    assert "등업" not in str(consent["embed"].to_dict())
+    assert consent["embed"].thumbnail.url is None  # 글이 길어 마스코트를 넣지 않는다
 
 
 async def test_the_guide_has_every_step_to_get_a_key(server, account):
     guide = (await _press(server, start.OPEN_ID)).result
-    text = _text(guide)
-    assert all(f"\n{n}. " in text for n in (1, 2, 3, 4))
-    [link] = [b for b in guide["view"].children if b.url]
-    assert link.url == "https://openapi.nexon.com"
+    outside, here = _fields(guide).items()
+    assert outside[0] == "넥슨 사이트에서 키 발급" and here[0] == "여기에 붙여 넣기"
+    assert re.findall(r"^\d", outside[1], re.M) == ["1", "2", "3"]
+    assert outside[1].endswith("\n\n등록할 때 적을 내용은 키 발급 방법에 있어요")
+    assert here[1] == "4. 복사한 키를 `API 키 입력`에 붙여 넣기"
+    assert _links(guide) == [("키 발급 방법", HOW)]
+    assert guide["embed"].thumbnail.url is None
 
 
 async def test_later_keeps_me_out(server, account):
@@ -305,7 +376,9 @@ async def test_a_public_message_is_never_changed(server, account, step, has_key)
         server.has_key.add(ME)
     click = await _press(server, f"mm:start:{step}", ephemeral=False)
     assert click.steps[0] == "send" and click.log[0][1]["ephemeral"] is True
-    assert set(click.steps[1:]) <= {"edit"}  # 방금 보낸 본인만 보는 메시지
+    # 방금 보낸 본인만 보는 메시지. 참여한 뒤의 안내도 본인만 본다
+    assert set(click.steps[1:]) <= {"edit", "followup"}
+    assert len(click.after) <= 1
 
 
 async def test_old_messages_in_the_flow_lose_their_picture(server, account):
@@ -415,7 +488,7 @@ async def test_a_key_that_was_not_saved(server, account, caplog, key, answer, te
     assert _text(shown) == text
     [again, *links] = shown["view"].children
     assert (again.label, again.custom_id) == ("다시 입력", start.KEY_ID)
-    wanted = ["https://openapi.nexon.com"] if text == REJECTED else []
+    wanted = [HOW] if text == REJECTED else []
     assert [link.url for link in links] == wanted
     assert ME not in server.has_key and account.saved == []
     assert KEY not in caplog.text and KEY not in str(shown["embed"].to_dict())
@@ -569,9 +642,85 @@ async def test_a_comparison_that_fails_after_joining_can_be_retried(server, acco
     server.nexon.fail[f"o{ME}"] = "OPENAPI00001"
     joined = await _press(server, start.JOIN_ID)
     assert account.joined and custom_ids(joined.result) == {"다시 시도": start.JOIN_ID}
+    assert [custom_ids(told) for told in joined.after] == [NEXT]  # 안내는 그대로 온다
     # 입력창 제출에서 이어졌으면 누른 버튼이 없다. 비교의 첫 화면을 다시 연다.
     submitted = await _submit(server)
     assert custom_ids(submitted.result) == {"다시 시도": "mm:retry:compare:power:-"}
+
+
+# ── 참여한 뒤의 안내 (#273, #281) ───────────────────────────────────────────
+
+NEXT = {"DM에서 스케줄러 열기": "mm:sch:open", "내 설정": "mm:me:home"}
+SCHEDULER = (
+    "DM의 스케줄러에서 내 모든 캐릭터의 남은 일일·주간·보스를 한 화면으로 볼 수 있어요."
+    " 알림을 켜면 매일 챙겨 드려요"
+)
+SETTINGS = (
+    "대표 캐릭터, 알림, 참여는 내 설정에서 바꿔요."
+    " 아무나 우클릭하고 앱에서 `메이트 설정`을 골라도 열려요"
+)
+NO_CHANNEL = (
+    "이 서버는 아직 소식을 올릴 채널이 없어요."
+    " 서버 관리 권한이 있는 분이 고르면 소식이 올라와요"
+)
+PICK = {"메뉴": "mm:server:news", "소식 없이 쓰기": "mm:server:quiet"}
+
+
+def _said(message: dict) -> list[str]:
+    return _text(message).split("\n\n")
+
+
+@pytest.mark.parametrize("friends", [0, 2, 8])
+async def test_joining_ends_with_what_to_do_next(server, account, friends):
+    server.fill(friends)
+    server.has_key.add(ME)
+    joined = await _press(server, start.JOIN_ID)
+    [told] = joined.after
+    assert _said(told) == [SCHEDULER, SETTINGS] and custom_ids(told) == NEXT
+    assert told["embed"].thumbnail.url == Mate.CHEER.value
+    styles = [button.style for button in told["view"].children]
+    blue, grey = discord.ButtonStyle.primary, discord.ButtonStyle.secondary
+    assert styles == [blue, grey]
+    assert files(joined.result) and "내 설정" not in labels(joined.result)
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_who_has_the_alert_on_only_hears_about_settings(server, account, on):
+    server.has_key.add(ME)
+    server.alerts[ME] = on
+    [told] = (await _press(server, start.JOIN_ID)).after
+    assert _said(told) == ([SETTINGS] if on else [SCHEDULER, SETTINGS])
+    assert custom_ids(told) == ({"내 설정": "mm:me:home"} if on else NEXT)
+
+
+async def test_without_a_news_channel_a_member_and_a_manager_hear_different_things(
+    server, account
+):
+    server.unset = True
+    server.has_key |= {ME, 30}
+    [told] = (await _press(server, start.JOIN_ID)).after
+    assert _said(told) == [NO_CHANNEL, SCHEDULER, SETTINGS]
+    assert custom_ids(told) == NEXT
+    [told] = (await _press(server, start.JOIN_ID, user_id=30, manager=True)).after
+    assert _text(told) == texts.SERVER_NEWS_UNSET
+    assert custom_ids(told) == PICK  # 안내는 한 장뿐이다
+
+
+async def test_a_member_who_presses_again_hears_nothing(server, account):
+    server.fill(1)
+    server.unset = True
+    server.join(ME, 1)
+    for step in (start.JOIN_ID, start.OPEN_ID):
+        assert (await _press(server, step, manager=True)).after == []
+
+
+async def test_who_closed_the_card_hears_nothing_more(server, account, monkeypatch):
+    async def closed(deps, interaction):
+        raise discord.NotFound(SimpleNamespace(status=404, reason=""), "")
+
+    server.has_key.add(ME)
+    monkeypatch.setattr(start, "after_join", closed)
+    assert (await _press(server, start.JOIN_ID)).after == []
 
 
 # ── 비교에서 오는 길 ────────────────────────────────────────────────────────
@@ -592,7 +741,7 @@ async def test_no_character_notice_fetches_again(server, account):
     from maple_mate.compare import commands as compare
 
     server.has_key.add(ME)
-    await start.join(None, GUILD_ID, ME)
+    await start.join(None, GUILD_ID, ME, achievements=True)
     server.targets[Realm.MAIN].clear()
 
     async def standing(*_):
@@ -610,8 +759,7 @@ async def test_no_character_notice_fetches_again(server, account):
 
 # ── 더는 동작하지 않는 키 (#109) ────────────────────────────────────────────
 
-_AGAIN = {"키 다시 등록": "mm:start:key"}
-_AGAIN_IN_DM = {**_AGAIN, "키 발급 방법": None}
+_AGAIN = {"키 다시 등록": "mm:start:key", "키 발급 방법": None}
 
 
 @pytest.mark.parametrize("custom_id", [start.OPEN_ID, start.JOIN_ID])
@@ -619,8 +767,9 @@ _AGAIN_IN_DM = {**_AGAIN, "키 발급 방법": None}
 async def test_a_dead_key_asks_for_a_new_one(server, account, custom_id, ephemeral):
     account.expire()
     click = await _press(server, custom_id, ephemeral=ephemeral)
-    assert _text(click.result) == texts.KEY_DEAD
+    assert _text(click.result) == DEAD
     assert custom_ids(click.result) == _AGAIN
+    assert _links(click.result) == [("키 발급 방법", HOW)]
     assert click.steps == ["change" if ephemeral else "send"]
     assert ephemeral or click.result["ephemeral"] is True
     assert account.joined == [] and server.nexon.total == 0
@@ -632,7 +781,7 @@ async def test_a_key_that_dies_while_loading_is_not_blamed_on_nexon(server, acco
     opened = await _press(server, start.OPEN_ID)
     submitted = await _submit(server)
     for click in (opened, submitted):
-        assert _text(click.result) == texts.KEY_DEAD
+        assert _text(click.result) == DEAD
         assert custom_ids(click.result) == _AGAIN
 
 
@@ -746,6 +895,7 @@ async def test_a_wrong_key_in_the_bot_dm_can_be_typed_again(server, account):
     rejected = await _in_dm(server, start.SUBMIT_ID)
     assert _text(rejected.result) == REJECTED
     assert custom_ids(rejected.result)["다시 입력"] == start.KEY_ID
+    assert _links(rejected.result) == [("키 발급 방법", HOW)]
     assert ME not in server.has_key and account.homes == []
     account.key_answer = None
     again = await _in_dm(server, start.SUBMIT_ID, at=10)
@@ -769,8 +919,8 @@ async def test_only_a_saved_key_forgets_the_values_at_hand(
 async def test_a_key_that_dies_in_the_bot_dm(server, account):
     account.dies = True
     click = await _in_dm(server, start.SUBMIT_ID)
-    assert _text(click.result) == texts.KEY_DEAD
-    assert custom_ids(click.result) == _AGAIN_IN_DM
+    assert _text(click.result) == DEAD
+    assert custom_ids(click.result) == _AGAIN
 
 
 async def test_without_characters_the_bot_dm_says_why(server, account):

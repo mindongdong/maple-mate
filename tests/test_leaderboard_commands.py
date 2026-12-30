@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from types import SimpleNamespace
 
+from maple_mate.bot.canvas import NEUTRAL
 from maple_mate.leaderboard import broadcast
 from maple_mate.leaderboard.broadcast import _footer_text
 from maple_mate.registration.service import Target
@@ -23,9 +24,7 @@ def _target(user_id: int, nickname: str, ocid: str) -> Target:
 async def _build(targets: list[Target], **kwargs):
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     labels = {t.ocid: t.nickname for t in targets}
-    return await broadcast.build_targets_payload(
-        deps, targets, labels=labels, title="내 캐릭터 레벨", **kwargs
-    )
+    return await broadcast.build_targets_payload(deps, targets, labels=labels, **kwargs)
 
 
 def test_footer_label_says_today_current():
@@ -74,8 +73,8 @@ def _single_target_payload_patches(monkeypatch, *, latest: date):
         captured["history_ref"] = dates[-1]
         return {label: [(latest, 287.5)] for label in labels.values()}
 
-    def fake_render(entries):
-        captured["entries"] = entries
+    def fake_render(entries, **kwargs):
+        captured.update(entries=entries, given=kwargs)
         return b"PNG"
 
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
@@ -98,6 +97,10 @@ async def test_build_payload_single_registrant_renders(monkeypatch):
     payload = await _build(captured["targets"])
     assert payload is not None
     assert payload.embed.description is None  # 순위는 그림에만
+    assert payload.embed.image.url is None  # 임베드에 넣으면 400×300까지 줄어든다
+    assert payload.embed.color.to_rgb() == NEUTRAL
+    [file] = payload.to_files()
+    assert file.filename.endswith(".png")
     [entry] = captured["entries"]
     assert (entry.name, entry.level, entry.percent) == ("단풍이", 287, 50)
     assert entry.face is None  # 라이브 조회 실패 → 실루엣
@@ -127,7 +130,7 @@ async def test_payload_face_comes_from_live_basic_and_first_place_cheers(monkeyp
     deps = SimpleNamespace(session_factory=object(), nexon=nexon)
     targets = captured["targets"]
     assert await broadcast.build_targets_payload(
-        deps, targets, labels={t.ocid: t.nickname for t in targets}, title="t"
+        deps, targets, labels={t.ocid: t.nickname for t in targets}
     )
 
     first, second, third = captured["entries"]
@@ -158,6 +161,43 @@ async def test_mixed_realm_graph_marks_challengers_and_keeps_same_names_apart(
     entries = captured["entries"]
     assert [e.points[0][1] for e in entries] == [299.0, 210.0]
     assert [e.challengers for e in entries] == [False, True]
+
+
+async def test_ranks_climbs_and_ties_are_counted_among_all_my_characters(monkeypatch):
+    """11번째 캐릭터까지 세야 10위 안의 오른 순위가 맞는다. 공동 순위는 같은 숫자다."""
+    captured = _period_patches(monkeypatch, n=11)
+
+    async def live(deps, tgts):
+        levels = {f"o{i}": (300 - i, 50.0) for i in range(1, 12)}
+        return levels | {"o3": (298, 50.0)}
+
+    async def history(sf, labels, dates, *, realm=None):
+        first = {f"o{i}": 290.0 - i for i in range(1, 12)} | {"o1": 285.5, "o11": 295.0}
+        return {key: [(d, first[key]) for d in dates] for key in labels.values()}
+
+    monkeypatch.setattr(broadcast.service, "live_levels", live)
+    monkeypatch.setattr(broadcast.service, "history_progress", history)
+
+    async def no_face(*args):
+        return None
+
+    monkeypatch.setattr(broadcast, "_face", no_face)
+    payload = await _build(captured["targets"])
+
+    entries = captured["entries"]
+    assert [e.rank for e in entries] == [1, 2, 2, *range(4, 11)]
+    assert [e.tied for e in entries[:4]] == [False, True, True, False]
+    # 첫날 o1 은 o2~o4 와 지금 11위인 o11 의 뒤였다(5위)
+    assert entries[0].climbed == 4
+    assert captured["given"] == {"period": 30, "stale": False}
+    assert "현재" in payload.embed.footer.text
+
+
+async def test_failed_live_level_is_marked_as_not_current(monkeypatch):
+    captured = _period_patches(monkeypatch, n=2)  # 라이브 조회가 모두 실패한다
+    payload = await _build(captured["targets"])
+    assert captured["given"]["stale"] is True
+    assert payload.embed.footer.text.startswith("2026-10-05 기준")
 
 
 async def test_build_payload_falls_back_to_latest_snapshot_date(monkeypatch):
@@ -202,8 +242,8 @@ async def test_build_payload_caps_graph_to_top_ten(monkeypatch):
 
     captured: dict[str, object] = {}
 
-    def fake_render(entries):
-        captured["entries"] = entries
+    def fake_render(entries, **kwargs):
+        captured.update(entries=entries, given=kwargs)
         return b"PNG"
 
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
@@ -258,8 +298,8 @@ def _period_patches(monkeypatch, n: int):
         captured["dates"] = list(dates)
         return {label: [(d, 280.0) for d in dates] for label in labels.values()}
 
-    def fake_render(entries):
-        captured["entries"] = entries
+    def fake_render(entries, **kwargs):
+        captured.update(entries=entries, given=kwargs)
         return b"PNG"
 
     monkeypatch.setattr(broadcast.service, "latest_snapshot_date", fake_latest)
