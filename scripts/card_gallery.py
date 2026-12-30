@@ -600,12 +600,6 @@ def _hardest_open(**marks) -> bytes:
     return render_item_detail("포켓 아이템", people, **marks)
 
 
-def _row(name: str, *left: int, done: int = 0) -> HomeRow:
-    """left = 일일, 주간, 보스, 길드의 남은 수."""
-    pairs = zip(ALL_BUCKETS, left, strict=False)
-    return HomeRow(name, name, tuple((b, n) for b, n in pairs if n), done)
-
-
 def _row(name: str, today: int = 0, later: int = 0, *, done: int = 0) -> HomeRow:
     return HomeRow(name, name, today, later, done)
 
