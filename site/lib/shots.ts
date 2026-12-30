@@ -9,8 +9,8 @@ export const SHOTS = {
     alt: '주황버섯, 돌의정령, 핑크빈이 레벨 순서로 선 카드',
   },
   item: {
-    file: 'item.png', width: 1560, height: 880,
-    alt: '단풍이와 핑크빈의 무기, 보조무기, 엠블렘을 견준 아이템 카드',
+    file: 'item.png', width: 1560, height: 560,
+    alt: '지우와 민지의 무기를 한 줄씩 견준 아이템 카드',
   },
   news: {
     file: 'news.png', width: 1560, height: 840,

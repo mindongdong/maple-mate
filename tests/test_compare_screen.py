@@ -225,7 +225,7 @@ async def test_field_buttons(server):
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
         "강화 운": "mm:compare:luck:-",
-        "아이템": "mm:item:compare:power:main:2.1.3:main",
+        "아이템": "mm:item:compare:power:main:2.1.3:weapon",
     }
     primary = [
         b.label
@@ -289,7 +289,7 @@ async def test_my_private_message_changes_in_place(server):
         "mm:compare:union:main",
         "mm:rank:power:main:1",
         "mm:pair:power:main",
-        "mm:item:compare:power:main:1.2:weapon",
+        "mm:item:compare:power:main:1.2:sword",
         "mm:invite:1",
     ],
 )
@@ -331,7 +331,7 @@ async def test_world_button(server, monkeypatch):
         "전투력": "mm:compare:power:chal",
         "레벨": "mm:compare:level:chal",
         "강화 운": "mm:compare:luck:-",
-        "아이템": "mm:item:compare:power:chal:1.2:main",
+        "아이템": "mm:item:compare:power:chal:1.2:weapon",
         "본서버": "mm:compare:power:main",
     }
     # 내 캐릭터가 없는 쪽은 나 없이 순위만 나오고, 챌린저스 표시가 붙는다.

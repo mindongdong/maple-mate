@@ -2,10 +2,10 @@
 
 이름, ocid, 키는 찍지 않는다. 고치기 전의 값은 응답에서 그 수치를 뺀 재료를 지금 코드에 넣어 얻는다.
 
-    uv run python -m scripts.check_combat_ratio names.txt --limit 60
+    uv run python -m scripts.check_combat_ratio names.txt --limit 80
 
 names.txt 는 캐릭터 이름을 한 줄에 하나씩 적은 파일이다(레포 밖에 둔다). 키는 NEXON_APP_KEY 에서 읽고,
-네트워크가 키를 넣어 주는 환경이면 없어도 된다. 한 명에 약 16번 부른다(개발 단계 키는 하루 60명까지).
+네트워크가 키를 넣어 주는 환경이면 없어도 된다. 한 명에 약 16번 부른다(개발 단계 키는 하루 1,000번이라 60명씩 이틀에 나눈다).
 
 - `고친 뒤` 의 중앙값이 `고치기 전` 보다 `나머지` 에 가까우면 둔다. 멀면 combat_power.py 에서
   `이 줄만 지운다`, `아래 줄만 지운다` 고 적힌 한 줄을 지운다. 둘은 따로 지운다.

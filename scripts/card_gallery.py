@@ -374,74 +374,125 @@ def _hardest_luck() -> bytes:
     return _luck(*stands, cells=cells, stale=True)
 
 
-_MAIN_SLOTS = ("무기", "보조무기", "엠블렘")
+_L, _U, _E, _R = "레전드리", "유니크", "에픽", "레어"
 
 
-def _gear(icon: str | None, star=0, potential=None, additional=None) -> Gear:
+def _gear(name: str, icon: str | None, *args, **kwargs) -> Gear:
+    """args = 별, 잠재 등급, 에디셔널 등급, 잠재 합의 묶음, 추옵과 작."""
     picture = (_ICONS / f"{icon}.png").read_bytes() if icon else None
-    return Gear(picture, star, potential, additional)
+    return Gear(name, picture, *args, **kwargs)
 
 
-def _wearer(place: int, *gears: Gear | None, mine: bool = False) -> Wearer:
-    name, *_, look, _ = _FRIENDS[place - 1]
-    return Wearer(name, _picture(look), gears, mine)
+def _wearer(place: int, gear: Gear | None, **kwargs) -> Wearer:
+    name, owner, _, _, look, _ = _FRIENDS[place - 1]
+    return Wearer(name, owner, _picture(look), gear, **kwargs)
 
 
-def _items(*places: int, badge=None) -> bytes:
-    """무기·보조무기·엠블렘. 6위가 나다."""
-    legendary, unique, epic, rare = "레전드리", "유니크", "에픽", "레어"
+_WEAPONS = {
+    1: _gear(
+        "아케인셰이드 보우",
+        "bow",
+        22,
+        _L,
+        _L,
+        ("보뎀58%", "공36%"),
+        ("1추 보뎀14%", "공10.2작"),
+    ),
+    2: _gear(
+        "제네시스 투핸드소드",
+        "sword",
+        22,
+        _L,
+        _L,
+        ("보뎀58%", "공42%"),
+        ("1추 보뎀20%", "주흔15%"),
+    ),
+    3: _gear(
+        "앱솔랩스 핀쳐케인",
+        "hammer",
+        21,
+        _L,
+        _U,
+        ("보뎀40%", "공30%", "올6%"),
+        ("보뎀10%", "7/9작"),
+    ),
+    6: _gear(
+        "아케인셰이드 스태프",
+        "staff",
+        17,
+        _U,
+        _E,
+        ("보뎀30%", "마24%"),
+        ("2추 보뎀10%", "주흔30%"),
+    ),
+}
+
+
+def _weapons(*places: int, **marks) -> bytes:
+    people = [_wearer(place, _WEAPONS[place], mine=place == 6) for place in places]
+    return render_items("무기", people, **marks)
+
+
+def _emblems() -> bytes:
+    """별이 없는 부위라 등급이 왼쪽에서 시작한다. 하나는 잠재가 없다."""
     worn = {
-        1: (
-            _gear("bow", 22, legendary, legendary),
-            _gear("quiver", 0, legendary, unique),
-            _gear("emblem_gold", 0, legendary, legendary),
-        ),
-        2: (
-            _gear("sword", 22, legendary, unique),
-            _gear("medal", 0, unique, epic),
-            _gear("emblem_gold", 0, legendary, unique),
-        ),
-        3: (
-            _gear("hammer", 21, unique, epic),
-            _gear("shield", 0, epic, rare),
-            _gear("emblem_silver", 0, unique, epic),
-        ),
-        6: (
-            _gear("staff", 17, epic, rare),
-            _gear("book", 0, unique),
-            _gear("emblem_silver", 0, rare),
-        ),
+        2: ("골드 메이플리프 엠블렘", "emblem_gold", 0, _L, _L, ("공33%",)),
+        1: ("골드 메이플리프 엠블렘", "emblem_gold", 0, _L, _U, ("공30%", "STR 4%")),
+        3: ("실버 메이플리프 엠블렘", "emblem_silver", 0, _U, None, ("공12%",)),
+        6: ("실버 메이플리프 엠블렘", "emblem_silver"),
     }
-    people = [_wearer(place, *worn[place], mine=place == 6) for place in places]
-    return render_items(_MAIN_SLOTS, people, badge=badge)
+    people = [_wearer(n, _gear(*gear), mine=n == 6) for n, gear in worn.items()]
+    return render_items("엠블렘", people)
 
 
-def _one_slot(me: int = 6) -> bytes:
-    """고른 부위 한 줄. 6위는 자기가 부른 카드에만 선다."""
+def _rings() -> bytes:
+    """특수 반지, 끼지 않은 사람, 잠재가 없는 반지, 직업을 몰라 합이 빠진 반지."""
     worn = {
-        2: _gear("hat_warrior", 21, "레전드리", "에픽"),
-        1: _gear("hat_archer", 22, "레전드리", "유니크"),
-        3: _gear("hat_thief", 17, "유니크", "에픽"),
-        6: _gear("hat_warrior", 0, "레어"),
+        2: _gear("리스트레인트 링", "ring_seed", ring_level=4),
+        1: None,
+        3: _gear("마이스터링", "ring_gold", 17, _U, _E, (), ("주흔30%",)),
+        6: _gear("실버블라썸 링", "ring_silver", 15, notes=("주흔30%",)),
     }
-    if me != 6:
-        del worn[6]
-    people = [_wearer(place, gear, mine=place == me) for place, gear in worn.items()]
-    return render_items(("모자",), people)
+    people = [_wearer(n, gear, mine=n == 6) for n, gear in worn.items()]
+    return render_items("반지1", people)
 
 
-def _hardest_items() -> bytes:
-    """끼지 않은 부위와 등급이 없는 장비도 섞는다."""
-    best = "레전드리", "레전드리"
+def _bottoms() -> bytes:
+    gear = _gear(
+        "에테르넬 나이트아머", None, 18, _U, None, ("STR 21%",), ("164급", "주흔30%")
+    )
+    people = [_wearer(2, gear), _wearer(1, None, empty=texts.CARD_OVERALL)]
+    return render_items("하의", people)
+
+
+def _medals() -> bytes:
+    """이름 말고는 적을 것이 없는 부위."""
+    worn = {
+        2: "칠요의 몬스터파커",
+        1: "선택받은 자의 아주 오래된 훈장, 긴 이름",
+        6: "우르스 슬레이어",
+    }
+    people = [_wearer(n, _gear(x, "medal"), mine=n == 6) for n, x in worn.items()]
+    return render_items("훈장", people)
+
+
+def _hardest_items(**marks) -> bytes:
+    """남이 연 카드에서 누른 다섯 줄. 넘치는 글, 그림 없음, 끼지 않은 사람이 섞인다."""
+    long = "아케인셰이드에너지체인", None
+    wide = (
+        ("쿨감 14초", "보뎀100%", "크뎀 100%"),
+        ("HP+14,200 공+107", "공10.3 STR13.2작"),
+    )
     people = [
-        Wearer(LONG, None, (_gear(None, 30, *best), _gear(None, 0, *best), None)),
-        Wearer("가나다라마바", None, (_gear("bow", 0, *best), None, None), True),
-        _wearer(
-            3, None, _gear("shield", 15, None, "에픽"), _gear("emblem_gold", 0, "에픽")
+        Wearer(LONG, LONG, None, _gear(*long, 30, _L, _L, *wide)),
+        Wearer(
+            "가나다라마바", "주말에는메이플하는친구", None, _gear(*long, 0, None, _E)
         ),
-        _wearer(7, _gear("hammer"), _gear("medal"), _gear("emblem_silver")),
+        _wearer(3, None),
+        _wearer(4, _gear("에테르넬 시프햇", "hat_thief", 17, _U, _E, ("올12%",))),
+        Wearer("단풍이", LONG, None, _gear("모자", "helm", 0, _R), mine=True),
     ]
-    return render_items(_MAIN_SLOTS, people)
+    return render_items("포켓 아이템", people, **marks)
 
 
 def _row(name: str, *left: int, done: int = 0) -> HomeRow:
@@ -814,11 +865,17 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "경험치 그래프, 10명 긴 이름과 그림 없음": lambda: _hardest_graph(
         10, challengers=True
     ),
-    "아이템, 한 명": lambda: _items(6),
-    "아이템, 두 명": lambda: _items(6, 1),
-    "아이템, 네 명": lambda: _items(2, 1, 3, 6, badge=CHALLENGERS),
-    "아이템, 다른 부위": _one_slot,
+    "아이템, 한 명": lambda: _weapons(6),
+    "아이템, 두 명": lambda: _weapons(6, 1),
+    "아이템, 네 명": lambda: _weapons(2, 1, 3, 6),
+    "아이템, 별 없는 부위": _emblems,
+    "아이템, 특수 반지와 빈 칸": _rings,
+    "아이템, 한벌옷": _bottoms,
+    "아이템, 이름뿐인 부위": _medals,
+    "아이템, 챌린저스": lambda: _weapons(6, 1, challengers=True),
+    "아이템, 마지막 값": lambda: _weapons(2, 1, 3, 6, stale=True),
     "아이템, 긴 이름과 그림 없음": _hardest_items,
+    "아이템, 긴 이름과 표시 둘": lambda: _hardest_items(**MARKS),
     "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
     "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
     "소식, 긴 이름과 그림 없음": _hardest_news,
@@ -914,8 +971,14 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "사이트, 시상대": lambda: _podium(
         _stand(2, mine=True), replace(_stand(1), owner="민지"), _stand(3)
     ),
-    # 소개 그림(scripts/promo_images.py). 위 시상대에서 아이템을 연 카드다
-    "소개, 아이템": lambda: _one_slot(me=2),
+    # 소개 그림(scripts/promo_images.py)과 사이트. 위 시상대의 1·2위다
+    "소개, 아이템": lambda: render_items(
+        "무기",
+        [
+            _wearer(2, _WEAPONS[2], mine=True),
+            replace(_wearer(1, _WEAPONS[1]), owner="민지"),
+        ],
+    ),
 }
 
 

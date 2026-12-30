@@ -25,7 +25,7 @@ MAIN, CHAL = Realm.MAIN, Realm.CHALLENGERS
 DOWN, MAINTENANCE = "OPENAPI00001", "OPENAPI00011"
 FIELDS = ["전투력", "레벨", "강화 운", "아이템"]
 BLUE = discord.ButtonStyle.primary
-ITEM = "mm:item:compare:power:main:2.1.3:main"
+ITEM = "mm:item:compare:power:main:2.1.3:weapon"
 # 분야 넷과 둘이 선 카드, 전체 순위
 SCREENS = [
     "mm:compare:power:main",
@@ -443,7 +443,7 @@ async def test_without_my_value_the_command_posts_nothing(server):
         "별명1 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
     )
     assert custom_ids(click.result) == _COMPARE | {
-        "아이템": "mm:item:compare:power:main:1:main",
+        "아이템": "mm:item:compare:power:main:1:weapon",
         texts.RETRY: "mm:retry:compare:power:-",
     }
 

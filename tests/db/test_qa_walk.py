@@ -250,6 +250,8 @@ async def everyone_compares(w: Walk) -> None:
             assert opened.messages, button.label
             if button.label == "강화 운":  # 기록이 없는 사람은 카드 대신 안내
                 assert bool(opened.cards) == (user != users[-1])
+            if button.label == "아이템":
+                await everyone_turns_items(w, user, button.custom_id, opened)
         if count >= 10:
             for field in ("power", "level"):
                 first = await w.press(f"mm:rank:{field}:main:1", user, own=True)
@@ -264,6 +266,18 @@ async def everyone_compares(w: Walk) -> None:
         picked = SimpleNamespace(id=STRANGER, bot=False, display_name="별명")
         alone = await w.command("나와 비교", user, picked)
         assert alone.public == [] and "친구 초대하기" in alone.labels
+
+
+async def everyone_turns_items(w: Walk, user: int, custom_id: str, mine: Click) -> None:
+    """내 카드의 아이템을 한 번 넘기고, 카드에 없던 친구가 눌러 자기 줄을 본다."""
+    users = w.town.users
+    assert mine.cards and mine.says(user) and "돌아가기" in mine.labels
+    [turn] = [b for b in mine.last["view"].children if b.custom_id.endswith(":hat")]
+    assert (await w.press(turn.custom_id, user, own=True)).cards
+    for friend in (users[0], users[-1]):
+        theirs = await w.press(custom_id, friend)
+        assert theirs.public == [] and theirs.cards
+        assert theirs.says(friend) and theirs.says(user)
 
 
 async def settings_and_dm(w: Walk) -> None:

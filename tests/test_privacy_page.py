@@ -226,6 +226,7 @@ COUNTED = {
     Item.COMPARE_CARD: "올라간 비교 카드 수",
     Item.FOLLOW_PRESS: "다른 사람의 카드에서 버튼을 누른 횟수",
     Item.FOLLOWED_CARD: "그런 카드 수",
+    Item.ITEM_VIEW: "아이템 화면을 본 횟수",
     Item.NEWS_SENT: "올린 소식 수",
     Item.NEWS_REACTION: "소식의 버튼을 누른 횟수",
 }

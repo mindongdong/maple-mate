@@ -303,7 +303,7 @@ def _fake_history(server: Server, monkeypatch) -> None:
 def forget_limits() -> None:
     """누른 수를 처음부터 센다."""
     limits._cooldowns.clear()
-    for cooldown in (*limits._ACTIONS, *limits._POSTS):
+    for cooldown in (*limits._ACTIONS, *limits._ITEM_ACTIONS, *limits._POSTS):
         cooldown._buckets.clear()
 
 

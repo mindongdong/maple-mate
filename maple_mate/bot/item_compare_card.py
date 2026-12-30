@@ -1,127 +1,237 @@
-"""아이템 표 PNG (순수 렌더, `asyncio.to_thread` 호출 전제). 위에 사람, 아래에 부위마다 한 줄."""
+"""아이템 줄 PNG (순수 렌더, `asyncio.to_thread` 호출 전제). 부위 하나를 사람마다 한 줄로 견준다 (#290).
+
+순위 숫자, 주황, 좋고 나쁨은 그리지 않는다. 0성과 안 바른 작은 적지 않는다.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from PIL import Image
 
+from . import texts
 from .canvas import (
-    BADGE_ROW,
-    DARK,
     GRADE_COLORS,
     IMG_BG,
     LINE,
     MUTED,
     NAME,
-    NEUTRAL,
     PANEL,
     SCALE,
     SIZE_BODY,
-    SIZE_NOTE,
-    SIZE_SMALL,
+    SIZE_HERO,
+    SIZE_NAME,
+    SIZE_TITLE,
+    TEXT,
     WIDTH,
     Canvas,
+    fade_sides,
     load_character,
 )
-from .tokens import PX
+from .card_parts import same_size, title_row
+from .tokens import PX, RGB
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_S1, _S2 = PX["space-1"], PX["space-2"]
-_S3, _S4 = PX["space-3"], PX["space-4"]
-_FACE, _ICON = 52, 64
-_ROW = 96
-_LEFT = _S4 + 112  # 부위 이름 칸의 오른쪽 끝
-_TEXT_WIDTH = 70  # `레전드리` 의 폭
-_STAR_Y, _GRADE_GAP = 12, 24
-_GRADE_Y, _GRADE_Y_NO_STAR = 40, 27  # 줄 안에서 잠재 등급의 자리
+_S1, _S2, _S3 = PX["space-1"], PX["space-2"], PX["space-3"]
+_TOP, _HEAD_Y = 60, 32  # 제목 줄의 높이와 글자 가운데
+_STALE_ROW = 34  # 마지막 값 표시가 오른쪽 끝에 서면 `잠재`·`에디셔널` 은 한 줄 아래다
+_ROW = 98
+_BODY_X, _BODY_ZOOM, _BODY_HALF = 80, 1.5, 42  # 몸 중심, 배율, 남길 좌우(원본 px)
+_NAME_X, _NAME_WIDTH = 148, 164
+_ICON_X, _ICON = 320, 72
+_TEXT_X, _TEXT_WIDTH = 404, 352
+_STAR_WIDTH, _GRADE_WIDTH = 64, 108  # 등급이 줄마다 같은 자리에서 시작한다
+_INK = {SIZE_TITLE: 22.5, SIZE_NAME: 29.5, SIZE_HERO: 29.5}  # 글자가 차지하는 높이
+
+
+class _Word(NamedTuple):
+    x: float
+    text: str
+    size: int
+    color: RGB
+    bold: bool = True
 
 
 @dataclass(frozen=True)
 class Gear:
     """장비 한 개. star 0 은 적지 않는다."""
 
+    name: str
     icon: bytes | None
     star: int = 0
     potential: str | None = None  # 등급
     additional: str | None = None
+    total: Sequence[str] = ()  # 잠재 합의 묶음. 앞에 있을수록 중요하다
+    notes: Sequence[str] = ()  # 추옵, 작
+    ring_level: int = 0  # 특수 반지의 레벨. 있으면 이것만 적는다
 
 
 @dataclass(frozen=True)
 class Wearer:
     name: str
+    owner: str  # 서버 별명
     image: bytes | None  # 캐릭터 PNG(300×300)
-    gears: Sequence[Gear | None]  # 부위 차례. 끼지 않았으면 None
+    gear: Gear | None
     mine: bool = False
+    empty: str = texts.CARD_NOT_WORN  # gear 가 없을 때 그 자리에 적는 말
 
 
 def render_items(
-    slots: Sequence[str], people: Sequence[Wearer], *, badge: str | None = None
+    slot: str,
+    people: Sequence[Wearer],
+    *,
+    challengers: bool = False,
+    note: str = "",
+    stale: bool = False,
 ) -> bytes:
-    """왼쪽부터 1~4명 → PNG."""
-    top = _S3 + _FACE + _S2 + SIZE_BODY + _S3
-    bottom = top + len(slots) * (_ROW + _S2) - _S2
-    c = Canvas(WIDTH, bottom + (_S3 + BADGE_ROW if badge else _S4))
-    column = (WIDTH - _S4 - _S2 - _LEFT) / len(people)
-    centers = [_LEFT + column * (n + 0.5) for n in range(len(people))]
-    for cx, person in zip(centers, people, strict=True):
-        _draw_person(c, person, cx, int(column - _S2))
-    for i, slot in enumerate(slots):
-        y, gears = top + i * (_ROW + _S2), [person.gears[i] for person in people]
-        c.box(_S4, y, WIDTH - _S4, y + _ROW, PX["radius-md"], IMG_BG)
-        # 별이 하나도 없는 줄은 등급 두 줄만 가운데에 둔다. 첫 줄은 등급의 이름이 있어 세 줄이다.
-        starred = i == 0 or any(gear and gear.star for gear in gears)
-        grade_y = y + (_GRADE_Y if starred else _GRADE_Y_NO_STAR)
-        x = _S4 + _S3
-        if i == 0:
-            c.text(x, y + 14, slot, SIZE_SMALL, NAME, bold=True, anchor="la")
-            c.text(x, grade_y + 1, "잠재", SIZE_NOTE, MUTED, anchor="la")
-            additional_y = grade_y + _GRADE_GAP + 1
-            c.text(x, additional_y, "에디셔널", SIZE_NOTE, MUTED, anchor="la")
+    """위에서부터 1~5명 → PNG."""
+    gears = [person.gear for person in people if person.gear]
+    starred = any(gear.star for gear in gears)
+    graded = any(gear.potential or gear.additional for gear in gears)
+    grade_x = _TEXT_X + (_STAR_WIDTH if starred else 0)
+    lower = _STALE_ROW if stale and graded else 0
+    top = _TOP + lower
+    c = Canvas(WIDTH, top + len(people) * (_ROW + _S2) - _S2 + _S3)
+    title_row(c, slot, challengers=challengers, note=note, stale=stale)
+    if graded:
+        for i, label in enumerate(("잠재", "에디셔널")):
+            x, y = grade_x + i * _GRADE_WIDTH, _HEAD_Y + lower
+            c.text(x, y, label, SIZE_TITLE, MUTED, anchor="lm")
+    for i, person in enumerate(people):
+        y, gear = top + i * (_ROW + _S2), person.gear
+        c.box(_S3, y, WIDTH - _S3, y + _ROW, PX["radius-md"], IMG_BG)
+        _draw_body(c, person.image, y)
+        _draw_icon(c, gear, y + (_ROW - _ICON) / 2)
+        if gear is None:
+            lines = [[_Word(_TEXT_X, person.empty, SIZE_TITLE, MUTED, False)]]
         else:
-            c.text(x, y + _ROW / 2, slot, SIZE_SMALL, NAME, bold=True, anchor="lm")
-        for cx, gear in zip(centers, gears, strict=True):
-            _draw_gear(c, gear, cx, y, grade_y)
-    if badge:
-        c.badge(badge)
+            lines = _lines(c, gear, grade_x, starred or graded)
+        item_name = gear.name if gear else ""
+        if (
+            not lines
+        ):  # 이름 말고는 적을 것이 없는 장비(훈장, 뱃지)는 이름을 넓은 자리에
+            shown = c.fit(item_name, SIZE_TITLE, False, _TEXT_WIDTH)
+            lines, item_name = [[_Word(_TEXT_X, shown, SIZE_TITLE, TEXT, False)]], ""
+        _draw_name(c, person, item_name, y + _ROW / 2)
+        _draw_lines(c, lines, y)
     return c.png()
 
 
-def _draw_person(c: Canvas, person: Wearer, cx: float, limit: int) -> None:
-    c.face(load_character(person.image), cx - _FACE / 2, _S3, _FACE)
-    if person.mine:
-        x = cx + _FACE / 2 + _S1 + c.pill_width("나", SIZE_NOTE) / 2
-        c.pill(x, _S3, "나", SIZE_NOTE, DARK, NEUTRAL)
-    name = c.fit(person.name, SIZE_BODY, True, limit)
-    c.text(cx, _S3 + _FACE + _S2, name, SIZE_BODY, NAME, bold=True)
-
-
-def _draw_gear(
-    c: Canvas, gear: Gear | None, cx: float, y: float, grade_y: float
-) -> None:
-    """왼쪽에 잠재 등급 색 테두리의 그림, 오른쪽에 별과 등급 두 줄."""
-    if gear is None:
-        c.text(cx, y + _ROW / 2, "-", SIZE_BODY, MUTED, bold=True, anchor="mm")
+def _draw_body(c: Canvas, image: bytes | None, y: float) -> None:
+    """줄 바닥까지 오는 몸. 그 아래의 발끝은 자른다."""
+    picture = load_character(image)
+    if picture is None:
+        c.character(None, _BODY_X, y + _ROW, zoom=1.4, half=0, height=0)
         return
-    x, top = cx - (_ICON + _S2 + _TEXT_WIDTH) / 2, y + (_ROW - _ICON) / 2
-    edge = GRADE_COLORS.get(gear.potential, LINE)
-    c.box(x, top, x + _ICON, top + _ICON, PX["radius-sm"], PANEL, outline=edge)
-    icon = load_character(gear.icon)
-    if icon is not None:
-        # 도트가 뭉개지지 않게 정수배로만 키운다.
-        zoom = max(1, (_ICON - _S1) * SCALE // max(icon.size))
-        icon = icon.resize([v * zoom for v in icon.size], Image.Resampling.NEAREST)
-        at = (
-            round((x + _ICON / 2) * SCALE - icon.width / 2),
-            round((top + _ICON / 2) * SCALE - icon.height / 2),
-        )
-        c.image.paste(icon, at, icon)
-    x += _ICON + _S2
-    if gear.star:
-        star = f"{gear.star}성"
-        c.text(x, y + _STAR_Y, star, SIZE_BODY, NAME, bold=True, anchor="la")
-    for i, grade in enumerate((gear.potential, gear.additional)):
-        color = GRADE_COLORS.get(grade, MUTED)
-        at_y = grade_y + i * _GRADE_GAP
-        c.text(x, at_y, grade or "-", SIZE_SMALL, color, bold=True, anchor="la")
+    body = fade_sides(picture, _BODY_HALF)
+    height = int((_ROW - _S1) / _BODY_ZOOM)
+    box = body.getbbox()
+    bottom = box[1] + height if box else None
+    c.character(
+        body,
+        _BODY_X,
+        y + _ROW,
+        zoom=_BODY_ZOOM,
+        half=_BODY_HALF,
+        height=height,
+        bottom=bottom,
+    )
+
+
+def _draw_name(c: Canvas, person: Wearer, item_name: str, middle: float) -> None:
+    """서버 별명과 그 아래 아이템 이름. 그릴 수 있는 별명이 없으면 캐릭터 이름을 쓴다."""
+    owner = c.printable(person.owner) or person.name
+    me = " (나)" if person.mine else ""
+    room = int(_NAME_WIDTH - c.width(me, SIZE_BODY, False))
+    size = same_size(c, [owner], room, (SIZE_NAME, SIZE_TITLE))
+    owner = c.fit(owner, size, True, room)
+    y = middle - 17 if item_name else middle
+    c.text(_NAME_X, y, owner, size, NAME, bold=True, anchor="lm")
+    if me:
+        x = _NAME_X + c.width(owner, size, True)
+        c.text(x, y + 2, me, SIZE_BODY, MUTED, anchor="lm")
+    if item_name:
+        shown = _short_name(c, item_name)
+        c.text(_NAME_X, middle + 18, shown, SIZE_TITLE, MUTED, anchor="lm")
+
+
+def _short_name(c: Canvas, name: str) -> str:
+    """앞 낱말부터 들어가는 만큼. 뺀 낱말이 있으면 끝에 말줄임표."""
+    words = c.printable(name).split()
+    for count in range(len(words), 0, -1):
+        kept = " ".join(words[:count]).rstrip(" :·-")
+        text = kept + ("…" if count < len(words) else "")
+        if c.width(text, SIZE_TITLE, False) <= _NAME_WIDTH:
+            return text
+    return c.fit(name, SIZE_TITLE, False, _NAME_WIDTH)
+
+
+def _draw_icon(c: Canvas, gear: Gear | None, y: float) -> None:
+    """잠재 등급 색 테두리의 장비 그림. 끼지 않았으면 빈 칸이다."""
+    edge = GRADE_COLORS.get(gear.potential, LINE) if gear else LINE
+    fill = PANEL if gear else IMG_BG
+    right, bottom = _ICON_X + _ICON, y + _ICON
+    c.box(_ICON_X, y, right, bottom, PX["radius-sm"], fill, outline=edge)
+    icon = load_character(gear.icon) if gear else None
+    if icon is None:
+        return
+    # 도트가 뭉개지지 않게 정수배로만 키운다.
+    zoom = max(1, (_ICON - _S1) * SCALE // max(icon.size))
+    icon = icon.resize([v * zoom for v in icon.size], Image.Resampling.NEAREST)
+    at = (
+        round((_ICON_X + _ICON / 2) * SCALE - icon.width / 2),
+        round((y + _ICON / 2) * SCALE - icon.height / 2),
+    )
+    c.image.paste(icon, at, icon)
+
+
+def _lines(c: Canvas, gear: Gear, grade_x: float, head: bool) -> list[list[_Word]]:
+    """별과 등급 / 잠재 합 / 추옵과 작. 적을 것이 없는 줄은 뺀다. head = 카드에 별이나 등급이 있는지."""
+    if gear.ring_level:
+        text = texts.CARD_SPECIAL_RING.format(level=gear.ring_level)
+        return [[_Word(_TEXT_X, text, SIZE_HERO, NAME)]]
+    lines = []
+    if head:
+        words = []
+        if gear.star:
+            words.append(_Word(_TEXT_X, f"{gear.star}성", SIZE_TITLE, NAME))
+        if gear.potential or gear.additional:
+            for i, grade in enumerate((gear.potential, gear.additional)):
+                color = GRADE_COLORS.get(grade, MUTED)
+                x = grade_x + i * _GRADE_WIDTH
+                words.append(_Word(x, grade or "-", SIZE_TITLE, color))
+        else:
+            none = texts.CARD_NO_POTENTIAL
+            words.append(_Word(grade_x, none, SIZE_TITLE, MUTED, False))
+        lines.append(words)
+    if gear.total:
+        whole = " ".join(gear.total)
+        size = same_size(c, [whole], _TEXT_WIDTH, (SIZE_HERO, SIZE_NAME))
+        total = _join(c, gear.total, " ", size, True)
+        lines.append([_Word(_TEXT_X, total, size, NAME)])
+    if gear.notes:
+        notes = _join(c, gear.notes, " · ", SIZE_TITLE, False)
+        lines.append([_Word(_TEXT_X, notes, SIZE_TITLE, TEXT, False)])
+    return lines
+
+
+def _join(c: Canvas, parts: Sequence[str], between: str, size: int, bold: bool) -> str:
+    """칸을 넘으면 뒤 묶음부터 통째로 뺀다."""
+    parts = list(parts)
+    while len(parts) > 1 and c.width(between.join(parts), size, bold) > _TEXT_WIDTH:
+        parts.pop()
+    return c.fit(between.join(parts), size, bold, _TEXT_WIDTH)
+
+
+def _draw_lines(c: Canvas, lines: Sequence[Sequence[_Word]], y: float) -> None:
+    """줄 안의 가운데로 모은다."""
+    heights = [_INK[words[0].size] for words in lines]
+    gap = 7 if len(lines) == 3 else 10
+    y += (_ROW - sum(heights) - gap * (len(lines) - 1)) / 2
+    for words, height in zip(lines, heights, strict=True):
+        for x, text, size, color, bold in words:
+            at = y + height / 2
+            c.text(x, at, text, size, color, bold=bold, anchor="lm")
+        y += height + gap

@@ -18,7 +18,7 @@ from .compare_helpers import GUILD_ID, Click, custom_ids, files, forget_limits
 from .test_onboarding_start import ME, Start
 from .test_onboarding_start import account as account
 
-ITEM = "mm:item:compare:power:main:2.1.3:main"
+ITEM = "mm:item:compare:power:main:2.1.3:weapon"
 SCREENS = [
     "mm:compare:power:main",
     "mm:compare:level:main",

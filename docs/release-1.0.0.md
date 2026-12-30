@@ -45,7 +45,7 @@ flowchart LR
 | 14. 취약점 알림 (#147) | GitHub 레포 → `Settings` → `Security and quality` 아래 `Advanced Security` | `Dependency graph`, `Dependabot alerts`, `Dependabot security updates`를 이 순서로 켠다 | 셋 다 켜짐 |
 | 15. CI 토큰 (#147) | GitHub 레포 → `Settings` → `Actions` → `General` → `Workflow permissions` | 읽기 전용(`Read repository contents and packages permissions`)을 고르고 `Save`. `Allow GitHub Actions to create and approve pull requests`는 끈다 | 읽기 전용 |
 | 16. Railway 커넥터 (#136) | claude.ai → `Customize` → `Connectors` → `Railway` | `Disconnect` 뒤 다시 연결하고, Railway 동의 화면에서 maple-mate 프로젝트만 고른다. `Tool permissions`에서 전부 `Blocked`로 두고 [부르는 도구](STATE.md#부르는-도구) 표의 13개만 `Always allow`로 바꾼다 | 13개만 허용 |
-| 20. 전투력 계산 확인 (#315) | 넥슨 키가 있는 환경의 최신 `renewal` 폴더 | `uv run python -m scripts.check_combat_ratio names.txt --limit 60`. `names.txt`에는 익셉셔널을 낀 사람, 아스트라 아워글라스를 낀 제로, 대검만 낀 제로, 그 밖의 사람을 20명씩 적는다. 결과를 읽는 법은 스크립트의 첫머리에 있다. **하지 못했으면** `combat_power.py`에서 `이 줄만 지운다`, `아래 줄만 지운다`고 적힌 두 줄과 그 테스트를 지우고 배포한다 | `고친 뒤`의 비율이 `고치기 전`보다 `나머지`에 가깝다. 아니면 그 줄을 지웠다. 대검만 낀 제로의 배수가 1.287이다 |
+| 20. 전투력 계산 확인 (#315) | 넥슨 키가 있는 환경의 최신 `renewal` 폴더 | `uv run python -m scripts.check_combat_ratio names.txt --limit 80`. `names.txt`에는 익셉셔널을 낀 사람, 아스트라 아워글라스를 낀 제로, 대검만 낀 제로, 그 밖의 사람을 20명씩 적는다. 결과를 읽는 법은 스크립트의 첫머리에 있다. **하지 못했으면** `combat_power.py`에서 `이 줄만 지운다`, `아래 줄만 지운다`고 적힌 두 줄과 실패하는 테스트(`test_combat_power.py`, `test_check_combat_ratio.py`)를 지우고 배포한다 | `고친 뒤`의 비율이 `고치기 전`보다 `나머지`에 가깝다. 아니면 그 줄을 지웠다. 대검만 낀 제로의 배수가 1.287이다 |
 
 ### 1월 8일까지 할 것
 
@@ -183,7 +183,7 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 | 바로 | `https://<봇 주소>/health` | `status`, `db`, `discord`가 `ok`. `nexon.state`는 처음에 `unknown`일 수 있다 |
 | 바로 | 배포 로그 | `Running upgrade a3f8c6d1e520 -> b4d9e2c7a615`부터 `a8d3b6e0f594`까지 여섯 줄 |
 | 바로 | 소유자가 자기 서버에서 `/비교` | 카드가 채널에 올라온다 |
-| 바로 | 카드의 `레벨`, `아이템` | 화면이 바뀐다 |
+| 바로 | 카드의 `레벨`, `아이템` → `다음` | 화면이 바뀐다 |
 | 바로 | 아무나 우클릭 → 앱 → `메이트 설정` | 내 캐릭터와 키가 그대로다. 본인만 보인다 |
 | 바로 | 봇 DM에서 `/스케줄러` | 남은 것이 나온다 |
 | 1시간 안 | 디스코드의 명령 목록 | 서버에 `/비교`, 봇 DM에 `/스케줄러`만 있다 |
