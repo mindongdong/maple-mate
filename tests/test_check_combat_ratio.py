@@ -102,15 +102,16 @@ def medians(text, group):
 HAT, BLADE, BIG = "모자", "태도", "대검"
 
 
-def people(counted: bool, *, blade_boss_counted=True):
-    """게임이 두 수치를 전투력에 넣는(counted) 세상과 넣지 않는 세상. 진짜 비율은 1.14 ± 0.01."""
+def people(*, exceptional=True, hourglass=False):
+    """게임이 그 수치를 전투력에 넣는 세상과 넣지 않는 세상. 진짜 비율은 1.14 ± 0.01."""
     found = {}
     for n, noise in enumerate((1.13, 1.135, 1.14, 1.145, 1.15)):
         base = 54 * noise
         plain = [item("모자", HAT, 1000)]
         found[f"보통{n}"] = person("히어로", plain, base * 1000)
         strong = [item("모자", HAT, 1000, exceptional=60)]
-        found[f"강화{n}"] = person("히어로", strong, base * (1060 if counted else 1000))
+        power = base * (1060 if exceptional else 1000)
+        found[f"강화{n}"] = person("히어로", strong, power)
         zero = [
             item("무기", BLADE, 1000, boss=30, potential="보스 몬스터 데미지 +20%"),
             item("보조무기", BIG, 1000),
@@ -118,43 +119,39 @@ def people(counted: bool, *, blade_boss_counted=True):
         base *= 1.287
         found[f"대검{n}"] = person("제로", zero, base * 1000 * 1.5)
         glass = [*zero, item("보조무기", "모래시계", 500, boss=50)]
-        damage = 2.0 if blade_boss_counted else 1.5
-        power = 1500 * damage if counted else 1000 * 1.5
-        found[f"시계{n}"] = person("제로", glass, base * power)
+        power = base * (1500 * 2 if hourglass else 1000 * 1.5)
+        found[f"시계{n}"] = person("제로", glass, power)
     return found
 
 
-def test_counted_world_moves_to_the_median():
-    text, _ = run(people(True))
-    before, only, _, after = medians(text, cr.GROUPS[0])
-    assert before == pytest.approx(1.14 * 1.06, abs=1e-3)
-    assert (only, after) == pytest.approx((1.14, 1.14), abs=1e-3)
-    before, _, only, after, no_blade = medians(text, cr.GROUPS[1])
-    assert before == pytest.approx(1.14 * 2, abs=1e-3)
-    assert (only, after) == pytest.approx((1.14, 1.14), abs=1e-3)
-    assert no_blade > 1.4
+def test_current_formula_fits_the_world_it_was_measured_in():
+    text, _ = run(people())
+    without, now = medians(text, cr.GROUPS[0])
+    assert without == pytest.approx(1.14 * 1.06, abs=1e-3)
+    assert now == pytest.approx(1.14, abs=1e-3)
+    without, now, glass = medians(text, cr.GROUPS[1])
+    assert (without, now) == pytest.approx((1.14, 1.14), abs=1e-3)
+    assert glass == pytest.approx(1.14 / 2, abs=1e-3)
     for group in cr.GROUPS[2:]:
-        assert medians(text, group) == pytest.approx([1.14] * 4, abs=1e-3)
+        assert medians(text, group) == pytest.approx([1.14] * 2, abs=1e-3)
     assert "다시 구하면 1.287" in text
 
 
-def test_uncounted_world_moves_away():
-    text, _ = run(people(False))
-    before, *_, after = medians(text, cr.GROUPS[0])
-    assert before == pytest.approx(1.14, abs=1e-3) and after < 1.08
-    before, _, _, after, _ = medians(text, cr.GROUPS[1])
-    assert before == pytest.approx(1.14, abs=1e-3) and after < 0.6
+def test_uncounted_exceptional_moves_away():
+    text, _ = run(people(exceptional=False))
+    without, now = medians(text, cr.GROUPS[0])
+    assert without == pytest.approx(1.14, abs=1e-3) and now < 1.08
 
 
-def test_blade_damage_replaced_by_hourglass_is_visible():
-    text, _ = run(people(True, blade_boss_counted=False))
-    *_, after, no_blade = medians(text, cr.GROUPS[1])
-    assert after < 1.0 and no_blade == pytest.approx(1.14, abs=1e-3)
+def test_counted_hourglass_is_visible():
+    text, _ = run(people(hourglass=True))
+    _, now, glass = medians(text, cr.GROUPS[1])
+    assert now > 1.4 and glass == pytest.approx(1.14, abs=1e-3)
 
 
 def test_nothing_identifying_is_printed_and_the_rest_are_counted():
     plain = [item("모자", HAT, 1000)]
-    found = people(True) | {
+    found = people() | {
         "도전중": person("히어로", plain, 1, world_name="챌린저스3"),
         "오래쉼": person("히어로", plain, 1, access_flag="false"),
         "빈응답": person(None, None, 1),
@@ -168,7 +165,7 @@ def test_nothing_identifying_is_printed_and_the_rest_are_counted():
 
 
 def test_calls_are_spaced():
-    one = {"보통0": people(True)["보통0"]}
+    one = {"보통0": people()["보통0"]}
     _, fake = run(one, throttle=0.05)
     assert len(fake.calls) <= cr.CALLS_PER_PERSON
     gaps = [b - a for a, b in zip(fake.calls, fake.calls[1:])]
