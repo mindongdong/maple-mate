@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import time
 from dataclasses import replace
 from datetime import timedelta
@@ -553,6 +554,114 @@ async def test_outsiders_read_nothing(server, cards):
         for custom_id in (LUCK, "mm:pair:luck:-:1.2", "mm:rank:luck:-:1"):
             await _press(server, user_id, custom_id, opened_by=1)
     assert cards == [] and server.asked == [] and server.nexon.history == []
+
+
+# ── 강화 운을 끈 사람 (#287) ────────────────────────────────────────────────
+
+OFF = "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
+
+
+def _words(cards) -> str:
+    """그린 카드에 넘긴 모든 이름."""
+    return repr([[(s.name, s.owner) for s in (*a, *b)] for a, b, _ in cards])
+
+
+async def test_who_turned_it_off_is_nowhere_on_the_card(server, lucky, cards):
+    """시상대, 아래 칸, 빠진 이유 어디에도 없고 남은 사람끼리 순위를 매긴다."""
+    server.fill(6)
+    lucky |= {uid: (uid * 10, 5) for uid in range(1, 6)}
+    server.luck_off = {1, 5}
+    click = await _press(server, 4)
+    [(stands, cells, _)] = cards
+    assert [(s.name, s.rank) for s in stands] == [
+        ("캐릭3", 2),
+        ("캐릭2", 1),
+        ("캐릭4", 3),
+    ]
+    assert cells == []
+    assert (
+        click.result["embed"].description == "별명6 님은 이 기간에 강화 기록이 없어요"
+    )
+
+
+async def test_the_ranking_counts_only_who_left_it_on(server, lucky, cards):
+    """`전체 순위` 버튼과 시상대 밑의 규칙이 켠 사람의 수를 따른다."""
+    server.fill(12)
+    lucky |= {uid: (uid * 5, 5) for uid in range(1, 13)}
+    server.luck_off = {1, 2}
+    ten = await _press(server, 12)
+    assert texts.COMPARE_RANK in labels(ten.result)
+    await _press(server, 12, "mm:rank:luck:-:1", at=1)
+    server.luck_off = {1, 2, 3}
+    nine = await _press(server, 12, at=2)
+    assert texts.COMPARE_RANK not in labels(nine.result)
+    (_, few, _), (stands, cells, rest), (_, everyone, _) = cards
+    assert [c.rank for c in few] == [9, 10] and [c.rank for c in everyone] == [
+        *range(4, 10)
+    ]
+    assert (len(stands), len(cells), rest["count"]) == (3, 7, 10)
+    assert not re.search(r"캐릭[12]\b|별명[12]\b", _words(cards))
+
+
+@pytest.mark.parametrize("custom_id", [LUCK, "mm:pair:luck:-:1.2", "mm:rank:luck:-:1"])
+async def test_the_key_of_who_turned_it_off_is_not_read(server, cards, custom_id):
+    server.fill(12)
+    for uid in range(1, 13):
+        server.strengthen(uid, *LUCKY)
+    server.luck_off = {2, 12}
+    await _press(server, 1, custom_id)
+    here = set(range(1, 13)) - server.luck_off
+    assert set(server.asked) == here
+    assert {key for key, *_ in server.nexon.history} == {*map(personal_key, here)}
+
+
+async def test_a_friend_who_turned_it_off_gets_a_reason_only_in_a_pair(
+    server, lucky, monkeypatch
+):
+    """둘이 선 카드에는 내 한 명 카드와 이유 한 줄. 월드에 켠 사람이 나뿐이어도 분야 버튼이 있다."""
+    server.fill(2)
+    lucky |= {1: (34, 12), 2: (8, 5)}
+    server.luck_off = {2}
+    seen = drawn_texts(monkeypatch)
+    pair = await _press(server, 1, "mm:pair:luck:-:1.2")
+    assert files(pair.result)
+    assert pair.result["embed"].description == "별명2 님은 강화 운에 나오지 않아요"
+    assert labels(pair.result) == ["전투력", "레벨", "강화 운", "아이템"]
+    alone = await _press(server, 1, at=60)
+    assert files(alone.result) and not alone.result["embed"].description
+    assert labels(alone.result) == ["전투력", "레벨", "강화 운", "아이템"]
+    words = {value for value, *_ in seen}
+    assert {"캐릭1", "별명1", "상위 34%"} <= words
+    assert not {"캐릭2", "별명2", texts.SOLO_CAPTION} & words
+
+
+async def test_a_pair_that_both_turned_it_off(server, lucky, cards):
+    """버튼에는 두 사람만 담겨 있어 다른 친구도 누를 수 있다."""
+    server.fill(4)
+    lucky |= {uid: (uid * 5, 5) for uid in range(1, 5)}
+    server.luck_off = {2, 3}
+    click = await _press(server, 1, "mm:pair:luck:-:2.3", opened_by=2)
+    assert cards == [] and click.steps == ["send", "edit"]
+    assert (
+        click.result["embed"].description == "별명2 님 외 1명은 강화 운에 나오지 않아요"
+    )
+    assert custom_ids(click.result)["전투력"] == "mm:pair:power:main:2.3"
+
+
+async def test_everyone_with_a_character_turned_it_off(
+    server, lucky, cards, monkeypatch
+):
+    """참여했지만 캐릭터가 없는 사람이 눌렀다. 끈 사람의 이름은 적지 않는다."""
+    server.fill(2)
+    server.luck_off = {1, 2}
+
+    async def ready(*_):
+        return people.Standing.READY
+
+    monkeypatch.setattr(people, "standing", ready)
+    click = await _press(server, 50)
+    assert cards == []
+    assert click.result["embed"].description == "강화 운에 나오는 친구가 없어요"
 
 
 # ── 성능 예산 (`PRODUCT.md`) ────────────────────────────────────────────────

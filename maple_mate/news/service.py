@@ -97,7 +97,7 @@ async def is_member(
 async def get_member(
     session_factory: SessionFactory, guild_id: int, user_id: int
 ) -> NewsMember | None:
-    """참여 기록과 강화·파괴 소식을 켰는지. 참여하지 않았으면 None."""
+    """참여 기록과 그 스위치들. 참여하지 않았으면 None."""
     async with session_factory() as session:
         return await session.get(NewsMember, (guild_id, user_id))
 
@@ -108,9 +108,8 @@ async def set_history_news(
     user_id: int,
     **values: bool,
 ) -> None:
-    """강화(`enhance_news`), 파괴(`destroy_news`), 업적(`achievement_news`) 소식을 이 서버에서 켜고 끈다.
-
-    참여하지 않았으면 그대로다.
+    """강화(`enhance_news`), 파괴(`destroy_news`), 업적(`achievement_news`) 소식과 강화 운(`luck_shown`)을
+    이 서버에서 켜고 끈다. 참여하지 않았으면 그대로다.
     """
     async with session_factory() as session:
         await session.execute(

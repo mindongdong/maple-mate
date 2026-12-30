@@ -43,6 +43,10 @@ class NewsMember(Base):
     achievement_news: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # `/비교` 의 강화 운에 나올지(#287). 소식 스위치와 상관없다.
+    luck_shown: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
 
 
 class GuildWelcome(Base):

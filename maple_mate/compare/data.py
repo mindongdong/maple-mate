@@ -149,9 +149,14 @@ async def participants(
     if not guild.chunked:
         await asyncio.wait_for(guild.chunk(), _CHUNK_LIMIT)
     found = await people.participants(deps.session_factory, guild.id)
+    luck_off = await people.luck_off(deps.session_factory, guild.id)
     return {
         world: [
-            Player(**vars(target), owner=member.display_name)
+            Player(
+                **vars(target),
+                owner=member.display_name,
+                luck_shown=target.discord_user_id not in luck_off,
+            )
             for target in targets
             if (member := guild.get_member(target.discord_user_id)) is not None
         ]

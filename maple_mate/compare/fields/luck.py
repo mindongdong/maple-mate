@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ...bot import texts
+import discord
+
+from ...bot import status, texts
 from ...bot.cooldowns import HISTORY_PER
+from ...bot.embeds import Mate
 from ...bot.status import Missing
+from ...onboarding.start import settings_button
 from ...registration.realm import Realm
 from .. import cast, data, solo
-from ..context import Context, Screen
+from ..context import Context, Notice, Screen
 from . import power
 
 KEY = "luck"
@@ -18,7 +22,36 @@ READY = True
 WORLDS = False  # 스타포스 운은 계정의 운으로 본다
 
 
+class Off(data.Nothing):
+    """누른 사람이 이 서버의 강화 운을 껐다. 친구를 보려면 나도 나온다(ADR-0034 결정 8)."""
+
+    @property
+    def notice(self) -> Notice:
+        me = [p for p in self.ctx.hidden if p.discord_user_id == self.ctx.me]
+        button = settings_button()
+        button.style, button.row = discord.ButtonStyle.primary, 1
+        embed = status.empty(texts.LUCK_OFF, mate=Mate.HELLO)
+        return Notice(embed, [button], cast=me)
+
+
+def check(ctx: Context) -> None:
+    """강화 운을 볼 수 없으면 `data.Nothing`. 넥슨에 묻기 전에 부른다."""
+    if any(p.discord_user_id == ctx.me for p in ctx.hidden):
+        raise Off(ctx, ())
+    if not any(map(ctx.shows, ctx.players)):  # 카드에 설 사람이 모두 껐다
+        nobody = data.Nothing(ctx, _left_out(ctx))
+        nobody.text = nobody.text or texts.LUCK_ALL_OFF
+        raise nobody
+
+
+def _left_out(ctx: Context) -> list[tuple[str, Missing]]:
+    """둘이 선 카드에서만 끈 사람의 이름을 적는다."""
+    off = [p for p in ctx.hidden if p.discord_user_id in ctx.only]
+    return [(p.owner, Missing.LUCK_OFF) for p in off]
+
+
 async def build(ctx: Context) -> Screen:
+    check(ctx)
     loaded = await load(ctx)
     ctx = replace(ctx, stale=loaded.stale)
     places = cast.rank({p: luck.value for p, luck in loaded.values.items()})
@@ -51,7 +84,7 @@ async def build(ctx: Context) -> Screen:
     return Screen(
         picture,
         cast=[p.player for p in (*stands, *mine)],
-        missing=loaded.missing,
+        missing=[*loaded.missing, *_left_out(ctx)],
         as_of=loaded.as_of,
         outage=loaded.outage,
     )
@@ -73,14 +106,19 @@ async def load(ctx: Context) -> data.Loaded:
 
 
 def merge_worlds(ctx: Context) -> Context:
-    """어느 월드에서 열어도 두 월드의 참여자가 모두 나온다. 둘 다 있는 사람은 본서버 대표로 선다."""
+    """어느 월드에서 열어도 두 월드의 참여자가 모두 나온다. 둘 다 있는 사람은 본서버 대표로 선다.
+
+    강화 운을 끈 사람은 뺀다. 그 뒤로는 값을 묻지도, 인원으로 세지도 않는다.
+    """
     everyone = {
         player.discord_user_id: player
         for world in (Realm.CHALLENGERS, Realm.MAIN)
         for player in ctx.people[world]
     }
-    people = dict.fromkeys(ctx.people, list(everyone.values()))
-    return replace(ctx, people=people, note=texts.LUCK_NOTE)
+    shown = [p for p in everyone.values() if p.luck_shown]
+    hidden = [p for p in everyone.values() if not p.luck_shown]
+    people = dict.fromkeys(ctx.people, shown)
+    return replace(ctx, people=people, hidden=hidden, note=texts.LUCK_NOTE)
 
 
 def label(luck: data.Luck) -> str:

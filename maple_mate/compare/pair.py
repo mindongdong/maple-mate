@@ -59,7 +59,7 @@ async def draw(
         screen = await field.build(ctx)
     except data.Nothing as exc:
         screen = exc.notice
-    return replace(screen, buttons=list(_buttons(ctx, screen)))
+    return replace(screen, buttons=[*_buttons(ctx, screen), *screen.buttons])
 
 
 def _worlds(ctx: Context, users: tuple[int, ...] | list[int]) -> list[Realm]:

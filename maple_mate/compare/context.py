@@ -20,6 +20,7 @@ class Player(Target):
     """비교에 나올 수 있는 사람과 그 월드의 대표 캐릭터."""
 
     owner: str = ""  # 서버 별명
+    luck_shown: bool = True  # 이 서버의 강화 운에 나오는지(#287)
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class Context:
     people: Mapping[Realm, Sequence[Player]]
     world: Realm
     field: str = "power"
+    hidden: Sequence[Player] = ()  # 강화 운을 꺼 `people` 에서 뺀 참여자
     only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
     note: str = ""  # 월드 대신 카드의 제목 옆에 적는 말
     stale: datetime | None = None  # 넥슨 장애라 마지막 값으로 그릴 때 그 값의 시각

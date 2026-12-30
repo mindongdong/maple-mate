@@ -457,6 +457,54 @@ async def test_someone_else_still_sees_the_card(server, custom_id):
     assert click.result["embed"].description == "별명1 님 기록은 지금 불러올 수 없어요"
 
 
+# ── 강화 운을 끈 사람 (#287) ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("opened_by", [1, 2])
+@pytest.mark.parametrize(
+    "custom_id", ["mm:compare:luck:-", "mm:pair:luck:-:1.2", "mm:rank:luck:-:1"]
+)
+async def test_who_turned_luck_off_is_told_how_to_turn_it_on(
+    server, words, custom_id, opened_by
+):
+    """내 카드에서도 남의 카드에서도 본인만 본다. 남은 친구의 이름과 수는 나오지 않는다."""
+    server.fill(10)
+    server.luck_off = {1}
+    click = await _press(server, 1, custom_id, opened_by=opened_by)
+    assert _is_private(click) and files(click.result) == [] and words() == set()
+    assert server.asked == []
+    embed = click.result["embed"]
+    assert embed.description == (
+        "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
+    )
+    assert embed.thumbnail.url == Mate.HELLO.value
+    assert labels(click.result, 0) == FIELDS
+    assert labels(click.result, 1) == _blue(click.result) == ["내 설정"]
+    now = custom_ids(click.result)
+    assert now["내 설정"] == "mm:me:home"
+    start = "mm:pair" if "pair" in custom_id else "mm:compare"
+    assert now["전투력"].startswith(start)
+
+
+async def test_turning_luck_off_changes_no_other_field(server):
+    server.fill(3)
+    server.luck_off = {1, 2}
+    for at, user in enumerate((1, 3)):
+        for custom_id in (*SCREENS[:2], ITEM, *SCREENS[4:6]):
+            click = await _press(server, user, custom_id, at=at * 60)
+            assert files(click.result), custom_id
+            assert not click.result["embed"].description
+
+
+async def test_alone_in_the_server_luck_opens_my_power(server, words):
+    """참여자가 나 하나면 분야가 없다. 껐어도 전과 같이 전투력을 연다."""
+    server.fill(1)
+    server.luck_off = {1}
+    click = await _press(server, 1, "mm:compare:luck:-")
+    assert files(click.result) and texts.SOLO_CAPTION in words()
+    assert labels(click.result) == [texts.INVITE_BUTTON]
+
+
 async def test_alone_without_my_value_there_is_only_a_retry(server):
     server.fill(1)
     _break(server, "OPENAPI00009", 1)

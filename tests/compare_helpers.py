@@ -185,6 +185,7 @@ class Server:
         self.members: dict[int, str] = {}
         self.has_key: set[int] = set()
         self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
+        self.luck_off: set[int] = set()  # 강화 운을 끈 유저
         self.outsiders: dict[int, tuple[Realm, Target]] = {}  # 참여 전 유저의 대표
         self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
         self.counted: Counter[str] = Counter()  # 사용 지표(#133)
@@ -323,6 +324,9 @@ async def server(monkeypatch):
     async def participants(session_factory, guild_id):
         return {world: list(targets) for world, targets in server.targets.items()}
 
+    async def luck_off(session_factory, guild_id):
+        return server.luck_off
+
     async def standing(session_factory, guild_id, user_id):
         if user_id not in server.has_key:
             return people.Standing.NO_KEY
@@ -355,6 +359,7 @@ async def server(monkeypatch):
         return server.weekly
 
     monkeypatch.setattr(people, "participants", participants)
+    monkeypatch.setattr(people, "luck_off", luck_off)
     monkeypatch.setattr(people, "standing", standing)
     monkeypatch.setattr(gate, "key_state", key_state)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
