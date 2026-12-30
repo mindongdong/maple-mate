@@ -16,7 +16,20 @@ from ..metrics import service as metrics
 from ..onboarding.key_notice import show_merge_notice
 from ..registration.realm import Realm
 from ..settings.notices import show_stops
-from . import brag, data, gate, gear, ids, item, item_detail, pair, rank, respond, solo
+from . import (
+    brag,
+    data,
+    gate,
+    gear,
+    graph,
+    ids,
+    item,
+    item_detail,
+    pair,
+    rank,
+    respond,
+    solo,
+)
 from .context import Context, Notice, Screen
 from .fields import FIELDS, enter
 
@@ -43,6 +56,7 @@ async def _compare(ctx: Context, values: list[str]) -> Screen | Notice | None:
 _ROUTES: dict[str, Route] = {
     "compare": _compare,
     "rank": rank.show,
+    "graph": graph.show,
     "pair": pair.show,
     "item": item.show,
     "info": item_detail.show,

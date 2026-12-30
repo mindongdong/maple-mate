@@ -57,6 +57,7 @@ class World:
         self.snaps: dict[tuple[str, date], tuple[int, float]] = {}
         self.sent: dict[int, list[dict]] = {}
         self.graphs: list[leaderboard_image.Graph] = []
+        self.motion = True
         self.during = lambda: None  # 지금 레벨을 받는 사이에 생기는 일
 
         async def upsert(sf, *, ocid, snapshot_date, character_level, exp_rate, **_):
@@ -125,6 +126,7 @@ class World:
 
         self.counted = 0
         monkeypatch.setattr(broadcast, "get_all_character_targets", everyone)
+        monkeypatch.setattr(broadcast, "get_representatives", everyone)
         monkeypatch.setattr(news, "participant_ids", participant_ids)
         monkeypatch.setattr(news, "get_targets", get_targets)
         monkeypatch.setattr(service, "enabled_channels", enabled_channels)
@@ -196,7 +198,8 @@ class World:
     async def run(self, now=MONDAY) -> dict[int, list[str]]:
         """이번에 채널마다 올라온 메시지의 글."""
         self.now, self.sent, self.graphs = now, {}, []
-        deps = SimpleNamespace(session_factory=object(), nexon=self)
+        config = SimpleNamespace(card_motion=self.motion)
+        deps = SimpleNamespace(session_factory=object(), nexon=self, config=config)
         await broadcast.run_exp_snapshot_job(self, deps)
         return {
             channel: ["\n".join(filter(None, news_in(m)[0])) for m in messages]
@@ -222,10 +225,15 @@ async def test_monday_posts_the_last_seven_days_once(world):
     assert message["content"].endswith(f"\n-# <t:{as_of}:R> 기준 · NEXON Open API")
     assert "embeds" not in message and message["silent"] is True
     buttons = {b.label: b.custom_id for b in message["view"].children}
-    assert buttons == {"비교하기": "mm:compare:level:main", "내 설정": "mm:me:home"}
+    assert [*buttons.items()] == [
+        ("비교하기", "mm:compare:level:main"),
+        ("30일 보기", "mm:graph:main:30:0"),
+        ("내 설정", "mm:me:home"),
+    ]
     [file] = message["files"]
-    assert file.filename == "exp_graph.png"
-    assert Image.open(io.BytesIO(file.fp.read())).format == "PNG"
+    assert file.filename == "exp_graph.gif"
+    image = Image.open(io.BytesIO(file.fp.read()))
+    assert image.n_frames == 21 and "loop" not in image.info
 
     [graph] = world.graphs
     assert [e.name for e in graph.entries] == ["별명1", "별명2"]
@@ -249,12 +257,40 @@ async def test_a_job_missed_on_monday_is_made_up_on_tuesday(world):
     assert await world.run(MONDAY + 7 * DAY) == {9: [TITLE]}
 
 
-async def test_nobodys_record_of_yesterday_waits_for_the_next_day(world):
+LAST_WEEK = {9: (True, MONDAY.date() - 7 * DAY)}
+
+
+@pytest.mark.parametrize(("late", "posted"), [(1, True), (2, True), (3, False)])
+async def test_nobodys_record_of_yesterday_waits_until_wednesday(world, late, posted):
     world.down = True
-    assert await world.run() == {}
-    assert world.marks == {}
+    for day in range(late):
+        assert await world.run(MONDAY + day * DAY) == {}
+    assert world.marks == LAST_WEEK
     world.down = False
-    assert await world.run(MONDAY + DAY) == {9: [TITLE]}
+    expected = {9: [TITLE]} if posted else {}
+    assert await world.run(MONDAY + late * DAY) == expected
+    assert await world.run(MONDAY + 7 * DAY) == {9: [TITLE]}
+
+
+@pytest.mark.parametrize("first", range(1, 7))
+async def test_a_server_seen_first_mid_week_starts_on_monday(world, first):
+    """일요일에 배포해도 이틀 이어서 올리지 않는다."""
+    assert await world.run(MONDAY + first * DAY) == {}
+    assert world.marks[9] == (True, MONDAY.date())
+    assert await world.run(MONDAY + 7 * DAY) == {9: [TITLE]}
+
+
+async def test_without_motion_the_picture_is_still(world):
+    world.motion = False
+    await world.run()
+    [file] = world.sent[9][0]["files"]
+    assert file.filename == "exp_graph.png"
+    assert Image.open(io.BytesIO(file.fp.read())).format == "PNG"
+
+
+async def test_a_name_that_can_not_be_drawn_becomes_the_character(world):
+    await world.run()
+    assert [entry.character for entry in world.graphs[0].entries] == ["닉1", "닉2"]
 
 
 async def test_a_failed_send_is_not_repeated(world):
@@ -324,6 +360,8 @@ async def test_each_world_gets_its_own_message(world):
     assert [g.challengers for g in world.graphs] == [False, True]
     ids = [m["view"].children[0].custom_id for m in world.sent[9]]
     assert ids == ["mm:compare:level:main", "mm:compare:level:chal"]
+    ids = [m["view"].children[1].custom_id for m in world.sent[9]]
+    assert ids == ["mm:graph:main:30:0", "mm:graph:chal:30:0"]
     assert world.counted == 2
 
 
@@ -374,7 +412,7 @@ async def test_without_a_news_channel_nothing_is_posted(world):
 
 async def test_an_unknown_member_list_waits_for_the_next_day(world):
     world.unready = {9}
-    assert await world.run() == {} and world.marks == {}
+    assert await world.run() == {} and world.marks == LAST_WEEK
     world.unready = set()
     assert await world.run(MONDAY + DAY) == {9: [TITLE]}
 

@@ -19,13 +19,20 @@ def _button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.
 
 
 def message_view(
-    compare_id: str | None = None, gear_id: str | None = None
+    compare_id: str | None = None,
+    gear_id: str | None = None,
+    graph_id: str | None = None,
 ) -> discord.ui.View:
-    """모든 소식에 붙는 버튼. compare_id = `비교하기`, gear_id = `내 것과 비교` 가 여는 화면. 파랑은 앞의 하나다."""
+    """모든 소식에 붙는 버튼. compare_id = `비교하기`, gear_id = `내 것과 비교`, graph_id = `30일 보기` 가 여는 화면.
+
+    파랑은 앞의 하나다.
+    """
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
     if gear_id is not None:
         view.add_item(_button(texts.NEWS_GEAR, gear_id, primary=True))
     if compare_id is not None:
         view.add_item(_button(texts.NEWS_COMPARE, compare_id, primary=gear_id is None))
+    if graph_id is not None:
+        view.add_item(_button(texts.GRAPH_WEEKLY_MONTH, graph_id))
     view.add_item(start.settings_button())
     return view

@@ -14,7 +14,8 @@ from math import ceil
 from ..registration.realm import Realm
 
 _FIELDS = ("power", "level", "luck")
-_SCREENS = ("compare", "rank", "pair", "item", "info", "gear", "brag")
+_SCREENS = ("compare", "rank", "graph", "pair", "item", "info", "gear", "brag")
+GRAPH_DAYS = (7, 30)  # 경험치 그래프의 기간
 _RETRY = "retry"
 _WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
 _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
@@ -39,6 +40,11 @@ def pair_id(field: str, world: Realm | None, user_ids: Iterable[int]) -> str:
 def rank_id(field: str, world: Realm | None, page: int) -> str:
     """page 0 은 누른 사람이 있는 쪽."""
     return f"mm:rank:{field}:{_WORLD_CODES[world]}:{page}"
+
+
+def graph_id(world: Realm | None, days: int, page: int) -> str:
+    """경험치 그래프. page 0 은 누른 사람이 있는 쪽."""
+    return f"mm:graph:{_WORLD_CODES[world]}:{days}:{page}"
 
 
 def item_id(
@@ -121,6 +127,16 @@ def read_rank(values: list[str]) -> tuple[str, Realm | None, int] | None:
     if spot is None or len(values) != 3 or not _PAGE.fullmatch(values[2]):
         return None
     return *spot, int(values[2])
+
+
+def read_graph(values: list[str]) -> tuple[Realm | None, int, int] | None:
+    """[월드, 기간, 쪽] → 값."""
+    match values:
+        case [world, days, page] if (
+            world in _WORLDS and days in map(str, GRAPH_DAYS) and _PAGE.fullmatch(page)
+        ):
+            return _WORLDS[world], int(days), int(page)
+    return None
 
 
 def stamp(values: list[str], at: datetime) -> list[str]:

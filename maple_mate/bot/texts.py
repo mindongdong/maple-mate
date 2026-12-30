@@ -189,9 +189,11 @@ GRAPH_LEVEL_UP = "레벨업"
 GRAPH_GAIN = "+{gain:.2f}레벨"
 GRAPH_NO_POINTS = "아직 기록이 없어요"
 GRAPH_FIRST_DAY = "기록을 모으고 있어요. 내일부터 선이 그려져요"
+GRAPH_PERIOD = "{days}일"
 # 월요일에 소식 채널로 (#269)
 GRAPH_WEEKLY = "지난 7일 동안 친구들이 오른 모습이에요"
 GRAPH_WEEKLY_TOP = "레벨이 높은 {count}명만 담았어요"
+GRAPH_WEEKLY_MONTH = "30일 보기"
 
 ME_ALERT = "알림"
 ME_ALERT_TITLE = "DM으로 받을 알림"

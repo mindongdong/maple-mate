@@ -141,8 +141,8 @@ def test_the_job_posts_only_to_the_news_channel_and_keeps_the_news(
     drawn: list[str] = []
     entries = broadcast._entries
 
-    async def spy(*args):
-        found = await entries(*args)
+    async def spy(*args, **kwargs):
+        found = await entries(*args, **kwargs)
         drawn.extend(entry.name for entry in found)
         return found
 
@@ -170,7 +170,12 @@ def test_the_job_posts_only_to_the_news_channel_and_keeps_the_news(
         bot(
             user_db,
             lambda sf: broadcast.run_exp_snapshot_job(
-                discord, SimpleNamespace(session_factory=sf, nexon=Nexon())
+                discord,
+                SimpleNamespace(
+                    session_factory=sf,
+                    nexon=Nexon(),
+                    config=SimpleNamespace(card_motion=True),
+                ),
             ),
         )
     assert discord.sent == {100: ["지난 7일 동안 친구들이 오른 모습이에요"]}

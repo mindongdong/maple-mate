@@ -212,20 +212,26 @@ def play_once(
 
     첫 장부터 모든 글이 있어야 한다. motion 은 `Config.card_motion` 이고, 끄면 마지막 장의 PNG 다.
     """
-    out = io.BytesIO()
     if not motion:
+        out = io.BytesIO()
         same_palette(frames[-1:])[0].save(out, "PNG", optimize=True)
         return out.getvalue()
+    return save_once(same_palette(frames), ms)
+
+
+def save_once(frames: Sequence[Image.Image], ms: Sequence[int]) -> bytes:
+    """`same_palette` 를 거친 장들 → 한 번 움직이고 멈추는 GIF. ms 는 `play_once` 와 같다."""
     # 이어진 같은 장을 Pillow 에 맡기면 마지막 장의 시간에 더하다 한도를 넘어 오류가 난다.
     kept: list[Image.Image] = []
     times: list[int] = []
-    for frame, time in zip(same_palette(frames), ms, strict=True):
+    for frame, time in zip(frames, ms, strict=True):
         if kept and frame.tobytes() == kept[-1].tobytes():
             times[-1] += time
         else:
             kept.append(frame)
             times.append(time)
     times[-1] = _HOLD_MS
+    out = io.BytesIO()
     # loop 를 넘기지 않아야 반복 정보가 들어가지 않는다.
     kept[0].save(out, "GIF", save_all=True, append_images=kept[1:], duration=times)
     return out.getvalue()

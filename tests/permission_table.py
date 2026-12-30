@@ -212,6 +212,7 @@ BUTTONS = [
     # 비교. 유저 ID 는 36진수다 — `2t`, `2u` 가 `FRIEND`, `ME`
     Button("mm:compare:", MEMBER, SERVER, sample="power:main", members=True),
     Button("mm:rank:", MEMBER, SERVER, sample="level:main:1", members=True),
+    Button("mm:graph:", MEMBER, SERVER, sample="main:30:0", members=True),
     Button("mm:pair:", MEMBER, SERVER, sample="power:main:2t.2u", members=True),
     Button(
         "mm:item:",

@@ -151,6 +151,7 @@ class Message:
     bundled: bool = False  # 소식이 두 건 이상
     silent: bool = False  # 알림 소리 없이
     item: str | None = None  # `내 것과 비교` 의 custom_id. 맨 앞 소식의 아이템이다
+    graph: str | None = None  # 주간 경험치 그래프의 `30일 보기` 의 custom_id
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]

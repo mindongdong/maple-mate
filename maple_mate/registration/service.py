@@ -811,6 +811,17 @@ async def get_all_character_targets(
     return _all_character_targets(chars)
 
 
+async def get_representatives(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> list[Target]:
+    """어느 서버든 참여한 사람의 월드별 대표 캐릭터. 여러 서버에 참여해도 한 번이다."""
+    return [
+        target
+        for realm in Realm
+        for target in await _representatives(session_factory, participants(), realm)
+    ]
+
+
 async def refresh_ocid(
     session_factory: async_sessionmaker[AsyncSession],
     nexon: NexonClient,

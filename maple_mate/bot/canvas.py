@@ -133,6 +133,14 @@ def fade_sides(image: Image.Image, half: int) -> Image.Image:
     return faded
 
 
+def round_mask(r: float) -> Image.Image:
+    """반지름 r(논리 픽셀)의 동그라미만 옮겨 붙이는 마스크. 팔레트 그림에도 쓰게 가장자리가 칼같다."""
+    side = round(r * SCALE) * 2
+    mask = Image.new("L", (side, side))
+    ImageDraw.Draw(mask).ellipse((0, 0, side - 1, side - 1), fill=255)
+    return mask
+
+
 class Canvas:
     def __init__(self, width: int, height: int, background: RGB = PANEL) -> None:
         self.image = Image.new("RGB", (width * SCALE, height * SCALE), background)

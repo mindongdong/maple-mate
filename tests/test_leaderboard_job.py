@@ -38,8 +38,12 @@ def collected(monkeypatch):
         assert realm is None  # 각 캐릭터가 자기 realm 으로 저장된다
         return [_character(10, "본캐"), _character(10, "부캐"), _character(20, "친구")]
 
-    async def backfill(deps, targets):
-        calls.append(("backfill", [t.ocid for t in targets]))
+    async def backfill(deps, targets, *, dates=None):
+        step = "backfill" if dates is None else "month"
+        calls.append((step, [t.ocid for t in targets]))
+
+    async def get_representatives(sf):
+        return [_character(10, "본캐"), _character(20, "친구")]
 
     async def fetch_and_store(deps, targets, date_iso):
         calls.append(("fetch", [t.ocid for t in targets]))
@@ -49,6 +53,7 @@ def collected(monkeypatch):
         calls.append(("weekly", []))
 
     monkeypatch.setattr(broadcast, "send_weekly", send_weekly)
+    monkeypatch.setattr(broadcast, "get_representatives", get_representatives)
     monkeypatch.setattr(
         broadcast, "get_all_character_targets", get_all_character_targets
     )
@@ -57,23 +62,34 @@ def collected(monkeypatch):
     return calls
 
 
+# 30일 치는 참여자의 대표만, 주간 그래프가 나간 뒤에 채운다(#270)
+_MONTHS = [("month", ["본캐"]), ("month", ["친구"])]
+
+
 async def test_job_collects_every_character_once(collected):
     await broadcast.run_exp_snapshot_job(_bot(), _deps())
     assert collected == [
         (step, [ocid])
         for ocid in ("본캐", "부캐", "친구")
         for step in ("backfill", "fetch")
-    ] + [("weekly", [])]
+    ] + [("weekly", []), *_MONTHS]
 
 
 async def test_one_failing_character_does_not_stop_the_next(collected, monkeypatch):
-    async def backfill(deps, targets):
+    fill = broadcast.service.backfill
+
+    async def backfill(deps, targets, **kwargs):
         if targets[0].ocid == "본캐":
             raise RuntimeError("boom")
+        await fill(deps, targets, **kwargs)
 
     monkeypatch.setattr(broadcast.service, "backfill", backfill)
     await broadcast.run_exp_snapshot_job(_bot(), _deps())
-    assert collected == [("fetch", ["부캐"]), ("fetch", ["친구"]), ("weekly", [])]
+    assert collected == [
+        *(("backfill", ["부캐"]), ("fetch", ["부캐"])),
+        *(("backfill", ["친구"]), ("fetch", ["친구"])),
+        *(("weekly", []), ("month", ["친구"])),
+    ]
 
 
 # ── refresh: 매 실행 멱등 백필 → D-1 적재 ────────────────────────────────────

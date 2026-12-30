@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.metrics import service as metrics
+from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me
@@ -268,6 +270,7 @@ async def everyone_compares(w: Walk) -> None:
                 first = await w.press(f"mm:rank:{field}:main:1", user, own=True)
                 assert all(first.says(top) for top in users[:10])
         if count >= 2:
+            await everyone_opens_graphs(w, user)
             other = await w.press("mm:compare:level:main", user)
             assert other.public == [], "남이 연 카드의 답은 본인만 본다"
             friend = next(u for u in users if u != user)
@@ -294,6 +297,22 @@ async def everyone_turns_items(w: Walk, user: int, custom_id: str, mine: Click) 
         detail = custom_ids(theirs.last)["자세히"]
         opened = await w.press(detail, friend)
         assert opened.public == [] and opened.cards and opened.says(friend)
+
+
+async def everyone_opens_graphs(w: Walk, user: int) -> None:
+    """레벨 카드에서 경험치 그래프를 열고, 그 화면의 버튼을 모두 누른다."""
+    level = await w.press("mm:compare:level:main", user, own=True)
+    opened = await w.press(custom_ids(level.last)["경험치 그래프"], user, own=True)
+    assert opened.cards and opened.says(user), "내 쪽이 열리지 않았다"
+    assert opened.labels[:3] == ["7일", "30일", "돌아가기"]
+    assert ("챌린저스" in opened.labels) == (len(w.town.challengers) >= 2)
+    turns = {"이전", "다음"} & set(opened.labels)
+    assert bool(turns) == (len(w.town.users) > 10)
+    for button in opened.last["view"].children:
+        assert (await w.press(button.custom_id, user, own=True)).cards
+    for friend in (w.town.users[0], w.town.users[-1]):
+        theirs = await w.press(custom_ids(opened.last)["7일"], friend)
+        assert theirs.public == [] and theirs.cards and theirs.says(friend)
 
 
 async def everyone_opens_news(w: Walk, user: int, friend: int) -> None:
@@ -358,6 +377,30 @@ async def settings_and_dm(w: Walk) -> None:
     assert gone.public == [] and "시작하기" in gone.labels
 
 
+def month(town: Town) -> list[dict]:
+    """매일 10시 잡이 모은 30일. 세 번째마다 새로 온 사람이라 사흘뿐이고, 네 번째마다 열흘이 비었다."""
+    today = datetime.now(KST).date()
+    rows = []
+    for i, user in enumerate(town.users):
+        for ago in range(1, 31):
+            if (i % 3 == 2 and ago > 3) or (i % 4 == 3 and 8 <= ago <= 18):
+                continue
+            for letter in "ab":
+                now = town.level[f"{letter}{user}"]
+                level, rate = divmod(now - ago * 0.01 * (i % 5 + 1), 1)
+                rows.append(
+                    {
+                        "discord_user_id": user,
+                        "ocid": f"{letter}{user}",
+                        "snapshot_date": today - timedelta(days=ago),
+                        "realm": "본서버",
+                        "character_level": int(level),
+                        "exp_rate": rate * 100,
+                    }
+                )
+    return rows
+
+
 @pytest.mark.parametrize(
     ("count", "challengers"),
     [(1, 0), (2, 0), (3, 0), (5, 2), (10, 1), (20, 2)],
@@ -367,12 +410,15 @@ def test_a_server_of_this_size(user_db, forgotten, count, challengers):
     settings = {"guild_id": GUILD, "channel_id": CHANNEL, "news_alert": True}
     insert(user_db, "channel_settings", [settings])
 
+    town = Town(count, challengers)
+    insert(user_db, "user_exp_snapshot", month(town))
+
     async def steps(w: Walk) -> None:
         await everyone_joins(w)
         await everyone_compares(w)
         await settings_and_dm(w)
 
-    walk(user_db, Town(count, challengers), steps, f"{count}명")
+    walk(user_db, town, steps, f"{count}명")
 
 
 # ── 검사 자신 ───────────────────────────────────────────────────────────────

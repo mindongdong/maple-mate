@@ -12,7 +12,7 @@ import io
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import discord
 
@@ -20,7 +20,7 @@ from ..bot import leaderboard_image, texts
 from ..bot.canvas import NEUTRAL
 from ..bot.embeds import append_source, format_footer, make_embed
 from ..character.motion import pose_image
-from ..compare.ids import compare_id
+from ..compare.ids import compare_id, graph_id
 from ..dependencies import Deps
 from ..news import broadcast as news
 from ..news.messages import Message
@@ -28,7 +28,11 @@ from ..news.service import end_graph_week, graph_state, graph_week
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..registration.realm import Realm, is_challengers, realm_title
-from ..registration.service import Target, get_all_character_targets
+from ..registration.service import (
+    Target,
+    get_all_character_targets,
+    get_representatives,
+)
 from . import service
 
 log = logging.getLogger(__name__)
@@ -90,9 +94,12 @@ async def _entries(
     live: Mapping[str, tuple[int, float | None]],
     dates: Sequence[date],
     today: date,
+    *,
     challengers: Collection[str] = (),
+    characters: Mapping[str, str] | None = None,
 ) -> list[leaderboard_image.ExpEntry]:
     """순위를 매긴 모두(rows) → 그래프에 나오는 상위 _TOP_N 의 줄. challengers = `챌` 을 붙일 캐릭터.
+    characters = ocid → 별명을 그릴 수 없을 때 대신 쓸 캐릭터 이름.
 
     기간 이력(스냅샷)에 오늘 라이브 점을 붙여 끝점이 적힌 레벨과 같은 '현재'다. 오른 순위는 10위 밖까지
     모두를 세야 맞아서 이력은 전원의 것을 읽는다. 표시 이름은 겹칠 수 있어 캐릭터(ocid)를 키로 쓴다.
@@ -110,13 +117,14 @@ async def _entries(
         leaderboard_image.ExpEntry(
             name=row.nickname,
             level=row.level,
-            percent=None if row.exp_rate is None else min(round(row.exp_rate), 99),
+            percent=None if row.exp_rate is None else min(int(row.exp_rate), 99),
             rank=row.rank,
             points=points[i],
             face=face,
             tied=ranks.count(row.rank) > 1,
             climbed=climbed[i],
             challengers=row.ocid in challengers,
+            character=(characters or {}).get(row.ocid, ""),
         )
         for i, (row, face) in enumerate(zip(top_rows, faces, strict=True))
     ]
@@ -185,7 +193,9 @@ async def build_targets_payload(
     )
 
     challengers = {t.ocid for t in targets if is_challengers(t.world)}
-    entries = await _entries(deps, display_rows, live, dates, today, challengers)
+    entries = await _entries(
+        deps, display_rows, live, dates, today, challengers=challengers
+    )
     stale = any(row.ocid not in live for row in top_rows)
     graph_png = await asyncio.to_thread(
         leaderboard_image.render_progress_graph,
@@ -232,17 +242,32 @@ async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
         collected += 1
     log.info("경험치 기록: 캐릭터 %d (미준비 %d)", collected, missed)
     await send_weekly(bot, deps)
+    await _fill_month(deps, ref_date)
+
+
+async def _fill_month(deps: Deps, ref_date: date) -> None:
+    """참여자의 대표 캐릭터마다 30일 그래프에 나올 날을 채운다. 새 참여자만 한 번에 7~8번 부른다.
+
+    `/비교` 의 경험치 그래프를 열 때 채우면 몇 초씩 기다린다(#270). 주간 그래프가 늦어지지 않게 그 뒤에 한다.
+    """
+    dates = service.sample_dates(ref_date, service.DEFAULT_PERIOD_DAYS)
+    for target in await get_representatives(deps.session_factory):
+        try:
+            await service.backfill(deps, [target], dates=dates)
+        except Exception:  # 한 사람의 오류가 다음 사람을 막지 않는다
+            log.exception("30일 기록 채우기 실패 (user=%s)", target.discord_user_id)
 
 
 # ── 주간 경험치 그래프 (#269) ───────────────────────────────────────────────
 
 _WEEK = 7
+_LATEST = timedelta(days=2)  # 못 올린 주를 월요일 뒤로 이만큼만 다시 본다
 
 
 async def send_weekly(bot: discord.Client, deps: Deps) -> None:
     """이번 주를 아직 끝내지 않은 서버마다 지난 7일의 그래프를 소식 채널에 올린다.
 
-    월요일에 끝내고, 그날 잡이 돌지 않았거나 어제 기록이 아무도 없으면 다음 날 잡이 다시 본다.
+    월요일에 끝내고, 그날 잡이 돌지 않았거나 어제 기록이 아무도 없으면 다음 날 잡이 다시 본다(`_LATEST`).
     """
     now = datetime.now(KST)
     sent = 0
@@ -264,7 +289,10 @@ async def _send_week(
     """한 서버의 이번 주를 끝낸다. 보낸 수."""
     week = graph_week(now)
     on, done = await graph_state(deps.session_factory, guild_id)
-    if done == week:
+    if done is None:  # 처음 보는 서버. 주 중간이면 다음 월요일부터다
+        done = week if now.date() > week else week - timedelta(days=_WEEK)
+        await end_graph_week(deps.session_factory, guild_id, done)
+    if done == week or now.date() > week + _LATEST:
         return 0
     messages: list[Message] = []
     if on:
@@ -300,8 +328,9 @@ async def _weekly_messages(
         recorded = True
         live = await service.live_levels(deps, targets)
         # 넥슨을 기다리는 사이 참여를 취소했거나 서버를 떠난 사람은 그리지 않는다
-        _, names = await news.member_targets(deps, guild, realm)
-        message = await _weekly_message(deps, realm, names, live, now)
+        targets, names = await news.member_targets(deps, guild, realm)
+        characters = {t.ocid: t.nickname for t in targets}
+        message = await _weekly_message(deps, realm, names, characters, live, now)
         if message is not None:
             messages.append(message)
     return messages if recorded or not comparable else None
@@ -311,6 +340,7 @@ async def _weekly_message(
     deps: Deps,
     realm: Realm,
     names: dict[str, str],
+    characters: Mapping[str, str],
     live: Mapping[str, tuple[int, float | None]],
     now: datetime,
 ) -> Message | None:
@@ -330,21 +360,24 @@ async def _weekly_message(
     dates = service.sample_dates(yesterday, _WEEK)
     stale = any(row.ocid not in live for row in rows[:_TOP_N])
     graph = leaderboard_image.Graph(
-        await _entries(deps, rows, live, dates, today),
+        await _entries(deps, rows, live, dates, today, characters=characters),
         period=_WEEK,
         challengers=realm is Realm.CHALLENGERS,
         stale=stale,
     )
     if not graph.rose:
         return None
-    picture = await asyncio.to_thread(lambda: graph.render().png())
+    motion = deps.config.card_motion
+    picture = await asyncio.to_thread(graph.picture, motion=motion)
+    kind = "gif" if picture.startswith(b"GIF") else "png"
     crowded = len(rows) > _TOP_N
     return Message(
         realm_title(texts.GRAPH_WEEKLY, realm),
         (texts.GRAPH_WEEKLY_TOP.format(count=_TOP_N),) if crowded else (),
         # 받지 못한 사람이 있으면 어제 마감 값이 섞인다
         datetime.combine(today, time(), KST) if stale else now,
-        ((_GRAPH_FILE, picture),),
+        ((f"exp_graph.{kind}", picture),),
         compare_id("level", realm),
         silent=True,
+        graph=graph_id(realm, service.DEFAULT_PERIOD_DAYS, 0),
     )
