@@ -679,7 +679,7 @@ def payload(messages: Sequence[Message]) -> dict[str, Any]:
         shape = {"content": messages[0].to_content(), "suppress_embeds": True}
     return shape | {
         "files": [file for message in messages for file in message.to_files()],
-        "view": message_view(messages[0].compare, messages[0].item),
+        "view": message_view(messages[0].compare, messages[0].item, messages[0].graph),
         "allowed_mentions": discord.AllowedMentions.none(),
         "silent": all(message.silent for message in messages),
     }

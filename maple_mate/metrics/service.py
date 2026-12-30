@@ -38,6 +38,7 @@ class Item(StrEnum):
     FOLLOW_PRESS = "follow_press"  # 남이 연 비교 카드의 버튼을 누름
     FOLLOWED_CARD = "followed_card"  # 남이 한 번이라도 누른 비교 카드
     ITEM_VIEW = "item_view"  # 그려서 보여 준 아이템 화면. 본인만 보는 것도 센다
+    GRAPH_VIEW = "graph_view"  # 그려서 보여 준 경험치 그래프. 주간 글은 세지 않는다
     NEWS_SENT = "news_sent"  # 채널에 올린 소식 메시지
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
     ITEM_NEWS = "item_news"  # 소식과 자랑 카드의 `내 것과 비교` 를 누름
@@ -46,7 +47,9 @@ class Item(StrEnum):
 
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값
 
-_COMPARE_SCREENS = ("compare", "rank", "pair", "item", "info", "gear", "invite")
+_COMPARE_SCREENS = (
+    *("compare", "rank", "graph", "pair", "item", "info", "gear", "invite"),
+)
 _NEWS_PREFIX = "mm:news:"  # 옛 소식의 버튼
 _GEAR_PREFIX = "mm:gear:"
 _SETTINGS_ID = "mm:me:home"  # 새 소식에는 `비교하기` 와 이 버튼이 붙는다

@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -487,6 +487,34 @@ async def history_progress(
         progress_by_date = by_ocid.get(ocid, {})
         series[label] = [(d, progress_by_date.get(d)) for d in display_dates]
     return series
+
+
+async def history_of(
+    session_factory: async_sessionmaker[AsyncSession],
+    whose: Sequence[tuple[int, str]],
+    dates: Sequence[date],
+) -> dict[tuple[int, str], list[tuple[date, float | None]]]:
+    """(유저, 캐릭터)마다 `dates` 의 진행도. 값은 `history_progress` 와 같고, 기록이 없는 날은 None 이다.
+
+    기본 키가 유저부터라 쌍으로 찾는다. 두 사람이 같은 캐릭터를 두었어도 섞이지 않는다.
+    """
+    snap = UserExpSnapshot
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(
+                *(snap.discord_user_id, snap.ocid, snap.snapshot_date),
+                *(snap.character_level, snap.exp_rate),
+            ).where(
+                tuple_(snap.discord_user_id, snap.ocid).in_(whose),
+                snap.snapshot_date.in_(dates),
+            )
+        )
+        found = {
+            (user, ocid, day): level + rate / 100
+            for user, ocid, day, level, rate in rows
+            if rate is not None
+        }
+    return {key: [(day, found.get((*key, day))) for day in dates] for key in whose}
 
 
 # ── prune (09:00 운영 잡 편승) ───────────────────────────────────────────────

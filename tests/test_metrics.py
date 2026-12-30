@@ -36,6 +36,7 @@ COMPARE_BUTTONS = [
     POWER,
     "mm:compare:luck:-",
     "mm:rank:power:main:0",
+    "mm:graph:main:30:0",
     "mm:pair:level:main:1.2",
     "mm:item:compare:power:main:2.1.3:weapon",
     "mm:info:compare:power:main:2.1.3:weapon",
@@ -79,8 +80,8 @@ def test_buttons_of_the_news_and_not_of_the_welcome():
     def ids(view):
         return [item.custom_id for item in view.children if item.custom_id]
 
-    news = ids(message_view(POWER, "mm:gear:main:2:s22:abcdef"))
-    assert [press_kind(i, ME, None, news) for i in news] == [Item.NEWS_REACTION] * 3
+    news = ids(message_view(POWER, "mm:gear:main:2:s22:abcdef", "mm:graph:main:30:0"))
+    assert [press_kind(i, ME, None, news) for i in news] == [Item.NEWS_REACTION] * 4
     old = "mm:news:position:main"
     assert press_kind(old, ME, None) is Item.NEWS_REACTION
     greeting = ids(welcome._message([])["view"])

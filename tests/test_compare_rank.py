@@ -60,7 +60,8 @@ async def test_the_button_comes_with_the_tenth_person(server, field):
     server.join(10, 1, 270.0)
     server.join(5, 1, 270.0, CHAL)
     ten = await _press(server, 5, f"mm:compare:{field}:main", at=60)
-    assert labels(ten.result, 1) == [texts.COMPARE_RANK, "챌린저스"]
+    graph = [texts.GRAPH_TITLE] if field == "level" else []
+    assert labels(ten.result, 1) == [*graph, texts.COMPARE_RANK, "챌린저스"]
     assert custom_ids(ten.result)[texts.COMPARE_RANK] == f"mm:rank:{field}:main:0"
 
 

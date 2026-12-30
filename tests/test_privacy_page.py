@@ -256,6 +256,7 @@ COUNTED = {
     Item.FOLLOW_PRESS: "다른 사람의 카드에서 버튼을 누른 횟수",
     Item.FOLLOWED_CARD: "그런 카드 수",
     Item.ITEM_VIEW: "아이템 화면을 본 횟수",
+    Item.GRAPH_VIEW: "경험치 그래프를 본 횟수",
     Item.NEWS_SENT: "올린 소식 수",
     Item.NEWS_REACTION: "소식의 버튼을 누른 횟수",
     Item.ITEM_NEWS: "소식과 자랑 카드의 `내 것과 비교`를 누른 횟수",

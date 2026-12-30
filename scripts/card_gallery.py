@@ -55,7 +55,7 @@ from maple_mate.bot.enhance_card import (
 from maple_mate.bot.item_brag_card import render_brag
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.item_detail_card import render_item_detail
-from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
+from maple_mate.bot.leaderboard_image import ExpEntry, Graph, render_progress_graph
 from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
@@ -879,6 +879,14 @@ def _graph(*rows: ExpEntry, period=30, **kwargs) -> bytes:
     return render_progress_graph(rows, period=period, **kwargs)
 
 
+def _moving_graph(count: int, period: int, **kwargs) -> bytes:
+    """주간 글과 `/비교` 의 그래프 — 선이 한 번 그려지고 멈춘다. 셋째는 사흘 전에 왔고 넷째는 며칠이 비었다."""
+    rows = [_exp(i, period=period) for i in range(1, count + 1)]
+    rows[2] = _missing(rows[2], keep=3)
+    rows[3] = replace(_missing(rows[3], 2, 3, 4), mine=period == 30)
+    return Graph(rows, period=period, **kwargs).picture(motion=True)
+
+
 def _climbing_graph(count: int, me: int = 0) -> bytes:
     """레벨이 비슷해 순위가 바뀐 서버."""
     climbed = {2: 2, 5: 2, 7: 1}
@@ -1121,6 +1129,8 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         *(_missing(_exp(i), keep=1) for i in range(1, 6))
     ),
     "경험치 그래프, 한 명 기록이 하루": lambda: _graph(_missing(_exp(1), keep=1)),
+    "경험치 그래프, 그려지는 다섯 명": lambda: _moving_graph(5, 7),
+    "경험치 그래프, 그려지는 10명": lambda: _moving_graph(10, 30, challengers=True),
     "경험치 그래프, 긴 이름과 그림 없음": lambda: _hardest_graph(5),
     "경험치 그래프, 10명 긴 이름과 그림 없음": lambda: _hardest_graph(
         10, challengers=True

@@ -22,7 +22,7 @@ from ..bot.cooldowns import cooldown_embed
 from ..bot.embeds import Mate, append_source, format_footer
 from ..metrics import service as metrics
 from ..nexon.client import KST
-from . import data, ids, item, limits, rank, solo
+from . import data, graph, ids, item, limits, rank, solo
 from .context import Context, Notice, Screen
 from .fields import FIELDS
 
@@ -94,7 +94,7 @@ async def click(
 
 
 def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
-    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 전체 순위와 월드."""
+    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 경험치 그래프, 전체 순위, 월드."""
 
     # 안내에서는 다음 행동(`다시 시도`, `내 설정`)만 파랑이다
     card = isinstance(screen, Screen)
@@ -114,6 +114,7 @@ def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
                     )
             yield item.button(ctx, screen)
         if card:
+            yield graph.button(ctx)
             yield rank.button(ctx)
         [other] = ctx.people.keys() - {ctx.world}
         if FIELDS[ctx.field].WORLDS and ctx.people[other]:

@@ -48,6 +48,7 @@ def test_other_buttons_are_not_ours():
     [
         "mm:compare:power:main",
         "mm:rank:luck:-:2",
+        "mm:graph:main:7:2",
         "mm:pair:level:chal:1.2",
         "mm:item:compare:power:main:1.2.3.4:hat",
         "mm:info:compare:power:main:1.2.3.4:hat",

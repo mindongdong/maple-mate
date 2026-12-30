@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import time
 from datetime import date, timedelta
 
 import pytest
+from PIL import Image, ImageChops, ImageSequence
 
-from maple_mate.bot import texts
+from maple_mate.bot import leaderboard_image, texts
 from maple_mate.bot.canvas import ACCENT, SCALE, WIDTH
 from maple_mate.bot.leaderboard_image import ExpEntry, Graph, render_progress_graph
 
@@ -177,6 +179,21 @@ def test_every_level_up_gets_a_dot_but_dots_never_touch(written):
     assert texts.GRAPH_LEVEL_UP in list(written)
 
 
+@pytest.mark.parametrize("count", [2, 6], ids=["한 칸", "두 칸"])
+def test_a_level_up_today_stands_just_before_the_end(written, count):
+    """빼면 어제오늘 오른 레벨이 보이지 않는다."""
+    days = [279.5 + i * 0.01 for i in range(30)]
+    entries = [_entry(1, *days, 280.02)]
+    entries += [_entry(i, *[270.0] * 31) for i in range(2, count + 1)]
+    graph = _graph(*entries, period=30)
+    [dot], line = graph._level_ups[0], graph.lines[0]
+    small, large = graph._radii()
+    assert small + large < line[-1][0] - dot[0] < 20
+    assert line[-1][1] < dot[1] < line[0][1]
+    graph.render()
+    assert texts.GRAPH_LEVEL_UP in list(written)
+
+
 def test_level_up_note_is_left_out_without_dots(written):
     _graph(_entry(1, 280.1, 280.2), _entry(2, 279.1, 279.2)).render()
     assert texts.GRAPH_LEVEL_UP not in list(written)
@@ -247,6 +264,108 @@ def test_marks_beside_the_name_and_the_title(written):
     assert {"나", "챌", "챌린저스", texts.CARD_STALE} <= set(written)
 
 
+def test_a_name_that_can_not_be_drawn_gives_way_to_the_character(written):
+    _graph(
+        _entry(1, 280.0, 281.0, name="🍁🍁", character="단풍이"),
+        _entry(2, 280.0, 280.5, name="핑크빈", character="분홍이"),
+    ).render()
+    assert {"단풍이", "핑크빈"} <= set(written) and "분홍이" not in list(written)
+
+
+def test_percent_is_cut_like_the_level_card(written):
+    """`Lv.288 54%` 를 보고 연 그래프에 55% 라고 적지 않는다."""
+    _graph(_entry(1, 280.549, 281.0), _entry(2, 279.0, 279.999)).render()
+    assert "54%" in list(written) and "55%" not in list(written)
+
+
+# ── 움직이는 그림 ───────────────────────────────────────────────────────────
+
+
+def _frames(data: bytes) -> list[Image.Image]:
+    image = Image.open(io.BytesIO(data))
+    return [frame.convert("RGB") for frame in ImageSequence.Iterator(image)]
+
+
+def _box(graph: Graph, i: int, x1: float, x2: float) -> list[int]:
+    y = graph.corner(i)[1]
+    return [round(v * SCALE) for v in (x1, y, x2, y + graph.row_h)]
+
+
+@pytest.mark.parametrize("count", [1, 2, 5, 9, 10])
+def test_draws_the_lines_once_and_stops(count):
+    graph = _graph(*(_entry(i, 280.0, 281.5, 281.7) for i in range(1, count + 1)))
+    data = graph.picture(motion=True)
+    image = Image.open(io.BytesIO(data))
+    assert image.format == "GIF" and "loop" not in image.info
+    times = [frame.info["duration"] for frame in ImageSequence.Iterator(image)]
+    assert times == [600] + [80] * 19 + [655_350]
+
+
+def _near(a: Image.Image, b: Image.Image) -> bool:
+    """색을 줄인 차이만 있는지. 다르게 그린 곳이 있으면 수천 픽셀이다."""
+    red, green, blue = ImageChops.difference(a, b).split()
+    most = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return sum(most.histogram()[25:]) < 300
+
+
+def test_first_frame_is_faint_and_the_last_is_the_still_picture():
+    graph = _graph(*(_entry(i, 280.0, 281.5, 281.7, face=None) for i in range(1, 7)))
+    frames = _frames(graph.picture(motion=True))
+    assert _near(frames[0], graph.render(faint=True).image)
+    assert _near(frames[-1], graph.render().image)
+    assert not _near(frames[0], frames[-1])
+
+
+def test_the_line_goes_from_left_to_right_and_the_words_stay():
+    graph = _graph(
+        _entry(1, 280.0, 281.5, 281.7), _entry(2, None, 279.0, 279.4), _not_today(3)
+    )
+    frames = _frames(graph.picture(motion=True))
+    first, half, last = frames[0], frames[7], frames[-1]
+    left, _, right, _ = graph.plot(0)
+    quarter, end = left + (right - left) / 4, right - 60
+    for frame in frames:  # 글과 얼굴은 언제나 같다
+        for x1, x2 in ((24, left - 14), (right + 14, 756)):
+            box = _box(graph, 0, x1, x2)
+            assert frame.crop(box).tobytes() == last.crop(box).tobytes()
+    before, after = _box(graph, 0, left, quarter), _box(graph, 0, end, right)
+    assert half.crop(before).tobytes() == last.crop(before).tobytes()
+    assert half.crop(after).tobytes() == first.crop(after).tobytes()
+    early = _box(graph, 1, *graph.plot(1)[::2])  # 늦게 시작한 줄은 그때까지 그대로다
+    assert frames[3].crop(early).tobytes() == first.crop(early).tobytes()
+
+
+def _not_today(rank: int) -> ExpEntry:
+    """오늘 값이 없는 사람. 끝점이 선을 지나쳐 달려가지 않는다."""
+    return _entry(rank, 278.0, 278.5, None)
+
+
+def test_the_end_point_stops_where_the_records_stop():
+    graph = _graph(_entry(1, 280.0, 281.5, 281.7), _not_today(2))
+    frames = _frames(graph.picture(motion=True))
+    right = graph.plot(1)[2]
+    beyond = _box(graph, 1, graph.lines[1][-1][0] + 12, right + 12)
+    assert len({frame.crop(beyond).tobytes() for frame in frames}) == 1
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[(280.0, 280.0)] * 2, [(None, 280.0)] * 2, [(280.0, 279.0)] * 2],
+    ids=["그대로", "하루뿐", "내려감"],
+)
+def test_without_a_rise_the_picture_is_still(rows):
+    graph = _graph(*(_entry(i, *row) for i, row in enumerate(rows, 1)))
+    assert graph.picture(motion=True) == graph.render().png()
+
+
+def test_without_motion_or_over_the_budget_the_picture_is_still(monkeypatch):
+    graph = _graph(_entry(1, 280.0, 281.5), _entry(2, 279.0, 279.4))
+    still = graph.render().png()
+    assert graph.picture(motion=False) == still
+    monkeypatch.setattr(leaderboard_image, "_MOST_BYTES", 1000)
+    assert graph.picture(motion=True) == still
+
+
 # ── 움직이는 그림의 재료, 예산 ───────────────────────────────────────────────
 
 
@@ -275,3 +394,7 @@ def test_ten_people_fit_the_budget():
     png = render_progress_graph(entries, period=30)
     assert time.perf_counter() - start < 0.5
     assert len(png) < 300_000
+    start = time.perf_counter()
+    gif = _graph(*entries, period=30).picture(motion=True)
+    assert time.perf_counter() - start < 1
+    assert gif.startswith(b"GIF") and len(gif) < 1_000_000

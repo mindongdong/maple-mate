@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import discord
@@ -19,6 +19,7 @@ from maple_mate.history import luck
 from maple_mate.history import service as history_service
 from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
+from maple_mate.leaderboard import service as exp
 from maple_mate.metrics import service as metrics
 from maple_mate.news import service as news
 from maple_mate.nexon.client import KST, NexonClient
@@ -194,6 +195,8 @@ class Server:
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈췄는지
         self.dm_stopped: set[int] = set()  # DM 이 막혀 알림이 멈춘 유저
         self.weekly: float | None = None  # 7일 전 진행도
+        # (유저, ocid) → 매일 10시 잡이 적어 둔 진행도
+        self.records: dict[tuple[int, str], dict[date, float]] = {}
         self.guild = SimpleNamespace(
             id=GUILD_ID,
             chunked=True,
@@ -370,6 +373,13 @@ async def server(monkeypatch):
     async def progress_on(session_factory, target, day):
         return server.weekly
 
+    async def history_of(session_factory, whose, dates):
+        return {
+            key: [(day, server.records.get(key, {}).get(day)) for day in dates]
+            for key in whose
+        }
+
+    monkeypatch.setattr(exp, "history_of", history_of)
     monkeypatch.setattr(people, "participants", participants)
     monkeypatch.setattr(people, "luck_off", luck_off)
     monkeypatch.setattr(people, "standing", standing)

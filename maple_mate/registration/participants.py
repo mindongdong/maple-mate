@@ -9,20 +9,22 @@ from ..news.models import NewsMember
 from .models import UserProfile
 
 
-def participants(guild_id: int) -> Select[tuple[int]]:
+def participants(guild_id: int | None = None) -> Select[tuple[int]]:
     """참여자의 유저 id 를 고르는 쿼리: 참여에 동의했고, 키가 있고, 그 키가 무효가 아니다.
+
+    guild_id 가 없으면 어느 서버든이고, 여러 서버에 참여한 사람은 그만큼 나온다.
 
     서버를 떠나도 동의는 남는다. 지금 서버에 있는지는 부르는 쪽이 `guild.get_member` 로 확인한다.
     """
-    return (
+    found = (
         select(NewsMember.discord_user_id)
         .join(UserProfile, UserProfile.discord_user_id == NewsMember.discord_user_id)
         .where(
-            NewsMember.guild_id == guild_id,
             UserProfile.api_key_encrypted.is_not(None),
             UserProfile.key_invalid_at.is_(None),
         )
     )
+    return found if guild_id is None else found.where(NewsMember.guild_id == guild_id)
 
 
 async def participant_ids(

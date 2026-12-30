@@ -4,8 +4,8 @@
 고르지만 줄끼리는 다르다. 많이 오른 줄의 언덕이 높되 비례하지는 않아, 한 사람이 크게 올라도 남의
 선이 눕지 않는다. 다섯 명까지 한 줄에 한 명, 여섯 명부터 두 칸이고 왼쪽 칸부터 채운다.
 
-누구를 어떤 이름과 순위로 넣을지는 부르는 쪽이 정한다. 움직이는 그림은 `Graph` 를 직접 써서
-다 그린 그림(`render()`)과 선이 흐린 그림(`render(faint=True)`)을 이어 만든다.
+누구를 어떤 이름과 순위로 넣을지는 부르는 쪽이 정한다. 소식과 `/비교` 의 그래프는 선이 한 번 그려지고 멈추는
+GIF 다(`Graph.picture`, #271). 다 그린 그림과 선이 흐린 그림을 한 번씩만 그리고, 장마다 왼쪽부터 옮겨 붙인다.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import date
 from itertools import pairwise
 
+from PIL import Image
+
 from . import texts
 from .canvas import (
     ACCENT,
@@ -25,6 +27,7 @@ from .canvas import (
     MUTED,
     NAME,
     NEUTRAL,
+    SCALE,
     SIZE_BODY,
     SIZE_NOTE,
     SIZE_SMALL,
@@ -34,8 +37,9 @@ from .canvas import (
     WIDTH,
     Canvas,
     load_character,
+    round_mask,
 )
-from .card_parts import corner_badge, title_row
+from .card_parts import corner_badge, exp_text, same_palette, save_once, title_row
 from .tokens import PX, RGB
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
@@ -45,6 +49,11 @@ _FULL_H = 496  # PC 가 첨부 그림을 가장 크게 보여 주는 높이(폭 
 _ROW_H = {1: 214, 2: 153, 3: 124}  # 네 명부터는 _FULL_H 를 나눈다
 _ONE_COLUMN = 5  # 이보다 많으면 두 칸
 _LOW = 0.25  # 조금이라도 오른 줄의 언덕이 칸에서 차지하는 최소 높이
+
+# ── 움직임 ──────────────────────────────────────────────────────────────────
+_STEPS = 20  # 첫 장 뒤로 선이 나아가는 장의 수
+_FIRST_MS, _STEP_MS = 600, 80
+_MOST_BYTES = 1_000_000  # 넘으면 멈춘 그림으로 보낸다(PRODUCT.md 성능 예산)
 
 
 @dataclass(frozen=True)
@@ -61,6 +70,7 @@ class ExpEntry:
     climbed: int = 0  # 기간 첫날보다 오른 순위. `leaderboard.service.climbs` 가 센다
     mine: bool = False
     challengers: bool = False  # 본서버와 섞어 볼 때 이름 옆에 "챌" 표시
+    character: str = ""  # name 에 그릴 수 있는 글자가 없으면 대신 쓰는 캐릭터 이름
 
 
 def render_progress_graph(
@@ -162,18 +172,25 @@ class Graph:
         return [(self._x(i, d), floor - (v - low) * per) for d, v in known]
 
     def _crossings(self, i: int) -> list[tuple[float, float]]:
-        """레벨이 바뀐 자리. 점끼리나 끝점과 겹치는 것은 뺀다(한 달에 30레벨이 오르기도 한다)."""
+        """레벨이 바뀐 자리. 점끼리 겹치는 것은 뺀다(한 달에 30레벨이 오르기도 한다).
+
+        끝점과 겹치는 것은 끝점 바로 앞으로 당긴다. 빼면 어제오늘 오른 레벨이 보이지 않는다.
+        """
         line, values = self.lines[i], [v for _, v in self._known[i]]
         if not line:
             return []
         small, large = self._radii()
+        apart = small + large + 4
         kept: list[tuple[float, float]] = []
         for (a, (xa, ya)), (b, (xb, yb)) in pairwise(zip(values, line, strict=True)):
             for level in range(math.floor(a) + 1, math.floor(b) + 1):
                 part = (level - a) / (b - a)
                 at = xa + (xb - xa) * part, ya + (yb - ya) * part
-                if math.dist(at, line[-1]) < small + large + 4:
-                    continue
+                if math.dist(at, line[-1]) < apart:
+                    x = line[-1][0] - apart
+                    if x < line[0][0]:
+                        continue
+                    at = x, _height(line, x)
                 if not kept or math.dist(at, kept[-1]) >= small * 2 + 6:
                     kept.append(at)
         return kept
@@ -181,6 +198,41 @@ class Graph:
     def _radii(self) -> tuple[int, int]:
         """(레벨업 점, 끝점)의 반지름."""
         return (3, 5) if self.halves else (4, 7)
+
+    # ── 움직이는 그림 ───────────────────────────────────────────────────────
+
+    def picture(self, *, motion: bool) -> bytes:
+        """선이 한 번 그려지고 멈추는 GIF. 오른 사람이 없거나 motion 을 끄면 다 그린 PNG 다."""
+        done = self.render()
+        if motion and self.rose:
+            moving = self._moving(done.image, self.render(faint=True).image)
+            if len(moving) <= _MOST_BYTES:
+                return moving
+        return done.png()
+
+    def _moving(self, done: Image.Image, faint: Image.Image) -> bytes:
+        done, faint = same_palette([done, faint])
+        circle = round_mask(self._radii()[1] + 2)  # 끝점과 그 테두리
+        size = circle.width // 2
+        frames = [faint]
+        for step in range(1, _STEPS):
+            frame = faint.copy()
+            part = 1 - (1 - step / _STEPS) ** 1.6  # 빠르게 나아가다 천천히 멈춘다
+            for i, line in enumerate(self.lines):
+                left, _, right, _ = self.plot(i)
+                x = left + (right - left) * part
+                if not line or x <= line[0][0]:
+                    continue
+                end, x = line[-1], min(x, line[-1][0])
+                y = self.corner(i)[1]
+                box = [round(v * SCALE) for v in (left - 12, y, x, y + self.row_h)]
+                frame.paste(done.crop(box), box[:2])
+                # 끝점이 선을 끌고 간다
+                ex, ey, hx, hy = (round(v * SCALE) for v in (*end, x, _height(line, x)))
+                dot = done.crop((ex - size, ey - size, ex + size, ey + size))
+                frame.paste(dot, (hx - size, hy - size), circle)
+            frames.append(frame)
+        return save_once([*frames, done], [_FIRST_MS] + [_STEP_MS] * _STEPS)
 
     # ── 그리기 ──────────────────────────────────────────────────────────────
 
@@ -343,7 +395,7 @@ def _draw_name(
     room -= pill + 4 if entry.mine else 0
     mark = c.width("챌", SIZE_NOTE, True) + 5
     room -= mark if entry.challengers else 0
-    name = c.printable(entry.name)
+    name = c.printable(entry.name) or c.printable(entry.character)
     size = next((s for s in sizes if c.width(name, s, True) <= room), sizes[-1])
     name = c.fit(name, size, True, int(room))
     c.text(x, y, name, size, NAME, bold=True, anchor="lm")
@@ -362,9 +414,17 @@ def _shown(gain: float) -> bool:
 
 
 def _split(value: float) -> tuple[str, str]:
-    """290.95 → ("290", "95%"). 지금 레벨과 같이 99%에서 멈춘다."""
+    """290.95 → ("290", "95%")."""
     level = math.floor(value + 1e-9)
-    return str(level), f"{min(99, round((value - level) * 100))}%"
+    return str(level), exp_text(value - level)
+
+
+def _height(line: Sequence[tuple[float, float]], x: float) -> float:
+    """선이 x 를 지나는 y. x 는 선의 처음과 끝 사이다."""
+    for (xa, ya), (xb, yb) in pairwise(line):
+        if x <= xb:
+            return ya + (yb - ya) * (x - xa) / (xb - xa)
+    return line[-1][1]
 
 
 def _mix(color: RGB, alpha: float) -> RGB:
