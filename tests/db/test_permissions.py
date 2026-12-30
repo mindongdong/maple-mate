@@ -277,6 +277,10 @@ class Press:
         assert self._first is not None
         self._answer(self._first, message)
 
+    async def original_response(self) -> SimpleNamespace:
+        assert self._first == _PRESSED
+        return SimpleNamespace(content="**소식**")
+
     async def delete_original_response(self) -> None:
         assert self._first is not None
 
@@ -438,7 +442,7 @@ def test_a_button_changes_what_the_table_says(world, button, place):
     assert press.changed.keys() == set(button.writes)
     _only_mine(press, button)
     assert press.seen or press.modals
-    assert not (press.touched and not press.own)
+    assert (press.touched and not press.own) == bool(button.edits)
     assert bool(press.public) == bool(button.public)
     if not button.members:
         assert not press.says(ME if manager else FRIEND)
@@ -491,7 +495,7 @@ def test_when_nexon_is_down_the_answer_stays_private(world, monkeypatch, button)
     press = _press(world, button, ME, place, manager=button.who is Who.MANAGER)
     assert press.changed.keys() <= set(button.writes)
     _only_mine(press, button)
-    assert not press.touched or press.own
+    assert not press.touched or press.own or button.edits
     assert not press.public or button.public
     assert [i for i in press.ids if find(i) is None] == []
 

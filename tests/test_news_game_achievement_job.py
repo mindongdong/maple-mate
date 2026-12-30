@@ -318,7 +318,7 @@ async def test_a_legendary_comes_now_and_the_rest_at_ten_once(party):
     assert town.text() in texts.NEWS_GAME_CHEERS  # 둘뿐이라 몇 번째인지 없다
     [message] = town.sent[9]
     ids = [b.custom_id for b in message["view"].children]
-    assert ids == ["mm:compare:power:main", "mm:me:home"]
+    assert ids == ["mm:compare:power:main", "mm:news:cheer", "mm:me:home"]
     assert len(message["files"]) == 1 and message["silent"] is False
     assert await town.news(now + QUARTER) == []
 

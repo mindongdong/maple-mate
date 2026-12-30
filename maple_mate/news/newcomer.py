@@ -72,6 +72,7 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
             as_of,
             files,
             ids.compare_id("power", None),
+            cheer=True,
         )
     else:
         world, screen = pair
@@ -81,6 +82,7 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
             screen.as_of,
             ((_FILE, screen.picture),),
             ids.compare_id("power", world),
+            cheer=True,
         )
     await _send(interaction.client, deps, channels, [message])
 

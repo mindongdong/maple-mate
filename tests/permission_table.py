@@ -46,6 +46,7 @@ class Button:
     values: tuple[str, ...] = ()  # 메뉴에서 고르거나 입력창에 넣을 값
     before: tuple[str, ...] = ()  # 바뀌는 것이 보이도록 먼저 눌러 둘 버튼
     public: str = ""  # 모두에게 보이는 글을 올려도 되는 이유. 비면 답은 본인만 본다
+    edits: str = ""  # 남이 연 메시지를 고쳐도 되는 이유. 비면 그 메시지는 그대로다
     members: bool = False  # 답에 이 서버 참여자의 이름이 나온다
     everywhere: bool = False  # 이 서버의 것만이 아니라 내 것 전부를 바꾼다
 
@@ -247,6 +248,12 @@ BUTTONS = [
         SERVER,
         sample=f"main:2t:s22:{gear_key('a101', '모자')}",
         members=True,
+    ),
+    Button(
+        "mm:news:cheer",
+        MEMBER,
+        SERVER,
+        edits="봇이 올린 소식의 맨 아래에 누른 사람의 이름만 더하거나 뺀다(#304)",
     ),
     Button(
         "mm:brag:",

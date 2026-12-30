@@ -672,14 +672,18 @@ def payload(messages: Sequence[Message]) -> dict[str, Any]:
     """
     from .commands import message_view  # 순환 import 회피
 
-    if len(messages) > 1 or messages[0].bundled:
+    top = messages[0]
+    alone = len(messages) == 1 and not top.bundled
+    if not alone:
         shape = {"embeds": [message.to_embed() for message in messages]}
     else:
         # 별명에 든 주소가 미리보기로 펼쳐지지 않게 한다. 첨부 그림은 그대로 보인다
-        shape = {"content": messages[0].to_content(), "suppress_embeds": True}
+        shape = {"content": top.to_content(), "suppress_embeds": True}
     return shape | {
         "files": [file for message in messages for file in message.to_files()],
-        "view": message_view(messages[0].compare, messages[0].item, messages[0].graph),
+        "view": message_view(
+            top.compare, top.item, top.graph, cheer=alone and top.cheer
+        ),
         "allowed_mentions": discord.AllowedMentions.none(),
         "silent": all(message.silent for message in messages),
     }

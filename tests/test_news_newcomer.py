@@ -158,6 +158,7 @@ async def test_a_newcomer_is_welcomed_with_their_card(server, news, cards, frien
     assert _files(message) == ["newcomer.gif"]
     assert custom_ids(message) == {
         "비교하기": "mm:compare:power:-",
+        "축하하기": "mm:news:cheer",
         "내 설정": "mm:me:home",
     }
     first, second, last = message["content"].split("\n")

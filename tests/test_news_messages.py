@@ -901,7 +901,8 @@ async def test_the_button_for_my_own_gear(news, did):
         message = await _enhance(*bundle)
         buttons = broadcast.payload([message])["view"].children
         named = {button.label: button.custom_id for button in buttons}
-        want = {"비교하기": "mm:compare:luck:-", "내 설정": "mm:me:home"}
+        cheer = {"축하하기": "mm:news:cheer"} if did and len(bundle) == 1 else {}
+        want = {"비교하기": "mm:compare:luck:-", **cheer, "내 설정": "mm:me:home"}
         if did:
             key = gear_key("x", news.feat.item)
             want = {"내 것과 비교": f"mm:gear:main:10:{did}:{key}"} | want
@@ -948,6 +949,21 @@ async def test_enhance_title_item_and_cheer(news, title, body, poses):
     assert message.compare == "mm:compare:luck:-"
     assert len(nexon.urls) == len(poses)
     assert all(pose in url for pose, url in zip(poses, nexon.urls, strict=True))
+
+
+async def test_each_enhance_news_has_its_own_card(monkeypatch):
+    """파괴를 성공의 카드로 보내지 않는다."""
+    drawn = []
+    for name in ("render_success", "render_legend", "render_destroy"):
+
+        def draw(*_, kind=name, **__):
+            drawn.append(kind)
+            return b"PNG"
+
+        monkeypatch.setattr(messages, name, draw)
+    for news in (_enhanced(), LEGEND, DESTROYED):
+        await _enhance(news)
+    assert drawn == ["render_success", "render_legend", "render_destroy"]
 
 
 async def test_only_good_news_moves():
