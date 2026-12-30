@@ -61,6 +61,8 @@ def test_lines_come_back_as_they_were(user_db):
         _star(),  # 같은 사람의 같은 일도 모두
         Feat(Realm.CHALLENGERS, "me", "legend"),
         Feat(Realm.MAIN, "friend", "overtake", others=("me", "other")),
+        Feat(Realm.MAIN, "me", "game", id="어케했스우"),
+        Feat(Realm.MAIN, "me", "game", id="꿈깨"),  # 업적은 한 사람에 여러 줄 (#310)
     ]
     bot(user_db, lambda sf: service.add_overflow(sf, GUILD, feats, ELEVEN))
     assert bot(user_db, lambda sf: service.take_pending(sf, OTHER_GUILD)) == []
@@ -69,7 +71,9 @@ def test_lines_come_back_as_they_were(user_db):
     assert fetch(user_db, PENDING) == []
 
 
-@pytest.mark.parametrize("detail", ["{}", '{"value": 0, "others": "me"}'])
+@pytest.mark.parametrize(
+    "detail", ["{}", '{"value": 0, "others": "me"}', '{"value": 0, "id": 3}']
+)
 def test_unreadable_lines_are_thrown_away(user_db, detail):
     fetch(
         user_db,
@@ -82,14 +86,15 @@ def test_unreadable_lines_are_thrown_away(user_db, detail):
 def test_a_missed_day_does_not_lose_the_evening_before(user_db):
     """8일 밤에 넘쳤고 9일은 하루 종일 꺼져 있었다. 10일의 소식에 합친다."""
     night = ELEVEN.replace(hour=23)
-    bot(user_db, lambda sf: service.add_overflow(sf, GUILD, [_star()], night))
+    lines = [_star(), Feat(Realm.MAIN, "me", "game", id="꿈깨")]
+    bot(user_db, lambda sf: service.add_overflow(sf, GUILD, lines, night))
 
     def judge(day) -> int:
         now = ELEVEN.replace(hour=10) + day * DAY
         bot(user_db, lambda sf: service.save_daily(sf, now, {}, {}, keep=[]))
         return len(fetch(user_db, PENDING))
 
-    assert (judge(2), judge(3)) == (1, 0)
+    assert (judge(2), judge(3)) == (2, 0)
 
 
 def test_owner_is_found_only_among_those_asked(user_db):

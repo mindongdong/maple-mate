@@ -221,6 +221,8 @@ def test_the_page_tells_about_achievements():
     assert f"업적 {len(ACHIEVEMENTS)}개" in row
     assert "강화·파괴·업적 소식을" in _rows(SERVER)["참여 여부"]
     assert "새로 이룬 업적" in _section("out")
+    assert "업적 소식을 켠 친구 중 몇 번째인지" in _section("out")  # (#310)
+    assert "업적" in _rows(SERVER)["보낼 소식"]
     assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
 
 

@@ -22,6 +22,12 @@ import discord
 from PIL import Image, ImageChops, ImageSequence
 
 from maple_mate.bot import status, texts
+from maple_mate.bot.achievement_card import (
+    Winner,
+    render_achievement,
+    render_achievement_day,
+    render_achievement_together,
+)
 from maple_mate.bot.canvas import (
     ACCENT,
     IMG_BG,
@@ -332,6 +338,27 @@ def _enhanced(place: int, item: str, **kwargs) -> EnhanceStar:
 def _hardest_enhance() -> EnhanceStar:
     long = {"name": LONG * 3, "character": LONG, "image": None, "jump": None}
     return _enhanced(1, _LONG_ITEM, **long)
+
+
+# 메이플 업적 소식 (#310). 이름은 게임 안의 것이다
+_SEREN = ("하드 세렌", "1인 격파", "대적자! 대적자! 대적자!")
+_KALOS = ("노멀 칼로스", "첫 격파", "지나가도 될까요?")
+_SLIME = ("카오스 가디언 엔젤 슬라임", "1인 격파", "이제부턴 정말 슬라임 뿐이야")
+_ANVIL = "[무릉도장] 지금 올라 갑니다 - 각성한 무공 " * 2
+
+
+def _winner(place: int, **kwargs) -> Winner:
+    """place 는 `_FRIENDS` 의 순서. 없는 자세는 다른 그림으로 대신한다."""
+    character, name, *_, look, _ = _FRIENDS[place - 1]
+    cheer, jump = (_CHARACTERS / f"{look}_{pose}_E09.png" for pose in ("A00", "A06"))
+    image = cheer.read_bytes() if cheer.exists() else _picture(look)
+    given = {"name": name, "character": character, "image": image}
+    given["jump"] = jump.read_bytes() if jump.exists() else image
+    return Winner(**given | kwargs)
+
+
+def _hardest_winner() -> Winner:
+    return Winner(LONG * 3, LONG, None, None)
 
 
 def _characters(count: int) -> bytes:
@@ -1208,6 +1235,58 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     ),
     "강화 소식, 파괴 긴 이름과 그림 없음": lambda: render_destroy(
         _hardest_enhance(), 29, badge=CHALLENGERS
+    ),
+    "업적 소식, 1인 격파": lambda: render_achievement(
+        _winner(1), *_SEREN, place="가장 먼저", motion=True
+    ),
+    "업적 소식, 순서가 없을 때": lambda: render_achievement(
+        _winner(6), "하드 카링", "첫 격파", "일어날 수 있겠냐?", motion=True
+    ),
+    "업적 소식, 챌린저스": lambda: render_achievement(
+        _winner(2),
+        "제네시스 무기",
+        "해방",
+        "[제네시스 무기] 붉은 마녀 진 힐라의 흔적",
+        place="세 번째로",
+        badge=CHALLENGERS,
+        motion=True,
+    ),
+    "업적 소식, 긴 이름과 그림 없음": lambda: render_achievement(
+        _hardest_winner(),
+        *_SLIME[:2],
+        _ANVIL,
+        place="두 번째로",
+        badge=CHALLENGERS,
+        motion=True,
+    ),
+    "업적 소식, 두 명": lambda: render_achievement_together(
+        [_winner(1), _winner(2)], "하드 검은 마법사", "첫 격파", "Finale", motion=True
+    ),
+    "업적 소식, 세 명": lambda: render_achievement_together(
+        [_winner(1), _winner(2), _winner(3)], *_KALOS, motion=True
+    ),
+    "업적 소식, 세 명 긴 이름과 그림 없음": lambda: render_achievement_together(
+        [_hardest_winner()] * 3,
+        "데스티니 결전",
+        "최초의 대적자 격파",
+        _ANVIL,
+        badge=CHALLENGERS,
+        motion=True,
+    ),
+    "일일 소식, 한 명 업적": lambda: render_achievement_day(
+        _winner(4), [("하드 스우 1인 격파", "어케했스우?")], motion=True
+    ),
+    "일일 소식, 한 명 레벨업과 업적": lambda: render_achievement_day(
+        _winner(5),
+        [("Lv.288", ""), ("노멀 루시드 첫 격파", "루시드는 츤츤")],
+        motion=True,
+    ),
+    "일일 소식, 한 명 업적 여럿 긴 이름과 그림 없음": lambda: render_achievement_day(
+        _hardest_winner(),
+        [("노멀 가디언 엔젤 슬라임 1인 격파", "이름")] * 3,
+        rest="외 2건",
+        badge=CHALLENGERS,
+        motion=True,
     ),
     "캐릭터 목록, 3명": lambda: _characters(3),
     "캐릭터 목록, 10명": lambda: _characters(10),

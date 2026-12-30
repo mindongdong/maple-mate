@@ -21,8 +21,9 @@ KINDS = ("level", "power", "union")  # 캐릭터마다 최고값을 저장하는
 WEEKLY_POWER = "weekly_power"
 POWER_OVERTAKE = "power_overtake"  # 전투력 역전 (#285)
 JUDGED = (POWER_OVERTAKE, *KINDS)  # 10시 판정이 만드는 줄. 싣는 순서
+GAME = "game"  # 메이플 업적 (#310). 한 사람에게 여러 줄이 있을 수 있다
 # 즉시 소식을 싣는 순서. 맨 앞이 카드가 된다 — 축하할 일이 먼저, 파괴는 끝.
-# 하루 상한을 넘치면(#128) 일일 소식에서 JUDGED 뒤에 이 순서로 잇는다.
+# 하루 상한을 넘치면(#128) 일일 소식에서 새 기록과 업적 뒤에 이 순서로 잇는다.
 INSTANT = (
     Kind.OVERTAKE,
     Kind.RECLAIM,
@@ -32,6 +33,7 @@ INSTANT = (
     Kind.WIDEN,
     FeatKind.DESTROY,
 )
+LISTED = (*JUDGED, GAME, *INSTANT)  # 일일 소식에 싣는 순서
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class Feat:
     kind: str
     value: int = 0
     others: tuple[str, ...] = ()  # 전투력 역전과 넘친 순위 소식의 상대
+    id: str = ""  # 메이플 업적의 id. 이때 value 는 0 이다
 
 
 def due(now: datetime, last: date | None) -> bool:
@@ -83,7 +86,7 @@ def arrange(feats: Iterable[Feat]) -> list[tuple[str, list[Feat]]]:
     """
 
     def order(feat: Feat) -> tuple[int, int, str]:
-        return (JUDGED + INSTANT).index(feat.kind), -feat.value, feat.ocid
+        return LISTED.index(feat.kind), -feat.value, feat.ocid
 
     people: dict[str, list[Feat]] = {}
     for feat in sorted(feats, key=order):
