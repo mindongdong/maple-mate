@@ -137,18 +137,19 @@ async def _forecast(deps: Deps, event: Event, scene: Scene, check: Check) -> str
 
 
 async def _caption(deps: Deps, event: Event, scene: Scene) -> str:
-    """역전 카드의 막대 아래 한 줄. 날짜는 두 사람 사이의 순위만 센 것이다."""
+    """역전 카드의 `역전!` 아래 한 줄. 날짜는 두 사람 사이의 순위만 센 것이다."""
+    days = event.days
     if event.kind is Kind.OVERTAKE:
-        led = await service.days_led(
+        days = await service.days_led(
             deps.session_factory,
             event.others[0],
             event.actor,
             scene.now.date(),
         )
-        if led:
-            return texts.NEWS_CAPTION_LED.format(days=led)
+    if days:
+        return texts.NEWS_CARD_AFTER.format(days=day_word(days))
     place = ranking(scene.roster).index(event.actor) + 1
-    return texts.NEWS_CAPTION_PLACE.format(place=place)
+    return texts.NEWS_CARD_PLACE.format(place=place)
 
 
 async def plan_realm(

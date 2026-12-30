@@ -13,8 +13,8 @@ export const SHOTS = {
     alt: '지우와 민지의 무기를 한 줄씩 견준 아이템 카드',
   },
   news: {
-    file: 'news.png', width: 1560, height: 840,
-    alt: '핑크빈이 돌의정령을 앞질러 1위가 된 역전 소식 카드',
+    file: 'news.png', width: 1560, height: 892,
+    alt: '서준이 지우를 67일 만에 앞질러 1위가 된 역전 소식 카드',
   },
   characters: {
     file: 'characters.png', width: 1560, height: 832,
