@@ -12,12 +12,13 @@ import os
 import shutil
 import subprocess
 import time
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from ops import agent_loop as loop
+from ops import incident
 
 OWNER = "mindongdong"
 SHA = "a" * 40
@@ -1308,6 +1309,184 @@ def test_hotfix_dev_calls_the_contract_test_on_its_branch(finish, ready_hotfix):
     assert ("push", "origin", "HEAD:refs/heads/hotfix/1") in finish.git
     assert ready_hotfix.dispatched == [("nexon-contract.yml", "hotfix/1")]
     assert ready_hotfix.labels() == {"hotfix", "stage:review"}
+
+
+# ── 넥슨 계약의 긴급 수정 (#167) ──
+
+LATEST = f"actions/workflows/nexon-contract.yml/runs?head_sha={SHA}&per_page=100"
+UNSEEN_ROW = (
+    "2026-12-29T00:00:00Z | {} | 확인 못 함 | 점검 중 (OPENAPI00010) | 레벨 |\n"
+)
+BROKEN_ROW = "2026-12-29T00:00:00Z | {} | 계약 | date: 필드 없음 | 레벨 |\n"
+
+
+TOTAL = len(incident.ENDPOINTS)
+
+
+def ago(hours: float) -> str:
+    """finish는 지금 시각을 스스로 본다."""
+    return f"{datetime.now(UTC) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
+
+
+@pytest.fixture
+def ready_contract(ready_hotfix):
+    """`character/basic`을 고치는 긴급 수정. 관문이 모두 열려 있고 `id` 하나는 보지 못했다."""
+    mark = (
+        '<!-- loop:incident:30:nexon -->\n<!-- loop:contract ["character/basic"] -->\n'
+    )
+    ready_hotfix.issues[1]["body"] = mark + ready_hotfix.issues[1]["body"]
+    ready_hotfix.issues[1]["created_at"] = ago(5)
+    ready_hotfix.log = (
+        UNSEEN_ROW.format("id") + f"통과 {TOTAL - 1} · 깨짐 0 · 확인 못 함 1\n"
+    )
+    run = {"id": 5, "head_sha": SHA, "created_at": ago(1.5)}
+    ready_hotfix.run = run | {"status": "completed", "conclusion": "success"}
+    ready_hotfix.more[LATEST] = {"workflow_runs": [ready_hotfix.run]}
+    skipped = {"id": 4, "conclusion": "skipped"}  # 이슈를 쓰는 잡. 로그가 없다
+    ready_hotfix.more["actions/runs/5/jobs"] = {"jobs": [skipped, {"id": 6}]}
+    jobs = switch_jobs("success")
+    jobs["jobs"].append({"name": "nexon-fix", "conclusion": "success"})
+    ready_hotfix.more["actions/runs/7/jobs?per_page=100"] = jobs
+    return ready_hotfix
+
+
+def test_contract_fix_merges_when_its_endpoints_passed(finish, ready_contract):
+    finish(ready_contract, "review", PASS["review"])
+    assert ("PUT", "pulls/50/merge") in ready_contract.writes
+
+
+def test_contract_fix_goes_back_to_dev_while_still_broken(finish, ready_contract):
+    broken = BROKEN_ROW.format("character/basic") + "통과 28 · 깨짐 1 · 확인 못 함 0"
+    ready_contract.log = broken
+    ready_contract.run["conclusion"] = "failure"
+    finish(ready_contract, "review", PASS["review"])
+    assert ready_contract.labels() == {"hotfix", "stage:dev"}
+    finish(ready_contract, "dev", PASS["dev"])
+    assert ready_contract.labels() == {"hotfix", "stage:dev", "blocked"}  # 두 번째
+    assert ("PUT", "pulls/50/merge") not in ready_contract.writes
+    assert "아직 깨져 있다" in ready_contract.comments[1][-1]["body"]
+
+
+NOT_SEEN = (
+    UNSEEN_ROW.format("character/basic") + f"통과 {TOTAL - 1} · 깨짐 0 · 확인 못 함 1"
+)
+BLOCKED_LOG = "".join(
+    f"2026-12-29T00:00:00Z | {name} | 계약 | 오류 응답 (HTTP 403) | 시작하기 |\n"
+    for name in ("character/list", "history/cube", "notice")
+) + UNSEEN_ROW.format("character/basic")
+BLOCKED_LOG += f"통과 0 · 깨짐 3 · 확인 못 함 {TOTAL - 3}"
+
+
+@pytest.mark.parametrize(
+    ("log", "status", "at", "called"),
+    [
+        (NOT_SEEN, "completed", 1.5, 1),
+        (NOT_SEEN, "completed", 0.5, 0),  # 넥슨은 한 시간에 한 번만 다시 부른다
+        (BLOCKED_LOG, "completed", 1.5, 1),  # 실행기의 주소가 막혔다
+        ("", "in_progress", 1.5, 0),
+    ],
+    ids=["점검", "방금 부름", "막힌 실행기", "도는 중"],
+)
+def test_contract_fix_waits_when_nexon_was_not_seen(
+    finish, ready_contract, log, status, at, called
+):
+    """점검 중에는 실행이 초록이어도 병합하지 않고, 실패로도 세지 않는다."""
+    ready_contract.log = log
+    ready_contract.run |= {"status": status, "created_at": ago(at)}
+    with pytest.raises(SystemExit) as stopped:
+        finish(ready_contract, "review", PASS["review"])
+    assert not isinstance(stopped.value, loop.Stopped)  # 결과를 버리지 않는다
+    assert ready_contract.writes == []
+    assert ready_contract.dispatched == [("nexon-contract.yml", "hotfix/1")] * called
+    assert ready_contract.labels() == {"hotfix", "stage:review"}
+
+
+@pytest.mark.parametrize("status", ["completed", "in_progress"])
+def test_the_wait_ends_with_one_word_to_the_owner(finish, ready_contract, status):
+    """6시간이 지나면 실패로 세지 않고 승인 대기로 멈춘다. 큐는 다음 이슈로 간다."""
+    ready_contract.log = NOT_SEEN
+    ready_contract.run["status"] = status
+    ready_contract.issues[1]["created_at"] = ago(6.1)
+    finish(ready_contract, "review", PASS["review"])
+    (said,) = [c["body"] for c in ready_contract.comments[1]]
+    assert (
+        "승인 대기" in said and "6시간이 지나도록" in said and "loop:fail" not in said
+    )
+    assert ready_contract.labels() == {"hotfix", "stage:review", "blocked"}
+    assert ("PUT", "pulls/50/merge") not in ready_contract.writes
+    calls = len(ready_contract.dispatched)
+    with pytest.raises(loop.Stopped):
+        finish(ready_contract, "review", PASS["review"])
+    assert len(ready_contract.comments[1]) == 1
+    assert len(ready_contract.dispatched) == calls
+    later = issue(2, "stage:dev")
+    ready, _ = loop.queue([ready_contract.issues[1], later], lambda *_: OWNER)
+    assert [task.number for task in ready] == [2]
+
+
+def test_the_owner_sees_every_reason_when_the_wait_ends(finish, ready_contract):
+    ready_contract.log = NOT_SEEN
+    ready_contract.issues[1]["created_at"] = ago(7)
+    ready_contract.runs = runs(deps="success")
+    finish(ready_contract, "review", PASS["review"] | {"needs_approval": "값이 바뀐다"})
+    said = ready_contract.comments[1][-1]["body"]
+    for why in ("값이 바뀐다", "6시간이 지나도록", "스모크"):
+        assert why in said
+
+
+@pytest.mark.parametrize(
+    ("change", "left", "why"),
+    [
+        (
+            {"head": hotfix_pull()["head"] | {"sha": "b" * 40}},
+            {"hotfix", "stage:dev"},
+            "마지막 커밋이 아니다",
+        ),
+        (
+            {"state": "closed"},
+            {"hotfix", "stage:review", "blocked"},
+            "열린 PR이 아니다",
+        ),
+    ],
+    ids=["검토한 뒤 커밋", "닫힌 PR"],
+)
+def test_no_wait_for_a_pull_request_that_cannot_merge(
+    finish, ready_contract, change, left, why
+):
+    """새 실행은 브랜치의 마지막 커밋에서 돈다. 기다려도 검토한 커밋의 결과는 바뀌지 않는다."""
+    ready_contract.log = NOT_SEEN
+    ready_contract.pr |= change
+    finish(ready_contract, "review", PASS["review"])
+    assert ready_contract.labels() == left
+    assert why in ready_contract.comments[1][-1]["body"]
+    assert ready_contract.dispatched == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # 고치려던 엔드포인트를 계약 목록에서 뺐다
+        lambda g: setattr(g, "log", f"통과 {TOTAL - 1} · 깨짐 0 · 확인 못 함 0"),
+        # 표를 읽지 못했다: 보지 못한 것이 둘이라는데 하나만 보인다
+        lambda g: setattr(g, "log", g.log.replace("확인 못 함 1", "확인 못 함 2")),
+        lambda g: g.more.update({LATEST: {"workflow_runs": []}, g.contract: {}}),
+        lambda g: g.more["actions/runs/7/jobs?per_page=100"]["jobs"].pop(),
+    ],
+    ids=["목록에서 빠짐", "표가 다름", "실행이 없음", "OPS_NEXON_FIX가 꺼짐"],
+)
+def test_contract_fix_waits_for_the_owner_when_unsure(finish, ready_contract, change):
+    change(ready_contract)
+    ready_contract.more[ready_contract.contract].setdefault("workflow_runs", [])
+    finish(ready_contract, "review", PASS["review"])
+    assert ("PUT", "pulls/50/merge") not in ready_contract.writes
+    assert ready_contract.labels() == {"hotfix", "stage:review", "blocked"}
+
+
+def test_contract_mark_counts_only_on_a_hotfix(finish):
+    body = '<!-- loop:contract ["character/basic"] -->\n' + issue(1)["body"]
+    github = FakeGitHub(issue(1, "stage:review", body=body), pr=pull())
+    finish(github, "review", PASS["review"])
+    assert ("PUT", "pulls/50/merge") in github.writes
 
 
 def test_only_hotfixes_read_the_gate(finish, monkeypatch):
