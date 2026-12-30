@@ -30,7 +30,7 @@ def _load(tmp_path: Path, text: str):
 
 
 def test_settings_match_the_product_table():
-    """`PRODUCT.md` 의 업적 표: 260·270·275·280 / 8,000부터 1,000마다 / 1·3·5·10억."""
+    """`PRODUCT.md` 의 기록 표: 260·270·275·280 / 8,000부터 1,000마다 / 1·3·5·10억."""
     assert set(RULES) == {"level", "union", "power"}
     assert RULES["level"].values == (260, 270, 275, 280)
     assert RULES["level"].step is None
@@ -48,9 +48,9 @@ def _product_table(heading: str) -> dict[str, str]:
 
 
 def test_product_and_settings_have_the_same_thresholds():
-    """한쪽만 고치면 실패한다. 기준은 `achievements.toml`, 설명은 `PRODUCT.md` 의 업적 표다."""
-    table = _product_table("업적")
-    assert table.keys() == {"업적", "---", "레벨", "유니온", "전투력"}
+    """한쪽만 고치면 실패한다. 기준은 `achievements.toml`, 설명은 `PRODUCT.md` 의 기록 표다."""
+    table = _product_table("기록")
+    assert table.keys() == {"기록", "---", "레벨", "유니온", "전투력"}
     level, *_ = table["레벨"].split(".")
     start, step = re.fullmatch(r"([\d,]+)부터 ([\d,]+)마다", table["유니온"]).groups()
     power = re.fullmatch(r"\d+억(?:, \d+억)*", table["전투력"])[0]

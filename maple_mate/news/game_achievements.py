@@ -1,0 +1,98 @@
+"""메이플 업적 판정 (순수 — discord·DB·넥슨 비의존, #308). 목록은 `game_achievements.toml` 에만 있다.
+
+넥슨은 지금까지 이룬 업적의 이름만 주고 시각과 등급은 주지 않는다. 그래서 새로 이룬 것은 저장해 둔
+상태와 견줘 찾는다. 레벨·유니온·전투력의 `기록` 은 `achievements.py` 다.
+"""
+
+from __future__ import annotations
+
+import tomllib
+import unicodedata
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+_GRADES = {"노멀", "레어", "에픽", "유니크", "레전드리"}
+_FIELDS = {"name", "what", "how", "said", "grade"}
+
+
+@dataclass(frozen=True)
+class Achievement:
+    id: str
+    group: str  # 한 번의 확인에서 하나만 올리는 단위
+    name: str  # 게임 안의 이름
+    what: str  # 하드 세렌
+    how: str  # 1인 격파
+    said: str  # 하드 세렌 1인 격파에 성공했어요
+    grade: str
+
+    @property
+    def instant(self) -> bool:
+        """이룬 직후 카드로 올리는지. 아니면 일일 소식이다."""
+        return self.grade == "레전드리"
+
+
+def to_id(name: str) -> str:
+    """이름에서 공백과 문장부호를 뺀 것. 응답과 목록의 이름은 이것으로 견준다."""
+    return "".join(c for c in unicodedata.normalize("NFC", name) if c.isalnum())
+
+
+def load(path: Path) -> tuple[Achievement, ...]:
+    """목록 파일 → 업적. 칸이나 등급이 잘못됐거나 id 가 겹치면 ValueError."""
+    listed: dict[str, Achievement] = {}
+    for group in tomllib.loads(path.read_text(encoding="utf-8"))["group"]:
+        for step in group["steps"]:
+            if set(step) != _FIELDS or step["grade"] not in _GRADES:
+                raise ValueError(f"읽을 수 없는 업적: {step}")
+            item = Achievement(id=to_id(step["name"]), group=group["name"], **step)
+            if not item.id or item.id in listed:
+                raise ValueError(f"id 가 비었거나 겹치는 업적: {step}")
+            listed[item.id] = item
+    return tuple(listed.values())
+
+
+def names_by_account(data: object) -> list[list[str]]:
+    """넥슨 응답 → 메이플 계정마다 이룬 업적의 이름. 모양이 틀린 항목은 건너뛴다."""
+    return [
+        [
+            item["achievement_name"]
+            for item in _dicts(account, "achievement_achieve")
+            if isinstance(item.get("achievement_name"), str)
+        ]
+        for account in _dicts(data, "account_list")
+    ]
+
+
+def _dicts(parent: object, key: str) -> list[dict]:
+    items = parent.get(key) if isinstance(parent, dict) else None
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def names(data: object) -> set[str]:
+    """넥슨 응답 → 모든 메이플 계정이 이룬 업적의 이름."""
+    return {name for listed in names_by_account(data) for name in listed}
+
+
+def check(
+    states: Mapping[str, bool], names: Iterable[str]
+) -> tuple[list[Achievement], dict[str, bool]]:
+    """저장된 상태(id → 이뤘는지)와 이룬 이름 → (소식이 될 업적, 새 상태).
+
+    상태에 없는 id 는 처음 보는 것이라 적기만 한다. 한번 이룬 것은 응답에서 사라져도 되돌리지 않는다.
+    """
+    done = {to_id(name) for name in names}
+    now = {
+        item.id: states.get(item.id) is True or item.id in done for item in ACHIEVEMENTS
+    }
+    # 같은 묶음은 뒤의 것이 앞의 것을 덮는다. 처음부터 혼자 잡으면 1인 격파만 남는다.
+    new = {
+        item.group: item
+        for item in ACHIEVEMENTS
+        if states.get(item.id) is False and now[item.id]
+    }
+    return list(new.values()), now
+
+
+ACHIEVEMENTS = load(Path(__file__).with_name("game_achievements.toml"))
