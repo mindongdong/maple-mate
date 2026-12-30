@@ -40,7 +40,8 @@ class Item(StrEnum):
     ITEM_VIEW = "item_view"  # 그려서 보여 준 아이템 화면. 본인만 보는 것도 센다
     NEWS_SENT = "news_sent"  # 채널에 올린 소식 메시지
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
-    ITEM_NEWS = "item_news"  # 그 가운데 `내 것과 비교`
+    ITEM_NEWS = "item_news"  # 소식과 자랑 카드의 `내 것과 비교` 를 누름
+    BRAG = "brag"  # 채널에 올라간 자랑 카드
 
 
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값
@@ -101,6 +102,9 @@ def press_kind(
     """
     screen, _ = ids.split(custom_id) or ("", [])
     on_compare = screen in _COMPARE_SCREENS
+    # 자랑 카드의 버튼. 비교 카드의 이어 누름 비율(`follow_ratio`)에 넣지 않는다
+    if screen == "gear" and opener is not None:
+        return Item.ITEM_NEWS
     if opener is not None:
         return Item.FOLLOW_PRESS if on_compare and opener != presser else None
     if custom_id == _SETTINGS_ID:

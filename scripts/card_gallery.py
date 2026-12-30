@@ -45,6 +45,7 @@ from maple_mate.bot.enhance_card import (
     render_legend,
     render_success,
 )
+from maple_mate.bot.item_brag_card import render_brag
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.item_detail_card import render_item_detail
 from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
@@ -615,6 +616,20 @@ def _hardest_open(**marks) -> bytes:
     return render_item_detail("포켓 아이템", people, **marks)
 
 
+def _brag(place: int, gear: Gear, **kwargs) -> bytes:
+    """축하하는 표정으로 선다."""
+    *_, look, _ = _FRIENDS[place - 1]
+    image = (_CHARACTERS / f"{look}_A00_E09.png").read_bytes()
+    return render_brag(replace(_wearer(place, gear), image=image), **kwargs)
+
+
+def _hardest_brag() -> bytes:
+    """긴 이름, 넘치는 글, 그림 없음."""
+    wide = ("보뎀120%", "공120%", "올스탯60%"), ("제논 9,999급", "공99.9 STR99.9작")
+    gear = _gear(_LONG_ITEM, None, 30, _L, _L, *wide)
+    return render_brag(Wearer(LONG, LONG * 3, None, gear), challengers=True)
+
+
 def _row(name: str, today: int = 0, later: int = 0, *, done: int = 0) -> HomeRow:
     return HomeRow(name, name, today, later, done)
 
@@ -1048,6 +1063,17 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템 자세히, 긴 이름과 긴 옵션": _hardest_open,
     "아이템 자세히, 챌린저스": lambda: _open_hats(challengers=True),
     "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
+    "아이템 자랑": lambda: _brag(2, _WEAPONS[2]),
+    "아이템 자랑, 특수 반지": lambda: _brag(
+        1, _gear("리스트레인트 링", "ring_seed", ring_level=4)
+    ),
+    "아이템 자랑, 챌린저스와 잠재 없음": lambda: _brag(
+        4, _gear("실버블라썸 링", "ring_silver", 15), challengers=True
+    ),
+    "아이템 자랑, 이름만 있는 훈장": lambda: _brag(
+        5, _gear("칠요의 몬스터파커", "medal")
+    ),
+    "아이템 자랑, 긴 이름과 그림 없음": _hardest_brag,
     "소식, 역전": _overtake,
     "소식, 역전 걷는 그림 없음": lambda: _overtake(motion=False),
     "소식, 다시 역전": lambda: _overtake("사흘 만에", again=True),

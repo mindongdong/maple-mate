@@ -16,7 +16,7 @@ from ..bot import texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_detail_card import render_item_detail
 from ..character.item_summary import Detail
-from . import data, ids, item
+from . import brag, data, ids, item
 from .context import Context, Notice, Player, Screen
 
 
@@ -45,14 +45,15 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     around = sorted(ready, key=lambda n: (n - int(turn)) % len(others))
     shown = [ready[n] for n in around[:1]] + [p for p in mine if p in loaded.values]
     worn = [loaded.values[player] for player in shown]
+    offer = brag.button(ctx, asked.slot, mine, loaded, primary=True)
     return Screen(
         await _draw(ctx, asked.slot, shown, worn),
         cast=shown,
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        notes=item.not_best(shown, worn),
-        buttons=_turns(asked, around[1:]),
+        notes=[*([texts.BRAG_BEFORE] if offer else []), *item.not_best(shown, worn)],
+        buttons=[*_turns(asked, around[1:]), *([offer] if offer else [])],
     )
 
 

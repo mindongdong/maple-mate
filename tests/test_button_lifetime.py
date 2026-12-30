@@ -24,6 +24,7 @@ from .test_onboarding_start import account as account
 
 ITEM = "mm:item:compare:power:main:2.1.3:weapon"
 GEAR = f"mm:gear:main:2:s22:{gear_key('o2', '모자')}"  # 소식의 `내 것과 비교`
+BRAGGED = f"mm:gear:main:2:b:{gear_key('o2', '모자')}"  # 자랑 카드의 같은 버튼
 SCREENS = [
     "mm:compare:power:main",
     "mm:compare:level:main",
@@ -125,7 +126,7 @@ async def test_the_news_opens_the_same_gear_after_a_restart(server, monkeypatch)
 # ── 공개 범위 ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("custom_id", [*SCREENS, GEAR])
+@pytest.mark.parametrize("custom_id", [*SCREENS, GEAR, BRAGGED])
 @pytest.mark.parametrize("opened_by", [1, None], ids=["남의 화면", "소식"])
 async def test_a_message_of_others_stays(server, custom_id, opened_by):
     _fill(server, custom_id)

@@ -503,6 +503,10 @@ def details(monkeypatch):
     return seen
 
 
+# 내가 그 부위를 꼈으면 늘 끝에 있다(`tests/test_compare_brag.py`)
+BRAG = {"내 무기 자랑하기": "mm:brag:main:weapon"}
+
+
 def _pairs(details) -> list[list[str]]:
     return [[person.owner for person, _ in people] for _, people, _ in details]
 
@@ -549,7 +553,7 @@ async def test_turning_friends_keeps_me_and_comes_around(server, details):
     _dress(server)
     click = await _press(server, 8, _info(2, 1, 3, 6), opened_by=6)
     for at in range(4):
-        assert labels(click.result) == ["이전 친구", "다음 친구"]
+        assert labels(click.result) == ["이전 친구", "다음 친구", *BRAG]
         turn = custom_ids(click.result)["다음 친구"]
         click = await _press(server, 8, turn, ephemeral=True, at=at)
         assert click.steps == ["defer", "edit"]
@@ -567,6 +571,7 @@ async def test_a_friend_without_a_value_is_skipped(server, details):
     assert custom_ids(click.result) == {
         "이전 친구": _info(2, 1, 3, 6, turn=3),
         "다음 친구": _info(2, 1, 3, 6, turn=2),
+        **BRAG,
     }
     assert "별명1" in click.result["embed"].description
 
@@ -584,7 +589,7 @@ async def test_friend_buttons_never_collide(server, details, users, turns):
     _dress(server)
     click = await _press(server, 1, _info(*users))
     to = custom_ids(click.result)
-    assert to == {k: _info(*users, turn=n) for k, n in turns.items()}
+    assert to == {k: _info(*users, turn=n) for k, n in turns.items()} | BRAG
     assert len(set(to.values())) == len(to)
 
 
@@ -632,7 +637,7 @@ async def test_i_stand_alone_without_any_friend(server, details):
     assert _pairs(details) == [["별명1"]]
     assert "별명2 님" in click.result["embed"].description
     retry = {texts.RETRY: ids.retry_id(_info(2, 1, 3))}
-    assert custom_ids(click.result) == retry
+    assert custom_ids(click.result) == BRAG | retry
 
 
 async def test_retry_changes_the_notice_into_the_card(server, details):
@@ -683,7 +688,7 @@ async def test_gear_that_is_not_the_best_set_is_said(server, details):
     data._values.clear()
     click = await _press(server, 1, _info(2, 1, 3), at=60)
     said = click.result["embed"].description
-    assert said == "별명2 님 외 1명은 지금 낀 장비예요"
+    assert said == f"{texts.BRAG_BEFORE}\n별명2 님 외 1명은 지금 낀 장비예요"
 
     server.join(1, 1, world=CHAL)
     server.join(2, 2, world=CHAL)

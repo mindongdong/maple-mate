@@ -34,7 +34,7 @@ _ITEM_ACTIONS = (
     ComponentCooldown(20.0, 30),
     ComponentCooldown(60.0, 120, per_guild),
 )
-# 채널에 공개로 올리는 카드와 초대 글
+# 채널에 공개로 올리는 카드와 초대 글, 자랑
 _POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
 _cooldowns: dict[str, ComponentCooldown] = {}  # 분야 → 유저별 간격
 _busy: set[tuple[int, int, str]] = set()  # 조회 중인 (메시지, 유저, 버튼)

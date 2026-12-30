@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from maple_mate.bot.names import safe_name, with_is, with_topic
+from maple_mate.bot.names import safe_name, with_is, with_object, with_topic
 
 
 @pytest.mark.parametrize(
@@ -98,3 +98,11 @@ def test_topic_particle_follows_the_sound(name, said):
 )
 def test_the_verb_follows_the_sound(name, said):
     assert with_is(name) == said
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [("모자", "모자를"), ("기계 심장", "기계 심장을"), ("Star", "Star을(를)")],
+)
+def test_the_object_particle_follows_the_sound(name, said):
+    assert with_object(name) == said

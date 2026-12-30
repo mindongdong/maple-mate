@@ -107,7 +107,8 @@ def render_items(
         if gear is None:
             lines = [[_Word(_TEXT_X, person.empty, SIZE_TITLE, MUTED, False)]]
         else:
-            lines = _lines(c, gear, grade_x, starred or graded)
+            head = starred or graded
+            lines = _lines(c, gear, _TEXT_X, grade_x, _TEXT_WIDTH, head)
         item_name = gear.name if gear else ""
         if (
             not lines
@@ -115,7 +116,7 @@ def render_items(
             shown = c.fit(item_name, SIZE_TITLE, False, _TEXT_WIDTH)
             lines, item_name = [[_Word(_TEXT_X, shown, SIZE_TITLE, TEXT, False)]], ""
         _draw_name(c, person, item_name, y + _ROW / 2)
-        _draw_lines(c, lines, y)
+        draw_lines(c, lines, y, _ROW)
     return c.png()
 
 
@@ -173,34 +174,45 @@ def _short_name(c: Canvas, name: str) -> str:
     return c.fit(name, SIZE_TITLE, False, _NAME_WIDTH)
 
 
-def draw_icon(c: Canvas, gear: Gear | None, x: float, y: float) -> None:
+def draw_icon(
+    c: Canvas, gear: Gear | None, x: float, y: float, side: int = ICON
+) -> None:
     """잠재 등급 색 테두리의 장비 그림. 끼지 않았으면 빈 칸이다."""
     edge = GRADE_COLORS.get(gear.potential, LINE) if gear else LINE
     fill = PANEL if gear else IMG_BG
-    c.box(x, y, x + ICON, y + ICON, PX["radius-sm"], fill, outline=edge)
+    c.box(x, y, x + side, y + side, PX["radius-sm"], fill, outline=edge)
     icon = load_character(gear.icon) if gear else None
     if icon is None:
         return
     # 도트가 뭉개지지 않게 정수배로만 키운다.
-    zoom = max(1, (ICON - _S1) * SCALE // max(icon.size))
+    zoom = max(1, (side - _S1) * SCALE // max(icon.size))
     icon = icon.resize([v * zoom for v in icon.size], Image.Resampling.NEAREST)
     at = (
-        round((x + ICON / 2) * SCALE - icon.width / 2),
-        round((y + ICON / 2) * SCALE - icon.height / 2),
+        round((x + side / 2) * SCALE - icon.width / 2),
+        round((y + side / 2) * SCALE - icon.height / 2),
     )
     c.image.paste(icon, at, icon)
 
 
-def _lines(c: Canvas, gear: Gear, grade_x: float, head: bool) -> list[list[_Word]]:
+def summary_of(c: Canvas, gear: Gear, x: float, room: int) -> list[list[_Word]]:
+    """줄 화면 밖의 장비 하나에 적는 글 세 줄. 이름 말고는 적을 것이 없는 장비(훈장, 뱃지)면 비어 있다."""
+    grade_x = x + (_STAR_WIDTH if gear.star else 0)
+    head = bool(gear.star or gear.potential or gear.additional)
+    return _lines(c, gear, x, grade_x, room, head)
+
+
+def _lines(
+    c: Canvas, gear: Gear, left: float, grade_x: float, room: int, head: bool
+) -> list[list[_Word]]:
     """별과 등급 / 잠재 합 / 추옵과 작. 적을 것이 없는 줄은 뺀다. head = 카드에 별이나 등급이 있는지."""
     if gear.ring_level:
         text = texts.CARD_SPECIAL_RING.format(level=gear.ring_level)
-        return [[_Word(_TEXT_X, text, SIZE_HERO, NAME)]]
+        return [[_Word(left, text, SIZE_HERO, NAME)]]
     lines = []
     if head:
         words = []
         if gear.star:
-            words.append(_Word(_TEXT_X, f"{gear.star}성", SIZE_TITLE, NAME))
+            words.append(_Word(left, f"{gear.star}성", SIZE_TITLE, NAME))
         if gear.potential or gear.additional:
             for i, grade in enumerate((gear.potential, gear.additional)):
                 color = GRADE_COLORS.get(grade, MUTED)
@@ -212,28 +224,32 @@ def _lines(c: Canvas, gear: Gear, grade_x: float, head: bool) -> list[list[_Word
         lines.append(words)
     if gear.total:
         whole = " ".join(gear.total)
-        size = same_size(c, [whole], _TEXT_WIDTH, (SIZE_HERO, SIZE_NAME))
-        total = _join(c, gear.total, " ", size, True)
-        lines.append([_Word(_TEXT_X, total, size, NAME)])
+        size = same_size(c, [whole], room, (SIZE_HERO, SIZE_NAME))
+        total = _join(c, gear.total, " ", size, True, room)
+        lines.append([_Word(left, total, size, NAME)])
     if gear.notes:
-        notes = _join(c, gear.notes, " · ", SIZE_TITLE, False)
-        lines.append([_Word(_TEXT_X, notes, SIZE_TITLE, TEXT, False)])
+        notes = _join(c, gear.notes, " · ", SIZE_TITLE, False, room)
+        lines.append([_Word(left, notes, SIZE_TITLE, TEXT, False)])
     return lines
 
 
-def _join(c: Canvas, parts: Sequence[str], between: str, size: int, bold: bool) -> str:
+def _join(
+    c: Canvas, parts: Sequence[str], between: str, size: int, bold: bool, room: int
+) -> str:
     """칸을 넘으면 뒤 묶음부터 통째로 뺀다."""
     parts = list(parts)
-    while len(parts) > 1 and c.width(between.join(parts), size, bold) > _TEXT_WIDTH:
+    while len(parts) > 1 and c.width(between.join(parts), size, bold) > room:
         parts.pop()
-    return c.fit(between.join(parts), size, bold, _TEXT_WIDTH)
+    return c.fit(between.join(parts), size, bold, room)
 
 
-def _draw_lines(c: Canvas, lines: Sequence[Sequence[_Word]], y: float) -> None:
-    """줄 안의 가운데로 모은다."""
+def draw_lines(
+    c: Canvas, lines: Sequence[Sequence[_Word]], y: float, room: float
+) -> None:
+    """높이 room 의 가운데로 모은다."""
     heights = [_INK[words[0].size] for words in lines]
     gap = 7 if len(lines) == 3 else 10
-    y += (_ROW - sum(heights) - gap * (len(lines) - 1)) / 2
+    y += (room - sum(heights) - gap * (len(lines) - 1)) / 2
     for words, height in zip(lines, heights, strict=True):
         for x, text, size, color, bold in words:
             at = y + height / 2
