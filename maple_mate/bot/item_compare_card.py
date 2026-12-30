@@ -40,7 +40,7 @@ _STALE_ROW = 34  # 마지막 값 표시가 오른쪽 끝에 서면 `잠재`·`�
 _ROW = 98
 _BODY_X, _BODY_ZOOM, _BODY_HALF = 80, 1.5, 42  # 몸 중심, 배율, 남길 좌우(원본 px)
 _NAME_X, _NAME_WIDTH = 148, 164
-_ICON_X, _ICON = 320, 72
+_ICON_X, ICON = 320, 72
 _TEXT_X, _TEXT_WIDTH = 404, 352
 _STAR_WIDTH, _GRADE_WIDTH = 64, 108  # 등급이 줄마다 같은 자리에서 시작한다
 _INK = {SIZE_TITLE: 22.5, SIZE_NAME: 29.5, SIZE_HERO: 29.5}  # 글자가 차지하는 높이
@@ -103,7 +103,7 @@ def render_items(
         y, gear = top + i * (_ROW + _S2), person.gear
         c.box(_S3, y, WIDTH - _S3, y + _ROW, PX["radius-md"], IMG_BG)
         _draw_body(c, person.image, y)
-        _draw_icon(c, gear, y + (_ROW - _ICON) / 2)
+        draw_icon(c, gear, _ICON_X, y + (_ROW - ICON) / 2)
         if gear is None:
             lines = [[_Word(_TEXT_X, person.empty, SIZE_TITLE, MUTED, False)]]
         else:
@@ -141,20 +141,25 @@ def _draw_body(c: Canvas, image: bytes | None, y: float) -> None:
 
 
 def _draw_name(c: Canvas, person: Wearer, item_name: str, middle: float) -> None:
-    """서버 별명과 그 아래 아이템 이름. 그릴 수 있는 별명이 없으면 캐릭터 이름을 쓴다."""
-    owner = c.printable(person.owner) or person.name
-    me = " (나)" if person.mine else ""
-    room = int(_NAME_WIDTH - c.width(me, SIZE_BODY, False))
-    size = same_size(c, [owner], room, (SIZE_NAME, SIZE_TITLE))
-    owner = c.fit(owner, size, True, room)
+    """서버 별명과 그 아래 아이템 이름."""
     y = middle - 17 if item_name else middle
-    c.text(_NAME_X, y, owner, size, NAME, bold=True, anchor="lm")
-    if me:
-        x = _NAME_X + c.width(owner, size, True)
-        c.text(x, y + 2, me, SIZE_BODY, MUTED, anchor="lm")
+    draw_owner(c, person, _NAME_X, y, _NAME_WIDTH)
     if item_name:
         shown = _short_name(c, item_name)
         c.text(_NAME_X, middle + 18, shown, SIZE_TITLE, MUTED, anchor="lm")
+
+
+def draw_owner(c: Canvas, person: Wearer, x: float, y: float, room: float) -> None:
+    """서버 별명과 ` (나)`. 그릴 수 있는 별명이 없으면 캐릭터 이름을 쓴다. y 는 글자 가운데."""
+    owner = c.printable(person.owner) or person.name
+    me = " (나)" if person.mine else ""
+    room = int(room - c.width(me, SIZE_BODY, False))
+    size = same_size(c, [owner], room, (SIZE_NAME, SIZE_TITLE))
+    owner = c.fit(owner, size, True, room)
+    c.text(x, y, owner, size, NAME, bold=True, anchor="lm")
+    if me:
+        x += c.width(owner, size, True)
+        c.text(x, y + 2, me, SIZE_BODY, MUTED, anchor="lm")
 
 
 def _short_name(c: Canvas, name: str) -> str:
@@ -168,21 +173,20 @@ def _short_name(c: Canvas, name: str) -> str:
     return c.fit(name, SIZE_TITLE, False, _NAME_WIDTH)
 
 
-def _draw_icon(c: Canvas, gear: Gear | None, y: float) -> None:
+def draw_icon(c: Canvas, gear: Gear | None, x: float, y: float) -> None:
     """잠재 등급 색 테두리의 장비 그림. 끼지 않았으면 빈 칸이다."""
     edge = GRADE_COLORS.get(gear.potential, LINE) if gear else LINE
     fill = PANEL if gear else IMG_BG
-    right, bottom = _ICON_X + _ICON, y + _ICON
-    c.box(_ICON_X, y, right, bottom, PX["radius-sm"], fill, outline=edge)
+    c.box(x, y, x + ICON, y + ICON, PX["radius-sm"], fill, outline=edge)
     icon = load_character(gear.icon) if gear else None
     if icon is None:
         return
     # 도트가 뭉개지지 않게 정수배로만 키운다.
-    zoom = max(1, (_ICON - _S1) * SCALE // max(icon.size))
+    zoom = max(1, (ICON - _S1) * SCALE // max(icon.size))
     icon = icon.resize([v * zoom for v in icon.size], Image.Resampling.NEAREST)
     at = (
-        round((_ICON_X + _ICON / 2) * SCALE - icon.width / 2),
-        round((y + _ICON / 2) * SCALE - icon.height / 2),
+        round((x + ICON / 2) * SCALE - icon.width / 2),
+        round((y + ICON / 2) * SCALE - icon.height / 2),
     )
     c.image.paste(icon, at, icon)
 

@@ -46,6 +46,7 @@ from maple_mate.bot.enhance_card import (
     render_success,
 )
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
+from maple_mate.bot.item_detail_card import render_item_detail
 from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
 from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
@@ -56,6 +57,7 @@ from maple_mate.bot.scheduler_home_card import render_scheduler_home
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
+from maple_mate.character.item_summary import Detail, Note
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
 from maple_mate.compare.fields import level, luck
@@ -489,6 +491,116 @@ def _hardest_items(**marks) -> bytes:
     return render_items("포켓 아이템", people, **marks)
 
 
+def _open(place: int, gear: Gear | None, *lines) -> tuple[Wearer, Detail]:
+    """lines = 잠재, 에디셔널, 추옵(이름, 재료), 작. 6번이 나다."""
+    potential, additional, *notes = (*lines, *((),) * (4 - len(lines)))
+    person = replace(_wearer(place, gear, mine=place == 6), image=None)
+    return person, Detail(potential, additional, *(Note(*note) for note in notes))
+
+
+def _open_hats(**marks) -> bytes:
+    people = [
+        _open(
+            2,
+            _gear("에테르넬 나이트헬름", "hat_warrior", 22, _L, _L),
+            ("쿨감 2초", "STR 12%", "쿨감 2초"),
+            ("STR 7%", "공격력 12", "DEX 5%"),
+            ("164급", "STR 84 · 올스탯 6% · 공 5"),
+            ("12작", "공 72 · STR 32"),
+        ),
+        _open(
+            6,
+            _gear("앱솔랩스 메이지크라운", "helm", 18, _U, _R),
+            ("INT 9%", "INT 6%", "최대 MP 6%"),
+            ("마력 6", "DEX 2%", "이동속도 4"),
+            ("92급", "INT 32 · 올스탯 4% · 마 5"),
+            ("12작", "모두 주흔 30%"),
+        ),
+    ]
+    return render_item_detail("모자", people, **marks)
+
+
+def _open_weapons(*places: int) -> bytes:
+    lines = {
+        2: (
+            ("보공 40%", "공격력 12%", "공격력 9%"),
+            ("공격력 12%", "공격력 9%", "보공 18%"),
+            ("1추", "공 182 · 보공 14% · 데미지 6% · 올스탯 6%"),
+            ("9작", "모두 주흔 15%"),
+        ),
+        6: (
+            ("보공 30%", "마력 9%", "마력 6%"),
+            ("마력 6%", "마력 3%", "최대 MP 5%"),
+            ("일반 2추", "마 167 · 보공 6% · 데미지 4%"),
+            ("9작", "모두 주흔 30%"),
+        ),
+    }
+    people = [_open(place, _WEAPONS[place], *lines[place]) for place in places]
+    return render_item_detail("무기", people)
+
+
+def _open_xenon() -> bytes:
+    """재료가 많은 제논과 급이 없는 데몬어벤져."""
+    people = [
+        _open(
+            3,
+            _gear("아케인셰이드 시프햇", "hat_thief", 17, _U, _E),
+            ("올스탯 6%", "STR 9%", "LUK 9%"),
+            ("공격력 10", "INT 4%", "최대 HP 3%"),
+            ("제논 307급", "STR 30 · DEX 77 · LUK 30 · 올스탯 7% · 공 5"),
+            ("9/12작", "모두 주흔 30%"),
+        ),
+        _open(
+            6,
+            _gear("아케인셰이드 나이트햇", "hat_warrior", 21, _L, _U),
+            ("최대 HP 12%", "최대 HP 9%", "방어력 9%"),
+            ("공격력 12", "DEX 5%", "최대 MP 5%"),
+            ("HP 4,200", "공 7"),
+            ("12작", "모두 주흔 15%"),
+        ),
+    ]
+    return render_item_detail("모자", people)
+
+
+def _open_ring() -> bytes:
+    """특수 반지와 잠재가 없는 반지."""
+    people = [
+        _open(2, _gear("리스트레인트 링", "ring_seed", ring_level=4)),
+        _open(
+            6,
+            _gear("실버블라썸 링", "ring_silver", 15),
+            *((), (), ()),
+            ("3작", "모두 주흔 30%"),
+        ),
+    ]
+    return render_item_detail("반지1", people)
+
+
+def _open_unknown_job() -> bytes:
+    """직업을 몰라 추옵의 이름이 없는 사람과 끼지 않은 나."""
+    gear = _gear("앱솔랩스 아처후드", "hat_archer", 17, _U, None)
+    options = ("DEX 9%", "올스탯 6%", "피격 시 5% 확률로 2초간 무적")
+    flame = ("", "STR 12 · DEX 48 · 올스탯 5%")
+    people = [_open(4, gear, options, (), flame, ("0/12작",)), _open(6, None)]
+    return render_item_detail("모자", people)
+
+
+def _hardest_open(**marks) -> bytes:
+    """긴 이름, 긴 옵션, 넘치는 재료, 그림 없음."""
+    option = "공격 시 20% 확률로 240의 HP 회복"
+    everything = "STR 130 · DEX 177 · INT 130 · LUK 130 · HP 4,200 · 올스탯 7% · 공 150"
+    lines = (option,) * 3, (option,) * 3, ("", everything), ("12/12작", everything)
+    name = "아케인셰이드에너지체인 오브 더 가디언 엔젤"
+    people = [
+        (replace(person, name=LONG, owner=LONG), detail)
+        for person, detail in (
+            _open(2, _gear(name, None, 30, _L, _L), *lines),
+            _open(6, _gear("선택받은 자의 아주 오래된 증표", None, 0, _E), *lines),
+        )
+    ]
+    return render_item_detail("포켓 아이템", people, **marks)
+
+
 def _row(name: str, *left: int, done: int = 0) -> HomeRow:
     """left = 일일, 주간, 보스, 길드의 남은 수."""
     pairs = zip(ALL_BUCKETS, left, strict=False)
@@ -882,6 +994,15 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템, 마지막 값": lambda: _weapons(2, 1, 3, 6, stale=True),
     "아이템, 긴 이름과 그림 없음": _hardest_items,
     "아이템, 긴 이름과 표시 둘": lambda: _hardest_items(**MARKS),
+    "아이템 자세히": _open_hats,
+    "아이템 자세히, 무기": lambda: _open_weapons(2, 6),
+    "아이템 자세히, 한 명": lambda: _open_weapons(2),
+    "아이템 자세히, 제논과 데몬어벤져": _open_xenon,
+    "아이템 자세히, 특수 반지와 잠재 없음": _open_ring,
+    "아이템 자세히, 직업을 모름과 끼지 않음": _open_unknown_job,
+    "아이템 자세히, 긴 이름과 긴 옵션": _hardest_open,
+    "아이템 자세히, 챌린저스": lambda: _open_hats(challengers=True),
+    "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
     "소식, 역전": lambda: _news(2, 1, "역전!", "67일 만에 바뀐 1위"),
     "소식, 추격": lambda: _news(4, 3, "0.3레벨 차", "전에는 0.8레벨 차", CHALLENGERS),
     "소식, 긴 이름과 그림 없음": _hardest_news,
