@@ -13,7 +13,7 @@ from maple_mate.news.service import Switches
 from maple_mate.nexon.client import KST
 from maple_mate.registration import service as registration
 
-from ..news_helpers import news_in
+from ..news_helpers import CONFIG, news_in
 from .helpers import alembic, bot, fetch, insert
 from .test_accounts import (
     CIPHER,
@@ -224,7 +224,10 @@ def test_each_server_hears_only_what_was_turned_on(user_db, monkeypatch, caplog)
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
+                discord,
+                SimpleNamespace(
+                    config=CONFIG, session_factory=sf, nexon=nexon, cipher=CIPHER
+                ),
             ),
         )
         return discord.sent

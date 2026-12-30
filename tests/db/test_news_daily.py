@@ -14,7 +14,7 @@ from maple_mate.nexon.client import KST
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 
-from ..news_helpers import news_in
+from ..news_helpers import CONFIG, news_in
 from .helpers import alembic, bot, fetch, insert
 from .test_accounts import CIPHER, add_characters, add_profile, join, register_key
 
@@ -261,7 +261,7 @@ def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(session_factory=sf, **deps)
+                discord, SimpleNamespace(config=CONFIG, session_factory=sf, **deps)
             ),
         )
         return discord.sent

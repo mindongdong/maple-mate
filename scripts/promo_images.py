@@ -73,8 +73,11 @@ PROMOS = {
 
 
 def _card(sample: str) -> Image.Image:
-    """폭을 맞춘 카드. 움직이는 카드는 첫 프레임이다."""
-    image = Image.open(io.BytesIO(SAMPLES[sample]())).convert("RGB")
+    """폭을 맞춘 카드. 걷는 카드는 첫 프레임, 한 번 움직이고 멈추는 카드는 멈춘 마지막 프레임이다."""
+    image = Image.open(io.BytesIO(SAMPLES[sample]()))
+    if image.format == "GIF" and "loop" not in image.info:
+        image.seek(image.n_frames - 1)
+    image = image.convert("RGB")
     width = _CARD_WIDTH * SCALE
     size = (width, round(image.height * width / image.width))
     return image.resize(size, Image.Resampling.LANCZOS)

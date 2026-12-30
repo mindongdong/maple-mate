@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+CONFIG = SimpleNamespace(card_motion=True)  # 소식 잡이 읽는 설정
+
 
 def news_in(message: dict) -> list[tuple[str, str]]:
     """보낸 소식의 (첫 줄, 나머지 글). 한 건이면 본문 하나, 묶음이면 임베드마다. 작은 기준 줄은 뺀다."""

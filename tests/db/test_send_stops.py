@@ -15,6 +15,7 @@ from maple_mate.notification import service as notification
 from maple_mate.registration import service as registration
 from maple_mate.scheduler import service as reminders
 
+from ..news_helpers import CONFIG
 from ..test_dm_block import BLOCKED, PASSING, Bot
 from ..test_news_exceptions import CLOSED, _Channel
 from .helpers import alembic, bot, fetch, insert
@@ -181,7 +182,7 @@ def test_the_job_stops_one_server_and_the_other_goes_on(user_db, monkeypatch):
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(session_factory=sf, **deps)
+                discord, SimpleNamespace(config=CONFIG, session_factory=sf, **deps)
             ),
         )
         return [len(places[g].sent) - n for g, n in zip(guilds, before, strict=True)]

@@ -1,4 +1,4 @@
-"""카드가 함께 쓰는 부품 — 이름표, 제목 줄, 경험치 막대, 한 번 움직이고 멈추는 그림 (#295).
+"""카드가 함께 쓰는 부품 — 이름표, 제목 줄, 경험치 막대, 한 번 움직이고 멈추는 그림 (#295), 한 사람의 순간 (#300).
 
 순수 렌더라 `asyncio.to_thread` 로 부른다. 모양의 기준은 DESIGN.md 의 카드 부품이다.
 """
@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from PIL import Image
 
@@ -24,6 +24,8 @@ from .canvas import (
     TEXT,
     WIDTH,
     Canvas,
+    fade_sides,
+    load_character,
 )
 from .texts import CARD_STALE
 from .tokens import COLOR, PX, RGB
@@ -220,3 +222,71 @@ def play_once(
     # loop 를 넘기지 않아야 반복 정보가 들어가지 않는다.
     kept[0].save(out, "GIF", save_all=True, append_images=kept[1:], duration=times)
     return out.getvalue()
+
+
+# ── 한 사람의 순간 ──────────────────────────────────────────────────────────
+# 한 사람의 소식이 함께 쓰는 배치. 왼쪽에 캐릭터, 오른쪽에 별명과 큰 글이 온다.
+
+MOMENT_X = 300  # 오른쪽 글의 왼쪽 끝
+MOMENT_ROOM = WIDTH - MOMENT_X - _PAD
+_MOMENT_HEIGHT, _MOMENT_FLOOR, _MOMENT_CX = 316, 296, 150
+_MOMENT_NAME = 68  # 별명의 밑선
+_HALF = 42  # 그림이 글까지 오지 않는 폭(원본 px)
+_HOPS = (0, 0, 0, 0, 10, 17, 20, 17, 10, 0)  # 장마다 캐릭터가 뜬 높이
+_HOP_MS = (300, 110, 70, 70, 80, 80, 90, 80, 80, 80)
+
+
+def moment_card(owner: str, name: str, badge: str | None = None) -> Canvas:
+    """별명과 같은 줄의 캐릭터 이름까지 그린 도화지. badge 는 오른쪽 위의 표시.
+
+    두 이름이 같으면 한 번만 쓴다. 별명이 길어 캐릭터 이름이 들어갈 자리가 없으면 별명만 쓴다.
+    """
+    c = Canvas(WIDTH, _MOMENT_HEIGHT)
+    room = MOMENT_ROOM
+    if badge:
+        room = corner_badge(c, badge) - _TITLE_GAP - MOMENT_X
+    name = c.printable(name)
+    owner = c.printable(owner) or name
+    shown = c.fit(owner, SIZE_NAME, True, int(room))
+    at = (MOMENT_X, _MOMENT_NAME)
+    c.text(*at, shown, SIZE_NAME, NAME, bold=True, anchor="ls")
+    used = c.width(shown, SIZE_NAME, True) + _TITLE_GAP
+    if name != owner and room - used >= min(100, c.width(name, SIZE_BODY, False)):
+        name = c.fit(name, SIZE_BODY, False, int(room - used))
+        at = (MOMENT_X + used, _MOMENT_NAME)
+        c.text(*at, name, SIZE_BODY, MUTED, anchor="ls")
+    return c
+
+
+def moment_body(c: Canvas, image: Image.Image | None, up: int = 0) -> None:
+    """왼쪽의 전신. up 만큼 바닥에서 뜬다."""
+    if image is not None:
+        image = fade_sides(image, _HALF)
+    floor = _MOMENT_FLOOR - up
+    c.character(image, _MOMENT_CX, floor, zoom=3.5, half=_HALF, height=78)
+
+
+def hop_once(
+    base: Canvas,
+    still: bytes | None,
+    jump: bytes | None,
+    paint: Callable[[Canvas, int], None] | None = None,
+    *,
+    motion: bool,
+) -> bytes:
+    """base 위에서 캐릭터가 한 번 폴짝 뛰고 멈춘다. paint(도화지, 장)는 0~9장에서 함께 변하는 것을 그린다.
+
+    서 있는 그림과 뛰는 그림이 다 있어야 움직인다. 하나라도 없으면 마지막 장의 PNG 다.
+    """
+    standing, jumping = load_character(still), load_character(jump)
+    motion = motion and standing is not None and jumping is not None
+    standing = standing or jumping
+    frames = []
+    for i in range(len(_HOPS)) if motion else [len(_HOPS) - 1]:
+        c = Canvas(WIDTH, _MOMENT_HEIGHT)
+        c.image.paste(base.image)
+        moment_body(c, jumping if _HOPS[i] else standing, _HOPS[i])
+        if paint:
+            paint(c, i)
+        frames.append(c.image)
+    return play_once(frames, _HOP_MS[-len(frames) :], motion=motion)
