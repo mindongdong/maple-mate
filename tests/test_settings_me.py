@@ -52,6 +52,8 @@ class Mine:
         self.unset = False  # 참여자가 있는데 소식 채널을 고른 적이 없는 서버
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈춘 서버
         self.dm_stopped = False  # DM 이 막혀 알림이 멈춘 사람
+        self.apart = False  # 함께 있는 서버가 없어 알림을 못 보냈다는 표시
+        self.guilds = ["서버"]  # 지금 봇과 함께 있는 서버
         self.calls: list[tuple] = []
         self.pictures = 0
 
@@ -100,6 +102,7 @@ class Mine:
         monkeypatch.setattr(news, "needs_channel", needs_channel)
         monkeypatch.setattr(news, "is_stopped", is_stopped)
         read(notification, "dm_stopped", lambda kw: self.dm_stopped)
+        read(notification, "was_apart", lambda kw: self.apart)
         for module, name in (
             (service, "set_representative"),
             (service, "reset_representative"),
@@ -167,7 +170,11 @@ class Press:
         deps = SimpleNamespace(
             session_factory="DB", cipher="키", nexon=None, config=config
         )
-        self.client = SimpleNamespace(deps=deps)
+        self.client = SimpleNamespace(
+            deps=deps,
+            application_id=1234,
+            get_user=lambda user_id: SimpleNamespace(mutual_guilds=["서버"]),
+        )
         menu = SimpleNamespace(
             custom_id=me.SHOW_ID, options=[SimpleNamespace(value=v) for v in offered]
         )

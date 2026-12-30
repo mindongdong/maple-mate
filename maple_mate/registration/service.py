@@ -48,7 +48,12 @@ from ..news.models import (
 )
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
-from ..notification.models import NoticeState, UserDmBlock, UserNotification
+from ..notification.models import (
+    APART_KEY,
+    NoticeState,
+    UserDmBlock,
+    UserNotification,
+)
 from ..scheduler.models import ALERTED_KEY, UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from . import legacy
@@ -446,6 +451,8 @@ async def has_saved_data(
 ) -> bool:
     """이 유저에게 지울 것이 있는지. 키 없이 캐릭터나 알림만 있는 유저도 참이다."""
     found = [exists().where(t.discord_user_id == discord_user_id) for t in _OWNED]
+    apart = f"{APART_KEY}{discord_user_id}"  # 알림을 모두 꺼도 남는다
+    found.append(exists().where(NoticeState.category == apart))
     async with session_factory() as session:
         return bool(await session.scalar(select(or_(*found))))
 
@@ -471,7 +478,7 @@ async def delete_user(
     """키 삭제 — 이 유저의 모든 것을 한 트랜잭션에서 지운다(ADR-0035 결정 5). 키가 있었으면 True.
 
     유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값,
-    보낼 줄(남의 줄에 적힌 상대도), 강화 소식과 스케줄러 알림의 표시, 이력 캐시,
+    보낼 줄(남의 줄에 적힌 상대도), 강화 소식과 알림의 표시, 이력 캐시,
     보관 중인 서버별 테이블의 행이다.
     다시 등록하면 새 유저다.
     """
@@ -498,9 +505,9 @@ async def delete_user(
         for table in (NewsBest, NewsPending):
             await session.execute(delete(table).where(table.ocid.in_(ocids)))
         await _forget_rival(session, list(await session.scalars(ocids)))
-        alerted = f"{ALERTED_KEY}{discord_user_id}"
+        marks = [f"{key}{discord_user_id}" for key in (ALERTED_KEY, APART_KEY)]
         await session.execute(
-            delete(NoticeState).where(NoticeState.category == alerted)
+            delete(NoticeState).where(NoticeState.category.in_(marks))
         )
         for table in _OWNED:
             await session.execute(

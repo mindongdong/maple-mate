@@ -16,6 +16,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
 
+# notice_state 의 `apart:<유저 ID>` 행 — 함께 있는 서버가 없어 정기 알림을 보내지 못한 사람(#283).
+APART_KEY = "apart:"
+
 
 class ChannelSettings(Base):
     __tablename__ = "channel_settings"
@@ -61,6 +64,8 @@ class NoticeState(Base):
     # "exp-graph:<서버 ID>"(주간 경험치 그래프를 끝낸 주의 월요일 — `2027-01-11`, 껐으면 `off 2027-01-11`, #269)
     # "news-off:<서버 ID>"(서버 관리 권한자가 소식을 끈 서버. 채널을 다시 고르면 뜻이 없다, #273)
     # "scheduler:<유저 ID>"(오늘 정시 스케줄러 알림을 보냈다 — 다음 날 지운다, #183)
+    # "apart:<유저 ID>"(정기 알림을 보내지 못했고 함께 있는 서버가 없었다 — updated_at 이 마지막으로 못 보낸 때.
+    # 다음 알림이 가면 지운다, #283)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_identifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

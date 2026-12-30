@@ -349,6 +349,66 @@ def test_another_bot_on_the_same_db_stops_nobody(user_db):
     assert _notice(user_db, Bot()) == 2
 
 
+def _marks(url: str) -> list[int]:
+    """못 보냈다는 표시가 있는 유저."""
+    rows = fetch(url, "SELECT category FROM notice_state WHERE category LIKE 'apart:%'")
+    return sorted(int(name.removeprefix("apart:")) for (name,) in rows)
+
+
+def test_someone_without_a_server_is_marked_and_still_tried(user_db):
+    """못 보낸 것을 다음에 열 때 알린다. 알림이 가면 표시를 지운다 (#283)."""
+    _alerts_on(user_db, ME, FRIEND)
+    before = _saved(user_db)
+    away = Bot({ME: PASSING["함께 있는 서버 없음"]})
+    assert _notice(user_db, away) == 1
+    assert _marks(user_db) == [ME]
+    sql = "SELECT updated_at FROM notice_state WHERE category LIKE 'apart:%'"
+    [(first,)] = fetch(user_db, sql)
+    assert _receivers(user_db) == [[ME, FRIEND]] * 3
+    assert fetch(user_db, BLOCKS) == [] and _saved(user_db) == before
+    assert bot(user_db, lambda sf: notification.was_apart(sf, ME)) is True
+    assert bot(user_db, lambda sf: notification.was_apart(sf, FRIEND)) is False
+
+    assert (
+        _notice(user_db, away) == 1
+    )  # 다음 회차에도 못 갔다. 행은 하나고 시각만 바뀐다
+    [(again,)] = fetch(user_db, sql)
+    assert again > first
+    assert _notice(user_db, Bot()) == 2
+    assert _marks(user_db) == []
+
+
+def test_turning_every_alert_off_hides_the_mark(user_db):
+    _alerts_on(user_db, ME)
+    bot(user_db, lambda sf: notification.mark_apart(sf, ME))
+
+    async def turn_off(sf):
+        for kind in ("notice", "sunday"):
+            assert await notification.was_apart(sf, ME)
+            await notification.unsubscribe_dm(sf, ME, kind)
+        await reminders.clear_subscription(sf, discord_user_id=ME)
+        assert not await notification.was_apart(sf, ME)
+        await reminders.turn_on(sf, ME)
+        assert await notification.was_apart(sf, ME)
+
+    bot(user_db, turn_off)
+
+
+def test_deleting_everything_forgets_the_mark(user_db):
+    """키 없이 공지만 켰다가 끈 사람도 표시를 지울 수 있다. 뒤늦게 실패한 알림이 되살리지 않는다."""
+    on = [{"discord_user_id": u, "kind": "notice"} for u in (ME, FRIEND)]
+    insert(user_db, "user_notification", on)
+    for user in (ME, FRIEND):
+        bot(user_db, lambda sf, u=user: notification.mark_apart(sf, u))
+    bot(user_db, lambda sf: notification.unsubscribe_dm(sf, ME, "notice"))
+    assert bot(user_db, lambda sf: registration.has_saved_data(sf, ME)) is True
+    bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, ME))
+    assert _marks(user_db) == [FRIEND]
+    bot(user_db, lambda sf: notification.mark_apart(sf, ME))
+    assert _marks(user_db) == [FRIEND]
+    assert bot(user_db, lambda sf: registration.has_saved_data(sf, ME)) is False
+
+
 def test_the_first_time_stays(user_db):
     _alerts_on(user_db, ME)
     sql = "SELECT blocked_at FROM user_dm_block"

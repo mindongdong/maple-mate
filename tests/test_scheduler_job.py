@@ -15,6 +15,7 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.nexon.client import KST
+from maple_mate.notification import service as notification
 from maple_mate.scheduler import broadcast, fetch, home
 from maple_mate.scheduler.category_filter import BUCKET_BOSS, BUCKET_GUILD
 from maple_mate.scheduler.service import Subscription
@@ -86,6 +87,15 @@ def job(mine, monkeypatch):
         await broadcast.run_scheduler_reminder_job(run.bot, run.deps)
         return run.bot.dms
 
+    async def was_apart(session_factory, user_id):
+        raise AssertionError("도착할 알림에 못 보냈다고 적지 않는다")
+
+    async def written(session_factory, user_id):
+        pass  # 무엇을 적는지는 test_dm_block 이 본다
+
+    for name in ("mark_apart", "clear_apart", "block_dm"):
+        monkeypatch.setattr(notification, name, written)
+    monkeypatch.setattr(notification, "was_apart", was_apart)
     run.bot, run.due, run.alerted, run.turned_off = Bot(), [ME], [], ()
     run.deps = SimpleNamespace(
         session_factory=None,
@@ -249,6 +259,14 @@ async def test_a_blocked_dm_is_tried_once_and_the_next_goes_on(mine, job):
     job.due, job.bot = [ME, FRIEND], Bot(ME)
     assert [user for user, _ in await job()] == [FRIEND]
     assert job.alerted == [ME, FRIEND]  # 막힌 사람도 오늘은 다시 두드리지 않는다
+
+
+async def test_the_alert_never_says_it_could_not_come(mine, job):
+    """앞의 알림은 못 갔고 이번 것은 간다. 표시는 보낸 뒤에 지운다 (#283)."""
+    mine.apart, mine.guilds = True, []
+    job.bot.guilds = []
+    [(_, sent)] = await job()
+    assert "embed" not in sent and _items(sent)[1] == [REFRESH, SETTINGS]
 
 
 async def test_trouble_with_one_does_not_stop_the_next(mine, job, monkeypatch, caplog):

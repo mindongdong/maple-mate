@@ -82,7 +82,8 @@ class Click:
             cipher=CIPHER,
             config=SimpleNamespace(card_motion=True, game_achievements=True),
         )
-        self.client = SimpleNamespace(deps=deps)
+        friend = SimpleNamespace(mutual_guilds=["서버"])
+        self.client = SimpleNamespace(deps=deps, get_user={user_id: friend}.get)
         self.response = SimpleNamespace(
             is_done=lambda: bool(self.shown), edit_message=self.edit_original_response
         )

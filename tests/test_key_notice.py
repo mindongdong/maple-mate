@@ -23,16 +23,19 @@ class Bot:
 
     def __init__(self, *blocked: int) -> None:
         self.blocked = blocked
+        self.guilds = ["서버"]  # 함께 있는 서버
         self.dms: list[tuple[int, dict]] = []
+        self.knocks: list[int] = []  # 보내 본 유저. 막힌 사람도 든다
 
     def get_user(self, user_id):
         async def send(**kwargs):
+            self.knocks.append(user_id)
             if user_id in self.blocked:
                 response = SimpleNamespace(status=403, reason="x")
                 raise discord.Forbidden(response, {"code": 50007, "message": "x"})
             self.dms.append((user_id, kwargs))
 
-        return SimpleNamespace(send=send, mutual_guilds=["서버"])
+        return SimpleNamespace(send=send, mutual_guilds=self.guilds)
 
 
 def buttons(message: dict) -> list[tuple]:

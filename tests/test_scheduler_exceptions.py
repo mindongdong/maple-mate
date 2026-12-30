@@ -130,6 +130,11 @@ async def _alerts_stopped(mine, press, clock):
     return _changed(await press())
 
 
+async def _alerts_apart(mine, press, clock):
+    mine.apart, mine.guilds = True, []
+    return _changed(await press())
+
+
 async def _too_often(mine, press, clock):
     await press("mm:sch:refresh")
     clicked = await press("mm:sch:refresh", at=3)
@@ -165,16 +170,17 @@ _SITUATIONS = {
         _alerts_stopped,
         ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home"],
     ),
+    "정기 알림을 보내지 못했고 지금 함께 있는 서버가 없음": (
+        _alerts_apart,
+        [None, "mm:sch:refresh", "mm:me:home"],
+    ),
     "너무 자주 누름": (_too_often, ["mm:sch:refresh"]),
     "봇 내부 오류": (_broken, ["mm:sch:home"]),
-}
-_NOT_YET = {
-    "봇이 먼저 DM을 보낼 수 없는 사람 (결정 17에서 확인될 때만)",  # #179 의 결과
 }
 
 
 def test_every_row_of_the_table_is_here():
-    assert _table().keys() == _SITUATIONS.keys() | _NOT_YET
+    assert _table().keys() == _SITUATIONS.keys()
 
 
 @pytest.mark.parametrize("situation", _SITUATIONS)

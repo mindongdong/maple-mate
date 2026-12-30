@@ -15,12 +15,14 @@ from maple_mate.leaderboard import service as exp
 from maple_mate.news import service as news
 from maple_mate.news.daily import Feat
 from maple_mate.notification import service as notification
+from maple_mate.notification.models import APART_KEY
 from maple_mate.registration import service
 from maple_mate.registration.key_state import KeyState, key_state
 from maple_mate.registration.participants import participant_ids
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 from maple_mate.scheduler import service as scheduler
+from maple_mate.scheduler.models import ALERTED_KEY
 from maple_mate.security.crypto import KeyCipher
 from scripts.account_merge_dry_run import LEGACY_REVISION
 from scripts.refresh_challengers import Refreshed, _apply
@@ -374,6 +376,8 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
     )
     race = Feat(Realm.MAIN, f"a{friend}", "overtake", others=(f"a{user}", f"b{user}"))
     bot(user_db, lambda sf: news.add_overflow(sf, GUILD, [race], T0))
+    marks = [{"category": f"{key}{user}"} for key in (ALERTED_KEY, APART_KEY)]
+    insert(user_db, "notice_state", marks)
     error = {"error_type": "internal", "discord_user_id": user, "guild_id": GUILD}
     insert(user_db, "error_log", [{**error, "target_ocid": f"a{user}"}])
     accounts = [CIPHER.account_key(f"{kind}-{user}") for kind in ("key", "old")]
@@ -397,7 +401,8 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
         " WHERE table_schema = 'public' AND (column_name LIKE '%ocid%'"
         " OR column_name IN ('discord_user_id', 'account_key'))",
     )
-    assert traces() == {table for (table,) in personal}  # 빠짐없이 채웠다
+    # 빠짐없이 채웠다. notice_state 는 이름에 ID 가 든다
+    assert traces() == {"notice_state", *(table for (table,) in personal)}
     bot(user_db, lambda sf: service.delete_user(sf, CIPHER, user))
     assert traces() == {"error_log"}  # 90일 뒤 지운다
 

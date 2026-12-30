@@ -24,7 +24,7 @@ def test_every_exception_has_a_row():
         for row in _rows(product, title)
     ]
     rows = _rows(checklist, "예외")
-    assert len(expected) == 24
+    assert len(expected) == 25
     assert [row[0] for row in rows] == expected
     for situation, *_, automatic in rows:
         files = re.findall(r"tests/[\w/]+\.py", automatic)

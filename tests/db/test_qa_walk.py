@@ -138,6 +138,7 @@ class Walk:
 
     def _click(self, *args, **kwargs) -> Click:
         click = Click(self.town, *args, **kwargs)
+        click.user.mutual_guilds = ["서버"]
         click.client = SimpleNamespace(
             deps=self.deps,
             get_channel=click.guild and click.guild.get_channel,

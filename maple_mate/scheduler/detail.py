@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from datetime import date
 
+import discord
+
 from ..bot import texts
 from ..bot.scheduler_detail_card import Item, render_scheduler_detail
 from ..dependencies import Deps
@@ -95,7 +97,9 @@ async def picture(
     )
 
 
-async def detail(deps: Deps, user_id: int, ocid: str, *, fresh: bool = False) -> Screen:
+async def detail(
+    deps: Deps, user_id: int, ocid: str, bot: discord.Client, *, fresh: bool = False
+) -> Screen:
     """고른 캐릭터의 남은 것. 내 것이 아니거나 보여 줄 수 없거나 캐릭터가 하나면 홈.
 
     fresh = 넥슨에서 다시 받는다.
@@ -109,7 +113,7 @@ async def detail(deps: Deps, user_id: int, ocid: str, *, fresh: bool = False) ->
     rows = service.home_rows(given.items(), excluded, got.at.date())
     row = next((row for row in rows if row.ocid == ocid), None)
     if row is None or len(rows) == 1:
-        return await home.home(deps, user_id)
+        return await home.home(deps, user_id, bot=bot)
 
     drawn = await picture(deps, got, row, given[ocid], excluded)
     buttons = [

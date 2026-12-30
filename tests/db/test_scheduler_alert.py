@@ -167,19 +167,13 @@ def test_an_outage_notice_is_the_one_of_the_day(alerts):
 
 def test_a_blocked_dm_is_knocked_on_once(alerts):
     """막힌 것을 알면 다음 날에도 두드리지 않는다. 다시 켜기는 test_send_stops 가 본다 (#131)."""
-    knocks, blocked = [], Bot(ME, FRIEND)
-
-    def get_user(user):
-        knocks.append(user)
-        return blocked.get_user(user)
-
-    alerts.bot = SimpleNamespace(get_user=get_user, dms=blocked.dms)
+    alerts.bot = Bot(ME, FRIEND)
     for _ in range(3):
         alerts.run()
-    assert sorted(knocks) == [ME, FRIEND]
+    assert sorted(alerts.bot.knocks) == [ME, FRIEND]
     alerts.now += timedelta(days=1)
     alerts.run()
-    assert len(knocks) == 2
+    assert len(alerts.bot.knocks) == 2
 
 
 # ── 받지 않는 사람 ──────────────────────────────────────────────────────────
