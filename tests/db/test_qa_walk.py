@@ -237,7 +237,9 @@ async def everyone_joins(w: Walk) -> None:
         cards = [m for where, m in done.messages if where == "모두" and _files(m)]
         welcomed = [text for text in done.public if f"별명{user}" in text]
         assert len(welcomed) == 1, done.public
-        assert len(cards) == (1 if n == 2 else 0), f"{n}명째의 첫 비교 카드"
+        [[card]] = [_files(m) for m in cards]
+        kind = "first-pair" if n == 2 else "newcomer"
+        assert card.filename.startswith(kind), f"{n}명째의 카드"
 
 
 async def everyone_compares(w: Walk) -> None:

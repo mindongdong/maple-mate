@@ -710,7 +710,16 @@ async def _daily_messages(
             [feat] = people[0].feats
             if feat.kind in daily.KINDS:
                 place = daily.place(bests, names, feat)
-        messages.append(await build_daily(deps.nexon, realm, people, now, place=place))
+        messages.append(
+            await build_daily(
+                deps.nexon,
+                realm,
+                people,
+                now,
+                place=place,
+                motion=deps.config.card_motion,
+            )
+        )
     return messages
 
 

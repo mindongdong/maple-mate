@@ -421,6 +421,8 @@ NEWS_CARD_WIDEN = "레벨 · 벌리기"
 
 # ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
 
+DAILY_TITLE = "오늘의 소식"  # 카드의 제목
+DAILY_REACHED = "달성!"
 DAILY_ONE = "{name} 님 {feat} 달성!"
 DAILY_ONE_MANY = "{name} 님이 새 기록을 {count}개나 세웠어요"
 DAILY_MANY = "친구 {count}명이 새 기록을 세웠어요"
@@ -444,6 +446,7 @@ DAILY_POWER_CHEERS = (
     "{other} 님, 다음 강화도 응원할게요",
 )
 DAILY_POWER = "전투력으로 {who}을 역전"
+DAILY_POWER_BRIEF = "전투력 {who}을 역전"  # 한 줄에 두 명인 카드의 좁은 칸
 # 카드를 못 그렸을 때의 한 줄
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
@@ -451,6 +454,7 @@ DAILY_REST = "외 {count}명"
 # ── 새 친구 환영 (#175) ─────────────────────────────────────────────────────
 
 NEWCOMER = "{name} 님이 참여했어요"
+NEWCOMER_CARD = "새 친구"
 NEWCOMER_LINE = "반가워요!"
 NEWCOMER_PAIR = "반가워요! 이제 둘이 비교할 수 있어요"
 

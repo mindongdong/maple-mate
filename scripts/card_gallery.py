@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
@@ -37,7 +38,7 @@ from maple_mate.bot.character_card import (
     CharacterTile,
     render_character_list,
 )
-from maple_mate.bot.daily_card import MAX_STARS, Star, render_daily
+from maple_mate.bot.daily_card import FRIEND, MAX_STARS, Deed, Star, render_daily
 from maple_mate.bot.embeds import Mate
 from maple_mate.bot.enhance_card import (
     EnhanceStar,
@@ -50,6 +51,7 @@ from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.item_detail_card import render_item_detail
 from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
 from maple_mate.bot.level_card import Racer, render_level
+from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
@@ -209,14 +211,35 @@ def _long_racers() -> list[Racer]:
     ]
 
 
+def _deed(text: str) -> Deed:
+    """`전투력으로 {지우} 님을 역전` 처럼 적은 한 일. 중괄호 안이 상대 이름이다."""
+    if found := re.search(r"{(.+)}", text):
+        text = text.replace(found[0], FRIEND)
+        return Deed(text, found[1], brief=text.replace("전투력으로", "전투력"))
+    level = int(text[3:]) if text.startswith("Lv.") else 0
+    return Deed(text, reached=text.startswith(("Lv.", "전투력", "유니온")), level=level)
+
+
+def _posed(look: str, action: str) -> bytes:
+    """환호하는 그림. 없는 자세는 다른 그림으로 대신한다."""
+    pose = _CHARACTERS / f"{look}_{action}_E09.png"
+    return pose.read_bytes() if pose.exists() else _picture(look)
+
+
 def _stars(*feats: str) -> list[Star]:
     """일일 소식의 주인공. feats 는 한 사람이 한 일을 ` · ` 로 이은 것이다."""
     stars = []
     for (name, owner, *_, look, _), done in zip(_FRIENDS, feats, strict=False):
         done, _, rest = done.partition(" · 외 ")
-        star = Star(owner or name, done.split(" · "), _picture(look))
-        stars.append(replace(star, rest=f"외 {rest}" if rest else ""))
+        deeds = [_deed(text) for text in done.split(" · ")]
+        poses = _posed(look, "A00"), _posed(look, "A06")
+        more = int(rest[:-1]) if rest else 0
+        stars.append(Star(owner or name, name, deeds, *poses, more=more))
     return stars
+
+
+def _daily(*feats: str, **kwargs) -> bytes:
+    return render_daily(_stars(*feats), **{"motion": True} | kwargs)
 
 
 _THREE_FEATS = "Lv.280 · 전투력 5억 · 유니온 9,000"
@@ -232,32 +255,64 @@ _DAILY = (
     "유니온 8,000",
     "유니온 8,000",
 )
+# 전투력 역전 (#285). 뒤의 일이 함께면 넘치는 것을 `외 N건` 으로 넘긴다
+_PASSED = (
+    "전투력으로 {도윤} 님을 역전 · Lv.288 · 전투력 5억 · 외 1건",
+    "Lv.286",
+    "전투력으로 {초록달팽이} 님 외 1명을 역전 · Lv.280 · 유니온 9,000",
+    "전투력으로 {서연} 님을 역전",
+    "전투력으로 {민지} 님을 역전 · 전투력 3억",
+    "유니온 10,000",
+)
 
 
 def _hardest_daily(count: int) -> bytes:
-    feats = ("Lv.300", "전투력 10억", "유니온 12,000")
-    return render_daily([Star(LONG * 3, feats, None)] * count, badge=CHALLENGERS)
+    done = f"전투력으로 {{{LONG}}} 님 외 10명을 역전 · Lv.300 · 전투력 10억 · 외 1건"
+    [star] = _stars(done)
+    star = replace(star, name=LONG * 3, character=LONG, image=None, jump=None)
+    return render_daily([star] * count, total=20, badge=CHALLENGERS, motion=True)
 
 
 # 하루 상한을 넘친 소식이 든 일일 소식 (#128)
 _SPILLED = (
-    "Lv.288 · 도윤 님 외 1명을 다시 역전 · 22성 성공 · 외 1건",
+    "Lv.288 · {도윤} 님 외 1명을 다시 역전 · 22성 성공 · 외 1건",
     "레전드리",
-    "지우 님 외 1명을 추격 · 22성에서 파괴",
+    "{지우} 님 외 1명을 추격 · 22성에서 파괴",
     "22성 성공 2번",
-    "단풍이 님과 차이 벌림",
+    "{단풍이} 님과 차이 벌림",
+    "Lv.270",
 )
 
 
 def _hardest_spilled() -> bytes:
-    """긴 상대 이름은 `news/messages.py` 가 이미 줄였다."""
     races = (
-        "WWWW… 님 외 10명을 다시 역전",
-        "WWWW… 님 외 10명을 추격",
+        f"{{{LONG}}} 님 외 10명을 다시 역전",
+        f"{{{LONG}}} 님 외 10명을 추격",
         "22성 성공 10번",
     )
-    star = Star(LONG * 3, races, None, rest="외 10건")
-    return render_daily([star], badge=CHALLENGERS, rows=True)
+    deeds = [_deed(text) for text in races]
+    star = Star(LONG * 3, LONG, deeds, None, more=10)
+    return render_daily([star], badge=CHALLENGERS, rows=True, motion=True)
+
+
+def _newcomer(place: int, **kwargs) -> bytes:
+    character, name, *_, look, emotion = _FRIENDS[place - 1]
+    walk = [
+        (_CHARACTERS / f"{look}_A02.{i}_{emotion}.png").read_bytes()
+        for i in range(FRAME_COUNT)
+    ]
+    jump = _CHARACTERS / f"{look}_A06_E09.png"
+    image = _picture(look)
+    given = {
+        "name": name,
+        "character": character,
+        "level": 288,
+        "image": image,
+        "walk": walk,
+        "jump": jump.read_bytes() if jump.exists() else image,
+        "motion": True,
+    }
+    return render_newcomer(**given | kwargs)
 
 
 _LONG_ITEM = "이름이 아주아주 길어서 카드의 한 줄에는 다 들어가지 않는 장비"
@@ -1095,21 +1150,33 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "100.5레벨 차",
         challengers=True,
     ),
-    "일일 소식, 한 명": lambda: render_daily(_stars("Lv.288")),
-    "일일 소식, 한 명이 여러 건": lambda: render_daily(_stars(_THREE_FEATS)),
-    "일일 소식, 두 명": lambda: render_daily(
-        _stars("Lv.281", "Lv.280"), badge=CHALLENGERS
-    ),
-    "일일 소식, 세 명": lambda: render_daily(_stars(*_DAILY[:3])),
-    "일일 소식, 10명": lambda: render_daily(_stars(*_DAILY)),
+    "일일 소식, 한 명": lambda: _daily("Lv.288"),
+    "일일 소식, 한 명 전투력": lambda: _daily("전투력 5억"),
+    "일일 소식, 한 명이 여러 건": lambda: _daily(_THREE_FEATS),
+    "일일 소식, 한 명 전투력 역전": lambda: _daily("전투력으로 {지우} 님을 역전"),
+    "일일 소식, 두 명": lambda: _daily("Lv.281", "Lv.280", badge=CHALLENGERS),
+    "일일 소식, 세 명": lambda: _daily(*_DAILY[:3]),
+    "일일 소식, 세 명 전투력 역전": lambda: _daily(*_PASSED[:3]),
+    "일일 소식, 다섯 명": lambda: _daily(*_DAILY[:5]),
+    "일일 소식, 다섯 명 전투력 역전": lambda: _daily(*_PASSED[:5]),
+    "일일 소식, 여섯 명": lambda: _daily(*_DAILY[:6]),
+    "일일 소식, 여섯 명 전투력 역전": lambda: _daily(*_PASSED),
+    "일일 소식, 10명": lambda: _daily(*_DAILY),
     "일일 소식, 한 명 긴 이름과 그림 없음": lambda: _hardest_daily(1),
+    "일일 소식, 두 명 긴 이름과 그림 없음": lambda: _hardest_daily(2),
     "일일 소식, 세 명 긴 이름과 그림 없음": lambda: _hardest_daily(3),
+    "일일 소식, 다섯 명 긴 이름과 그림 없음": lambda: _hardest_daily(5),
     "일일 소식, 10명 긴 이름과 그림 없음": lambda: _hardest_daily(MAX_STARS),
-    "일일 소식, 넘친 소식 두 명": lambda: render_daily(
-        _stars(*_SPILLED[:2]), rows=True
-    ),
-    "일일 소식, 넘친 소식 다섯 명": lambda: render_daily(_stars(*_SPILLED), rows=True),
+    "일일 소식, 넘친 소식 두 명": lambda: _daily(*_SPILLED[:2], rows=True),
+    "일일 소식, 넘친 소식 다섯 명": lambda: _daily(*_SPILLED[:5], rows=True),
+    "일일 소식, 넘친 소식 여섯 명": lambda: _daily(*_SPILLED, rows=True),
     "일일 소식, 넘친 소식 긴 이름과 그림 없음": _hardest_spilled,
+    "새 친구": lambda: _newcomer(2),
+    "새 친구, 챌린저스": lambda: _newcomer(1, badge=CHALLENGERS),
+    "새 친구, 걷는 그림 없음": lambda: _newcomer(4, walk=()),
+    "새 친구, 긴 이름": lambda: _newcomer(
+        3, name=LONG * 3, character=LONG, level=300, badge=CHALLENGERS
+    ),
     "강화 소식, 성공": lambda: render_success(
         _enhanced(6, "앱솔랩스 케이프"), 22, motion=True
     ),

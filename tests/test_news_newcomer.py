@@ -1,10 +1,11 @@
-"""새 친구 환영 (#175) — 처음 참여할 때 한 줄, 둘이 되면 첫 비교 카드. 디스코드·넥슨·DB 는 가짜다.
+"""새 친구 환영 (#175, #301) — 처음 참여할 때 새 친구 카드, 둘이 되면 첫 비교 카드. 디스코드·넥슨·DB 는 가짜다.
 
 한 번만 적는 SQL 은 `tests/db/test_news_newcomer.py` 가 실제 Postgres 에서 본다.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import pytest
 
 from maple_mate.bot import podium_card
 from maple_mate.compare.fields import power
-from maple_mate.news import service
+from maple_mate.news import newcomer, service
 from maple_mate.onboarding import start
 from maple_mate.registration.realm import Realm
 
@@ -89,23 +90,126 @@ def _is_comparison(click) -> bool:
     return custom_ids(click.result).keys() >= {"전투력", "레벨"}
 
 
-# ── 환영 한 줄 ──────────────────────────────────────────────────────────────
+def _files(message) -> list[str]:
+    return [file.filename for file in message["files"]]
+
+
+@pytest.fixture
+def cards(monkeypatch) -> list[tuple]:
+    """그린 새 친구 카드의 (별명, 캐릭터, 레벨, 표시)."""
+    drawn = []
+    render = newcomer.render_newcomer
+
+    def spy(name, character, level, **kwargs):
+        drawn.append((name, character, level, kwargs["badge"]))
+        return render(name, character, level, **kwargs)
+
+    monkeypatch.setattr(newcomer, "render_newcomer", spy)
+    return drawn
+
+
+# ── 환영 글과 새 친구 카드 ──────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("friends", [0, 2, 9])
-async def test_a_newcomer_is_welcomed_with_one_line(server, news, friends):
+async def test_a_newcomer_is_welcomed_with_their_card(server, news, cards, friends):
     for uid in range(20, 20 + friends):
         server.join(uid, 1_000_000)
     await news.join()
-    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
     [message] = news.sent
+    assert _files(message) == ["newcomer.gif"]
     assert custom_ids(message) == {
         "비교하기": "mm:compare:power:-",
         "내 설정": "mm:me:home",
     }
-    # 넥슨의 값이 없어 기준 줄도 없다
-    assert message["content"] == f"**민지 님이 참여했어요**\n{LINE}"
+    first, second, last = message["content"].split("\n")
+    assert (first, second) == ("**민지 님이 참여했어요**", LINE)
+    assert re.fullmatch(r"-# <t:\d+:R> 기준 · NEXON Open API", last)  # 레벨의 시각
     assert "embeds" not in message and message["silent"] is False
+    assert cards == [("민지", f"캐릭{ME}", 280, None)]
+
+
+async def test_the_card_uses_what_my_screen_already_got(server, news, monkeypatch):
+    calls = []
+    greet = newcomer._own_card
+
+    async def spy(*args):
+        before = server.nexon.total
+        card = await greet(*args)
+        calls.append(server.nexon.total - before)
+        return card
+
+    monkeypatch.setattr(newcomer, "_own_card", spy)
+    await news.join()
+    assert calls == [0]
+
+
+@pytest.mark.parametrize("both", [True, False])
+async def test_the_main_world_comes_before_challengers(
+    server, news, cards, monkeypatch, both
+):
+    join = start.join
+
+    async def joined(*args, **kwargs):
+        await join(*args, **kwargs)
+        if not both:
+            _leave(server, ME)
+        server.join(ME, 1, 287.5, world=Realm.CHALLENGERS)
+
+    monkeypatch.setattr(start, "join", joined)
+    await news.join()
+    [(_, _, level, badge)] = cards
+    assert (level, badge) == ((280, None) if both else (287, "챌린저스"))
+
+
+async def test_a_still_picture_without_motion(server, news):
+    server.deps.config.card_motion = False
+    await news.join()
+    assert _files(news.sent[0]) == ["newcomer.png"]
+
+
+async def _no_character(server, monkeypatch):
+    async def nobody(*args):
+        return {world: [] for world in Realm}
+
+    monkeypatch.setattr(newcomer.data, "participants", nobody)
+
+
+async def _no_level(server, monkeypatch):
+    server.nexon.fail[f"o{ME}"] = "OPENAPI00001"
+
+
+async def _no_picture(server, monkeypatch):
+    async def nothing(*args):
+        return None
+
+    monkeypatch.setattr(newcomer, "pose_image", nothing)
+
+
+async def _too_slow(server, monkeypatch):
+    async def forever(*args):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(newcomer, "walk_frames", forever)
+    monkeypatch.setattr(newcomer, "_CARD_LIMIT", 0.05)
+
+
+async def _not_drawn(server, monkeypatch):
+    monkeypatch.setattr(newcomer, "render_newcomer", None)
+
+
+@pytest.mark.parametrize(
+    "trouble", [_no_character, _no_level, _no_picture, _too_slow, _not_drawn]
+)
+async def test_without_the_card_there_are_still_words(
+    server, news, monkeypatch, trouble
+):
+    await trouble(server, monkeypatch)
+    await news.join()
+    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    # 넥슨의 값이 없어 기준 줄도 없다
+    assert news.sent[0]["content"] == f"**민지 님이 참여했어요**\n{LINE}"
 
 
 async def test_the_name_is_only_letters(server, news):
@@ -157,8 +261,9 @@ async def test_the_first_card_is_once_per_server(server, news):
     await news.join(30, "하늘")
     assert news.lines == [
         ("민지 님이 참여했어요", PAIR, 1),
-        ("하늘 님이 참여했어요", LINE, 0),
+        ("하늘 님이 참여했어요", LINE, 1),
     ]
+    assert [_files(m) for m in news.sent] == [["first-pair.gif"], ["newcomer.gif"]]
 
 
 async def _far_apart(server, monkeypatch):
@@ -179,10 +284,13 @@ async def _cannot_draw(server, monkeypatch):
 
 
 @pytest.mark.parametrize("trouble", [_far_apart, _unknown_friend, _cannot_draw])
-async def test_without_a_card_there_is_still_a_line(server, news, monkeypatch, trouble):
+async def test_without_the_first_pair_it_is_my_own_card(
+    server, news, monkeypatch, trouble
+):
     await trouble(server, monkeypatch)
     await news.join()
-    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
+    assert _files(news.sent[0]) == ["newcomer.gif"]
     assert news.first_pairs == set()  # 다음에 둘이 되면 올릴 수 있다
 
 
@@ -293,6 +401,6 @@ async def test_closing_my_screen_does_not_cancel_the_welcome(server, news, monke
 
     monkeypatch.setattr(start, "after_join", closed)
     await news.join()
-    assert news.lines == [("민지 님이 참여했어요", LINE, 0)]
+    assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
     assert _text((await news.join()).log[0][1])
     assert len(news.sent) == 1

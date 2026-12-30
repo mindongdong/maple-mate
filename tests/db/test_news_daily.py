@@ -261,7 +261,8 @@ def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(session_factory=sf, **deps)
+                discord,
+                SimpleNamespace(session_factory=sf, **deps),
             ),
         )
         return discord.sent

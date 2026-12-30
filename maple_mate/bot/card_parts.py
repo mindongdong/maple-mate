@@ -150,13 +150,20 @@ def _badge(c: Canvas, x: float, text: str) -> float:
 
 
 def exp_bar(
-    c: Canvas, x1: float, x2: float, y: float, ratio: float, fill: RGB = TEXT
+    c: Canvas,
+    x1: float,
+    x2: float,
+    y: float,
+    ratio: float,
+    fill: RGB = TEXT,
+    *,
+    height: int = _BAR,
 ) -> None:
     """경험치 막대 — 왼쪽 끝이 0%, 오른쪽 끝이 100%. y 는 막대의 위, ratio 는 0~1 로 자른다."""
-    c.box(x1, y, x2, y + _BAR, _BAR / 2, LINE)
+    c.box(x1, y, x2, y + height, height / 2, LINE)
     if ratio > 0:
-        end = x1 + max(_BAR, (x2 - x1) * min(ratio, 1))
-        c.box(x1, y, end, y + _BAR, _BAR / 2, fill)
+        end = x1 + max(height, (x2 - x1) * min(ratio, 1))
+        c.box(x1, y, end, y + height, height / 2, fill)
 
 
 def exp_text(ratio: float, digits: int = 0) -> str:
@@ -229,41 +236,51 @@ def play_once(
 
 MOMENT_X = 300  # 오른쪽 글의 왼쪽 끝
 MOMENT_ROOM = WIDTH - MOMENT_X - _PAD
-_MOMENT_HEIGHT, _MOMENT_FLOOR, _MOMENT_CX = 316, 296, 150
+MOMENT_HEIGHT, MOMENT_CX = 316, 150  # 카드 높이, 전신의 가운데 x
+_MOMENT_FLOOR = 296
 _MOMENT_NAME = 68  # 별명의 밑선
 _HALF = 42  # 그림이 글까지 오지 않는 폭(원본 px)
 _HOPS = (0, 0, 0, 0, 10, 17, 20, 17, 10, 0)  # 장마다 캐릭터가 뜬 높이
 _HOP_MS = (300, 110, 70, 70, 80, 80, 90, 80, 80, 80)
 
 
-def moment_card(owner: str, name: str, badge: str | None = None) -> Canvas:
-    """별명과 같은 줄의 캐릭터 이름까지 그린 도화지. badge 는 오른쪽 위의 표시.
+def moment_card(
+    owner: str, name: str, badge: str | None = None, *, y: float = _MOMENT_NAME
+) -> Canvas:
+    """별명과 같은 줄의 캐릭터 이름까지 그린 도화지. badge 는 오른쪽 위의 표시, y 는 별명의 밑선.
 
     두 이름이 같으면 한 번만 쓴다. 별명이 길어 캐릭터 이름이 들어갈 자리가 없으면 별명만 쓴다.
     """
-    c = Canvas(WIDTH, _MOMENT_HEIGHT)
+    c = Canvas(WIDTH, MOMENT_HEIGHT)
     room = MOMENT_ROOM
     if badge:
         room = corner_badge(c, badge) - _TITLE_GAP - MOMENT_X
     name = c.printable(name)
     owner = c.printable(owner) or name
     shown = c.fit(owner, SIZE_NAME, True, int(room))
-    at = (MOMENT_X, _MOMENT_NAME)
+    at = (MOMENT_X, y)
     c.text(*at, shown, SIZE_NAME, NAME, bold=True, anchor="ls")
     used = c.width(shown, SIZE_NAME, True) + _TITLE_GAP
     if name != owner and room - used >= min(100, c.width(name, SIZE_BODY, False)):
         name = c.fit(name, SIZE_BODY, False, int(room - used))
-        at = (MOMENT_X + used, _MOMENT_NAME)
+        at = (MOMENT_X + used, y)
         c.text(*at, name, SIZE_BODY, MUTED, anchor="ls")
     return c
 
 
-def moment_body(c: Canvas, image: Image.Image | None, up: int = 0) -> None:
-    """왼쪽의 전신. up 만큼 바닥에서 뜬다."""
+def moment_body(
+    c: Canvas,
+    image: Image.Image | None,
+    up: int = 0,
+    *,
+    x: float = MOMENT_CX,
+    foot: int | None = None,
+) -> None:
+    """왼쪽의 전신. up 만큼 바닥에서 뜬다. 걸어 들어올 때는 장마다의 x 와 발의 자리(원본 y)를 넘긴다."""
     if image is not None:
         image = fade_sides(image, _HALF)
     floor = _MOMENT_FLOOR - up
-    c.character(image, _MOMENT_CX, floor, zoom=3.5, half=_HALF, height=78)
+    c.character(image, x, floor, zoom=3.5, half=_HALF, height=78, bottom=foot)
 
 
 def hop_once(
@@ -283,7 +300,7 @@ def hop_once(
     standing = standing or jumping
     frames = []
     for i in range(len(_HOPS)) if motion else [len(_HOPS) - 1]:
-        c = Canvas(WIDTH, _MOMENT_HEIGHT)
+        c = Canvas(WIDTH, MOMENT_HEIGHT)
         c.image.paste(base.image)
         moment_body(c, jumping if _HOPS[i] else standing, _HOPS[i])
         if paint:
