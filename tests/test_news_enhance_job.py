@@ -16,6 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 from maple_mate.bot import texts
+from maple_mate.compare import data as compare_data
+from maple_mate.compare.context import Player
 from maple_mate.compare.ids import gear_id
 from maple_mate.history import luck, potential_service
 from maple_mate.history import service as history
@@ -67,6 +69,8 @@ class _Nexon:
         self.stuck: set[int] = set()  # 대답이 오지 않는 유저
         self.days: list[tuple[str, int, str]] = []  # 부른 (이력, 유저, 날짜)
         self.lost: dict[str, float | Exception] = {}  # 날짜 → 걸리는 시간이나 오류
+        self.gear: dict[str, dict] = {}  # ocid → 장비 응답. 없으면 오류
+        self.gear_time = 0.0  # 장비를 받는 데 걸리는 시간
 
     async def _history(self, kind: str, key: str, day: str) -> list[dict]:
         uid = int(key.removeprefix(SECRET))
@@ -97,6 +101,16 @@ class _Nexon:
             raise NexonAPIError("x", "x", error_class=ErrorClass.NEXON_API)
         level, rate = divmod(self.level[ocid], 1)
         return {"character_level": int(level), "character_exp_rate": f"{rate * 100}"}
+
+    def forget(self, ocid):
+        """기억하는 것이 없다."""
+
+    async def character_item_equipment(self, ocid):
+        self.calls["gear", ocid] += 1
+        await asyncio.sleep(self.gear_time)
+        if ocid not in self.gear:
+            raise NexonAPIError("x", "x", error_class=ErrorClass.INVALID_ID)
+        return self.gear[ocid]
 
     async def fetch_image(self, url, **kwargs):
         raise NexonAPIError("x", "x", error_class=ErrorClass.NEXON_API)
@@ -216,6 +230,9 @@ class _World:
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
         monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
         monkeypatch.setattr(broadcast, "datetime", Clock)
+        monkeypatch.setattr(compare_data, "datetime", Clock)
+        monkeypatch.setattr(compare_data, "_values", {})
+        monkeypatch.setattr(compare_data, "_failed", {})
         monkeypatch.setattr(broadcast, "find_achieved", nothing_achieved)
         monkeypatch.setattr(broadcast.daily, "due", lambda now, last: False)
         monkeypatch.setattr(registration.error_log, "record", record)
@@ -277,6 +294,31 @@ class _World:
             "date_create": at.isoformat(),
         }
         self.nexon.logs["starforce"].append((uid, row))
+
+    def wear(self, uid, *worn, boss=(), ocid=None) -> None:
+        """worn 과 boss = (부위, 이름, 별). 지금 낀 것이 1번 프리셋이고 boss 는 2번이다."""
+
+        def made(items):
+            return [
+                {"item_equipment_slot": slot, "item_name": name, "starforce": f"{star}"}
+                for slot, name, star in items
+            ]
+
+        self.nexon.gear[ocid or f"o{uid}"] = {
+            "preset_no": 1,
+            "item_equipment": made(worn),
+            "item_equipment_preset_1": made(worn),
+            "item_equipment_preset_2": made(boss),
+        }
+
+    async def remember_gear(self, at: datetime) -> None:
+        """at 에 미리 받기가 돌아 모두의 장비가 남았다."""
+        self.now = at
+        for uid in self.switches[9]:
+            for target in self.characters[uid]:
+                player = Player(**vars(target))
+                await compare_data.refresh(self.deps, player, "item")
+        self.nexon.calls.clear()
 
     def legend(self, uid, *, at, item=WAND):
         row = {
@@ -770,6 +812,355 @@ async def test_a_new_account_starts_from_its_own_records(world):
     rows[:] = [(77 if i < 2 else uid, row) for i, (uid, row) in enumerate(rows)]
     await _legend_calls(world)
     assert _cheered(world.sent[9][0])
+
+
+# ── 하나뿐 (#294) ───────────────────────────────────────────────────────────
+
+HAT, OTHER_HAT = "앱솔랩스 헬름", "하이네스 워리어헬름"
+AT = NIGHT + timedelta(minutes=5)  # 민지가 22성에 성공한 때
+OFF = Switches(enhance=False, destroy=False)
+ONLY = "참여한 친구 3명이 낀 모자 중 22성 이상은 이것뿐이에요"
+
+
+@pytest.fixture
+async def hats(world) -> _World:
+    """참여자 셋. 민지의 모자가 방금 22성이 됐고 친구들은 21성과 17성이다. 장비 값도 다 있다."""
+    world.switches[9][3] = BOTH
+    world.wear(1, ("모자", HAT, 21))
+    world.wear(2, ("모자", HAT, 21))
+    world.wear(3, ("모자", OTHER_HAT, 17))
+    await _started(world)
+    await world.remember_gear(NIGHT + timedelta(minutes=2))
+    world.wear(1, ("모자", HAT, 22))
+    world.star(1, 21, 22, at=AT, item=HAT)
+    return world
+
+
+async def _said(world, now=NIGHT + QUARTER) -> str:
+    """이번 확인에 나간 맨 앞 소식의 아이템 아래의 말. 응원이면 `응원`."""
+    sent = len(world.sent[9])
+    await world.run(now)
+    [message] = world.sent[9][sent:]
+    second = news_in(message)[0][1].splitlines()[1]
+    return "응원" if second in texts.NEWS_STAR_CHEERS else second
+
+
+def _why(caplog) -> str:
+    """로그에 남은 까닭."""
+    [line] = [m for m in caplog.messages if m.startswith("하나뿐 문장: ")]
+    return line.removeprefix("하나뿐 문장: ")
+
+
+@pytest.fixture
+def logged(caplog):
+    caplog.set_level(logging.INFO)
+    return caplog
+
+
+async def test_the_only_one_is_said_with_one_call(hats, logged):
+    """모두의 장비 값이 있으면 주인공의 장비만 다시 받는다. 강화 이력을 부르는 수는 그대로다."""
+    assert await _said(hats) == ONLY
+    gear = {ocid: n for (kind, ocid), n in hats.nexon.calls.items() if kind == "gear"}
+    assert gear == {"o1": 1}
+    asked = Counter(uid for kind, uid, _ in hats.nexon.days if kind == "starforce")
+    assert set(asked.values()) == {3}  # 어제는 한 번, 오늘은 확인마다
+    assert _why(logged) == "0=1"
+    title, *lines = hats.sent[9][0]["content"].splitlines()
+    assert (title, lines[:2]) == (f"**{STAR}**", [HAT, ONLY])
+    assert len(lines) == 3  # 줄이 늘지 않는다. 마지막은 기준 줄
+
+
+async def test_values_we_do_not_have_are_fetched(hats):
+    compare_data._values.clear()
+    assert await _said(hats) == ONLY
+    assert [hats.nexon.calls["gear", f"o{uid}"] for uid in (1, 2, 3)] == [1, 1, 1]
+
+
+async def _two_of_us(world):
+    del world.switches[9][3]
+
+
+async def _alone(world):
+    world.switches[9] = {1: BOTH}
+
+
+async def _one_has_no_character_here(world):
+    world.characters[3] = []
+
+
+async def _a_side_character(world):
+    world.characters[1].append(Target(None, 1, "부캐", "o9", "스카니아"))
+    world.wear(1, ("모자", HAT, 22), ocid="o9")
+    world.nexon.logs["starforce"].clear()
+    world.star(1, 21, 22, at=AT, item=HAT, who="부캐")
+
+
+async def _a_spare(world):
+    """강화한 것은 창고에 있다."""
+    world.wear(1, ("모자", OTHER_HAT, 22))
+
+
+async def _a_spare_of_the_same_name(world):
+    """낀 것은 전부터 22성이고 이름이 같은 여벌이 22성이 됐다."""
+    compare_data._values.clear()
+    await world.remember_gear(NIGHT + timedelta(minutes=2))
+
+
+async def _not_there_yet(world):
+    world.wear(1, ("모자", HAT, 21))
+
+
+async def _my_gear_is_lost(world):
+    del world.nexon.gear["o1"]
+
+
+async def _a_friend_is_unknown(world):
+    """한 번도 받지 못했다."""
+    del compare_data._values["item", "o3"], world.nexon.gear["o3"]
+
+
+async def _a_friend_is_only_an_old_value(world):
+    """한 시간 전의 값은 있지만 지금은 받지 못한다."""
+    got = compare_data._values["item", "o3"]
+    old = got._replace(at=got.at - timedelta(hours=1))
+    compare_data._values["item", "o3"] = old
+    del world.nexon.gear["o3"]
+
+
+def _friend(star, name=OTHER_HAT, **more):
+    async def change(world):
+        world.wear(3, ("모자", name, star), **more)
+        compare_data._values.pop(("item", "o3"), None)
+
+    return change
+
+
+async def _the_boss_preset(world):
+    """친구가 사냥 세팅으로 접속을 끊었다."""
+    world.wear(3, ("모자", OTHER_HAT, 17), boss=[("모자", HAT, 22)])
+    compare_data._values.pop(("item", "o3"))
+
+
+async def _my_other_preset(world):
+    world.wear(1, ("모자", HAT, 22), boss=[("모자", OTHER_HAT, 22)])
+
+
+async def _together(world):
+    """같은 확인에서 하늘도 성공했다. 장비 값은 아직 21성이다."""
+    world.star(2, 21, 22, at=AT, item=HAT)
+
+
+async def _a_friend_made_what_we_do_not_see(world):
+    """그 아이템의 부위를 모른다."""
+    world.star(3, 21, 22, at=NIGHT - timedelta(hours=3), item="처음 보는 투구")
+
+
+async def _a_record_without_a_name(world):
+    world.star(3, 21, 22, at=NIGHT - timedelta(hours=3), item=OTHER_HAT)
+    world.nexon.logs["starforce"][-1][1]["character_name"] = ""
+
+
+async def _records_are_lost(world):
+    world.nexon.broken[3] = NexonAPIError("OPENAPI00005", "x")
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (_two_of_us, 4),
+        (_alone, 4),
+        (_one_has_no_character_here, 4),
+        (_a_side_character, 2),
+        (_a_spare, 3),
+        (_a_spare_of_the_same_name, 3),
+        (_not_there_yet, 3),
+        (_my_gear_is_lost, 3),
+        (_a_friend_is_unknown, 4),
+        (_a_friend_is_only_an_old_value, 4),
+        (_friend(22), 5),
+        (_friend(23, HAT), 5),
+        (_the_boss_preset, 5),
+        (_my_other_preset, 5),
+        (_together, 6),
+        (_a_friend_made_what_we_do_not_see, 6),
+        (_a_record_without_a_name, 6),
+        (_records_are_lost, 6),
+    ],
+)
+async def test_one_doubt_is_enough_to_cheer_instead(hats, logged, change, why):
+    await change(hats)
+    assert await _said(hats) == "응원"
+    assert _why(logged) == f"{why}=1"
+
+
+async def test_both_who_made_it_together_get_a_cheer(hats, logged):
+    """장비 값에 둘 다 보이든 아니든 어느 쪽도 하나뿐이 아니다."""
+    await _together(hats)
+    hats.wear(2, ("모자", HAT, 22))
+    assert await _said(hats) == "응원"
+    assert "이것뿐" not in str(news_in(hats.sent[9][0]))
+
+
+async def test_a_friend_whose_news_is_already_out_counts(world):
+    """20분 전에 하늘의 22성이 소식으로 나갔고, 장비 조회는 아직 21성이다."""
+    world.switches[9][3] = BOTH
+    for uid, star in ((1, 21), (2, 21), (3, 17)):
+        world.wear(uid, ("모자", HAT, star))
+    now = await _started(world)
+    world.star(2, 21, 22, at=AT, item=HAT)
+    assert await world.run(now) == {9: ["하늘 님이 22성에 성공했어요"], 10: []}
+    world.wear(1, ("모자", HAT, 22))
+    world.star(1, 21, 22, at=now + timedelta(minutes=10), item=HAT)
+    assert await _said(world, now + QUARTER) == "응원"
+
+
+async def test_other_gear_of_a_friend_does_not_matter(hats):
+    """다른 부위, 더 낮은 별, 부캐의 성공은 막지 않는다."""
+    hats.characters[2].append(Target(None, 2, "부캐", "o9", "스카니아"))
+    hats.wear(2, ("모자", HAT, 21), ("망토", CAPE, 23))
+    compare_data._values.pop(("item", "o2"))
+    before = NIGHT - timedelta(hours=2)
+    hats.star(2, 22, 23, at=before, item=CAPE)
+    hats.star(2, 20, 21, at=before, item=HAT)
+    hats.star(2, 21, 22, at=before, item=HAT, who="부캐")
+    assert await _said(hats) == ONLY
+
+
+async def test_a_friend_with_both_off_is_seen_by_the_gear(hats):
+    hats.switches[9][3] = OFF
+    hats.nexon.calls.clear()
+    assert await _said(hats) == ONLY
+    assert not hats.nexon.calls["starforce", 3]
+    # 장비에 22성이 보이면 그 사람도 센다
+    hats.star(1, 21, 22, at=AT + QUARTER, item=HAT)
+    await _friend(22)(hats)
+    assert await _said(hats, NIGHT + 2 * QUARTER) == "응원"
+
+
+async def test_someone_who_just_came_in_is_not_left_out(hats, logged, monkeypatch):
+    """넥슨을 기다리는 사이 들어온 사람의 장비와 이력은 모른다."""
+    hats.names[9] = NAMES | {4: "도윤"}
+    hats.characters[4] = [Target(None, 4, "캐릭4", "o4", "스카니아")]
+    fetch = service.fetch_feats
+
+    async def slow(*args):
+        found = await fetch(*args)
+        hats.switches[9][4] = BOTH
+        return found
+
+    monkeypatch.setattr(service, "fetch_feats", slow)
+    assert await _said(hats) == "응원"
+    assert _why(logged) == "4=1"
+
+
+async def test_someone_who_just_left_is_not_counted(hats, monkeypatch):
+    hats.names[9] = NAMES | {4: "도윤"}
+    hats.characters[4] = [Target(None, 4, "캐릭4", "o4", "스카니아")]
+    hats.switches[9][4] = BOTH
+    fetch = service.fetch_feats
+
+    async def slow(*args):
+        found = await fetch(*args)
+        del hats.switches[9][4]
+        return found
+
+    monkeypatch.setattr(service, "fetch_feats", slow)
+    assert await _said(hats) == ONLY
+
+
+async def test_a_bundle_has_no_such_line(hats, logged):
+    """밤사이 묶음과 장애 뒤의 묶음. 한 건이면 묶음이 아니라 적는다."""
+    hats.star(2, 21, 0, "파괴", at=AT, item=CAPE)
+    await hats.run(NIGHT.replace(hour=8, minute=0) + timedelta(days=1))
+    [message] = hats.sent[9]
+    assert "22성 이상은" not in str(news_in(message))
+    assert _why(logged) == "1=1"
+
+
+async def test_one_thing_overnight_is_not_a_bundle(hats):
+    assert await _said(hats, NIGHT.replace(hour=8) + timedelta(days=1)) == ONLY
+
+
+async def test_a_bundle_after_an_outage_has_no_such_line(hats, logged):
+    hats.nexon.logs["starforce"].clear()
+    level, hats.nexon.level = hats.nexon.level, {}
+    await hats.run(NIGHT + QUARTER)
+    hats.nexon.level = level
+    hats.star(1, 21, 22, at=AT + QUARTER, item=HAT)
+    hats.star(2, 21, 0, "파괴", at=AT + QUARTER, item=CAPE)
+    await hats.run(NIGHT + 2 * QUARTER)
+    assert _why(logged) == "1=1"
+
+
+async def test_only_the_first_news_has_the_line(hats):
+    """여러 건이어도 묶음 제목이 아니면 맨 앞의 것에 적는다."""
+    hats.star(2, 21, 0, "파괴", at=AT, item=CAPE)
+    assert await _said(hats) == ONLY
+    [message] = hats.sent[9]
+    assert news_in(message)[0][1].count("이것뿐") == 1
+
+
+async def test_an_overtake_first_means_no_line_and_no_call(hats, logged):
+    hats.overtake()
+    await hats.run(NIGHT + QUARTER)
+    assert "이것뿐" not in str(news_in(hats.sent[9][0]))
+    assert not hats.nexon.calls["gear", "o1"]
+    assert not [m for m in logged.messages if m.startswith("하나뿐")]
+
+
+@pytest.mark.parametrize("trouble", ["느림", "오류"])
+async def test_trouble_with_the_line_does_not_stop_the_news(
+    hats, logged, monkeypatch, trouble
+):
+    monkeypatch.setattr(broadcast, "_ONLY_ONE_LIMIT", 0.05)
+    if trouble == "느림":
+        hats.nexon.gear_time = 3600
+    else:
+        monkeypatch.setattr(broadcast.only_one, "blocked", None)
+    assert await _said(hats) == "응원"
+    assert _why(logged) == "7=1"
+
+
+async def test_the_slowest_friends_share_one_limit(hats, monkeypatch):
+    """사람마다가 아니라 모두 합쳐서 잰다."""
+    monkeypatch.setattr(broadcast, "_ONLY_ONE_LIMIT", 0.15)
+    compare_data._values.clear()
+    hats.nexon.gear_time = 0.1  # 주인공 다음에 친구들. 하나씩은 안에 든다
+    assert await _said(hats) == "응원"
+
+
+async def test_challengers_are_counted_apart(hats, challengers_enabled):
+    """챌린저스끼리 센다. 본서버의 22성은 막지 않는다."""
+    hats.nexon.logs["starforce"].clear()
+    for uid in (1, 2, 3):
+        hats.characters[uid].append(
+            Target(None, uid, f"챌{uid}", f"c{uid}", "챌린저스")
+        )
+        hats.wear(uid, ("모자", HAT, 22 if uid == 1 else 20), ocid=f"c{uid}")
+    await _friend(23)(hats)
+    hats.star(1, 21, 22, at=AT, item=HAT, who="챌1")
+    assert await _said(hats) == ONLY
+
+
+async def test_no_name_and_no_place_in_the_log(hats, logged):
+    """누구 때문에 말하지 않았는지도 남기지 않는다."""
+    await _records_are_lost(hats)
+    await hats.run(NIGHT + QUARTER)
+    [line] = [m for m in logged.messages if m.startswith("하나뿐")]
+    assert line == "하나뿐 문장: 6=1"
+
+
+async def test_looking_does_not_change_a_saved_character(hats, monkeypatch):
+    """넥슨이 모르는 ocid 라도 소식이 캐릭터를 다시 찾아 바꾸지 않는다."""
+    changed = []
+
+    async def refresh_ocid(*args):
+        changed.append(args)
+
+    monkeypatch.setattr(registration, "refresh_ocid", refresh_ocid)
+    await _a_friend_is_unknown(hats)
+    assert await _said(hats) == "응원"
+    assert changed == []
 
 
 # ── 개인 키 ─────────────────────────────────────────────────────────────────

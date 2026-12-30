@@ -361,7 +361,7 @@ async def test_a_server_in_a_discord_outage_rests(town, monkeypatch):
 
 
 async def _nothing(*args):
-    return {}
+    return {}, {}
 
 
 async def test_trouble_reading_the_members_again_is_only_that_server(

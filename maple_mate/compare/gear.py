@@ -64,7 +64,9 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     if behind:
         if soon:
             shown = _caught_up(gear, feat)
-            notes.append(texts.GEAR_SOON)
+            # 별이나 등급을 소식의 값으로 고쳤다는 말이라 꼭 남긴다. 다른 안내가 있으면 석 줄에서 잘리지 않게 앞에 둔다
+            crowded = loaded.outage or loaded.missing
+            notes.insert(0 if crowded else 1, texts.GEAR_SOON)
         elif not loaded.outage:
             notes.append(texts.GEAR_NOW)
     # 다른 세팅에서 찾았다. 지금 낀 장비가 아니고, `자세히` 는 보여 줄 세팅의 것을 펼쳐 뺀다

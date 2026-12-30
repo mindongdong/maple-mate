@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -63,6 +63,23 @@ class Feat:
         default=None, compare=False, repr=False
     )
     rolls: Rolls | None = None
+
+
+class Success(NamedTuple):
+    """20성 이상에 성공한 기록 하나."""
+
+    character: str
+    item: str
+    star: int
+
+
+def successes(rows: Iterable[StarforceAttempt]) -> list[Success]:
+    """받은 기록의 20성 이상 성공 모두. 이미 소식으로 나간 것도 든다(#294)."""
+    return [
+        Success(row.character_name, row.target_item, row.after_star)
+        for row in rows
+        if row.result == "성공" and row.after_star >= MIN_STAR
+    ]
 
 
 def dates(now: datetime) -> list[date]:

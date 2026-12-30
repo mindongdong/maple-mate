@@ -21,6 +21,7 @@ import discord
 
 from ..bot import texts
 from ..bot.achievement_card import MAX_TOGETHER
+from ..bot.status import Missing
 from ..compare import data as compare_data
 from ..compare.context import Player
 from ..dependencies import Deps
@@ -29,7 +30,7 @@ from ..nexon.client import KST
 from ..registration.participants import participant_ids
 from ..registration.realm import Realm, is_challengers
 from ..registration.service import Target, get_targets
-from . import daily, enhance, service
+from . import daily, enhance, only_one, service
 from .enhance import FeatKind
 from .game_achievements import BY_ID, Achievement, Saved
 from .messages import (
@@ -61,6 +62,7 @@ MIN_MEMBERS = 2
 FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
 _CHUNK_TIMEOUT = 30.0
+_ONLY_ONE_LIMIT = 5.0  # 하나뿐인지 보려고 모두의 장비를 기다리는 시간(#294, 임시값)
 # 모두의 조회가 실패한 서버 → 일부만 복구됐을 때 나머지를 이미 한 번 기다렸는지.
 # 재시작으로 잊어도 소식은 빠지거나 겹치지 않는다 — 직전 값이 DB 에 그대로 있다.
 _outages: dict[int, bool] = {}
@@ -104,6 +106,8 @@ class RealmPlan:
     realm: Realm
     names: Mapping[str, str]  # ocid → 서버 별명
     targets: Sequence[Target]
+    # 넥슨을 기다리는 사이 들어온 사람이 있어 targets 가 모두가 아닌지
+    joined: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,9 @@ class Check:
     week_ago: dict[str, float | None] = field(default_factory=dict)  # 예보용 7일 전 값
     # 서버 → 강화 소식
     enhanced: Mapping[int, Sequence[Enhanced]] = field(default_factory=dict)
+    # 유저 → 어제와 오늘의 20성 이상 성공. 이력을 받지 않는 유저는 없고, 받지 못했으면 None
+    stars: Mapping[int, Sequence[enhance.Success] | None] = field(default_factory=dict)
+    only_one: Counter[int] = field(default_factory=Counter)  # 막은 조건 → 소식 수(#294)
     # 서버 → 유저 → 새로 이룬 메이플 업적. achieved 는 `still_here` 가 한 서버의 소식으로 바꾼 것이다
     found: Mapping[int, Mapping[int, Sequence[Achievement]]] = field(
         default_factory=dict
@@ -243,9 +250,15 @@ async def check_realm(
         await service.add_overflow(sf, guild_id, spilled, now)
         return None
 
+    overnight = now.hour == DAY_START_HOUR and now.minute < 15
+    bundled = (overnight or recovered) and len(news) > 1
     top = news[0]
     if isinstance(top, Enhanced):
-        news[0] = replace(top, image_url=await _picture(deps, top.ocid, check))
+        only = ""
+        if top.feat.kind is FeatKind.STAR:
+            only = await _only_one(deps, plan, check, top, bundled=bundled)
+        image_url = await _picture(deps, top.ocid, check)
+        news[0] = replace(top, image_url=image_url, only=only)
     elif isinstance(top, Achieved):
         people = [
             replace(p, image_url=await _picture(deps, p.ocid, check))
@@ -256,7 +269,6 @@ async def check_realm(
         scene = replace(scene, caption=await _caption(deps, top, scene))
     elif top.kind is Kind.APPROACH:
         scene = replace(scene, forecast=await _forecast(deps, top, scene, check))
-    overnight = now.hour == DAY_START_HOUR and now.minute < 15
     return await build_message(
         deps.nexon,
         news,
@@ -265,6 +277,76 @@ async def check_realm(
         recovered=recovered,
         motion=deps.config.card_motion,
     )
+
+
+async def _only_one(
+    deps: Deps, plan: RealmPlan, check: Check, top: Enhanced, *, bundled: bool
+) -> str:
+    """성공 소식의 하나뿐 한 줄 (#294). 조금이라도 모르면 빈 글이고, 응원이 나간다.
+
+    누구 때문에 말하지 않았는지는 남기지 않는다. 로그에는 조건마다의 수만 적는다.
+    """
+    slot = ""
+    try:
+        async with asyncio.timeout(_ONLY_ONE_LIMIT):
+            why, slot = await _judge_only_one(deps, plan, check, top, bundled=bundled)
+    except Exception as exc:  # 이 문장 때문에 소식을 막지 않는다
+        log.warning("하나뿐 문장을 만들지 못함: %s", type(exc).__name__)
+        why = only_one.BROKEN
+    check.only_one[why] += 1
+    if why:
+        return ""
+    return texts.NEWS_ONLY_ONE.format(
+        count=len(plan.targets), part=slot, star=top.feat.star
+    )
+
+
+async def _judge_only_one(
+    deps: Deps, plan: RealmPlan, check: Check, top: Enhanced, *, bundled: bool
+) -> tuple[int, str]:
+    """(막은 조건의 번호, 부위). 번호가 0 이면 말해도 된다. 주인공부터 받아, 막히면 친구의 장비는 묻지 않는다."""
+    feat = top.feat
+    if bundled:
+        return 1, ""
+    if plan.joined or len(plan.targets) < only_one.MIN_FRIENDS:
+        return 4, ""
+    players = [Player(**vars(target)) for target in plan.targets]
+    me = top.user_id, top.ocid
+    hero = next((p for p in players if (p.discord_user_id, p.ocid) == me), None)
+    if hero is None:
+        return 2, ""
+
+    async def gear(player: Player, max_age: timedelta | None = None):
+        # 사람이 부른 조회가 아니라, 저장된 캐릭터를 고치지 않는다
+        return await compare_data.refresh(
+            deps, player, "item", max_age=max_age, background=True
+        )
+
+    before = compare_data.remembered("item", hero)
+    got = await gear(hero, compare_data.age_since("item", feat.at))
+    if isinstance(got.value, Missing):
+        return 3, ""
+    mine = only_one.find_mine(got.value, hero.ocid, feat)
+    # 소식 전부터 그 별이었으면, 낀 것은 그대로고 이름이 같은 여벌을 강화했다
+    old = before and before.at < feat.at
+    if mine is None or (old and only_one.find_mine(before.value, hero.ocid, feat)):
+        return 3, ""
+
+    others = [p for p in players if p is not hero]
+    theirs = await asyncio.gather(*map(gear, others))
+    if any(isinstance(their.value, Missing) for their in theirs):
+        return 4, ""
+    friends = [
+        only_one.Friend(
+            player.nickname,
+            player.ocid,
+            worn.value,
+            check.stars.get(player.discord_user_id, ()),
+        )
+        for player, worn in zip((hero, *others), (got, *theirs), strict=True)
+    ]
+    why = only_one.blocked(feat, mine, friends[0], friends[1:])
+    return why, only_one.slot_of(mine)
 
 
 def _arrange(
@@ -377,8 +459,8 @@ async def _save_for_daily(deps: Deps, guild_id: int, check: Check) -> None:
 
 async def find_enhanced(
     bot: discord.Client, deps: Deps, plans: Sequence[GuildPlan], now: datetime
-) -> dict[int, list[Enhanced]]:
-    """서버 → 올릴 강화 소식. 유저마다 한 번 조회하고, 켜고 끈 것은 서버마다 본다."""
+) -> tuple[dict[int, list[Enhanced]], Mapping[int, Sequence[enhance.Success] | None]]:
+    """서버 → 올릴 강화 소식, 유저 → 20성 이상 성공. 유저마다 한 번 조회하고, 켜고 끈 것은 서버마다 본다."""
     sf = deps.session_factory
     ready = {plan.guild_id for plan in plans}
     names: dict[int, dict[int, str]] = {}
@@ -399,7 +481,7 @@ async def find_enhanced(
     for guild_id, by_user in names.items():
         for uid in by_user:
             users[uid] = users.get(uid, False) or switches[guild_id][uid].enhance
-    found = await service.fetch_feats(deps, users, now)
+    found, stars = await service.fetch_feats(deps, users, now)
     news: dict[int, list[Enhanced]] = {}
     for guild_id, by_user in names.items() if found else ():
         news[guild_id] = [
@@ -414,7 +496,7 @@ async def find_enhanced(
             for uid, name in by_user.items()
             for target, feat in found.get(uid, ())
         ]
-    return news
+    return news, stars
 
 
 # ── 메이플 업적 (#309) ──────────────────────────────────────────────────────
@@ -536,7 +618,8 @@ async def still_here(
             continue
         names = {ocid: n for ocid, n in now.names.items() if ocid in before.names}
         targets = [t for t in now.targets if t.ocid in names]
-        realms.append(RealmPlan(before.realm, names, targets))
+        joined = len(targets) < len(now.targets)
+        realms.append(RealmPlan(before.realm, names, targets, joined))
 
     enhanced = check.enhanced.get(guild.id, ())
     if enhanced:
@@ -945,16 +1028,16 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     targets = [t for plan in plans for realm in plan.realms for t in realm.targets]
     current = await service.fetch_current(deps, targets)
     try:
-        enhanced = await find_enhanced(bot, deps, plans, now)
+        enhanced, stars = await find_enhanced(bot, deps, plans, now)
     except Exception:  # 강화 소식 때문에 순위 소식을 막지 않는다
         log.exception("강화 소식 확인 실패")
-        enhanced = {}
+        enhanced, stars = {}, {}
     try:
         found = await find_achieved(bot, deps, plans, now)
     except Exception:  # 업적 때문에 다른 소식을 막지 않는다
         log.exception("메이플 업적 확인 실패")
         found = {}
-    check = Check(now, current, enhanced=enhanced, found=found)
+    check = Check(now, current, enhanced=enhanced, stars=stars, found=found)
     sent = 0
     for plan in plans:
         try:
@@ -971,5 +1054,8 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
             len(check.current),
             sent,
         )
+    if check.only_one:  # 0 은 문장이 나온 수, 나머지는 막은 조건의 번호
+        counts = " · ".join(f"{why}={n}" for why, n in sorted(check.only_one.items()))
+        log.info("하나뿐 문장: %s", counts)
     if daily.due(now, await service.last_daily(deps.session_factory)):
         await run_daily(bot, deps, check, {t.ocid for t in targets})
