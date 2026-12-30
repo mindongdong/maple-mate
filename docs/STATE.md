@@ -2,7 +2,7 @@
 
 운영 환경과 진행 중인 에픽의 기준 문서다. 규칙은 [CLAUDE.md](../CLAUDE.md), 이슈별 진행은 GitHub 이슈에 있다. 값이 바뀌면 바꾸는 PR에서 같이 고친다.
 
-마지막 확인: 2026-12-29
+마지막 확인: 2026-12-30
 
 ## 운영 환경
 
@@ -76,7 +76,7 @@
 
 리뉴얼을 `main`에 내보내는 순서와 소유자의 설정, 되돌리기는 [1.0.0 배포 순서](release-1.0.0.md)에 있다.
 
-지금은 **리뉴얼** 에픽의 "기반" 마일스톤이다.
+지금은 **리뉴얼** 에픽의 마지막 마일스톤 "배포"다. 1.0.0의 코드는 끝났다(2026-12-30). 남은 것은 [소유자의 답](release-1.0.0.md#2-정할-것)과 [설정](release-1.0.0.md#1-설정), [테스트 봇 순회](qa-checklist.md)(#151), [배포](release-1.0.0.md#5-배포)(#152)다.
 
 | 에픽 | 마일스톤 | 브랜치 | main 병합 | 버전 |
 | --- | --- | --- | --- | --- |
@@ -89,8 +89,8 @@
 ## 작업 현황
 
 ```bash
-# 지금 마일스톤("기반", 1번)의 열린 이슈
-gh api --paginate 'repos/mindongdong/maple-mate/issues?milestone=1&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+# 지금 마일스톤("배포", 8번)의 열린 이슈
+gh api --paginate 'repos/mindongdong/maple-mate/issues?milestone=8&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
 # 소유자의 답이나 승인을 기다리는 이슈
 gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
 ```
