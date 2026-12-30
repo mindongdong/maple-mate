@@ -12,7 +12,6 @@ import discord
 
 from ..bot import status, texts
 from ..bot.embeds import Mate, append_source, format_footer, make_embed
-from ..bot.names import safe_name, with_topic
 from ..bot.scheduler_done_card import render_scheduler_done
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
@@ -135,7 +134,11 @@ async def home(
         apart = texts.ALERT_APART
         items.append(invite_button(bot))
     notes.append(hidden(excluded))
-    lines = [_missing(got.failed), apart, " · ".join(filter(None, notes))]
+    lines = [
+        status.missing_characters(got.failed),
+        apart,
+        " · ".join(filter(None, notes)),
+    ]
     return Screen(
         **under("\n".join(filter(None, lines)), got.at),
         buttons=[*items, refresh, to_settings],
@@ -198,18 +201,6 @@ async def _outage(
     return Screen(embed, buttons, picture, outage=True)
 
 
-def _missing(names: Sequence[str]) -> str:
-    """못 받아 카드에서 빠진 캐릭터를 알리는 한 줄. 없으면 빈 글."""
-    if not names:
-        return ""
-    who = with_topic(names[0])
-    if len(names) > 1:
-        who = texts.SCHEDULER_MISSING_MANY.format(
-            name=safe_name(names[0]), count=len(names) - 1
-        )
-    return texts.SCHEDULER_MISSING.format(who=who)
-
-
 async def turn_on_alert(deps: Deps, user_id: int, bot: discord.Client) -> Screen:
     if await has_personal_key(deps.session_factory, user_id):
         await service.turn_on(deps.session_factory, user_id)
@@ -268,7 +259,7 @@ def start() -> Screen:
     embed = make_embed(
         texts.SCHEDULER_START_TITLE, texts.SCHEDULER_START, mate=Mate.HELLO
     )
-    key = button(texts.SCHEDULER_START_KEY, KEY_ID, primary=True)
+    key = button(texts.KEY_REGISTER, KEY_ID, primary=True)
     return Screen(embed, [key, how_button()])
 
 

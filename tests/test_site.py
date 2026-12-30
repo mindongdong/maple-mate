@@ -74,6 +74,12 @@ def test_user_install_and_the_dm_scheduler_are_explained(path):
     assert "USER_INSTALL_URL" in TEXTS[path] and "/스케줄러" in TEXTS[path]
 
 
+def test_scheduler_alerts_start_when_turned_on():
+    """처음에는 꺼져 있다. 켜지 않아도 오는 것처럼 쓰지 않는다(#355)."""
+    guide = TEXTS["content/getting-started.mdx"]
+    assert "설정에서 알림을 켜면 매일 정한 시각에 DM으로도" in guide
+
+
 def test_user_install_link_asks_for_no_bot_permission():
     (link,) = re.findall(r"USER_INSTALL_URL =[^`]*`([^`]+)`", SITE_TS)
     assert "integration_type=1" in link and "scope=applications.commands" in link

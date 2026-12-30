@@ -41,12 +41,9 @@ def in_realm(world: str | None, realm: Realm) -> bool:
     return realm_of(world) is realm
 
 
-_LABEL_PREFIX = "🏆 챌린저스"
-
-
 def realm_prefix(realm: Realm) -> str:
-    """제목 프리픽스. 챌린저스만 `🏆 챌린저스 `, 본서버는 빈 문자열(시각적 회귀 0, 결정 9)."""
-    return f"{_LABEL_PREFIX} " if realm is Realm.CHALLENGERS else ""
+    """제목 앞에 붙이는 월드. 챌린저스만 `챌린저스 `, 본서버는 빈 문자열(결정 9). 이모지는 넣지 않는다(#354)."""
+    return f"{realm.value} " if realm is Realm.CHALLENGERS else ""
 
 
 def realm_title(base: str, realm: Realm) -> str:

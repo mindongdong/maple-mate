@@ -13,16 +13,19 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from collections import Counter
 
 from sqlalchemy import Connection, text
 
 from maple_mate.database.core import make_engine
 from maple_mate.registration.account_merge import (
     AccountMergeError,
+    MergedAccounts,
     expected_counts,
     merge_accounts,
     read_legacy,
 )
+from maple_mate.security.crypto import KeyCipher
 
 # 이관 직전 리비전. 이관 리비전의 down_revision 과 같아야 한다
 LEGACY_REVISION = "a3f8c6d1e520"
@@ -65,6 +68,7 @@ def report(conn: Connection, master_key: str | None) -> bool:
     shown = regained & {(m.guild_id, m.discord_user_id) for m in legacy.members}
     print(f"키가 없던 서버에 다른 서버의 키가 쓰이는 유저: {_users(regained)}")
     print(f"그중 그 서버에 참여 중이라 강화 운도 비교에 나오는 유저: {_users(shown)}")
+    print(f"같은 키를 등록한 유저: {_sharing(merged, master_key)}")
     print(f"복호화 실패: {len(merged.failures)}")
     for guild_id, user_id in merged.failures:
         print(f"- 서버 {guild_id}, 유저 {user_id}")
@@ -75,6 +79,16 @@ def report(conn: Connection, master_key: str | None) -> bool:
 
 def _users(places: set[tuple[int, int]]) -> int:
     return len({user_id for _, user_id in places})
+
+
+def _sharing(merged: MergedAccounts, master_key: str | None) -> int:
+    """이관 뒤의 키가 다른 유저의 키와 같은 유저 수."""
+    keys = [p["api_key_encrypted"] for p in merged.user_profile]
+    if not any(keys):  # 저장된 키가 없으면 마스터 키도 없을 수 있다
+        return 0
+    cipher = KeyCipher(master_key)
+    users = Counter(cipher.account_key(cipher.decrypt(key)) for key in keys if key)
+    return sum(n for n in users.values() if n > 1)
 
 
 async def main() -> bool:

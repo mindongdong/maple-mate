@@ -21,11 +21,6 @@ from ..registration.service import Target
 MAX_COMPARE = 5  # 전투력은 한 명에 넥슨을 14번쯤 부른다
 
 
-def _owner_line(target: Target) -> str:
-    """임베드 설명 = 소유자 1명 태그. 모두 같은 유저의 캐릭터다."""
-    return f"👤 <@{target.discord_user_id}>"
-
-
 async def _my_targets(
     deps: Deps, interaction: discord.Interaction, ocids: list[str] | None = None
 ) -> list[Target]:
@@ -57,9 +52,10 @@ async def handle_my_spec(
     )
     successes = [o for o in outcomes if o.ok]
     if not successes:
-        await interaction.followup.send(
-            embed=comparison.all_failed_embed(texts.ME_POWER, outcomes)
-        )
+        reasons = {o.error for o in outcomes}  # 넥슨 점검이면 까닭이 모두 같다
+        text = reasons.pop() if len(reasons) == 1 else None
+        embed = status.error(text or comparison.failure_line(outcomes))
+        await interaction.followup.send(embed=embed)
         return
 
     footer = append_source(comparison.data_footer(successes[0].data.date))
@@ -69,11 +65,9 @@ async def handle_my_spec(
         deps,
         successes,
         outcomes,
-        title=texts.ME_POWER,
         footer=footer,
         caption=lambda t: (t.world or "") if is_challengers(t.world) else "",
     )
-    embed.description = _owner_line(shown[0])
     await interaction.followup.send(embed=embed, file=file)
 
 
@@ -101,6 +95,4 @@ async def handle_my_exp(
             embed=status.empty(texts.ME_LEVEL_EMPTY), ephemeral=True
         )
         return
-    embed = payload.embed
-    embed.description = _owner_line(targets[0])
-    await interaction.followup.send(embed=embed, files=payload.to_files())
+    await interaction.followup.send(embed=payload.embed, files=payload.to_files())

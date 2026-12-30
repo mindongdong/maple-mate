@@ -433,13 +433,13 @@ def _hardest_page(**marks) -> bytes:
 
 
 def _tried(top: int, tries: int) -> dict:
-    """`상위 N%` 와 강화 횟수. 단상과 한 명 카드의 두 줄이다."""
+    """`상위 N%` 와 강화 횟수. 단상, 한 명 카드, 전체 순위 목록의 두 줄이다."""
     got = data.Luck(100 - top, tries)
     return {"value": luck.label(got), "sub": luck.sub(got)}
 
 
 def _luck_cell(top: int, tries: int) -> dict:
-    value, *shorter = luck.cell(data.Luck(100 - top, tries))
+    value, shorter = luck.cell(data.Luck(100 - top, tries))
     return {"value": value, "shorter": shorter}
 
 
@@ -1071,8 +1071,8 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "강화 운 전체 순위",
         120,
         [
-            _long_cell(99, **_luck_cell(42, 1000)),
-            _long_cell(100, **_luck_cell(100, 1000)),
+            _long_cell(99, **_tried(42, 1000)),
+            _long_cell(100, **_tried(100, 1000)),
         ],
         note=texts.LUCK_NOTE,
         stale=True,
@@ -1083,7 +1083,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         [
             _cell(
                 i,
-                **_luck_cell(top, tries),
+                **_tried(top, tries),
                 rank=i + 10,
                 accent=False,
                 mine=i == 4,

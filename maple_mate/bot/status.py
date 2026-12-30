@@ -6,14 +6,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from enum import Enum
 
 import discord
 
 from . import emojis, texts
 from .embeds import Mate, make_embed
-from .names import safe_name
+from .names import safe_name, with_topic
 from .tokens import COLOR
 
 
@@ -22,7 +22,7 @@ def empty(text: str, *, mate: Mate | None = None) -> discord.Embed:
     return make_embed(description=text, mate=mate)
 
 
-def notice(text: str) -> discord.Embed:
+def notice(text: str | None) -> discord.Embed:
     """카드 밑의 안내 — 일부 누락(`missing_lines`), 마지막 값."""
     return make_embed(description=text, color=discord.Color.from_rgb(*COLOR["neutral"]))
 
@@ -61,3 +61,15 @@ def missing_lines(people: Iterable[tuple[str, Missing]]) -> list[str]:
     if len(lines) > 2:
         lines[1:] = [texts.MISSING_REST.format(count=len(people) - counted)]
     return lines
+
+
+def missing_characters(names: Sequence[str]) -> str:
+    """못 받아 카드에서 빠진 캐릭터를 알리는 한 줄. 없으면 빈 글."""
+    if not names:
+        return ""
+    who = with_topic(names[0])
+    if len(names) > 1:
+        who = texts.MISSING_CHARACTERS.format(
+            name=safe_name(names[0]), count=len(names) - 1
+        )
+    return texts.MISSING_CHARACTER.format(who=who)

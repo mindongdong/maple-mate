@@ -70,11 +70,10 @@ async def build_spec_comparison(
     successes: list[reg.TargetOutcome],
     outcomes: list[reg.TargetOutcome],
     *,
-    title: str,
     footer: str,
     caption: Callable[[reg.Target], str],
 ) -> tuple[discord.Embed, discord.File]:
-    """단상 카드 GIF (임베드, 첨부) (ADR-0033).
+    """단상 카드 GIF 의 (그 밑의 임베드, 첨부) (ADR-0033).
 
     최고 프리셋 전투력(ADR-0032) 내림차순으로 단상에 세운다. 미상은 맨 뒤. caption = 캐릭터
     이름 아래 순위 옆의 작은 글씨(월드). 그림을 못 받은 사람은 실루엣이 된다.
@@ -113,5 +112,5 @@ async def build_spec_comparison(
         spec_card.render_spec_card, climbers, frame_ms=motion.FRAME_MS
     )
     return comparison.image_message(
-        title, gif, footer=footer, outcomes=outcomes, filename="spec.gif"
+        gif, footer=footer, outcomes=outcomes, filename="spec.gif"
     )

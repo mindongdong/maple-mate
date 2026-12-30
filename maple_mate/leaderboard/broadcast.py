@@ -387,5 +387,5 @@ async def _weekly_message(
         ((f"exp_graph.{kind}", picture),),
         compare_id("level", realm),
         silent=True,
-        graph=graph_id(realm, service.DEFAULT_PERIOD_DAYS, 0),
+        graph=graph_id(realm, service.DEFAULT_PERIOD_DAYS, 0, news=True),
     )

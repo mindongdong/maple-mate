@@ -607,7 +607,7 @@ async def test_both_worlds_are_one_message_with_the_right_character(world):
     world.star(1, 21, 22, at=at)
     assert (await world.run(now))[9] == [
         STAR,
-        "🏆 챌린저스 하늘 님이 20성에 성공했어요",
+        "챌린저스 하늘 님이 20성에 성공했어요",
     ]
     [message] = world.sent[9]
     names = [f.filename for f in message["files"]]

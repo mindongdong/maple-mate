@@ -120,7 +120,7 @@ def _red(label: str, custom_id: str) -> discord.ui.Button:
 
 
 def _back(custom_id: str = HOME_ID) -> discord.ui.Button:
-    return _grey(texts.ME_BACK, custom_id)
+    return _grey(texts.BACK, custom_id)
 
 
 def _rows(*rows: tuple[str, str]) -> str:
@@ -142,7 +142,7 @@ def _needs_key(state: KeyState, text: str, back: str = HOME_ID, *, in_dm: bool) 
     """쓸 수 있는 키가 없어 열 수 없는 칸. text = 키를 등록한 적이 없는 사람에게 하는 말."""
     if state is KeyState.INVALID:
         return _screen(dead_key(), [*dead_key_buttons(), _back(back)])
-    start = _button(texts.ME_KEY_REGISTER, KEY_ID) if in_dm else start_button()
+    start = _button(texts.KEY_REGISTER, KEY_ID) if in_dm else start_button()
     return _screen(status.empty(text, mate=Mate.HELLO), [start, _back(back)])
 
 
@@ -620,7 +620,7 @@ async def key(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     info = await key_info(deps.session_factory, user_id)
     rows = [(texts.ME_KEY_STATE, _KEY_STATES[info.state])]
     if info.state is KeyState.NONE:
-        items = [_button(texts.ME_KEY_REGISTER, KEY_ID if in_dm else OPEN_ID)]
+        items = [_button(texts.KEY_REGISTER, KEY_ID if in_dm else OPEN_ID)]
         # 닉네임만 등록했던 유저도 저장된 것을 스스로 지울 수 있다
         if await service.has_saved_data(deps.session_factory, user_id):
             items.append(_red(texts.ME_DATA_DELETE, DELETE_ID))

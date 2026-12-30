@@ -101,7 +101,7 @@ def key_guide() -> dict:
         make_embed(
             texts.START_KEY_TITLE, texts.START_KEY_GUIDE, parts=texts.START_KEY_STEPS
         ),
-        [_button(texts.START_KEY_INPUT, KEY_ID), how_button(), settings_button()],
+        [_button(texts.KEY_REGISTER, KEY_ID), how_button(), settings_button()],
     )
 
 
@@ -373,7 +373,7 @@ async def _later(deps: Deps, interaction: discord.Interaction) -> None:
 # ── 입력창과 버튼 받기 ──────────────────────────────────────────────────────
 
 
-class KeyModal(discord.ui.Modal, title=texts.START_KEY_MODAL):
+class KeyModal(discord.ui.Modal, title=texts.KEY_REGISTER):
     """띄우기만 한다. 제출은 버튼처럼 `handle_component` 가 받아, 오래 열어 두었거나 봇이 재시작해도 이어진다."""
 
     api_key = discord.ui.Label(
