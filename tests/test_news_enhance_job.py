@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
+from maple_mate.bot import texts
 from maple_mate.compare.ids import gear_id
 from maple_mate.history import luck, potential_service
 from maple_mate.history import service as history
@@ -57,19 +59,27 @@ class _Nexon:
 
     def __init__(self) -> None:
         self.level = {"o1": 288.3, "o2": 288.2, "o3": 287.0}
-        self.logs: dict[str, list[tuple[int, dict]]] = {"starforce": [], "cube": []}
+        self.logs: dict[str, list[tuple[int, dict]]] = {
+            kind: [] for kind in ("starforce", "cube", "reset")
+        }
         self.calls: Counter = Counter()
         self.broken: dict[int, Exception] = {}  # 유저 → 이력이 내는 오류
         self.stuck: set[int] = set()  # 대답이 오지 않는 유저
+        self.days: list[tuple[str, int, str]] = []  # 부른 (이력, 유저, 날짜)
+        self.lost: dict[str, float | Exception] = {}  # 날짜 → 걸리는 시간이나 오류
 
     async def _history(self, kind: str, key: str, day: str) -> list[dict]:
         uid = int(key.removeprefix(SECRET))
         self.calls[kind, uid] += 1
+        self.days.append((kind, uid, day))
+        if isinstance(lost := self.lost.get(day), Exception):
+            raise lost
+        await asyncio.sleep(lost or 0)
         if uid in self.stuck:
             await asyncio.sleep(3600)
         if uid in self.broken:
             raise self.broken[uid]
-        rows = self.logs.get(kind, [])
+        rows = self.logs[kind]
         return [r for who, r in rows if who == uid and r["date_create"][:10] == day]
 
     async def starforce_history(self, key, day):
@@ -279,6 +289,31 @@ class _World:
             "date_create": at.isoformat(),
         }
         self.nexon.logs["cube"].append((uid, row))
+
+    def rolls(self, uid, *ats, item=WAND, who=None, **kinds) -> None:
+        """ats 의 때마다 한 번씩 돌려 마지막에 레전드리가 된다. 옵션은 이어진다.
+
+        kinds = 몇 번째에 무엇이 다른지: `start`(에픽에서 유니크가 된 것), `reset`(메소 재설정), `gap`(빠진 기록).
+        """
+        start, reset, gap = (kinds.get(k) for k in ("start", "reset", "gap"))
+        for i, at in enumerate(ats):
+            grades = "에픽" if i == start else "유니크", "유니크"
+            if i == len(ats) - 1:
+                grades = "유니크", "레전드리"
+            row = {
+                "target_item": item,
+                "character_name": who or f"캐릭{uid}",
+                "date_create": at.isoformat(),
+            }
+            for side, grade, n in zip(("before", "after"), grades, (i, i + 1)):
+                value = f"{item} {uid} {n}번째 옵션"
+                row[f"{side}_potential_option"] = [{"grade": grade, "value": value}]
+            if i == gap:
+                continue
+            if i == reset:
+                self.nexon.logs["reset"].append((uid, row | {"potential_type": "잠재"}))
+            else:
+                self.nexon.logs["cube"].append((uid, row | {"cube_type": "블랙 큐브"}))
 
     def overtake(self, guild_id=9) -> None:
         """이번 확인에서 하늘이 민지를 앞지른다."""
@@ -586,6 +621,155 @@ async def test_the_button_costs_no_call(world):
     assert "내 것과 비교" in _buttons(world.sent[9][0])
     kinds = {kind for kind, _ in world.nexon.calls}
     assert kinds == {"fresh", "starforce", "cube", "reset"}
+
+
+# ── 레전드리가 몇 번 만인지 (#306) ─────────────────────────────────────────
+
+HOUR, DAY = timedelta(hours=1), timedelta(days=1)
+LEGEND_NEWS = {9: ["민지 님이 레전드리를 띄웠어요"], 10: []}
+
+
+def _second(message: dict) -> str:
+    """아이템 아래의 말."""
+    [(_, text)] = news_in(message)
+    return text.splitlines()[1]
+
+
+def _cheered(message: dict) -> bool:
+    return _second(message) in texts.NEWS_LEGEND_CHEERS
+
+
+async def _legend_calls(world) -> tuple[list[str], int]:
+    """(레전드리 회차에 앞 기록을 물은 날짜, 큐브와 재설정을 부른 수)."""
+    now = await _started(world)
+    world.nexon.days.clear()
+    assert await world.run(now) == LEGEND_NEWS
+    asked = [day for kind, uid, day in world.nexon.days if kind != "starforce"]
+    old = [d for d in asked if d < (NIGHT - DAY).date().isoformat()]
+    return sorted(set(old), reverse=True), len(old)
+
+
+async def test_the_start_within_two_days_costs_no_call(world):
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 25 * HOUR, at - DAY, at - 2 * HOUR, at, start=0, reset=2)
+    assert await _legend_calls(world) == ([], 0)
+    assert _second(world.sent[9][0]) == "유니크에서 3번 만에 올렸어요"
+
+
+async def test_we_go_back_a_day_at_a_time_until_the_start(world):
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 4 * DAY, at - 3 * DAY, at - 3 * DAY + HOUR, at, start=0)
+    assert await _legend_calls(world) == (["2027-01-06", "2027-01-05", "2027-01-04"], 6)
+    assert _second(world.sent[9][0]) == "유니크에서 3번 만에 올렸어요"
+
+
+@pytest.mark.parametrize("start", [None, 0])
+async def test_ten_calls_at_most_and_only_what_seven_days_show(world, start):
+    """유니크가 된 것이 이레보다 전이면 있어도 보지 않는다."""
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 7 * DAY, at - 6 * DAY, at - DAY, at, start=start)
+    days, calls = await _legend_calls(world)
+    assert (days[0], days[-1], calls) == ("2027-01-06", "2027-01-02", 10)
+    text = "최근 7일 기록에서 3번 돌린 끝에 올렸어요"
+    assert _second(world.sent[9][0]) == text
+
+
+async def test_a_broken_chain_stops_right_away(world):
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 3 * DAY, at - 2 * DAY, at - DAY, at, start=0, gap=1)
+    assert await _legend_calls(world) == (["2027-01-06", "2027-01-05"], 4)
+    assert _cheered(world.sent[9][0])
+
+
+@pytest.mark.parametrize("why", ["오류", "늦음", "키 무효"])
+async def test_a_day_we_could_not_get_is_not_counted_around(
+    world, why, caplog, monkeypatch
+):
+    """그제를 못 받으면 그 앞을 알 수 없다. 소식은 응원과 함께 나간다."""
+    monkeypatch.setattr(service, "_ROLLS_LIMIT", 0.05)
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 3 * DAY, at - 2 * HOUR, at, start=0)
+    world.rolls(2, at - HOUR, at, start=0)
+    code = "OPENAPI00005" if why == "키 무효" else "OPENAPI00001"
+    error = NexonAPIError(code, f"bad key {_key(1)}")
+    world.nexon.lost["2027-01-06"] = 1.0 if why == "늦음" else error
+    now = await _started(world)
+    [title] = (await world.run(now))[9]
+    assert title == "민지 님이 레전드리를 띄웠어요"
+    [(_, text)] = news_in(world.sent[9][0])
+    _, cheer, _, other = text.splitlines()
+    assert cheer in texts.NEWS_LEGEND_CHEERS
+    assert "하늘 님" in other and other.endswith("한 번에")  # 다른 사람의 것은 그대로다
+    assert "레전드리의 앞 기록 조회 실패" in caplog.text
+    for word in (SECRET, "암호문:", "계정:", *NAMES.values(), WAND, "옵션", "캐릭1"):
+        assert word not in caplog.text
+    assert await world.run(now + QUARTER) == NOTHING
+
+
+async def test_what_was_already_counted_survives_a_failure(world):
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - HOUR, at, start=0)
+    world.rolls(1, at - HOUR, at, item="몽환의 벨트")
+    world.nexon.lost["2027-01-06"] = NexonAPIError("OPENAPI00001", "x")
+    await world.run(await _started(world))
+    [(_, text)] = news_in(world.sent[9][0])
+    assert text.count("한 번에") == 1 and "기록에서" not in text
+
+
+async def test_two_servers_share_the_older_days(world):
+    world.switches[10] = {1: BOTH}
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 2 * DAY, at, start=0)
+    now = await _started(world)
+    world.nexon.days.clear()
+    await world.run(now)
+    assert [_second(world.sent[g][0]) for g in (9, 10)] == [
+        "유니크에서 한 번에 올렸어요"
+    ] * 2
+    assert sorted(d for d in world.nexon.days if d[2] == "2027-01-06") == [
+        ("cube", 1, "2027-01-06"),
+        ("reset", 1, "2027-01-06"),
+    ]
+
+
+async def test_nobody_else_is_asked_for_older_days(world):
+    """레전드리가 없는 사람, 뺀 캐릭터의 레전드리."""
+    at = NIGHT + timedelta(minutes=5)
+    world.star(1, 21, 22, at=at)
+    world.rolls(2, at - HOUR, at, who="뺀캐릭")
+    now = await _started(world)
+    world.nexon.days.clear()
+    assert await world.run(now) == {9: [STAR], 10: []}
+    assert {day for *_, day in world.nexon.days} <= {"2027-01-07", "2027-01-08"}
+
+
+async def test_a_key_changed_while_we_look_is_not_mixed_in(world, monkeypatch):
+    """앞 기록을 받는 사이 다른 계정의 키로 바꿨다. 처음 물은 계정의 기록만 본다."""
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 3 * DAY, at - 2 * DAY, at, start=0)
+    now = await _started(world)
+    targets, asked = service.get_users_history_targets, []
+
+    async def changed(sf, user_ids):
+        asked.append(user_ids)
+        key = f"암호문:{_key(1 if len(asked) == 1 else 77)}"
+        return [replace(t, api_key_encrypted=key) for t in await targets(sf, [1])]
+
+    monkeypatch.setattr(service, "get_users_history_targets", changed)
+    world.nexon.days.clear()
+    assert await world.run(now) == LEGEND_NEWS
+    assert {uid for _, uid, _ in world.nexon.days} == {1}
+    assert _second(world.sent[9][0]) == "유니크에서 2번 만에 올렸어요"
+
+
+async def test_a_new_account_starts_from_its_own_records(world):
+    """키를 다른 계정의 것으로 바꾼 뒤. 이전 계정에서 돌린 것은 세지도, 시작으로 보지도 않는다."""
+    at = NIGHT + timedelta(minutes=5)
+    world.rolls(1, at - 2 * DAY, at - DAY, at, start=0)
+    rows = world.nexon.logs["cube"]
+    rows[:] = [(77 if i < 2 else uid, row) for i, (uid, row) in enumerate(rows)]
+    await _legend_calls(world)
+    assert _cheered(world.sent[9][0])
 
 
 # ── 개인 키 ─────────────────────────────────────────────────────────────────

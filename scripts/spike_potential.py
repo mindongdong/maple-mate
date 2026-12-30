@@ -6,6 +6,8 @@
   ③ 천장(`upgrade_guarantee == true`) 등업 시 결과 문자열은 무엇인가
   ④ `before_potential_option[0].grade` 가 **등업 전 등급(from-등급)** 인가
      (= before 최고 등급 < after 최고 등급 이면 등급 상승, 그 before 최고가 from)
+  ⑤ 앞 기록의 옵션이 다음 기록의 돌리기 전 옵션으로 글자까지 이어지는가. 큐브와 재설정 사이도 같은가,
+     시각이 같은 기록이 있는가 (#306, `news/rolls.py`). 개수만 낸다
 
 개인 키 = 그 계정 이력(ocid 파라미터 없음). 메소 재설정/큐브 사용 기록이 있는 키로 호출한다.
 0건이면 사용자가 메소 재설정(또는 큐브 사용) 1회 후 재시도. 결과를
@@ -24,8 +26,17 @@ import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 
 from maple_mate.config import load_config
+from maple_mate.history.potential_service import (
+    CubeRecord,
+    ResetRecord,
+    _kind_of,
+    parse_cube_records,
+    parse_reset_records,
+)
+from maple_mate.news.rolls import links
 from maple_mate.nexon.client import NexonClient
 
 KST = timezone(timedelta(hours=9))
@@ -90,6 +101,28 @@ def _inspect(label: str, records: list[dict]) -> None:
         )
 
 
+def link_counts(rows: list[CubeRecord | ResetRecord]) -> Counter[str]:
+    """⑤ 이름과 잠재 종류가 같은 이웃한 두 기록이 이어지는지 센다. 이름이 같은 장비가 둘이면 끊겨 보인다."""
+    by_item: dict[tuple[str, str], list[CubeRecord | ResetRecord]] = {}
+    for row in sorted(rows, key=lambda r: r.date_create):
+        by_item.setdefault((row.target_item, _kind_of(row)), []).append(row)
+    counts: Counter[str] = Counter()
+    for same in by_item.values():
+        for row, later in pairwise(same):
+            linked = links(row, later)
+            if not linked:
+                counts["이어지지 않음"] += 1
+            elif later.before_lines == row.before_lines:
+                counts["옛 옵션으로 이어짐"] += 1
+            else:
+                counts["새 옵션으로 이어짐"] += 1
+            if type(row) is not type(later):
+                counts["큐브와 재설정 사이"] += 1
+                counts["그 가운데 이어짐"] += linked
+            counts["시각이 같음"] += row.date_create == later.date_create
+    return counts
+
+
 async def main() -> None:
     config = load_config()
     key = os.environ.get("NEXON_PERSONAL_KEY") or config.nexon_app_key
@@ -103,6 +136,8 @@ async def main() -> None:
         cubes = await nexon.cube_history(key, date_iso)
         _inspect("history/potential (메소 재설정)", resets)
         _inspect("history/cube (큐브)", cubes)
+        rows = [*parse_cube_records(cubes), *parse_reset_records(resets)]
+        print(f"\n  ⑤ 이웃한 두 기록: {dict(link_counts(rows))}")
 
     print(
         "\n결론 메모: 위 ②/④ 결과를 potential-handoff.md '등업 메커니즘' 에 반영하세요."

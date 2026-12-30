@@ -15,7 +15,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import case, delete, func, select, update
@@ -40,7 +40,7 @@ from ..registration.participants import participants
 from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
-from . import enhance, game_achievements
+from . import enhance, game_achievements, rolls
 from .daily import HOUR, INSTANT, JUDGED, KINDS, Feat
 from .models import (
     FIRST_PAIR_KEY,
@@ -685,6 +685,7 @@ async def owners(
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────
 
 _HISTORY_LIMIT = 8.0  # 한 사람. 하루 한도를 다 쓴 키는 다시 시도하느라 12초까지 간다
+_ROLLS_LIMIT = 5.0  # 한 사람. 몇 번 만인지 세려고 앞 기록을 더 받는 시간(#306, 임시값)
 _HISTORY_AT_ONCE = 10
 
 
@@ -782,11 +783,23 @@ async def _ask_each[T](
     ask: Callable[[HistoryTarget], Awaitable[T]],
 ) -> list[tuple[HistoryTarget, T]]:
     """유저마다 개인 키로 넥슨에 묻는다. 못 받은 유저는 빠진다."""
+    targets = await get_users_history_targets(deps.session_factory, list(user_ids))
+    with_key = [t for t in targets if t.api_key_encrypted is not None]
+    return await _ask_all(with_key, what, ask, _HISTORY_LIMIT)
+
+
+async def _ask_all[T](
+    targets: Iterable[HistoryTarget],
+    what: str,
+    ask: Callable[[HistoryTarget], Awaitable[T]],
+    limit: float,
+) -> list[tuple[HistoryTarget, T]]:
+    """함께 묻는다. 한 사람에 limit 초를 넘거나 오류가 나면 그 사람만 빠진다."""
     slots = asyncio.Semaphore(_HISTORY_AT_ONCE)
 
     async def one(target: HistoryTarget) -> list[tuple[HistoryTarget, T]]:
         try:
-            async with slots, asyncio.timeout(_HISTORY_LIMIT):
+            async with slots, asyncio.timeout(limit):
                 return [(target, await ask(target))]
         except Exception as exc:  # 한 사람의 오류가 모두의 소식을 막지 않는다
             # 오류의 원문은 적지 않는다 — 키나 이력의 식별자가 들어 있을 수 있다
@@ -797,9 +810,7 @@ async def _ask_each[T](
             )
             return []
 
-    targets = await get_users_history_targets(deps.session_factory, list(user_ids))
-    with_key = [t for t in targets if t.api_key_encrypted is not None]
-    return [pair for got in await asyncio.gather(*map(one, with_key)) for pair in got]
+    return [pair for got in await asyncio.gather(*map(one, targets)) for pair in got]
 
 
 async def fetch_feats(
@@ -821,7 +832,8 @@ async def fetch_feats(
 
     found: dict[int, list[enhance.Feat]] = {}
     seen: dict[int, dict[str, datetime]] = {}
-    for target, records in await _ask_each(deps, users, "강화 이력", look):
+    asked = await _ask_each(deps, users, "강화 이력", look)
+    for target, records in asked:
         uid = target.discord_user_id
         found[uid], seen[uid] = enhance.pick(records, marks.get(uid, {}), now)
     await save_marks(sf, seen)
@@ -833,13 +845,51 @@ async def fetch_feats(
         # 저장하지 않았거나 본인이 뺀 캐릭터는 소식에 나오지 않는다
         mine = {t.nickname: t for t in await get_my_character_targets(sf, uid)}
         result[uid] = [(mine[f.character], f) for f in feats if f.character in mine]
+    await _count_rolls(deps, asked, result, now)
     return result
+
+
+async def _count_rolls(
+    deps: Deps,
+    asked: Sequence[tuple[HistoryTarget, enhance.Records]],
+    news: Mapping[int, list[tuple[Target, enhance.Feat]]],
+    now: datetime,
+) -> None:
+    """news 의 레전드리에 몇 번 만인지를 채운다(#306). 못 세면 그대로 둔다.
+
+    어제와 오늘에서 유니크가 된 기록을 못 찾았을 때만 하루씩 더 받는다. 그 사이 키를 바꿔도 다른 계정의 기록이
+    섞이지 않게 처음 물은 키로 받는다.
+    """
+    fetched = {t.discord_user_id: records for t, records in asked}
+
+    async def count(target: HistoryTarget) -> None:
+        feats = news[target.discord_user_id]
+        records = fetched[target.discord_user_id]
+        rows = [r for source in enhance.ROLLED for r in records.get(source, ())]
+        left = [i for i, (_, feat) in enumerate(feats) if feat.record]
+        for day in (*enhance.earlier(now), None):
+            counted = {i: rolls.count(feats[i][1].record, rows) for i in left}
+            left = [i for i, c in counted.items() if day and c and not c.started]
+            for i in counted.keys() - set(left):
+                character, feat = feats[i]
+                feats[i] = character, replace(feat, rolls=counted[i])
+            if not left:
+                return
+            for got in await fetch_potential_records(deps, target, [day], now=now):
+                rows += got
+
+    legends = [
+        t
+        for t, _ in asked
+        if any(feat.record for _, feat in news.get(t.discord_user_id, ()))
+    ]
+    await _ask_all(legends, "레전드리의 앞 기록", count, _ROLLS_LIMIT)
 
 
 async def _history(
     deps: Deps, target: HistoryTarget, now: datetime, *, potential: bool
 ) -> enhance.Records:
-    """강화 소식이 개인 키로 넥슨을 부르는 유일한 곳."""
+    """어제와 오늘의 강화 이력. 이보다 앞의 기록은 `_count_rolls` 만 받는다."""
     days = enhance.dates(now)
     stars = await fetch_starforce_records(deps, target, days, now=now)
     if not potential:
