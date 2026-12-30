@@ -346,7 +346,7 @@ async def test_some_failed_and_the_rest_have_no_record(server, lucky, cards):
     ]
 
 
-FEW = "최근 7일 동안 10성 이상 강화를 5번 넘게 한 친구가 없어요"
+FEW = "최근 7일 동안 10성 이상 강화를 5번 이상 한 친구가 없어요"
 
 
 async def test_four_tries_are_left_out_and_five_stand(server, lucky, cards):
