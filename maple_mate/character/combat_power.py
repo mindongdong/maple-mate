@@ -352,6 +352,7 @@ def _equipment_total(
         total.attack["공격력"] += _int(option["attack_power"])
         total.attack["마력"] += _int(option["magic_power"])
         total.damage += _int(option["boss_damage"]) + _int(option["damage"])
+        total += _exceptional_total(item)  # 게임 전투력에 안 들어가면 이 줄만 지운다
         for prefix in ("potential_option_", "additional_potential_option_"):
             for n in (1, 2, 3):
                 total.add_text(item.get(f"{prefix}{n}"), m.level)
@@ -374,6 +375,18 @@ def _equipment_total(
     return total
 
 
+def _exceptional_total(item: dict) -> _Total:
+    """익셉셔널 강화 수치. 넥슨은 이 값을 `item_total_option` 에 넣지 않고 따로 준다(실측)."""
+    option = item.get("item_exceptional_option") or {}
+    total = _Total()
+    for stat in STATS:
+        total.flat[stat] = _int(option.get(stat.lower()))
+    total.flat["HP"] = _int(option.get("max_hp"))
+    total.attack["공격력"] = _int(option.get("attack_power"))
+    total.attack["마력"] = _int(option.get("magic_power"))
+    return total
+
+
 def _set_effect_total(entry: dict, level: int) -> _Total:
     total = _Total()
     for info in entry["set_effect_info"]:
@@ -386,8 +399,14 @@ def _preset_items(m: PowerMaterials, preset: int) -> list[dict]:
         items = m.equipment["item_equipment"]
     else:
         items = m.equipment.get(f"item_equipment_preset_{preset}")
-    if m.job == "제로":  # 라피스·라즐리 중 하나만 전투력에 들어간다
-        return [i for i in items or [] if i["item_equipment_slot"] != "보조무기"]
+    if m.job == "제로":  # 태도(무기 칸)와 대검(보조무기 칸) 중 하나만 전투력에 들어간다
+        return [
+            i
+            for i in items or []
+            if i["item_equipment_slot"] != "보조무기"
+            # 같은 칸의 아스트라 아워글라스는 센다. 게임 전투력에 안 들어가면 아래 줄만 지운다
+            or i["item_equipment_part"] != "대검"
+        ]
     return items or []
 
 
