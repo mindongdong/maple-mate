@@ -364,10 +364,113 @@ def test_weapon_attack_is_converted_to_bow(name, base, add, total, expected):
     assert adjusted == pytest.approx(expected, abs=1)
 
 
-def test_zero_counts_only_one_weapon():
-    items = [_item("라즐리", "무기"), _item("라피스", "보조무기")]
+def _zero_items(*subs: tuple[str, str]) -> list[dict]:
+    """태도(무기 칸)와, 보조무기 칸에 함께 오는 (이름, 부위)."""
+    items = [("라즐리", "무기", "태도"), *((n, "보조무기", part) for n, part in subs)]
+    return [
+        _item(name, slot, attack_power=1000) | {"item_equipment_part": part}
+        for name, slot, part in items
+    ]
+
+
+_LAPIS = ("라피스", "대검")
+_HOURGLASS = ("아스트라 아워글라스", "모래시계")
+
+
+@pytest.mark.parametrize(
+    ("subs", "counted"),
+    [
+        ([_LAPIS], ["라즐리"]),
+        ([_LAPIS, _HOURGLASS], ["라즐리", "아스트라 아워글라스"]),
+    ],
+)
+def test_zero_counts_one_weapon_and_the_hourglass(subs, counted):
+    items = _zero_items(*subs)
+    m = _materials(
+        job="제로",
+        equipment={
+            "preset_no": 1,
+            "item_equipment": items,
+            "item_equipment_preset_2": items,
+        },
+    )
+    for preset in (1, 2):
+        assert [i["item_name"] for i in cp._preset_items(m, preset)] == counted
+
+
+def test_other_jobs_keep_their_secondary_weapon():
+    items = [_item("앱솔랩스 블레이드", "보조무기")]
+    m = _materials(equipment={"preset_no": 1, "item_equipment": items})
+    assert cp._preset_items(m, 1) == items
+
+
+def test_hourglass_does_not_break_the_ratio_check():
+    # 공격력의 절반이 아워글라스 몫이다. 빼고 계산하면 비율이 2.28 로 나와 계산을 포기한다.
+    items = _zero_items(_LAPIS, _HOURGLASS)
     m = _materials(job="제로", equipment={"preset_no": 1, "item_equipment": items})
-    assert [i["item_name"] for i in cp._preset_items(m, 1)] == ["라즐리"]
+    power = round(_HUNT_POWER * 2 * 1.287)
+    assert estimate_best_power(_with_power(m, power)) == pytest.approx(power, abs=1)
+
+
+# ── 익셉셔널 강화 ────────────────────────────────────────────────────────────
+
+
+def _exceptional(**stats) -> dict:
+    """넥슨은 `item_total_option` 과 따로, 문자열로 준다."""
+    return {"item_exceptional_option": {k: str(v) for k, v in stats.items()}}
+
+
+def _two_presets(worn: dict, other: dict) -> PowerMaterials:
+    equipment = {
+        "preset_no": 1,
+        "item_equipment": [worn],
+        "item_equipment_preset_2": [other],
+    }
+    return _with_power(_materials(equipment=equipment), _HUNT_POWER)
+
+
+@pytest.mark.parametrize(
+    ("option", "gain"),
+    [
+        ({"attack_power": 100, "magic_power": 100}, 1.1),  # 1000 → 1100
+        ({"str": 400}, 1.4),  # 주스탯 4000 → 5600
+        ({"str": 400, "dex": 400, "int": 400, "luk": 400}, 1.5),  # 부스탯 DEX +400
+        ({"max_hp": 5000, "max_mp": 5000, "exceptional_upgrade": 1}, 1),
+    ],
+)
+def test_exceptional_in_one_preset_changes_that_preset(option, gain):
+    plain = _item("모자", attack_power=1000)
+    m = _two_presets(plain, plain | _exceptional(**option))
+    assert estimate_best_power(m) == pytest.approx(_HUNT_POWER * gain, abs=2)
+
+
+def test_exceptional_only_in_worn_preset_lowers_the_other():
+    # 공격력: 지금 1000+500, 다른 세팅 1200. 익셉셔널을 빼고 보면 다른 세팅이 1.2배로 나온다.
+    worn = _item("모자", attack_power=1000) | _exceptional(attack_power=500)
+    m = _two_presets(worn, _item("다른 모자", attack_power=1200))
+    power = round(_HUNT_POWER * 1.5)
+    assert estimate_best_power(_with_power(m, power)) == power
+
+
+def test_exceptional_hp_counts_for_demon_avenger():
+    total = cp._exceptional_total(_exceptional(max_hp=750))
+    assert total.flat["HP"] == 750
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {},
+        {"item_exceptional_option": None},
+        {"item_exceptional_option": {}},
+        {"item_exceptional_option": {"str": None, "attack_power": None}},
+    ],
+)
+def test_missing_exceptional_option_counts_as_zero(missing):
+    plain = _item("모자", attack_power=1000)
+    assert estimate_best_power(_two_presets(plain | missing, plain | missing)) == (
+        _HUNT_POWER
+    )
 
 
 # ── 조회 + 대체 ──────────────────────────────────────────────────────────────
