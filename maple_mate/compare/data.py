@@ -166,10 +166,12 @@ async def load(
     *,
     guest: Player | None = None,
     since: Mapping[Player, datetime] | None = None,
+    without_me: bool = False,
 ) -> Loaded:
     """이 월드 참여자들의 값. 넥슨에 물어야 할 때만 유저별 간격 per 를 센다.
 
     guest = `ctx.players` 에 없지만 함께 보여 줄 나. 값이 없으면 막지 않고 이유만 남긴다.
+    without_me = 내 값이 없어도 막지 않고 이유만 남긴다.
     since = 그 사람은 이 시각 뒤에 받은 값만 쓴다. 넥슨 장애면 그 전의 마지막 값도 표시와 함께 쓴다.
 
     볼 값이 없으면 Unavailable(넥슨 장애)이나 Nothing 을 올린다.
@@ -193,7 +195,8 @@ async def load(
     left_out = [p for p in known if p not in got and ctx.shows(p)]
     blocking = [p for p in left_out if p != guest]
     if any(ctx.shows(p) for p in got if p != guest):
-        blocking = [p for p in blocking if p.discord_user_id == ctx.me]
+        me = None if without_me else ctx.me
+        blocking = [p for p in blocking if p.discord_user_id == me]
     if blocking:
         reasons = [(p.owner, known[p].value) for p in blocking]
         if outage and all(why is Missing.UNAVAILABLE for _, why in reasons):

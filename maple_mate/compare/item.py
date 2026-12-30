@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from typing import NamedTuple
 
 import discord
 
@@ -57,6 +58,16 @@ SLOTS: dict[str, str] = {
 }
 
 
+class Asked(NamedTuple):
+    """`아이템` 과 `자세히` 의 버튼에 담긴 것."""
+
+    screen: str  # 돌아갈 화면. `compare` 나 `pair`
+    field: str
+    world: Realm | None
+    users: list[int]
+    slot: str
+
+
 def button(ctx: Context, screen: Screen | Notice) -> discord.ui.Button | None:
     """비교할 사람은 `screen.cast` 다."""
     users = [p.discord_user_id for p in screen.cast]
@@ -76,40 +87,30 @@ def button(ctx: Context, screen: Screen | Notice) -> discord.ui.Button | None:
 
 async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     """`mm:item:<화면>:<분야>:<월드>:<ID들>:<부위>`"""
-    if len(values) != 5:
+    if values[4:] == [_PICK]:
+        values = values[:4] + (ctx.interaction.data.get("values") or [_FIRST])
+    asked = read(values)
+    if asked is None:
         return None
-    screen, *spot, packed, slot = values
-    spot, users = ids.read_spot(spot), ids.unpack_users(packed)
-    if slot == _PICK:
-        [slot] = ctx.interaction.data.get("values") or [_FIRST]
-    slot = _OLD.get(slot, slot)
-    if (
-        screen not in ("compare", "pair")
-        or spot is None
-        or users is None
-        or len(users) != len(set(users))
-        or (screen == "pair" and len(users) != 2)
-        or slot not in SLOTS
-    ):
-        return None
-    field, world = spot
-    players = _players(ctx, world, users)
+    screen, field, world, users, slot = asked
+    players = players_of(ctx, world, users)
     if not players:
         return None
-    mine = [] if ctx.me in users else _players(ctx, world, [ctx.me])
+    mine = [] if ctx.me in users else players_of(ctx, world, [ctx.me])
     guest = mine[0] if mine else None
 
     def at(slot: str) -> str:
         return ids.item_id(screen, field, world, users, slot)
 
     ctx.interaction.extras["retry"] = at(slot)
-    # 이 사람들만 받는다. 월드를 나누지 않는 분야면 월드 표시도 없다.
-    realm = world or Realm.MAIN
-    ctx = replace(ctx, field=field, world=realm, people={realm: players})
+    ctx = only(ctx, asked, players)
     if screen == "pair":
         back = ids.pair_id(field, world, users)
     else:
         back = ids.compare_id(field, world)
+    detail = discord.ui.Button(
+        label=texts.COMPARE_ITEM_DETAIL, custom_id=ids.info_id(*asked), row=1
+    )
     go_back = discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=back, row=1)
     try:
         loaded = await data.load(ctx, "item", SPEC_PER, guest=guest)
@@ -125,12 +126,37 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         as_of=loaded.as_of,
         outage=loaded.outage,
         notes=_notes(slot, shown, worn),
-        buttons=[_menu(at(_PICK), slot), *_turns(at, slot, worn), go_back],
+        buttons=[_menu(at(_PICK), slot), *_turns(at, slot, worn), detail, go_back],
         counted=metrics.Item.ITEM_VIEW,
     )
 
 
-def _players(ctx: Context, world: Realm | None, users: list[int]) -> list[Player]:
+def read(values: list[str]) -> Asked | None:
+    """[화면, 분야, 월드, ID들, 부위] → 값. 모르는 값이 있으면 None."""
+    if len(values) != 5:
+        return None
+    screen, *spot, packed, slot = values
+    spot, users = ids.read_spot(spot), ids.unpack_users(packed)
+    slot = _OLD.get(slot, slot)
+    if (
+        screen not in ("compare", "pair")
+        or spot is None
+        or users is None
+        or len(users) != len(set(users))
+        or (screen == "pair" and len(users) != 2)
+        or slot not in SLOTS
+    ):
+        return None
+    return Asked(screen, *spot, users, slot)
+
+
+def only(ctx: Context, asked: Asked, players: Sequence[Player]) -> Context:
+    """이 사람들만 받는다. 월드를 나누지 않는 분야면 월드 표시도 없다."""
+    realm = asked.world or Realm.MAIN
+    return replace(ctx, field=asked.field, world=realm, people={realm: players})
+
+
+def players_of(ctx: Context, world: Realm | None, users: list[int]) -> list[Player]:
     """이 사람들 가운데 지금 참여자인 사람. world 가 None 이면 본서버, 없으면 챌린저스 캐릭터."""
     worlds = [Realm.CHALLENGERS, Realm.MAIN] if world is None else [world]
     found = {p.discord_user_id: p for w in worlds for p in ctx.people[w]}
@@ -183,10 +209,14 @@ def _notes(
             left_out |= lost
     if not names:
         return []
-    others = f" 외 {len(names) - 1}명" if len(names) > 1 else ""
-    who = f"{safe_name(names[0])} 님{others}"
     what = {1: f"{min(left_out)}을", 2: "추옵과 잠재 합을"}[len(left_out)]
-    return [texts.COMPARE_ITEM_NO_JOB.format(who=who, what=what)]
+    return [texts.COMPARE_ITEM_NO_JOB.format(who=who(names), what=what)]
+
+
+def who(names: Sequence[str]) -> str:
+    """`도윤 님`, `도윤 님 외 1명`"""
+    others = f" 외 {len(names) - 1}명" if len(names) > 1 else ""
+    return f"{safe_name(names[0])} 님{others}"
 
 
 async def _draw(
@@ -202,15 +232,21 @@ async def _draw(
 
 
 async def _wearer(ctx: Context, player: Player, worn: data.Worn, slot: str) -> Wearer:
-    face, gear = await asyncio.gather(
-        _face(ctx, player), _gear(ctx.deps.nexon, worn.slots.get(SLOTS[slot]))
+    face, person = await asyncio.gather(
+        _face(ctx, player), wearer(ctx, player, worn, slot)
     )
+    return replace(person, image=face)
+
+
+async def wearer(ctx: Context, player: Player, worn: data.Worn, slot: str) -> Wearer:
+    """캐릭터 그림을 뺀 한 사람."""
+    gear = await _gear(ctx.deps.nexon, worn.slots.get(SLOTS[slot]))
     top = worn.slots.get(SLOTS["top"])
     overall = slot == "bottom" and top is not None and top.part == "한벌옷"
     return Wearer(
         player.nickname,
         player.owner,
-        face,
+        None,
         gear,
         mine=player.discord_user_id == ctx.me,
         empty=texts.CARD_OVERALL if overall else texts.CARD_NOT_WORN,

@@ -50,6 +50,7 @@ def test_other_buttons_are_not_ours():
         "mm:rank:luck:-:2",
         "mm:pair:level:chal:1.2",
         "mm:item:compare:power:main:1.2.3.4:hat",
+        "mm:info:compare:power:main:1.2.3.4:hat",
     ],
 )
 def test_retry_opens_the_same_screen_with_another_id(custom_id):
@@ -57,6 +58,13 @@ def test_retry_opens_the_same_screen_with_another_id(custom_id):
     assert retry == custom_id.replace("mm:", "mm:retry:", 1)
     assert ids.split(retry) == ids.split(custom_id)
     assert ids.retry_id(retry) == retry
+
+
+def test_retry_of_a_turned_detail_opens_the_first_friend():
+    made = ids.info_id("compare", "power", Realm.MAIN, (1, 2, 3), "hat", 2)
+    assert made == "mm:info:compare:power:main:1.2.3:hat:2"
+    assert ids.retry_id(made) == "mm:retry:info:compare:power:main:1.2.3:hat"
+    assert ids.is_retry(ids.retry_id(made)) and not ids.is_retry(made)
 
 
 @pytest.mark.parametrize("custom_id", ["mm:start:join", "mm:invite"])

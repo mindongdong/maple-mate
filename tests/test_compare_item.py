@@ -11,7 +11,7 @@ import pytest
 from maple_mate.bot import texts
 from maple_mate.bot.status import Missing
 from maple_mate.character.equipment_slots import SLOT_CHOICES
-from maple_mate.compare import commands, data, ids, item, respond
+from maple_mate.compare import commands, data, ids, item, item_detail, limits, respond
 from maple_mate.compare.context import Screen
 from maple_mate.registration.realm import Realm
 
@@ -285,15 +285,17 @@ async def test_the_buttons_turn_the_slots_and_lead_back(server, cards):
     server.fill(3)
     _dress(server)
     click = await _press(server, 1, _id(2, 1, 3))
-    assert labels(click.result, 1) == ["이전", "다음", "돌아가기"]
+    assert labels(click.result, 1) == ["이전", "다음", "자세히", "돌아가기"]
     # 아무도 끼지 않은 부위는 건너뛰고, 처음에서 앞으로 가면 끝이다.
     to = custom_ids(click.result)
     assert to["다음"] == _id(2, 1, 3, slot="sub")
     assert to["이전"] == _id(2, 1, 3, slot="hat")
     assert to["돌아가기"] == "mm:compare:power:main"
+    assert to["자세히"] == "mm:info:compare:power:main:2.1.3:weapon"
     styles = {b.label: b.style for b in click.result["view"].children[1:]}
     assert styles["다음"] is discord.ButtonStyle.primary
-    assert styles["이전"] is styles["돌아가기"] is discord.ButtonStyle.secondary
+    grey = discord.ButtonStyle.secondary
+    assert styles["이전"] is styles["자세히"] is styles["돌아가기"] is grey
 
     pair = _id(3, 1, screen="pair", spot="level:main")
     click = await _press(server, 1, pair, at=60)
@@ -324,8 +326,8 @@ async def test_two_buttons_never_point_to_the_same_slot(
         k: v.split(":")[-1] for k, v in to.items() if k in ("이전", "다음")
     } == turns
     made = [part.custom_id for part in click.result["view"].children]
-    assert len(made) == len(set(made)) == len(turns) + 3
-    assert set(labels(click.result, 1)) == {*turns, "돌아가기", texts.RETRY}
+    assert len(made) == len(set(made)) == len(turns) + 4
+    assert set(labels(click.result, 1)) == {*turns, "자세히", "돌아가기", texts.RETRY}
 
 
 async def test_picking_a_slot_does_not_call_nexon_again(server, cards):
@@ -462,6 +464,246 @@ async def test_a_picked_value_outside_the_menu_is_refused(server, cards):
     click = await _press(server, 1, _id(1, 2, slot="pick"), "pick")
     assert click.steps == ["defer", "followup"]
     assert not cards
+
+
+# ── 자세히 (#291) ───────────────────────────────────────────────────────────
+
+
+def _info(*users: int, slot="weapon", turn: int | None = None, **kwargs) -> str:
+    made = _id(*users, slot=slot, **kwargs).replace("mm:item:", "mm:info:")
+    return made if turn is None else f"{made}:{turn}"
+
+
+@pytest.fixture
+def details(monkeypatch):
+    """그린 자세히 카드 (부위, [(사람, 자세한 값)], 표시)."""
+    seen = []
+
+    def render(slot, people, **marks):
+        seen.append((slot, people, {name for name, on in marks.items() if on}))
+        return b"PNG"
+
+    monkeypatch.setattr(item_detail, "render_item_detail", render)
+    return seen
+
+
+def _pairs(details) -> list[list[str]]:
+    return [[person.owner for person, _ in people] for _, people, _ in details]
+
+
+@pytest.mark.parametrize(
+    "opened", [{"opened_by": 1}, {"opened_by": 2}, {"ephemeral": True}]
+)
+async def test_the_detail_is_always_a_new_message(server, cards, details, opened):
+    """내가 연 카드든, 남이 연 카드든, 본인만 보던 화면이든 보던 카드는 그대로다."""
+    server.fill(3)
+    _dress(server)
+    row = await _press(server, 1, _id(2, 1, 3, slot="hat"))
+    click = await _press(server, 1, custom_ids(row.result)["자세히"], **opened)
+    assert click.steps == ["send", "edit"]
+    assert click.log[0][1]["ephemeral"] is True
+    [(slot, people, marks)] = details
+    assert (slot, marks, _pairs(details)) == ("모자", set(), [["별명2", "별명1"]])
+    assert [person.mine for person, _ in people] == [False, True]
+    assert people[0][0].gear.star == 17 and people[0][0].gear.icon
+
+
+async def test_the_detail_has_every_line(server, details):
+    server.fill(2)
+    hat = _worn(
+        "모자",
+        22,
+        "유니크",
+        potential_option_1="STR +12%",
+        potential_option_2="최대 HP +9%",
+        item_add_option={"str": "84", "all_stat": "6"},
+    )
+    known = {"character_class": "히어로", "item_equipment": [hat]}
+    server.nexon.gear["o1"], server.nexon.worn["o2"] = known, [hat]
+    await _press(server, 1, _info(2, 1, slot="hat"))
+    [(_, theirs), (_, mine)] = details[0][1]
+    assert mine.potential == theirs.potential == ("STR 12%", "최대 HP 9%")
+    assert (mine.flame.name, mine.flame.parts) == ("144급", "STR 84 · 올스탯 6%")
+    assert (theirs.flame.name, theirs.flame.parts) == ("", "STR 84 · 올스탯 6%")
+
+
+async def test_turning_friends_keeps_me_and_comes_around(server, details):
+    """남이 연 카드에 내가 붙은 다섯 줄. 친구 넷을 돌면 처음으로 온다."""
+    server.fill(8)
+    _dress(server)
+    click = await _press(server, 8, _info(2, 1, 3, 6), opened_by=6)
+    for at in range(4):
+        assert labels(click.result) == ["이전 친구", "다음 친구"]
+        turn = custom_ids(click.result)["다음 친구"]
+        click = await _press(server, 8, turn, ephemeral=True, at=at)
+        assert click.steps == ["defer", "edit"]
+    assert _pairs(details) == [[f"별명{n}", "별명8"] for n in (2, 1, 3, 6, 2)]
+    back = custom_ids(click.result)["이전 친구"]
+    await _press(server, 8, back, ephemeral=True, at=5)
+    assert _pairs(details)[-1] == ["별명6", "별명8"]
+
+
+async def test_a_friend_without_a_value_is_skipped(server, details):
+    server.fill(8)
+    _dress(server)
+    server.nexon.fail["o1"] = "OPENAPI00009"
+    click = await _press(server, 8, _info(2, 1, 3, 6), opened_by=6)
+    assert custom_ids(click.result) == {
+        "이전 친구": _info(2, 1, 3, 6, turn=3),
+        "다음 친구": _info(2, 1, 3, 6, turn=2),
+    }
+    assert "별명1" in click.result["embed"].description
+
+
+@pytest.mark.parametrize(
+    ("users", "turns"),
+    [
+        ((2, 1), {}),
+        ((2, 1, 3), {"다음 친구": 1}),
+        ((2, 1, 3, 4), {"이전 친구": 2, "다음 친구": 1}),
+    ],
+)
+async def test_friend_buttons_never_collide(server, details, users, turns):
+    server.fill(5)
+    _dress(server)
+    click = await _press(server, 1, _info(*users))
+    to = custom_ids(click.result)
+    assert to == {k: _info(*users, turn=n) for k, n in turns.items()}
+    assert len(set(to.values())) == len(to)
+
+
+def test_the_longest_detail_id_fits():
+    biggest = [2**64 - 1 - i for i in range(4)]
+    for slot in item.SLOTS:
+        made = ids.info_id("compare", "power", Realm.MAIN, biggest, slot, 3)
+        assert len(made) <= 100 and len(ids.retry_id(made)) <= 100
+
+
+async def test_the_detail_does_not_call_nexon(server, cards, details):
+    server.fill(4)
+    _dress(server)
+    await _press(server, 1, _id(2, 1, 3, 4))
+    before = server.nexon.total
+    click = await _press(server, 1, _info(2, 1, 3, 4))
+    turn = custom_ids(click.result)["다음 친구"]
+    await _press(server, 1, turn, ephemeral=True)
+    assert server.nexon.total == before and len(details) == 2
+
+
+@pytest.mark.parametrize("why", ["값 없음", "그 월드에 없음"])
+@pytest.mark.parametrize("users", [(2, 1), (2, 1, 4)])
+async def test_the_friend_stands_alone_without_me(server, details, why, users):
+    """버튼에 내가 담겨 있든 아니든 같다."""
+    server.fill(4)
+    _dress(server)
+    if why == "값 없음":
+        server.nexon.fail["o4"] = "OPENAPI00009"
+    else:
+        server.targets[Realm.MAIN].pop()
+        server.join(4, 1, world=CHAL)
+    click = await _press(server, 4, _info(*users), opened_by=1)
+    assert _pairs(details) == [["별명2"]]
+    said = click.result["embed"].description or ""
+    assert ("별명4" in said) is (why == "값 없음")
+    assert list(custom_ids(click.result)) == ["다음 친구"]
+
+
+async def test_i_stand_alone_without_any_friend(server, details):
+    server.fill(3)
+    _dress(server)
+    server.nexon.fail |= {"o2": "OPENAPI00001", "o3": "OPENAPI00001"}
+    click = await _press(server, 1, _info(2, 1, 3))
+    assert _pairs(details) == [["별명1"]]
+    assert "별명2 님" in click.result["embed"].description
+    retry = {texts.RETRY: ids.retry_id(_info(2, 1, 3))}
+    assert custom_ids(click.result) == retry
+
+
+async def test_retry_changes_the_notice_into_the_card(server, details):
+    server.fill(3)
+    for ocid in ("o1", "o2", "o3"):
+        server.nexon.fail[ocid] = "OPENAPI00001"
+    click = await _press(server, 1, _info(2, 1, 3))
+    assert click.steps == ["send", "edit"]
+    assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
+    [retry] = custom_ids(click.result).values()
+    server.nexon.fail.clear()
+    _dress(server)
+    data._failed.clear()
+    click = await _press(server, 1, retry, ephemeral=True, at=60)
+    assert click.steps == ["defer", "edit"]
+    assert _pairs(details) == [["별명2", "별명1"]]
+
+
+async def test_nobody_with_a_value_leaves_only_retry(server, details):
+    server.fill(2)
+    server.nexon.fail |= {"o1": "OPENAPI00009", "o2": "OPENAPI00009"}
+    click = await _press(server, 1, _info(2, 1))
+    assert list(custom_ids(click.result)) == [texts.RETRY] and not details
+
+
+async def test_an_error_is_a_new_message_too(server, monkeypatch):
+    server.fill(2)
+    _dress(server)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(item_detail, "render_item_detail", broken)
+    click = await _press(server, 1, _info(2, 1))
+    assert click.steps == ["send", "edit"]
+    assert click.result["embed"].description == texts.BROKEN
+
+
+async def test_gear_that_is_not_the_best_set_is_said(server, details):
+    """본서버만. 챌린저스는 늘 지금 낀 장비라 적지 않는다."""
+    server.fill(3)
+    server.nexon.worn["o2"] = WORN  # 프리셋 번호가 없는 응답
+    await _press(server, 1, None)
+    click = await _press(server, 1, _info(2, 1, 3))
+    said = click.result["embed"].description
+    assert said == "별명2 님은 지금 낀 장비예요"
+    server.nexon.worn["o1"] = WORN
+    data._values.clear()
+    click = await _press(server, 1, _info(2, 1, 3), at=60)
+    said = click.result["embed"].description
+    assert said == "별명2 님 외 1명은 지금 낀 장비예요"
+
+    server.join(1, 1, world=CHAL)
+    server.join(2, 2, world=CHAL)
+    click = await _press(server, 1, _info(1, 2, spot="power:chal"), at=120)
+    assert not click.result["embed"].description
+    assert details[-1][2] == {"challengers"}
+
+
+async def test_the_detail_does_not_wait_for_the_row(server, details):
+    """줄 화면을 넘기는 중에 눌러도 열린다. 서로 다른 메시지라 덮지 않는다."""
+    server.fill(2)
+    _dress(server)
+    row = Click(server, 1, _id(2, 1), opened_by=1)
+    with limits.alone(row):
+        click = await _press(server, 1, _info(2, 1))
+    assert click.steps == ["send", "edit"] and details
+
+
+@pytest.mark.parametrize(
+    "custom_id",
+    [
+        "mm:info",
+        _info(8, 9),
+        _info(1, 2, slot="pick"),
+        _info(1, 2, turn=1),  # 친구는 한 명뿐이다
+        _info(1, 2, turn=-1),
+        _info(1, 2) + ":x",
+        _info(1, 2) + ":0:0",
+    ],
+)
+async def test_unknown_details_are_buttons_that_are_gone(server, details, custom_id):
+    server.fill(3)
+    click = await _press(server, 1, custom_id)
+    assert click.log[0][1].get("ephemeral") or click.result["ephemeral"] is True
+    assert custom_ids(click.result)["전투력"] == "mm:compare:power:main"
+    assert not details
 
 
 # ── 간격과 시간 ─────────────────────────────────────────────────────────────

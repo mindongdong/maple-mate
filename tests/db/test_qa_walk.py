@@ -23,7 +23,7 @@ from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me
 
 from ..card_helpers import texts as drawn_texts
-from ..compare_helpers import attempt
+from ..compare_helpers import attempt, custom_ids
 from .helpers import bot, insert
 from .test_accounts import CIPHER
 from .test_permissions import CHANNEL, DM, GUILD, Nexon, Press, _guild
@@ -141,8 +141,9 @@ class Walk:
     def check(self, click: Click) -> None:
         """`PRODUCT.md` 화면 체크리스트 가운데 기계로 볼 수 있는 것."""
         assert click.messages or click.modals, "답이 없다"
+        pressed = click.data["custom_id"] or ""
         for where, message in click.messages:
-            look(where, message)
+            look(where, message, beside=pressed.startswith("mm:info:"))
         for user in {STRANGER, *self.town.users} - self.joined - {click.user.id}:
             assert not click.says(user), f"참여하지 않은 사람이 나왔다: {user}"
         self._keep(click)
@@ -163,8 +164,11 @@ class Walk:
             picture.write_bytes(file.fp.getvalue())
 
 
-def look(where: str, message: dict) -> None:
-    """한 메시지의 버튼 줄, 카드 밖의 글, 멘션, 파일 크기, 공개 범위."""
+def look(where: str, message: dict, *, beside: bool = False) -> None:
+    """한 메시지의 버튼 줄, 카드 밖의 글, 멘션, 파일 크기, 공개 범위.
+
+    beside = 보던 화면 옆에 새로 연 것(`자세히`). 넘길 친구가 없으면 버튼이 없다.
+    """
     embeds = [e for e in (message.get("embed"), *message.get("embeds", ())) if e]
     view, words = message.get("view"), [e.description or "" for e in embeds]
     text = "\n".join([message.get("content") or "", *words])
@@ -176,7 +180,7 @@ def look(where: str, message: dict) -> None:
     assert len(rows) <= 2 and max(rows.values(), default=0) <= 5, rows
     files = _files(message)
     if files:
-        assert rows, "카드에 다음 행동 버튼이 없다"
+        assert rows or beside, "카드에 다음 행동 버튼이 없다"
         content = (message.get("content") or "").split("\n")
         words.append("\n".join(x for x in content if not x.startswith("-# ")))
         assert all(len(word.split("\n")) <= 3 for word in words)
@@ -269,7 +273,7 @@ async def everyone_compares(w: Walk) -> None:
 
 
 async def everyone_turns_items(w: Walk, user: int, custom_id: str, mine: Click) -> None:
-    """내 카드의 아이템을 한 번 넘기고, 카드에 없던 친구가 눌러 자기 줄을 본다."""
+    """내 카드의 아이템을 한 번 넘기고, 카드에 없던 친구가 눌러 자기 줄을 보고 자세히 연다."""
     users = w.town.users
     assert mine.cards and mine.says(user) and "돌아가기" in mine.labels
     [turn] = [b for b in mine.last["view"].children if b.custom_id.endswith(":hat")]
@@ -278,6 +282,9 @@ async def everyone_turns_items(w: Walk, user: int, custom_id: str, mine: Click) 
         theirs = await w.press(custom_id, friend)
         assert theirs.public == [] and theirs.cards
         assert theirs.says(friend) and theirs.says(user)
+        detail = custom_ids(theirs.last)["자세히"]
+        opened = await w.press(detail, friend)
+        assert opened.public == [] and opened.cards and opened.says(friend)
 
 
 async def settings_and_dm(w: Walk) -> None:
