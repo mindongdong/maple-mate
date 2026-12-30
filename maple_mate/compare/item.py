@@ -22,7 +22,7 @@ from ..character.motion import pose_image
 from ..metrics import service as metrics
 from ..nexon.client import NexonClient
 from ..nexon.errors import NexonAPIError
-from ..registration.realm import Realm
+from ..registration.realm import Realm, realm_of
 from . import data, ids
 from .context import Context, Notice, Player, Screen
 from .fields import FIELDS
@@ -61,7 +61,7 @@ SLOTS: dict[str, str] = {
 class Asked(NamedTuple):
     """`아이템` 과 `자세히` 의 버튼에 담긴 것."""
 
-    screen: str  # 돌아갈 화면. `compare` 나 `pair`
+    screen: str  # 돌아갈 화면. `compare` 나 `pair`. 소식에서 열었으면 `news`
     field: str
     world: Realm | None
     users: list[int]
@@ -92,43 +92,52 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     asked = read(values)
     if asked is None:
         return None
-    screen, field, world, users, slot = asked
-    players = players_of(ctx, world, users)
+    players = players_of(ctx, asked.world, asked.users)
     if not players:
         return None
-    mine = [] if ctx.me in users else players_of(ctx, world, [ctx.me])
-    guest = mine[0] if mine else None
+    ctx.interaction.extras["retry"] = ids.item_id(*asked)
+    guest = guest_of(ctx, asked.world, asked.users)
+    ctx = only(ctx, asked, players)
+    try:
+        loaded = await data.load(ctx, "item", SPEC_PER, guest=guest)
+    except data.Nothing as exc:
+        return replace(exc.notice, buttons=[_back(asked)])
+    return await build(ctx, asked, loaded)
+
+
+async def build(ctx: Context, asked: Asked, loaded: data.Loaded) -> Screen:
+    """받은 값으로 그린 줄 화면. 줄의 차례는 `loaded.values` 의 차례다."""
+    screen, field, world, users, slot = asked
 
     def at(slot: str) -> str:
         return ids.item_id(screen, field, world, users, slot)
 
-    ctx.interaction.extras["retry"] = at(slot)
-    ctx = only(ctx, asked, players)
-    if screen == "pair":
-        back = ids.pair_id(field, world, users)
-    else:
-        back = ids.compare_id(field, world)
     detail = discord.ui.Button(
         label=texts.COMPARE_ITEM_DETAIL, custom_id=ids.info_id(*asked), row=1
     )
-    go_back = discord.ui.Button(label=texts.COMPARE_RANK_BACK, custom_id=back, row=1)
-    try:
-        loaded = await data.load(ctx, "item", SPEC_PER, guest=guest)
-    except data.Nothing as exc:
-        return replace(exc.notice, buttons=[go_back])
     ctx = replace(ctx, stale=loaded.stale)
-    shown = [p for p in (*players, *mine) if p in loaded.values]
-    worn = [loaded.values[player] for player in shown]
+    shown, worn = list(loaded.values), list(loaded.values.values())
     return Screen(
         await _draw(ctx, slot, shown, worn),
         cast=shown,
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        notes=_notes(slot, shown, worn),
-        buttons=[_menu(at(_PICK), slot), *_turns(at, slot, worn), detail, go_back],
+        notes=[*_notes(slot, shown, worn), *not_best(shown, worn)],
+        buttons=[_menu(at(_PICK), slot), *_turns(at, slot, worn), detail, _back(asked)],
         counted=metrics.Item.ITEM_VIEW,
     )
+
+
+def _back(asked: Asked) -> discord.ui.Button:
+    """들어온 카드로. 소식에서 열었으면 들어온 카드가 없어 그 월드의 비교를 연다."""
+    if asked.screen == "pair":
+        custom_id = ids.pair_id(asked.field, asked.world, asked.users)
+    else:
+        custom_id = ids.compare_id(asked.field, asked.world)
+    news = asked.screen == "news"
+    label = texts.NEWS_COMPARE if news else texts.COMPARE_RANK_BACK
+    return discord.ui.Button(label=label, custom_id=custom_id, row=1)
 
 
 def read(values: list[str]) -> Asked | None:
@@ -139,7 +148,7 @@ def read(values: list[str]) -> Asked | None:
     spot, users = ids.read_spot(spot), ids.unpack_users(packed)
     slot = _OLD.get(slot, slot)
     if (
-        screen not in ("compare", "pair")
+        screen not in ("compare", "pair", "news")
         or spot is None
         or users is None
         or len(users) != len(set(users))
@@ -161,6 +170,12 @@ def players_of(ctx: Context, world: Realm | None, users: list[int]) -> list[Play
     worlds = [Realm.CHALLENGERS, Realm.MAIN] if world is None else [world]
     found = {p.discord_user_id: p for w in worlds for p in ctx.people[w]}
     return [found[user] for user in users if user in found]
+
+
+def guest_of(ctx: Context, world: Realm | None, users: list[int]) -> Player | None:
+    """버튼에 담긴 사람이 아니면 맨 아래에 더할 나."""
+    mine = [] if ctx.me in users else players_of(ctx, world, [ctx.me])
+    return mine[0] if mine else None
 
 
 def _menu(custom_id: str, now: str) -> discord.ui.Select:
@@ -211,6 +226,16 @@ def _notes(
         return []
     what = {1: f"{min(left_out)}을", 2: "추옵과 잠재 합을"}[len(left_out)]
     return [texts.COMPARE_ITEM_NO_JOB.format(who=who(names), what=what)]
+
+
+def not_best(players: Sequence[Player], worn: Sequence[data.Worn]) -> list[str]:
+    """전투력을 계산한 세팅이 아닌 사람. 챌린저스는 늘 지금 낀 장비라 적지 않는다."""
+    names = [
+        player.owner
+        for player, one in zip(players, worn, strict=True)
+        if not one.best and realm_of(player.world) is Realm.MAIN
+    ]
+    return [texts.COMPARE_ITEM_NOW.format(who=who(names))] if names else []
 
 
 def who(names: Sequence[str]) -> str:

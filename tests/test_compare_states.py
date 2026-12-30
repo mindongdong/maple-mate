@@ -19,7 +19,7 @@ from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
 from .card_helpers import texts as drawn_texts
-from .compare_helpers import Click, custom_ids, files, labels
+from .compare_helpers import Click, custom_ids, files, labels, remember_powers
 
 MAIN, CHAL = Realm.MAIN, Realm.CHALLENGERS
 DOWN, MAINTENANCE = "OPENAPI00001", "OPENAPI00011"
@@ -226,6 +226,8 @@ async def test_my_character_prefers_the_main_world(monkeypatch):
 @pytest.mark.parametrize("custom_id", SCREENS)
 async def test_an_outage_shows_the_last_values(server, words, custom_id, code, line):
     server.fill(11)
+    if custom_id == ITEM:
+        remember_powers(server)
     before = await _press(server, 1, custom_id)
     at = _age(hours=3)
     _break(server, code, *range(1, 12))
@@ -383,6 +385,8 @@ async def test_one_failing_friend_is_left_out_without_the_last_value(
     server, words, custom_id
 ):
     server.fill(12)
+    if custom_id == ITEM:
+        remember_powers(server)
     await _press(server, 1, custom_id)
     _age(hours=1)
     _break(server, DOWN, 2)
@@ -451,6 +455,8 @@ async def test_without_my_value_the_command_posts_nothing(server):
 @pytest.mark.parametrize("custom_id", SCREENS)
 async def test_someone_else_still_sees_the_card(server, custom_id):
     server.fill(12)
+    if custom_id == ITEM:
+        remember_powers(server)
     _break(server, DOWN, 1)
     click = await _press(server, 3, custom_id)
     assert click.steps == ["defer", "edit"] and files(click.result)

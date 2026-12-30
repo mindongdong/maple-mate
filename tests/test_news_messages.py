@@ -12,6 +12,7 @@ from PIL import Image
 from maple_mate.bot.canvas import Canvas
 from maple_mate.bot.names import safe_name
 from maple_mate.character.motion import pose_url
+from maple_mate.compare.ids import gear_key
 from maple_mate.news import broadcast, enhance, messages
 from maple_mate.news.daily import Feat
 from maple_mate.news.enhance import FeatKind
@@ -835,6 +836,32 @@ DESTROYED = _enhanced(FeatKind.DESTROY, "파프니르 해머", "도윤", star=21
 def _quiet(realm=Realm.MAIN) -> Scene:
     """순위를 비교하지 않는 회차."""
     return Scene(realm, {}, {}, {}, NOW)
+
+
+@pytest.mark.parametrize(
+    ("news", "did"),
+    [
+        (_enhanced(), "s22"),
+        (LEGEND, "p"),
+        (_enhanced(FeatKind.LEGEND, WAND, star=0, additional=True), "a"),
+        (DESTROYED, None),
+    ],
+)
+async def test_the_button_for_my_own_gear(news, did):
+    """파랑은 맨 앞의 하나다. 묶음이면 맨 앞 소식의 것이다."""
+    news = replace(news, compared=True, user_id=36)
+    for bundle in ([news], [news, _enhanced()]):
+        message = await _enhance(*bundle)
+        buttons = broadcast.payload([message])["view"].children
+        named = {button.label: button.custom_id for button in buttons}
+        want = {"비교하기": "mm:compare:luck:-", "내 설정": "mm:me:home"}
+        if did:
+            key = gear_key("x", news.feat.item)
+            want = {"내 것과 비교": f"mm:gear:main:10:{did}:{key}"} | want
+        assert list(named.items()) == list(want.items())
+        assert [b.style.value for b in buttons] == [1, *[2] * (len(buttons) - 1)]
+    lone = await _enhance(replace(news, compared=False))
+    assert lone.item is None
 
 
 async def _enhance(*news, nexon=None, overnight=False, **kwargs):

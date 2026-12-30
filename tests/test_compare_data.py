@@ -313,6 +313,19 @@ async def test_a_guest_alone_is_no_card(server, code, raised):
         assert [name for name, _ in stopped.value.missing] == ["별명2", "별명3"]
 
 
+async def test_the_reason_of_a_guest_stays_beside_the_chosen_two(server):
+    """둘만 세우는 카드(`only`)에 나는 들지 않지만, 내 줄이 왜 없는지는 적는다."""
+    server.fill(3)
+    server.nexon.fail["o1"] = "OPENAPI00009"
+    people = await data.participants(server.deps, server.guild)
+    guest, *friends = people[Realm.MAIN]
+    world = {Realm.MAIN: friends}
+    ctx = Context(server.deps, Click(server, 1), world, Realm.MAIN, only=(2, 3))
+    loaded = await data.load(ctx, "item", 10, guest=guest)
+    assert _users(loaded) == [2, 3]
+    assert loaded.missing == [("별명1", Missing.NOT_UPDATED)]
+
+
 async def test_a_guest_uses_the_last_value_in_maintenance(server):
     server.fill(3)
     await _with_guest(server)

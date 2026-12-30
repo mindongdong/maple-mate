@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum, Flag, auto
 
+from maple_mate.compare.ids import gear_key
+
 # 표를 눌러 볼 때 나오는 사람과 서버. 캐릭터의 ocid 는 `a<유저>`, `b<유저>` 다.
 FRIEND, ME, OUTSIDER, ELSEWHERE = 101, 102, 103, 104
 GUILD, OTHER_GUILD = 1, 2
@@ -221,6 +223,13 @@ BUTTONS = [
     ),
     Button(
         "mm:info:", MEMBER, SERVER, sample="pair:power:main:2t.2u:hat", members=True
+    ),
+    Button(  # 소식의 `내 것과 비교`. 뒤는 갑의 `모자` 를 이름으로 찾는 해시다
+        "mm:gear:",
+        MEMBER,
+        SERVER,
+        sample=f"main:2t:s22:{gear_key('a101', '모자')}",
+        members=True,
     ),
     Button(
         "mm:invite",

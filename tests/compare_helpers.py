@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import discord
@@ -252,6 +252,15 @@ def attempt(
 LUCKY = [attempt(star, star + 1) for star in range(15, 20)]
 
 
+def remember_powers(server: Server) -> None:
+    """모두의 전투력을 1번 프리셋으로 계산해 두었다. 없으면 장비가 지금 낀 것이라는 글이 붙는다."""
+    now = datetime.now(KST)
+    for target in (t for targets in server.targets.values() for t in targets):
+        value = server.nexon.power[target.ocid]
+        power = data.Power(value, None, None, preset=1, preset_at=now)
+        data._values["power", target.ocid] = data.Got(power, now)
+
+
 def _fake_history(server: Server, monkeypatch) -> None:
     """이력이 쓰는 DB. 날짜마다 받아 둔 기록은 메모리에 둔다."""
     stored: dict[tuple, tuple[list[dict], datetime]] = {}
@@ -393,7 +402,9 @@ class Click:
         at: float = 0.0,
         channel_id: int = CHANNEL_ID,
         manager: bool = False,
+        posted: float = 1.0,
     ) -> None:
+        """posted = 누른 메시지가 올라온 지 몇 분 지났는지."""
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
@@ -418,6 +429,7 @@ class Click:
                 id=message_id,
                 flags=SimpleNamespace(ephemeral=ephemeral),
                 interaction_metadata=opener if opened_by else None,
+                created_at=datetime.now(timezone.utc) - timedelta(minutes=posted),
             )
         self.response = SimpleNamespace(
             send_message=self._record("send"), defer=self._record("defer")

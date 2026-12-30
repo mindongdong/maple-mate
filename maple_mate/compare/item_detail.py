@@ -16,7 +16,6 @@ from ..bot import texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_detail_card import render_item_detail
 from ..character.item_summary import Detail
-from ..registration.realm import Realm, realm_of
 from . import data, ids, item
 from .context import Context, Notice, Player, Screen
 
@@ -52,7 +51,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        notes=_notes(shown, worn),
+        notes=item.not_best(shown, worn),
         buttons=_turns(asked, around[1:]),
     )
 
@@ -65,16 +64,6 @@ def _turns(asked: item.Asked, others: Sequence[int]) -> list[discord.ui.Button]:
         discord.ui.Button(label=label, custom_id=ids.info_id(*asked, turn), row=1)
         for label, turn in turns
     ]
-
-
-def _notes(players: Sequence[Player], worn: Sequence[data.Worn]) -> list[str]:
-    """전투력을 계산한 세팅이 아닌 사람. 챌린저스는 늘 지금 낀 장비라 적지 않는다."""
-    names = [
-        player.owner
-        for player, one in zip(players, worn, strict=True)
-        if not one.best and realm_of(player.world) is Realm.MAIN
-    ]
-    return [texts.COMPARE_ITEM_NOW.format(who=item.who(names))] if names else []
 
 
 async def _draw(

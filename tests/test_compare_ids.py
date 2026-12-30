@@ -51,6 +51,7 @@ def test_other_buttons_are_not_ours():
         "mm:pair:level:chal:1.2",
         "mm:item:compare:power:main:1.2.3.4:hat",
         "mm:info:compare:power:main:1.2.3.4:hat",
+        "mm:gear:main:2:s22:abcdef:t81oxs",
     ],
 )
 def test_retry_opens_the_same_screen_with_another_id(custom_id):

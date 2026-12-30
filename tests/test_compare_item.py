@@ -15,7 +15,7 @@ from maple_mate.compare import commands, data, ids, item, item_detail, limits, r
 from maple_mate.compare.context import Screen
 from maple_mate.registration.realm import Realm
 
-from .compare_helpers import Click, custom_ids, files, labels
+from .compare_helpers import Click, custom_ids, files, labels, remember_powers
 
 CHAL = Realm.CHALLENGERS
 
@@ -375,6 +375,7 @@ async def test_a_friend_nexon_cannot_give_is_explained(server, cards):
     assert click.result["embed"].description.split("\n") == [
         "별명3 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요",
         "별명2 님 기록은 지금 불러올 수 없어요",
+        "별명1 님은 지금 낀 장비예요",
     ]
 
 
@@ -391,11 +392,12 @@ async def test_a_job_we_do_not_know_is_explained(server, cards):
     said = []
     for at, slot in enumerate(("hat", "ring1", "medal")):
         click = await _press(server, 1, _id(2, 1, 3, slot=slot), at=at)
-        said.append(click.result["embed"].description)
+        said.append(click.result["embed"].description.split("\n"))
+        assert said[-1].pop() == "별명2 님 외 2명은 지금 낀 장비예요"
     assert said == [
-        "별명2 님 외 1명의 직업을 아직 몰라서 추옵과 잠재 합을 뺐어요",
-        "별명2 님의 직업을 아직 몰라서 잠재 합을 뺐어요",
-        "",
+        ["별명2 님 외 1명의 직업을 아직 몰라서 추옵과 잠재 합을 뺐어요"],
+        ["별명2 님의 직업을 아직 몰라서 잠재 합을 뺐어요"],
+        [],
     ]
     assert cards[0][1][0].gear.total == () and cards[0][1][1].gear.total
 
@@ -422,8 +424,22 @@ async def test_people_who_are_not_here_are_left_out_quietly(server, cards):
     del server.members[3]
     click = await _press(server, 1, _id(4, 1, 3, 999))
     assert _names(cards[0]) == ["별명1"]
-    assert not click.result["embed"].description
+    assert click.result["embed"].description == "별명1 님은 지금 낀 장비예요"
     assert server.nexon.calls.keys() == {"o1"}
+
+
+async def test_the_best_set_needs_no_words(server, cards):
+    """전투력을 계산한 세팅이면 적지 않는다. 아닌 사람만 적고, 챌린저스는 늘 그래서 적지 않는다."""
+    server.fill(3)
+    remember_powers(server)
+    click = await _press(server, 1, _id(2, 1, 3))
+    assert not click.result["embed"].description
+    del data._values["power", "o3"], data._values["item", "o3"]
+    click = await _press(server, 1, _id(2, 1, 3), at=60)
+    assert click.result["embed"].description == "별명3 님은 지금 낀 장비예요"
+    server.join(2, 2, world=CHAL)
+    click = await _press(server, 1, _id(2, spot="power:chal"), at=120)
+    assert not click.result["embed"].description
 
 
 async def test_people_outside_the_comparison_see_only_a_notice(server, cards):

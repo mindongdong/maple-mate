@@ -304,6 +304,7 @@ def _message(press: Press, opener: int) -> SimpleNamespace:
         flags=SimpleNamespace(ephemeral=press.own and not press.dm),
         interaction_metadata=SimpleNamespace(user=SimpleNamespace(id=opened)),
         components=[row],
+        created_at=press.created_at,
     )
 
 

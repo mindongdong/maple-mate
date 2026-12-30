@@ -31,7 +31,7 @@ from ..bot.names import safe_name
 from ..bot.news_card import Passing, render_gap, render_overtake
 from ..character.motion import pose_image, walk_frames
 from ..character.service import format_eok
-from ..compare.ids import compare_id
+from ..compare.ids import compare_id, gear_id
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
 from . import enhance
@@ -143,6 +143,7 @@ class Message:
     compare: str | None = None  # `비교하기` 가 여는 화면의 custom_id
     bundled: bool = False  # 소식이 두 건 이상
     silent: bool = False  # 알림 소리 없이
+    item: str | None = None  # `내 것과 비교` 의 custom_id. 맨 앞 소식의 아이템이다
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]
@@ -192,6 +193,7 @@ class Enhanced:
     feat: enhance.Feat
     image_url: str | None = None  # 카드에 설 때만 채운다
     user_id: int = 0  # 보내기 직전에 아직 참여 중인지 본다
+    compared: bool = False  # 이 월드의 `/비교` 에 서는 캐릭터이고 견줄 친구가 있는지
 
     @property
     def tail(self) -> str:
@@ -202,6 +204,17 @@ class Enhanced:
     @property
     def item(self) -> str:
         return safe_name(self.feat.item) + self.tail
+
+    @property
+    def item_id(self) -> str | None:
+        """`내 것과 비교` 의 custom_id. 부캐와 파괴된 아이템은 보여 줄 자리가 없다."""
+        feat = self.feat
+        if not self.compared or feat.kind is FeatKind.DESTROY:
+            return None
+        did = f"s{feat.star}"
+        if feat.kind is FeatKind.LEGEND:
+            did = "a" if feat.additional else "p"
+        return gear_id(self.realm, self.user_id, did, self.ocid, feat.item)
 
     @property
     def title(self) -> str:
@@ -421,6 +434,7 @@ async def build_message(
         compare,
         bundled=len(events) > 1,
         silent=overnight,
+        item=top.item_id if isinstance(top, Enhanced) else None,
     )
 
 

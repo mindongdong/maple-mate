@@ -292,11 +292,17 @@ async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message
     """
     ready, recovered = _race_ready(plan, check)
     members = {race.realm: len(race.targets) for race in plan.realms}
+    # 비교할 친구가 있는 월드의 대표 캐릭터. 순위를 비교하지 않는 회차에도 같다
+    compared = {ocid for race in plan.realms for ocid in race.names}
     races = {race.realm: race for race in plan.realms} if ready else {}
     messages: list[Message] = []
     for realm in Realm:
         race = races.get(realm)
-        mine = [e for e in check.enhanced.get(plan.guild_id, ()) if e.realm is realm]
+        mine = [
+            replace(e, compared=e.ocid in compared)
+            for e in check.enhanced.get(plan.guild_id, ())
+            if e.realm is realm
+        ]
         if race is None and not mine:
             continue
         try:
@@ -457,7 +463,7 @@ def payload(messages: Sequence[Message]) -> dict[str, Any]:
         shape = {"content": messages[0].to_content(), "suppress_embeds": True}
     return shape | {
         "files": [file for message in messages for file in message.to_files()],
-        "view": message_view(messages[0].compare),
+        "view": message_view(messages[0].compare, messages[0].item),
         "allowed_mentions": discord.AllowedMentions.none(),
         "silent": all(message.silent for message in messages),
     }
