@@ -339,26 +339,38 @@ def _hardest_page(**marks) -> bytes:
     return render_rank_page("전투력 전체 순위", 120, cells, **marks)
 
 
-def _percent(top: int) -> str:
-    return luck.label(data.Luck(100 - top, 0))
+def _tried(top: int, tries: int) -> dict:
+    """`상위 N%` 와 강화 횟수. 단상과 한 명 카드의 두 줄이다."""
+    got = data.Luck(100 - top, tries)
+    return {"value": luck.label(got), "sub": luck.sub(got)}
+
+
+def _luck_cell(top: int, tries: int) -> dict:
+    value, *shorter = luck.cell(data.Luck(100 - top, tries))
+    return {"value": value, "shorter": shorter}
 
 
 def _luck(*stands: Stand, **kwargs) -> bytes:
     return _podium(*stands, title=luck.LABEL, note=texts.LUCK_NOTE, **kwargs)
 
 
-def _lucky(place: int, top: int, **kwargs) -> Stand:
+def _lucky(place: int, top: int, tries: int, **kwargs) -> Stand:
     """top = `상위 N%` 의 N."""
-    return _stand(place, value=_percent(top), sub="", **kwargs)
+    return _stand(place, **_tried(top, tries), **kwargs)
 
 
 def _hardest_luck() -> bytes:
     """양 끝의 값."""
     stands = [
-        Stand(LONG, LONG, _percent(top), rank, accent=rank == 1, mine=rank == 1)
+        Stand(
+            LONG, LONG, rank=rank, accent=rank == 1, mine=rank == 1, **_tried(top, 1000)
+        )
         for rank, top in ((2, 99), (1, 0), (3, 100))
     ]
-    cells = [_long_cell(rank, _percent(100)) for rank in (99, 100)]
+    cells = [
+        _long_cell(rank, **_luck_cell(top, tries))
+        for rank, top, tries in ((98, 42, 1000), (99, 100, 7), (100, 100, 1000))
+    ]
     return _luck(*stands, cells=cells, stale=True)
 
 
@@ -664,26 +676,47 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         2, 1, 3, cells=[_long_cell(rank) for rank in (99, 100, 101)]
     ),
     "강화 운, 세 명": lambda: _luck(
-        _lucky(2, 21), _lucky(1, 8), _lucky(3, 91, mine=True)
+        _lucky(2, 21, 34), _lucky(1, 8, 12), _lucky(3, 91, 128, mine=True)
+    ),
+    "강화 운, 두 명": lambda: _luck(
+        _lucky(2, 21, 5, rank=1, tied=True, accent=True),
+        _lucky(1, 21, 207, tied=True),
+        gap=texts.COMPARE_TIED,
     ),
     "강화 운, 내가 6위": lambda: _luck(
-        _lucky(2, 8, rank=1, tied=True, accent=True),
-        _lucky(1, 8, tied=True),
-        _lucky(3, 34),
+        _lucky(2, 8, 5, rank=1, tied=True, accent=True),
+        _lucky(1, 8, 61, tied=True),
+        _lucky(3, 34, 12),
         cells=[
-            _cell(i, value=_percent(top), mine=i == 6)
-            for i, top in ((5, 52), (6, 61), (7, 78))
+            _cell(i, **_luck_cell(top, tries), mine=i == 6)
+            for i, top, tries in ((5, 52, 7), (6, 61, 23), (7, 78, 128))
+        ],
+    ),
+    "강화 운, 아홉 명": lambda: _luck(
+        _lucky(2, 3, 9),
+        _lucky(1, 0, 40),
+        _lucky(3, 8, 5),
+        cells=[
+            _cell(i, **_luck_cell(top, tries), mine=i == 5)
+            for i, top, tries in (
+                (4, 9, 6),
+                (5, 42, 7),
+                (6, 55, 31),
+                (7, 78, 128),
+                (8, 99, 5),
+                (9, 100, 230),
+            )
         ],
     ),
     "강화 운, 긴 이름과 그림 없음": _hardest_luck,
     "강화 운, 한 명": lambda: _solo(
-        value=_percent(34), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
+        **_tried(34, 12), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
     ),
     "강화 운, 한 명 긴 이름과 그림 없음": lambda: _solo(
         LONG,
         LONG * 2,
-        _percent(100),
-        None,
+        look=None,
+        **_tried(100, 1000),
         title=luck.LABEL,
         detail="",
         note=texts.LUCK_NOTE,
@@ -718,9 +751,38 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "전체 순위, 강화 운 마지막 쪽": lambda: render_rank_page(
         "강화 운 전체 순위",
         120,
-        [_long_cell(rank, _percent(100)) for rank in (99, 100)],
+        [
+            _long_cell(99, **_luck_cell(42, 1000)),
+            _long_cell(100, **_luck_cell(100, 1000)),
+        ],
         note=texts.LUCK_NOTE,
         stale=True,
+    ),
+    "전체 순위, 강화 운 둘째 쪽": lambda: render_rank_page(
+        "강화 운 전체 순위",
+        20,
+        [
+            _cell(
+                i,
+                **_luck_cell(top, tries),
+                rank=i + 10,
+                accent=False,
+                mine=i == 4,
+            )
+            for i, top, tries in (
+                (1, 8, 7),
+                (2, 34, 5),
+                (3, 42, 12),
+                (4, 48, 23),
+                (5, 55, 128),
+                (6, 61, 999),
+                (7, 78, 31),
+                (8, 91, 1200),
+                (9, 99, 16),
+                (10, 100, 64),
+            )
+        ],
+        note=texts.LUCK_NOTE,
     ),
     "경험치 그래프, 한 명": lambda: _graph(_exp(1)),
     "경험치 그래프, 두 명": lambda: _graph(_exp(1), _exp(2, mine=True)),

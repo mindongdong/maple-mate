@@ -1,21 +1,12 @@
-"""잠재(큐브+메소재설정) 이력 페치·캐시·집계 (전달-무관). discord/http 타입 비의존.
+"""잠재(큐브+메소재설정) 이력 페치·캐시 (전달-무관). discord/http 타입 비의존.
 
-스타포스(service.py)와 쌍둥이 구조이나 두 가지가 다르다(potential-handoff.md "핵심 차이"):
-  - 레벨 매칭 불필요 — 레코드에 `item_level` 이 직접 있음(equipment_level·unmatched 제보 없음).
-  - 두 엔드포인트 합산 — `history/cube` + `history/potential` 둘 다 페치(캐시 type 둘).
-
-집계는 순수함수 `aggregate_potential`. 쓴 메소는 내지 않는다(`luck.py`):
-  - 등업: cube+reset 합쳐 `result == "성공"` 인 레코드를 **종류별(잠재/에디)** from-등급 카운트
-    (레전드리·미상 from 제외). 종류는 `_kind_of` 로 가르고 from-등급은 그 종류의 before 최고 등급
-    (잠재=before_pot·에디=before_add) — 종류 무시하고 before_pot 만 보면 에디 등업이 잠재로
-    오집계된다(ADR-0015). ⚠️ "성공"=등급 상승 가정은 G1 미니스파이크 전엔 미검증(potential-handoff.md).
-    레전드리(종착) from 은 버킷에서 빠지므로 엔드게임 동급 재롤은 자연히 등업에서 제외된다.
+레전드리 소식(`news/enhance.py`)이 쓴다. 스타포스(service.py)와 쌍둥이 구조이나 두 엔드포인트를
+합산한다 — `history/cube` + `history/potential` 둘 다 페치(캐시 type 둘).
 """
 
 from __future__ import annotations
 
 import logging
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -34,10 +25,8 @@ log = logging.getLogger(__name__)
 CUBE_TYPE = "cube"
 RESET_TYPE = "potential_reset"
 
-# 잠재 등급 순서(낮음→높음). 등업 from-버킷·정렬에 사용.
+# 잠재 등급 순서(낮음→높음)
 GRADE_ORDER = {"레어": 1, "에픽": 2, "유니크": 3, "레전드리": 4}
-# 등업 from-등급으로 가능한 등급(레전드리는 종착 — from 이 될 수 없음).
-TIERUP_FROM_GRADES = ("레어", "에픽", "유니크")
 
 
 # ── 파싱 dataclass (frozen, 순수) ──────────────────────────────────────────
@@ -113,7 +102,7 @@ def _int(value: object) -> int:
 
 
 # 큐브 이력에 섞여 오는 특수 재화 재설정(넥슨 2026-09-17 — "큐브 및 특수 재화 사용 결과 조회").
-# 펄스 인핸서는 어센던트 펄스 링 전용 재화라 큐브 감정비·사용 수·등업 집계 대상이 아니다(실측 cube_type).
+# 펄스 인핸서는 어센던트 펄스 링 전용 재화라 큐브로 세지 않는다(실측 cube_type).
 _NON_CUBE_TYPES = frozenset({"펄스 인핸서"})
 
 
@@ -282,25 +271,7 @@ async def fetch_potential_records(
     )
 
 
-# ── 집계 (순수) ────────────────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class PotentialSummary:
-    """대상 1명의 잠재 집계 결과.
-
-    tierups_pot/tierups_add = 종류별(잠재/에디) from-등급별 등업 횟수(레어/에픽/유니크,
-      0건 제외, 등급 오름차순). 종류마다 자기 before 배열(잠재=before_pot, 에디=before_add)에서
-      from-등급을 뽑는다 — 이전엔 항상 before_pot 만 봐 에디 등업이 잠재로 오집계됐다(ADR-0015).
-    """
-
-    tierups_pot: tuple[tuple[str, int], ...]
-    tierups_add: tuple[tuple[str, int], ...]
-
-    @property
-    def tierup_total(self) -> int:
-        """잠재+에디 등업 총 횟수."""
-        return sum(c for _, c in self.tierups_pot) + sum(c for _, c in self.tierups_add)
+# ── 등급 (순수) ────────────────────────────────────────────────────────────
 
 
 def _from_grade(before_pot: tuple[str, ...]) -> str | None:
@@ -309,40 +280,3 @@ def _from_grade(before_pot: tuple[str, ...]) -> str | None:
     if not valid:
         return None
     return max(valid, key=lambda g: GRADE_ORDER[g])
-
-
-def _tierup_from(result: str, before: tuple[str, ...]) -> str | None:
-    """등업으로 카운트할 from-등급(레어/에픽/유니크). 등업 아님/레전드리 from 이면 None.
-
-    before = 해당 종류의 before 등급 배열(잠재=before_pot, 에디=before_add) — 호출자가 종류에
-    맞는 배열을 넘긴다(ADR-0015 종류 분리). 'result == 성공' 가정(G1 미검증). 레전드리(종착)
-    from 은 등업이 불가하므로 자연 제외 — 엔드게임 동급 재롤 '성공' 은 등업에 포함되지 않는다.
-    """
-    if result != "성공":
-        return None
-    g = _from_grade(before)
-    return g if g in TIERUP_FROM_GRADES else None
-
-
-def aggregate_potential(
-    cubes: Sequence[CubeRecord], resets: Sequence[ResetRecord]
-) -> PotentialSummary:
-    """큐브+재설정 → 등업(from-등급별). 순수함수."""
-    # 등업: cube+reset 합쳐 성공·등급상승만 종류별(잠재/에디) from-등급 카운트.
-    # 종류는 _kind_of 로 가르고, 잠재는 before_pot·에디는 before_add 에서 from 을 뽑는다
-    # (이전엔 항상 before_pot 만 봐 에디 등업이 잠재로 샜다, ADR-0015).
-    bucket_pot: Counter[str] = Counter()
-    bucket_add: Counter[str] = Counter()
-    for rec in (*cubes, *resets):
-        if _kind_of(rec) == ADDITIONAL_KIND:
-            g = _tierup_from(rec.result, rec.before_add)
-            if g is not None:
-                bucket_add[g] += 1
-        else:
-            g = _tierup_from(rec.result, rec.before_pot)
-            if g is not None:
-                bucket_pot[g] += 1
-    tierups_pot = tuple((g, bucket_pot[g]) for g in TIERUP_FROM_GRADES if bucket_pot[g])
-    tierups_add = tuple((g, bucket_add[g]) for g in TIERUP_FROM_GRADES if bucket_add[g])
-
-    return PotentialSummary(tierups_pot=tierups_pot, tierups_add=tierups_add)

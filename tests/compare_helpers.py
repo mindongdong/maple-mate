@@ -15,7 +15,7 @@ from cryptography.fernet import Fernet
 
 from maple_mate.compare import commands, data, gate, limits, people, solo
 from maple_mate.error_log import service as error_log
-from maple_mate.history import luck, potential_service
+from maple_mate.history import luck
 from maple_mate.history import service as history_service
 from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
@@ -52,7 +52,7 @@ class FakeNexon:
     def __init__(self) -> None:
         self.level: dict[str, float] = {}  # ocid → 레벨 + 경험치
         self.power: dict[str, int] = {}
-        self.fail: dict[str, str] = {}  # ocid → 넥슨 오류 코드
+        self.fail: dict[str, str] = {}  # ocid, 개인 키, 이력의 종류 → 넥슨 오류 코드
         self.worn: dict[str, list[dict]] = {}  # ocid → 아이템 비교가 받을 장비
         self.gear: dict[str, dict] = {}  # ocid → 장비 응답 통째로
         self.world: dict[str, str] = {}  # ocid → 월드. 없으면 스카니아
@@ -111,7 +111,11 @@ class FakeNexon:
         day = request.url.params["date"]
         self.history.append((key, kind, day))
         await asyncio.sleep(self.latency)
-        code = "OPENAPI00005" if key == "app_key" else self.fail.get(key)
+        code = (
+            "OPENAPI00005"
+            if key == "app_key"
+            else self.fail.get(key) or self.fail.get(kind)
+        )
         if code:
             error = {"error": {"name": code, "message": f"bad {key}"}}
             return httpx.Response(_ERRORS[code], json=error)
@@ -243,6 +247,10 @@ def attempt(
     }
 
 
+# 운이 좋은 사람의 강화 다섯 번. 순위에 서는 가장 적은 횟수다.
+LUCKY = [attempt(star, star + 1) for star in range(15, 20)]
+
+
 def _fake_history(server: Server, monkeypatch) -> None:
     """이력이 쓰는 DB. 날짜마다 받아 둔 기록은 메모리에 둔다."""
     stored: dict[tuple, tuple[list[dict], datetime]] = {}
@@ -287,8 +295,6 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(data, "get_history_targets", get_history_targets)
     monkeypatch.setattr(history_service, "_cached_records", read_stars)
     monkeypatch.setattr(history_service, "_store_records", write_stars)
-    monkeypatch.setattr(potential_service, "_cached", read)
-    monkeypatch.setattr(potential_service, "_store", write)
     monkeypatch.setattr(luck, "load_learned_levels", learned)
     monkeypatch.setattr(luck, "learn_equipment_levels", learn)
     monkeypatch.setattr(error_log, "record", record)

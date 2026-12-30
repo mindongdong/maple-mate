@@ -6,6 +6,9 @@ import ast
 import re
 from pathlib import Path
 
+from maple_mate.bot import texts
+from maple_mate.history.luck import MIN_TRIES
+
 _PACKAGE = Path(__file__).resolve().parents[1] / "maple_mate"
 _TEXTS = "bot/texts.py"
 
@@ -105,3 +108,8 @@ def test_texts_follow_the_tone_rules():
         assert not any(word in text for word in _BANNED), text
         assert not re.search(r"\S주세요", text), text  # '해 주세요'로 띄어 쓴다
         assert not re.search(r"\.\s*(\n|$)", text), text  # 마지막 문장의 마침표
+
+
+def test_the_least_tries_in_the_words_is_the_real_one():
+    for text in (texts.MISSING_FEW_TRIES, texts.LUCK_FEW_TRIES):
+        assert f"10성 이상 강화를 {MIN_TRIES}번" in text.replace("강화가", "강화를")

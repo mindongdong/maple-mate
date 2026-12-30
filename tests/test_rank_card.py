@@ -6,6 +6,8 @@ import pytest
 
 from maple_mate.bot.canvas import ACCENT, DARK, NAME, TEXT, TILE, WIDTH, Canvas
 from maple_mate.bot.rank_card import RankCell, draw_rank_cell, render_rank_page
+from maple_mate.compare.data import Luck
+from maple_mate.compare.fields import luck
 
 from .card_helpers import PICTURE, opened, painted, text_boxes, texts
 
@@ -104,3 +106,31 @@ def test_picture_is_optional_and_marks_keep_the_height():
     marked = opened(render_rank_page("순위", 3, cells, challengers=True, stale=True))
     assert marked.size == plain.size
     assert painted(marked, TILE, near=3) == painted(plain, TILE, near=3)
+
+
+@pytest.mark.parametrize("wide", [False, True])
+@pytest.mark.parametrize(
+    ("top", "tries", "shown"),
+    [
+        (8, 7, "상위 8% · 7번"),
+        (42, 128, "42% · 128번"),
+        (42, 1000, "42% · 999번+"),
+        (100, 128, "상위 99% 초과"),
+    ],
+)
+def test_a_long_luck_drops_words_not_letters(monkeypatch, wide, top, tries, shown):
+    """강화 운의 값이 칸을 넘으면 말줄임표 대신 짧은 글을 쓴다."""
+    drawn = texts(monkeypatch)
+    full, *shorter = luck.cell(Luck(100 - top, tries))
+    cell = RankCell(5, "캐릭", "별명", full, shorter=shorter)
+    width = 362 if wide else _NARROW
+    draw_rank_cell(Canvas(400, 80), cell, 0, 0, width, wide=wide)
+    assert [value for value, *_ in drawn if "%" in value] == [shown]
+
+
+def test_one_digit_of_tries_fits_the_narrow_cell(monkeypatch):
+    drawn = texts(monkeypatch)
+    full, *shorter = luck.cell(Luck(58, 7))
+    cell = RankCell(5, "캐릭", "별명", full, shorter=shorter)
+    draw_rank_cell(Canvas(400, 80), cell, 0, 0, _NARROW)
+    assert "상위 42% · 7번" in {value for value, *_ in drawn}

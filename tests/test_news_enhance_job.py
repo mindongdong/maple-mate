@@ -552,7 +552,8 @@ async def test_the_luck_screen_and_the_news_share_what_they_fetched(world):
     await luck.summarize(world.deps, target, now)
     world.nexon.calls.clear()
     await world.run(now + timedelta(minutes=4))
-    assert not [kind for kind, uid in world.nexon.calls if uid == 1]
+    kinds = {kind for kind, uid in world.nexon.calls if uid == 1}
+    assert kinds == {"cube", "reset"}  # 스타포스만 함께 쓴다
 
 
 async def test_one_broken_key_costs_only_that_person(world, caplog, monkeypatch):

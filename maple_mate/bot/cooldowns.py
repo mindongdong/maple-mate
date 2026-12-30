@@ -16,7 +16,7 @@ from discord import app_commands
 from . import status, texts
 
 # 종류별 간격(초): 1회 / N초 (그릴링 D3).
-HISTORY_PER = 30.0  # 강화 운 — 처음 조회 1건이 개인 키 수십 콜
+HISTORY_PER = 30.0  # 강화 운 — 처음 조회 1건이 한 사람에 개인 키 7콜
 SPEC_PER = 10.0  # 넥슨에서 스펙을 새로 받는 화면
 SETTINGS_PER = 5.0  # 시작하기, 설정, 스케줄러 열기
 
