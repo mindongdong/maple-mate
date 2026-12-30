@@ -225,7 +225,29 @@ class Enhanced:
     def line(self) -> str:
         label = _ENHANCE_LABELS[self.feat.kind].format(star=self.feat.star)
         line = texts.NEWS_ENHANCE_LINE.format(name=safe_name(self.name), item=self.item)
+        if self.tries:
+            line += texts.NEWS_LINE_TRIES.format(tries=self.tries)
         return f"**{label}** {line}"
+
+    @property
+    def tries(self) -> str:
+        """레전드리가 몇 번 만인지. 언제 유니크가 됐는지 모르면 빈 글이다."""
+        rolls = self.feat.rolls
+        if rolls is None or not rolls.started:
+            return ""
+        if rolls.tries == 1:
+            return texts.NEWS_TRIES_ONCE
+        return texts.NEWS_TRIES.format(count=rolls.tries)
+
+    @property
+    def second(self) -> str:
+        """아이템 아래의 말. 몇 번 만인지 셀 수 있으면 그것, 아니면 응원."""
+        rolls = self.feat.rolls
+        if self.tries:
+            return texts.NEWS_LEGEND_ROLLS.format(tries=self.tries)
+        if rolls is not None and rolls.tries > 1:
+            return texts.NEWS_LEGEND_SEEN.format(count=rolls.tries)
+        return random.choice(_ENHANCE_CHEERS[self.feat.kind])
 
 
 def day_word(days: int) -> str:
@@ -366,7 +388,9 @@ async def _enhance_card(
     if feat.kind is FeatKind.DESTROY:
         return await _render(render_destroy, star, feat.star, badge=badge)
     if feat.kind is FeatKind.LEGEND:
-        return await _render(render_legend, star, top.tail, badge=badge, motion=motion)
+        return await _render(
+            render_legend, star, top.tail, tries=top.tries, badge=badge, motion=motion
+        )
     return await _render(render_success, star, feat.star, badge=badge, motion=motion)
 
 
@@ -406,7 +430,7 @@ async def build_message(
     else:
         if isinstance(top, Enhanced):
             title = top.title
-            lines = [top.item, random.choice(_ENHANCE_CHEERS[top.feat.kind])]
+            lines = [top.item, top.second]
         else:
             title = headline(top, escaped)
             lines = [_body(top, scene)]

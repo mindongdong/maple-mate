@@ -230,6 +230,11 @@ def test_the_page_tells_how_to_leave_luck():
     assert "강화 운은 내 설정의 참여에서 따로 끌 수 있어요" in _section("out")
 
 
+def test_the_page_tells_how_many_rolls_go_out():
+    """동의 화면의 `소식` 과 같은 말을 한다(#306)."""
+    assert "레전드리를 몇 번 만에 띄웠는지" in _section("out")
+
+
 def test_the_page_tells_when_a_character_leaves():
     """규칙은 `auto_sync._leaving`, 실제로 지우는 것은 `tests/db/test_auto_sync.py` 가 본다."""
     section = _section(ME)

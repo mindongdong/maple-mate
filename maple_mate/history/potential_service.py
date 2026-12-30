@@ -49,6 +49,9 @@ class CubeRecord:
     after_add: tuple[str, ...]
     date_create: str
     character_name: str = ""  # 계정 전체 기록에서 누구의 것인지
+    # 굴린 쪽 잠재의 (등급, 옵션의 글). 같은 아이템인지 이어 볼 때 쓴다(`news/rolls.py`)
+    before_lines: tuple[tuple[str, str], ...] = ()
+    after_lines: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,9 @@ class ResetRecord:
     after_add: tuple[str, ...]
     date_create: str
     character_name: str = ""  # 계정 전체 기록에서 누구의 것인지
+    # 굴린 쪽 잠재의 (등급, 옵션의 글). 같은 아이템인지 이어 볼 때 쓴다(`news/rolls.py`)
+    before_lines: tuple[tuple[str, str], ...] = ()
+    after_lines: tuple[tuple[str, str], ...] = ()
 
 
 # ── 잠재 종류 판정 (단일 출처, ADR-0015) ────────────────────────────────────
@@ -79,12 +85,16 @@ POTENTIAL_KIND = "잠재능력"
 ADDITIONAL_KIND = "에디셔널 잠재능력"
 
 
+def _kind(label: str) -> str:
+    return ADDITIONAL_KIND if "에디" in label else POTENTIAL_KIND
+
+
 def _kind_of(record: "CubeRecord | ResetRecord") -> str:
     """레코드가 굴린 잠재 종류. 큐브는 cube_type, 메소 재설정은 potential_type 으로 판정."""
     label = (
         record.cube_type if isinstance(record, CubeRecord) else record.potential_type
     )
-    return ADDITIONAL_KIND if "에디" in label else POTENTIAL_KIND
+    return _kind(label)
 
 
 def _grades(options: object) -> tuple[str, ...]:
@@ -92,6 +102,19 @@ def _grades(options: object) -> tuple[str, ...]:
     if not isinstance(options, list):
         return ()
     return tuple(o.get("grade", "") for o in options if isinstance(o, dict))
+
+
+def _lines(record: dict, side: str, label: str) -> tuple[tuple[str, str], ...]:
+    """label 이 굴린 쪽 잠재의 (등급, 옵션의 글). side = before / after."""
+    prefix = "additional_" if _kind(label) == ADDITIONAL_KIND else ""
+    options = record.get(f"{side}_{prefix}potential_option")
+    if not isinstance(options, list):
+        return ()
+    return tuple(
+        (o.get("grade") or "", o.get("value") or "")
+        for o in options
+        if isinstance(o, dict)
+    )
 
 
 def _int(value: object) -> int:
@@ -130,6 +153,8 @@ def parse_cube_records(records: Sequence[dict]) -> list[CubeRecord]:
                 after_add=_grades(r.get("after_additional_potential_option")),
                 date_create=r.get("date_create", ""),
                 character_name=r.get("character_name", ""),
+                before_lines=_lines(r, "before", r.get("cube_type", "")),
+                after_lines=_lines(r, "after", r.get("cube_type", "")),
             )
         )
     return out
@@ -154,6 +179,8 @@ def parse_reset_records(records: Sequence[dict]) -> list[ResetRecord]:
                 after_add=_grades(r.get("after_additional_potential_option")),
                 date_create=r.get("date_create", ""),
                 character_name=r.get("character_name", ""),
+                before_lines=_lines(r, "before", r.get("potential_type", "")),
+                after_lines=_lines(r, "after", r.get("potential_type", "")),
             )
         )
     return out

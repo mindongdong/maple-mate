@@ -1183,6 +1183,12 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "강화 소식, 레전드리": lambda: render_legend(
         _enhanced(1, "아케인셰이드 보우"), texts.NEWS_POTENTIAL, motion=True
     ),
+    "강화 소식, 레전드리 몇 번 만인지": lambda: render_legend(
+        _enhanced(1, "아케인셰이드 보우"),
+        texts.NEWS_POTENTIAL,
+        tries=texts.NEWS_TRIES.format(count=43),
+        motion=True,
+    ),
     "강화 소식, 파괴": lambda: render_destroy(_enhanced(4, "파프니르 해머"), 21),
     "강화 소식, 챌린저스": lambda: render_success(
         _enhanced(5, "앱솔랩스 슈즈"), 25, badge=CHALLENGERS, motion=True

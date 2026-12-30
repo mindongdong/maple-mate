@@ -500,6 +500,12 @@ NEWS_DESTROY_CHEERS = (
     "메이트도 눈을 질끈 감았어요. 다음 도전을 응원할게요",
     "오늘은 별이 조금 무거웠나 봐요. 다음 별은 가벼울 거예요",
 )
+# 레전드리가 몇 번 만인지 (#306). 셀 수 있으면 응원 대신 적는다. 많고 적음은 말하지 않는다
+NEWS_TRIES = "{count:,}번 만에"
+NEWS_TRIES_ONCE = "한 번에"
+NEWS_LEGEND_ROLLS = "유니크에서 {tries} 올렸어요"
+# 언제 유니크가 됐는지 모를 때. 기록에서 본 만큼만 말한다
+NEWS_LEGEND_SEEN = "최근 7일 기록에서 {count:,}번 돌린 끝에 올렸어요"
 # 카드의 첫 줄
 NEWS_STAR_CARD = "★ {star}성"
 NEWS_LEGEND_CARD = "레전드리!"
@@ -512,5 +518,6 @@ NEWS_ENHANCE_LINE = "{name} 님 {item}"
 # 줄바꿈 없는 빈칸. 휴대폰에서 `· 잠재` 만 다음 줄로 떨어지지 않는다
 NEWS_POTENTIAL = "\u00a0·\u00a0잠재"
 NEWS_ADDITIONAL = "\u00a0·\u00a0에디셔널"
+NEWS_LINE_TRIES = "\u00a0·\u00a0{tries}"
 NEWS_GEAR = "내 것과 비교"
 NEWS_COMPARE = "비교하기"

@@ -16,7 +16,7 @@ from maple_mate.character.motion import pose_url
 from maple_mate.compare.ids import gear_key
 from maple_mate.news import broadcast, enhance, messages
 from maple_mate.news.daily import Feat
-from maple_mate.news.enhance import FeatKind
+from maple_mate.news.enhance import FeatKind, Rolls
 from maple_mate.news.messages import (
     Enhanced,
     Message,
@@ -963,6 +963,43 @@ async def test_only_good_news_moves():
     nexon = _Nexon()
     nexon.lost = "A06"
     assert (await _enhance(_enhanced(), nexon=nexon)).files[0][0] == "news-main.png"
+
+
+# ── 레전드리가 몇 번 만인지 (#306) ─────────────────────────────────────────
+
+CHEER = "초록빛이 반짝반짝해요. 축하해요!"
+
+
+@pytest.mark.parametrize(
+    ("rolls", "second", "tries"),
+    [
+        (Rolls(43, True), "유니크에서 43번 만에 올렸어요", "43번 만에"),
+        (Rolls(1, True), "유니크에서 한 번에 올렸어요", "한 번에"),
+        (Rolls(1234, True), "유니크에서 1,234번 만에 올렸어요", "1,234번 만에"),
+        # 시작을 모르면 `만에` 라고 하지 않는다. 카드의 자리와 묶음의 줄도 비운다
+        (Rolls(43, False), "최근 7일 기록에서 43번 돌린 끝에 올렸어요", ""),
+        (Rolls(1, False), CHEER, ""),
+        (None, CHEER, ""),
+    ],
+)
+async def test_how_many_rolls_it_took(monkeypatch, rolls, second, tries):
+    drawn = []
+    render = messages.render_legend
+
+    def legend(*args, **kwargs):
+        drawn.append(kwargs["tries"])
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(messages, "render_legend", legend)
+    news = replace(LEGEND, feat=replace(LEGEND.feat, rolls=rolls))
+    item = "아케인셰이드 완드\u00a0·\u00a0잠재"
+    message = await _enhance(news)
+    assert message.title == "하늘 님이 레전드리를 띄웠어요"
+    assert message.lines == (item, second)
+    line = f"**레전드리** 하늘 님 {item}" + (f"\u00a0·\u00a0{tries}" if tries else "")
+    assert (await _enhance(_enhanced(), news)).lines[-1] == line
+    assert (await _enhance(news, _enhanced(), overnight=True)).lines[0] == line
+    assert drawn == [tries, tries]  # 카드가 되는 것은 맨 앞 소식이다
 
 
 def test_three_cheers_take_turns_for_each_enhance_kind():
