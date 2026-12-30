@@ -510,7 +510,7 @@ async def test_the_news_job_calls_it_and_goes_on(monkeypatch):
     async def last_daily(sf):
         return None
 
-    monkeypatch.setattr(notice, "_here", notice._Process(started=0.0))
+    monkeypatch.setattr(notice, "_here", notice._Process(started=-86400.0))
     monkeypatch.setattr(notice, "_check", lambda *a: note("안내"))
     monkeypatch.setattr(broadcast, "_remove_boards", lambda *a: note("현황판"))
     monkeypatch.setattr(broadcast, "collect", lambda *a: note("소식", []))
