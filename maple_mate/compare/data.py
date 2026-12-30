@@ -17,6 +17,7 @@ from weakref import WeakValueDictionary
 import discord
 
 from ..bot import status, texts
+from ..bot.embeds import Mate
 from ..bot.status import Missing
 from ..character.item import Worn, choose_worn
 from ..character.service import fetch_best_power
@@ -75,7 +76,8 @@ class Nothing(Exception):
     def notice(self) -> Notice:
         ctx = self.ctx
         me = [p for p in ctx.players if p.discord_user_id == ctx.me and ctx.shows(p)]
-        return Notice(status.empty(self.text), cast=me, retry=True)
+        embed = status.empty(self.text, mate=Mate.HELLO)
+        return Notice(embed, cast=me, retry=True)
 
 
 @dataclass(frozen=True)

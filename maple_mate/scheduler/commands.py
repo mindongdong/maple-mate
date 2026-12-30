@@ -25,6 +25,7 @@ from ..notification.dm import (
     RESUME_COOLDOWN,
     RESUME_ID,
     Delivery,
+    dm_failed,
     resume,
     resume_answer,
 )
@@ -148,7 +149,7 @@ async def _send_to_dm(
     try:
         message = await interaction.user.send(**screen.send())
     except discord.Forbidden:
-        return Screen(status.error(texts.SCHEDULER_DM_FAILED), [_retry(again)])
+        return Screen(dm_failed(), [_retry(again)])
     url = f"https://discord.com/channels/@me/{message.channel.id}"
     link = discord.ui.Button(label=texts.SCHEDULER_GO_TO_DM, url=url)
     return Screen(status.empty(texts.SCHEDULER_SENT), [link])

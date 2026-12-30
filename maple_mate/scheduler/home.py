@@ -11,14 +11,14 @@ from datetime import datetime
 import discord
 
 from ..bot import status, texts
-from ..bot.embeds import append_source, format_footer, make_embed
+from ..bot.embeds import Mate, append_source, format_footer, make_embed
 from ..bot.names import safe_name, with_topic
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..notification.dm import resume_button
 from ..notification.service import dm_stopped
-from ..onboarding.key_notice import KEY_ID, again_button, dead_key, how_button
+from ..onboarding.key_notice import KEY_ID, dead_key, dead_key_buttons, how_button
 from ..onboarding.start import OPEN_ID as RELOAD_ID
 from ..registration.key_state import KeyState, key_state
 from ..registration.service import has_personal_key
@@ -99,7 +99,8 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         _key, wanted = got.source
         if not wanted:
             return _no_characters()
-        return Screen(status.empty(texts.SCHEDULER_EMPTY), [refresh, to_settings])
+        embed = status.empty(texts.SCHEDULER_EMPTY, mate=Mate.HELLO)
+        return Screen(embed, [refresh, to_settings])
 
     emotions = {row.ocid: emotion(row) for row in rows}
     faces = await fetch.faces(deps, got, emotions)
@@ -129,7 +130,8 @@ async def _outage(
     """새로 받은 것으로 그릴 캐릭터가 없다. 오늘 받아 둔 값이 있으면 그 값의 카드, 없으면 오류."""
     rows = service.home_rows(((c.ocid, c.homework) for c in got.last), excluded)
     if not rows:
-        return Screen(status.error(texts.SCHEDULER_UNAVAILABLE), buttons, outage=True)
+        embed = status.error(texts.SCHEDULER_UNAVAILABLE, mate=Mate.SLEEP)
+        return Screen(embed, buttons, outage=True)
     emotions = {row.ocid: emotion(row) for row in rows}
     oldest = min(c.at for c in got.last if c.ocid in emotions)
     badge = texts.SCHEDULER_STALE.format(time=f"{oldest:%H:%M}")
@@ -200,13 +202,15 @@ def notice(text: str, at: datetime) -> discord.Embed:
 async def no_key(deps: Deps, user_id: int) -> Screen:
     """쓸 수 있는 키가 없는 사람. 무효가 된 키면 다시 등록하는 길을, 키가 없으면 시작 화면을 보여 준다."""
     if await key_state(deps.session_factory, user_id) is KeyState.INVALID:
-        return Screen(dead_key(), [again_button(), how_button()])
+        return Screen(dead_key(), dead_key_buttons())
     return start()
 
 
 def start() -> Screen:
     """키가 없는 사람의 첫 화면. 입력창과 그 뒤는 `onboarding/start.py` 가 잇는다."""
-    embed = make_embed(texts.SCHEDULER_START_TITLE, texts.SCHEDULER_START)
+    embed = make_embed(
+        texts.SCHEDULER_START_TITLE, texts.SCHEDULER_START, mate=Mate.HELLO
+    )
     key = button(texts.SCHEDULER_START_KEY, KEY_ID, primary=True)
     return Screen(embed, [key, how_button()])
 
@@ -215,4 +219,5 @@ def _no_characters() -> Screen:
     """키는 있는데 저장된 캐릭터가 없다. 시작하기의 `캐릭터 없음` 과 같다."""
     reload = button(texts.START_RELOAD, RELOAD_ID, primary=True)
     other = button(texts.START_OTHER_KEY, KEY_ID)
-    return Screen(status.empty(texts.START_NO_CHARACTER), [reload, other])
+    embed = status.empty(texts.START_NO_CHARACTER, mate=Mate.HELLO)
+    return Screen(embed, [reload, other])

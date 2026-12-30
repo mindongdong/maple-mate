@@ -19,7 +19,7 @@ import discord
 from discord import app_commands
 
 from ..bot import cooldowns, status, texts
-from ..bot.embeds import make_embed
+from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import limits
@@ -36,7 +36,13 @@ from ..notification.dm import (
     resume_answer,
     resume_button,
 )
-from ..onboarding.key_notice import KEY_ID, again_button, dead_key, show_merge_notice
+from ..onboarding.key_notice import (
+    KEY_ID,
+    again_button,
+    dead_key,
+    dead_key_buttons,
+    show_merge_notice,
+)
 from ..onboarding.start import (
     OPEN_ID,
     SETTINGS_ID,
@@ -141,9 +147,9 @@ _KEY_STATES = {
 def _needs_key(state: KeyState, text: str, back: str = HOME_ID, *, in_dm: bool) -> dict:
     """쓸 수 있는 키가 없어 열 수 없는 칸. text = 키를 등록한 적이 없는 사람에게 하는 말."""
     if state is KeyState.INVALID:
-        return _screen(dead_key(), [again_button(), _back(back)])
+        return _screen(dead_key(), [*dead_key_buttons(), _back(back)])
     start = _button(texts.ME_KEY_REGISTER, KEY_ID) if in_dm else start_button()
-    return _screen(status.empty(text), [start, _back(back)])
+    return _screen(status.empty(text, mate=Mate.HELLO), [start, _back(back)])
 
 
 # ── 내 설정 ─────────────────────────────────────────────────────────────────
@@ -166,7 +172,7 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
     state = await key_state(sf, me)
     on = await _alerts_on(deps, me)
 
-    character = texts.ME_CHARACTER_NONE
+    character = _rows((texts.ME_CHARACTER, texts.ME_CHARACTER_NONE))
     if mine:
         top = next(c for c in mine if c.is_representative)
         name = f"{safe_name(top.nickname)}{_level(top)}"
@@ -176,12 +182,12 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
         ready = state is KeyState.READY
         joined = texts.ME_JOIN_SUMMARY if ready else texts.ME_JOIN_SUMMARY_PAUSED
     alerts_on = [label for kind, label in texts.ME_ALERTS.items() if on[kind]]
-    text = _rows(
-        (texts.ME_CHARACTER, character),
-        (texts.ME_JOIN, joined),
+    rows = _rows(  # 아래 버튼과 같은 차례
         (texts.ME_ALERT, ", ".join(alerts_on) or texts.ME_OFF),
+        (texts.ME_JOIN, joined),
         (texts.ME_KEY, _KEY_STATES[state]),
     )
+    text = f"{character}\n\n{rows}"
     buttons = [
         _grey(texts.ME_CHARACTER, CHARACTER_ID),
         _grey(texts.ME_ALERT, ALERT_ID),
@@ -295,7 +301,8 @@ async def characters(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
         if state is not KeyState.READY:
             return _needs_key(state, texts.ME_CHARACTER_NO_KEY, in_dm=in_dm)
         again = start_button(texts.START_RELOAD)
-        return _screen(status.empty(texts.ME_CHARACTER_EMPTY), [again, _back()])
+        embed = status.empty(texts.ME_CHARACTER_EMPTY, mate=Mate.HELLO)
+        return _screen(embed, [again, _back()])
     mine = [c for c in everyone if not c.excluded]
     items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
     if mine and not in_dm:

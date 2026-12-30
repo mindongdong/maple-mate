@@ -9,7 +9,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
+from enum import Enum
 
 import discord
 
@@ -22,6 +24,19 @@ BRAND_COLOR = discord.Color.from_rgb(*COLOR["accent"])
 # 넥슨 이용약관 제6조④: 결과데이터 출처 표시 의무. 데이터 임베드 푸터에만 덧붙인다
 # (운영요약·에러·검증·등록결과 등 넥슨 결과데이터가 아닌 임베드에는 적용하지 않음).
 DATA_SOURCE = "NEXON Open API"
+
+
+class Mate(Enum):
+    """안내 화면의 마스코트. 어느 화면에 어느 표정인지는 `DESIGN.md` 의 마스코트 표가 정한다.
+
+    사이트에 올린 그림이라 화면을 고칠 때마다 파일을 다시 올리지 않는다. 주소를 못 열어도 글과 버튼은
+    그대로다. 그리는 코드는 `scripts/mascot_faces.py`.
+    """
+
+    HELLO = "https://maplemate.site/mascot/hello.png"  # 인사
+    CHEER = "https://maplemate.site/mascot/cheer.png"  # 축하
+    SLEEP = "https://maplemate.site/mascot/sleep.png"  # 잠듦
+    STUCK = "https://maplemate.site/mascot/stuck.png"  # 곤란
 
 
 def append_source(footer: str | None) -> str:
@@ -54,13 +69,22 @@ def make_embed(
     *,
     color: discord.Color = BRAND_COLOR,
     footer: str | None = None,
+    parts: Iterable[tuple[str, str]] = (),
+    mate: Mate | None = None,
 ) -> discord.Embed:
-    """프로젝트 공통 스타일 임베드. 설명의 `/명령` 은 누르는 명령 링크로 바뀐다(ADR-0026)."""
+    """프로젝트 공통 스타일 임베드. 설명의 `/명령` 은 누르는 명령 링크로 바뀐다(ADR-0026).
+
+    parts = 설명 아래에 나눠 읽을 (작은 제목, 글). mate = 오른쪽 위의 마스코트.
+    """
     if description:
         description = link_commands(description)
     embed = discord.Embed(title=title, description=description, color=color)
     if footer:
         embed.set_footer(text=footer)
+    for name, value in parts:
+        embed.add_field(name=name, value=value, inline=False)
+    if mate:
+        embed.set_thumbnail(url=mate.value)
     return embed
 
 

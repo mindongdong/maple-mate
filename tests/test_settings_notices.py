@@ -11,6 +11,7 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.dm import Delivery
+from maple_mate.bot.embeds import Mate
 from maple_mate.compare import commands
 from maple_mate.nexon.client import KST
 from maple_mate.notification import dm
@@ -70,6 +71,7 @@ async def _compare(server, user_id=1, *, manager=False) -> list[tuple[str, dict]
     after = [kwargs for _, kwargs in click.log[3:]]
     assert all(kwargs["ephemeral"] is True for kwargs in after)
     assert all(k["embed"].color == discord.Color.red() for k in after)
+    assert all(k["embed"].thumbnail.url == Mate.STUCK.value for k in after)
     return [(k["embed"].description, custom_ids(k)) for k in after]
 
 
@@ -176,7 +178,10 @@ async def test_turning_the_alerts_back_on(account):
 @pytest.mark.parametrize(
     ("delivery", "text"),
     [
-        (Delivery.BLOCKED, texts.SCHEDULER_DM_FAILED),
+        (
+            Delivery.BLOCKED,
+            f"{texts.SCHEDULER_DM_FAILED_TITLE}\n{texts.SCHEDULER_DM_FAILED}",
+        ),
         (Delivery.FAILED, texts.BROKEN),
     ],
 )
@@ -253,7 +258,7 @@ async def test_the_reason_comes_before_turning_the_alert_on(stopped, press):
 async def test_a_dm_that_is_still_closed_can_be_tried_again(stopped, press):
     stopped.delivery = Delivery.BLOCKED
     screen = _changed(await press(dm.RESUME_ID))
-    assert screen["embed"].description == texts.SCHEDULER_DM_FAILED
+    assert screen["embed"].title == texts.SCHEDULER_DM_FAILED_TITLE
     buttons = [("다시 시도", "mm:me:alert:resume"), ("스케줄러로", "mm:sch:home")]
     assert _items(screen)[1] == buttons
 

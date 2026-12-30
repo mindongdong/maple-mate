@@ -6,6 +6,7 @@ import discord
 import pytest
 
 from maple_mate.bot import status
+from maple_mate.bot.embeds import Mate
 from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.bot.tokens import COLOR
 
@@ -23,6 +24,14 @@ def test_screens_show_one_text_with_their_color(screen, color):
     assert embed.description == "지금은 넥슨 점검 중이라 새로 불러올 수 없어요"
     assert embed.color.to_rgb() == color
     assert embed.title is None and embed.footer.text is None
+    assert embed.thumbnail.url is None
+
+
+@pytest.mark.parametrize("mate", Mate)
+@pytest.mark.parametrize("screen", [status.empty, status.error])
+def test_the_mascot_is_a_small_picture_beside_the_text(screen, mate):
+    embed = screen("지금은 넥슨에서 기록을 불러올 수 없어요", mate=mate)
+    assert embed.thumbnail.url == mate.value and embed.image.url is None
 
 
 def test_loading_has_the_moving_mate():

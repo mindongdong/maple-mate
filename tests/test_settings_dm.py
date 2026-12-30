@@ -256,7 +256,11 @@ async def test_the_menu_holds_the_top_twenty_five(mine):
     ("key", "text", "buttons"),
     [
         (NO_KEY, texts.ME_CHARACTER_NO_KEY, KEY_BUTTON),
-        (DEAD_KEY, texts.KEY_DEAD, {"키 다시 등록": "mm:start:key"}),
+        (
+            DEAD_KEY,
+            f"{texts.KEY_DEAD_TITLE}\n{texts.KEY_DEAD_GUIDE}",
+            {"키 다시 등록": "mm:start:key", "키 발급 방법": None},
+        ),
         (
             KeyInfo(KeyState.READY),
             texts.ME_CHARACTER_EMPTY,

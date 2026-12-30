@@ -13,6 +13,7 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT
+from maple_mate.bot.embeds import Mate
 from maple_mate.nexon.client import KST
 from maple_mate.onboarding import start
 from maple_mate.scheduler import fetch, home
@@ -199,6 +200,24 @@ async def test_the_table_and_the_screens_agree(
         assert set(re.findall(r"`(.+?)`", look)) <= set(_words(mine))
 
 
+@pytest.mark.parametrize(
+    ("situation", "mate"),
+    [
+        ("키 미등록", Mate.HELLO),
+        ("인게임 스케줄러에 등록한 것이 없음", Mate.HELLO),
+        ("키 무효", Mate.STUCK),
+        ("`DM에서 스케줄러 열기` 실패", Mate.STUCK),
+        ("넥슨 장애·점검, 오늘 받은 값 없음", Mate.SLEEP),
+        ("넥슨 장애·점검, 오늘 받은 값 있음", None),  # 카드가 이미 크다
+        ("일부 캐릭터를 불러오지 못함", None),
+    ],
+)
+async def test_the_mascot_tells_the_situation(mine, press, clock, situation, mate):
+    make, _ = _SITUATIONS[situation]
+    embed = (await make(mine, press, clock))["embed"]
+    assert embed.thumbnail.url == (mate and mate.value)
+
+
 # ── 키 무효 ─────────────────────────────────────────────────────────────────
 
 
@@ -206,7 +225,7 @@ async def test_the_table_and_the_screens_agree(
 async def test_a_dead_key_does_not_ask_nexon(mine, press, custom_id):
     mine.invalid = True
     screen = _changed(await press(custom_id, value="bean"))
-    assert screen["embed"].description == texts.KEY_DEAD
+    assert screen["embed"].title == texts.KEY_DEAD_TITLE
     assert screen["attachments"] == [] and mine.nexon.calls == []
 
 
@@ -218,7 +237,7 @@ async def test_a_key_that_dies_while_asking_is_not_an_outage(mine, press, clock,
         clock(21, 4)
     mine.nexon.answers["star"] = error("OPENAPI00005")
     screen = _changed(await press())
-    assert screen["embed"].description == texts.KEY_DEAD
+    assert screen["embed"].title == texts.KEY_DEAD_TITLE
     assert _items(screen)[1][0] == ("키 다시 등록", "mm:start:key")
 
 

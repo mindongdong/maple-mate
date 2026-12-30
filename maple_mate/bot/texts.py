@@ -22,15 +22,18 @@ KEY_PLACEHOLDER = "넥슨 Open API에서 발급한 키를 붙여 넣어 주세�
 START = "시작하기"
 START_LOADING = "캐릭터를 불러오고 있어요"
 START_KEY_TITLE = "API 키를 한 번만 등록해 주세요"
-START_KEY_GUIDE = (
-    "캐릭터는 제가 알아서 불러오고 계속 갱신할게요\n\n"
-    "1. openapi.nexon.com에 로그인\n"
-    "2. 애플리케이션 등록 (서비스 단계)\n"
-    "3. 마이 페이지에서 API 키 복사\n"
-    "4. 아래 버튼을 눌러 붙여 넣기"
-)
+START_KEY_GUIDE = "캐릭터는 제가 알아서 불러오고 계속 갱신할게요"
 START_KEY_INPUT = "API 키 입력"
-START_KEY_SITE = "키 발급하러 가기"
+START_KEY_STEPS = (  # (작은 제목, 글)
+    (
+        "넥슨 사이트에서 키 발급",
+        "1. openapi.nexon.com에 로그인\n"
+        "2. 애플리케이션 등록 (서비스 단계)\n"
+        "3. 마이 페이지에서 API 키 복사\n\n"
+        "등록할 때 적을 내용은 키 발급 방법에 있어요",
+    ),
+    ("여기에 붙여 넣기", f"4. 복사한 키를 `{START_KEY_INPUT}`에 붙여 넣기"),
+)
 START_KEY_MODAL = "API 키 등록"
 START_KEY_LABEL = "넥슨 개인 API 키"
 START_KEY_SAFE = "키는 암호화해서 보관하고, 채널에 남지 않아요"
@@ -45,9 +48,23 @@ START_NO_CHARACTER = "이 키의 계정에는 아직 메이플 캐릭터가 없�
 START_RELOAD = "다시 불러오기"
 START_OTHER_KEY = "다른 키 입력"
 START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"
-START_CONSENT = (
-    "참여한 친구에게 내 캐릭터가 보이고, 나도 친구를 볼 수 있어요."
-    " 강화 성공과 파괴도 올라가고, 내 설정에서 끌 수 있어요"
+START_CONSENT = "채널에 올라오는 카드와 소식은 참여하지 않은 사람도 볼 수 있어요"
+# (작은 제목, 글). 채널에 새로 나오는 것이 생기면 처리방침의 `밖으로 나가는 것` 과 함께 고친다
+START_CONSENT_PARTS = (
+    (
+        "비교",
+        "카드에 내 별명과 대표 캐릭터가 나오고, 나도 친구를 볼 수 있어요\n"
+        "레벨과 경험치, 전투력, 장비(별·추옵·작·잠재), 계정 전체의 최근 7일 강화 운(스타포스)을 비교해요",
+    ),
+    (
+        "소식",
+        "참여 인사, 순위가 바뀐 순간, 레벨업과 업적, 강화 성공과 파괴를 알려요\n"
+        "강화는 대표가 아닌 캐릭터도 나오고, 레전드리는 몇 번 만에 띄웠는지도 알려요",
+    ),
+    (
+        "끄기",
+        "강화 성공과 파괴 소식은 내 설정에서 끌 수 있고, 꺼도 강화 운에는 그대로 나와요",
+    ),
 )
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
 START_TOP_LEVELS = "레벨이 높은 캐릭터부터 가져왔어요"
@@ -58,10 +75,9 @@ START_LATER_NOTICE = "키와 캐릭터는 저장했어요. 참여는 언제든 �
 # ── 키 안내 (#109) ──────────────────────────────────────────────────────────
 
 KEY_DEAD_TITLE = "API 키가 더는 동작하지 않아요"
-KEY_DEAD = f"{KEY_DEAD_TITLE}. 새 키를 넣으면 설정과 참여가 그대로 돌아와요"
-KEY_DEAD_DM = (
-    "새 키를 넣으면 설정과 참여가 그대로 돌아와요\n그동안 스케줄러 알림은 쉬어요"
-)
+KEY_DEAD_GUIDE = "새 키를 넣으면 설정과 참여가 그대로 돌아와요"
+KEY_DEAD = f"{KEY_DEAD_TITLE}. {KEY_DEAD_GUIDE}"
+KEY_DEAD_DM = f"{KEY_DEAD_GUIDE}\n그동안 스케줄러 알림은 쉬어요"
 KEY_AGAIN = "키 다시 등록"
 KEY_HOW = "키 발급 방법"
 KEY_MERGED_TITLE = "API 키를 하나로 모았어요"
@@ -118,7 +134,7 @@ ME_ON = "켜짐"
 ME_OFF = "꺼짐"
 
 ME_CHARACTER = "캐릭터"
-ME_CHARACTER_SUMMARY = "대표 {name}, 모두 {count}개"
+ME_CHARACTER_SUMMARY = "**{name}**\n대표 캐릭터 · 모두 {count}개"
 ME_CHARACTER_NONE = "없음"
 ME_CHARACTER_NOTE = "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
 # 봇 DM 의 설정에서 (#184)
@@ -160,10 +176,13 @@ ME_ALERT_SHOW_NOTE = (
 ME_ALERT_NEEDS_KEY = "스케줄러 알림은 API 키가 있어야 받을 수 있어요"
 
 ME_JOIN = "참여"
-ME_JOIN_SUMMARY = "이 서버에서 참여 중"
-ME_JOIN_SUMMARY_PAUSED = "이 서버에서 쉬는 중"
+ME_JOIN_SUMMARY = "참여 중"
+ME_JOIN_SUMMARY_PAUSED = "쉬는 중"
 ME_JOIN_SUMMARY_NONE = "참여 전"
-ME_JOINED = "이 서버의 비교와 소식에 참여하고 있어요"
+ME_JOINED = (
+    "이 서버의 비교와 소식에 참여하고 있어요\n"
+    "강화 소식과 파괴 소식을 꺼도 강화 운 순위에는 나와요"
+)
 ME_JOIN_PAUSED = (
     "쓸 수 있는 API 키가 없어 지금은 비교와 소식에 나오지 않아요."
     " 키를 등록하면 참여가 그대로 돌아와요"
@@ -291,8 +310,8 @@ SCHEDULER_SETTINGS = "설정"
 SCHEDULER_BACK = "스케줄러로"
 SCHEDULER_SENT = "DM으로 스케줄러를 보냈어요"
 SCHEDULER_GO_TO_DM = "DM으로 가기"
+SCHEDULER_DM_FAILED_TITLE = "DM을 보낼 수 없어요"
 SCHEDULER_DM_FAILED = (
-    "DM을 보낼 수 없어요\n"
     "디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
     "메이트와의 DM에서 /스케줄러를 입력해 주세요"
 )

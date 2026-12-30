@@ -19,7 +19,7 @@ import discord
 
 from ..bot import status, texts
 from ..bot.cooldowns import cooldown_embed
-from ..bot.embeds import append_source, format_footer
+from ..bot.embeds import Mate, append_source, format_footer
 from ..metrics import service as metrics
 from ..nexon.client import KST
 from . import data, ids, item, limits, rank, solo
@@ -140,7 +140,7 @@ async def _drawn(interaction: discord.Interaction, draw: Draw) -> Screen | Notic
     except limits.TooSoon as exc:
         return Notice(cooldown_embed(exc.retry_after), retry=True)
     except data.Unavailable as exc:
-        return Notice(status.error(exc.text), retry=True)
+        return Notice(status.error(exc.text, mate=Mate.SLEEP), retry=True)
     except data.Nothing as exc:
         return replace(exc.notice, buttons=buttons(exc.ctx, exc.notice))
     except Exception:

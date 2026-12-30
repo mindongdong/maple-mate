@@ -11,6 +11,7 @@ from datetime import date, datetime
 import discord
 
 from ..bot import status, texts
+from ..bot.embeds import Mate
 from ..dependencies import Deps
 from ..news import service as news
 from ..nexon.client import KST
@@ -50,7 +51,7 @@ async def _tell(
         del _told[old]
     if who in _told:
         return
-    screen = _screen(status.error(text), [button])
+    screen = _screen(status.error(text, mate=Mate.STUCK), [button])
     await interaction.followup.send(
         embed=screen["embed"], view=screen["view"], ephemeral=True
     )

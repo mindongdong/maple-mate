@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from maple_mate.bot.embeds import Mate
 from scripts.card_gallery import SAMPLES, compare, snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -194,8 +195,21 @@ def test_the_bot_links_to_real_pages():
     found = []
     for path in (ROOT / "maple_mate").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        found += re.findall(r"https://maplemate\.site(/[\w-]*)(?:#([\w-]+))?", text)
+        found += re.findall(r"https://maplemate\.site(/[\w/.-]*)(?:#([\w-]+))?", text)
     assert found
     for page, anchor in found:
+        if Path(page).suffix:  # 쪽이 아니라 그림이다
+            assert (SITE / "public" / page[1:]).is_file(), page
+            continue
         assert page in PAGES, page
         assert not anchor or anchor in _ids(page), (page, anchor)
+
+
+def test_every_face_of_the_mascot_is_a_small_file():
+    """안내 화면의 썸네일. 주소는 봇의 `Mate`, 그리는 코드는 `scripts/mascot_faces.py`."""
+    faces = {path.name: path for path in (SITE / "public/mascot").iterdir()}
+    assert {*faces} == {mate.value.rpartition("/")[2] for mate in Mate}
+    for path in faces.values():
+        with Image.open(path) as image:
+            assert image.size == (256, 256) and image.mode == "RGBA"
+        assert path.stat().st_size < 80_000

@@ -11,6 +11,7 @@ import discord
 
 from ..bot import cooldowns, status, texts
 from ..bot.dm import Delivery, deliver
+from ..bot.embeds import Mate
 from . import service
 from .service import SessionFactory
 
@@ -62,5 +63,13 @@ def resume_answer(delivery: Delivery) -> discord.Embed:
     """`알림 다시 켜기` 를 누른 사람에게 하는 말."""
     if delivery is Delivery.SENT:
         return status.empty(texts.ALERT_RESUMED)
-    blocked = delivery in (Delivery.BLOCKED, Delivery.APART)
-    return status.error(texts.SCHEDULER_DM_FAILED if blocked else texts.BROKEN)
+    if delivery in (Delivery.BLOCKED, Delivery.APART):
+        return dm_failed()
+    return status.error(texts.BROKEN)
+
+
+def dm_failed() -> discord.Embed:
+    """DM 을 보낼 수 없는 까닭과 푸는 방법."""
+    embed = status.error(texts.SCHEDULER_DM_FAILED, mate=Mate.STUCK)
+    embed.title = texts.SCHEDULER_DM_FAILED_TITLE
+    return embed
