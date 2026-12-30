@@ -11,14 +11,15 @@ import logging
 import random
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from itertools import batched
 
 import discord
 
 from ..bot import texts
-from ..bot.canvas import SIZE_TITLE, Canvas, load_character
-from ..bot.daily_card import MAX_STARS, Star, render_daily
+from ..bot.canvas import Canvas, load_character
+from ..bot.daily_card import FRIEND, MAX_STARS, Deed, Star, render_daily
 from ..bot.embeds import append_source, format_footer, make_embed
 from ..bot.enhance_card import (
     EnhanceStar,
@@ -35,7 +36,7 @@ from ..compare.ids import compare_id, gear_id
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
 from . import enhance
-from .daily import INSTANT, POWER_OVERTAKE, Feat
+from .daily import INSTANT, KINDS, POWER_OVERTAKE, Feat
 from .enhance import FeatKind
 from .rules import Entry, Event, Kind, ranking
 from .service import Current
@@ -45,8 +46,6 @@ log = logging.getLogger(__name__)
 MAX_EVENTS = 5  # 한 메시지에 담는 소식 수. 넘치면 '외 N건'
 _MAX_DAILY_NAMES = 5  # 일일 소식의 글에 적는 사람 수. 넘치면 '외 N명'
 _MAX_FEATS = 3  # 일일 소식에서 한 사람에 적는 일. 넘치면 '외 N건'
-# 카드에 적는 상대 이름의 폭. 이름을 먼저 줄여야 뒤의 '님을 역전' 이 잘리지 않는다
-_FRIEND_WIDTH = 120
 _TITLE_LIMIT = 256  # 임베드 제목의 한도. 본문의 첫 줄도 같이 자른다
 _CONTENT_LIMIT = 2000
 
@@ -452,52 +451,90 @@ class Person:
     # 전투력 역전과 넘친 순위 소식의 상대: ocid → (서버 별명, 캐릭터)
     friends: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
-    def labels(self, *, drawn: bool = False) -> tuple[list[str], str]:
-        """(한 일을 적은 글, 다 적지 못했으면 "외 1건"). 같은 글은 한 번만 적고 센다. drawn = 카드에 그릴 글."""
-        counts = Counter(self._label(feat, drawn) for feat in self.feats)
+    def deeds(self, *, drawn: bool = False) -> tuple[list[Deed], int]:
+        """(한 일, 다 담지 못한 일의 수). 같은 일은 한 번만 적고 센다. drawn = 카드에 그릴 것."""
+        counts = Counter(self._deed(feat, drawn) for feat in self.feats)
         shown = [
-            text if count == 1 else texts.DAILY_TIMES.format(feat=text, count=count)
-            for text, count in list(counts.items())[:_MAX_FEATS]
+            deed
+            if count == 1
+            else replace(
+                deed,
+                text=texts.DAILY_TIMES.format(feat=deed.text, count=count),
+                count=count,
+            )
+            for deed, count in list(counts.items())[:_MAX_FEATS]
         ]
-        rest = sum(list(counts.values())[_MAX_FEATS:])
-        return shown, texts.DAILY_FEATS_REST.format(count=rest) if rest else ""
+        return shown, sum(list(counts.values())[_MAX_FEATS:])
 
     def line(self) -> str:
         """한 일을 한 줄로."""
-        shown, rest = self.labels()
-        return " · ".join([*shown, rest] if rest else shown)
+        shown, rest = self.deeds()
+        done = [str(deed) for deed in shown]
+        if rest:
+            done.append(texts.DAILY_FEATS_REST.format(count=rest))
+        return " · ".join(done)
 
-    def _label(self, feat: Feat, drawn: bool) -> str:
-        if feat.kind not in _RACES:
-            return _FEATS[feat.kind](feat.value)
-        return _RACES[feat.kind].format(who=self.who(feat, drawn=drawn))
+    def _deed(self, feat: Feat, drawn: bool) -> Deed:
+        if feat.kind in _RACES:
+            who = _who(feat, FRIEND)
+            passed = feat.kind == POWER_OVERTAKE
+            return Deed(
+                _RACES[feat.kind].format(who=who),
+                self._friend(feat, drawn),
+                brief=texts.DAILY_POWER_BRIEF.format(who=who) if passed else "",
+            )
+        return Deed(
+            _FEATS[feat.kind](feat.value),
+            reached=feat.kind in KINDS,
+            level=feat.value if feat.kind == "level" else 0,
+        )
 
-    def who(self, feat: Feat, *, drawn: bool = False) -> str:
-        """상대를 적은 글: "서준 님", "서준 님 외 1명"."""
+    def _friend(self, feat: Feat, drawn: bool) -> str:
         name, nickname = self.friends[feat.others[0]]
-        if drawn:
-            canvas = Canvas(1, 1)
-            name = canvas.printable(name) or nickname
-            name = canvas.fit(name, SIZE_TITLE, True, _FRIEND_WIDTH)
-        else:
-            name = safe_name(name)
-        rest = len(feat.others) - 1
-        who = texts.DAILY_WHO_MORE if rest else texts.DAILY_WHO
-        return who.format(name=name, count=rest)
+        return (Canvas(1, 1).printable(name) or nickname) if drawn else safe_name(name)
+
+    def who(self, feat: Feat) -> str:
+        """상대를 적은 글: "서준 님", "서준 님 외 1명"."""
+        return _who(feat, self._friend(feat, False))
+
+
+def _who(feat: Feat, name: str) -> str:
+    rest = len(feat.others) - 1
+    who = texts.DAILY_WHO_MORE if rest else texts.DAILY_WHO
+    return who.format(name=name, count=rest)
 
 
 async def _daily_card(
-    nexon: NexonClient, realm: Realm, people: Sequence[Person], *, rows: bool
+    nexon: NexonClient,
+    realm: Realm,
+    people: Sequence[Person],
+    *,
+    rows: bool,
+    motion: bool,
 ) -> bytes | None:
-    pose = _WINNER_JUMP if len(people) == 1 and not rows else _STAND_CHEER
-    images = await asyncio.gather(
-        *(pose_image(nexon, person.image_url, *pose) for person in people)
+    shown = people[:MAX_STARS]
+    # 네 명부터와 얼굴 줄은 움직이지 않는다
+    moves = motion and not rows and len(shown) <= 3
+    poses = (_STAND_CHEER, _WINNER_JUMP) if moves else (_STAND_CHEER,)
+    pictures = await asyncio.gather(
+        *(
+            pose_image(nexon, person.image_url, *pose)
+            for person in shown
+            for pose in poses
+        )
     )
     stars = []
-    for person, image in zip(people, images, strict=True):
-        feats, more = person.labels(drawn=True)
-        stars.append(Star(person.name, feats, image, person.nickname, more))
-    return await _render(render_daily, stars, badge=_badge(realm), rows=rows)
+    for person, images in zip(shown, batched(pictures, len(poses)), strict=True):
+        deeds, more = person.deeds(drawn=True)
+        stars.append(Star(person.name, person.nickname, deeds, *images, more=more))
+    return await _render(
+        render_daily,
+        stars,
+        total=len(people),
+        badge=_badge(realm),
+        rows=rows,
+        motion=motion,
+    )
 
 
 async def build_daily(
@@ -507,6 +544,7 @@ async def build_daily(
     now: datetime,
     *,
     place: int | None = None,
+    motion: bool = True,  # `Config.card_motion`. 끄면 움직이는 카드도 PNG 로
 ) -> Message:
     """새 기록을 세운 사람들 → 메시지 1개. place = 한 명이 한 가지를 이뤘을 때 친구 중 몇 번째인지.
 
@@ -549,9 +587,7 @@ async def build_daily(
             texts.DAILY_SPILLED_CHEERS if spilled else texts.DAILY_CHEERS
         )
 
-    # 전투력 역전은 상대 이름이 들어 길다. 전신 카드에는 다 들어가지 않아 얼굴 줄에 적는다
-    rows = spilled or POWER_OVERTAKE in kinds
-    card = await _daily_card(nexon, realm, people[:MAX_STARS], rows=rows)
+    card = await _daily_card(nexon, realm, people, rows=spilled, motion=motion)
     lines = [second]
     if card is None and (len(people) > 1 or spilled):
         form = texts.DAILY_SPILLED_LINE if spilled else texts.DAILY_LINE

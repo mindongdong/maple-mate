@@ -177,7 +177,9 @@ class Server:
             session_factory=None,
             combat_power_cache={},
             cipher=self.cipher,
-            config=SimpleNamespace(compare_warm=True, game_achievements=True),
+            config=SimpleNamespace(
+                compare_warm=True, game_achievements=True, card_motion=True
+            ),
         )
         self.asked: list[int] = []  # 개인 키를 읽은 유저
         self.errors: list[dict] = []  # error_log 에 남은 줄

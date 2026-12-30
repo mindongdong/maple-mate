@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 from maple_mate.bot.canvas import Canvas
+from maple_mate.bot.daily_card import Deed
 from maple_mate.bot.names import safe_name
 from maple_mate.character.motion import pose_url
 from maple_mate.compare.ids import gear_key
@@ -563,7 +564,8 @@ async def test_daily_text(people, place, expected):
     named = [_person("민지")] + [_person(f"친구{i}") for i in range(1, people)]
     message = await _daily(*named, place=place)
     assert _sent(message) == f"{expected}\n{AS_OF}"
-    assert message.files[0][0] == "news-main.png"
+    # 세 명까지는 한 번 움직인다
+    assert message.files[0][0] == f"news-main.{'gif' if people < 4 else 'png'}"
 
 
 async def test_daily_text_of_many_feats():
@@ -575,9 +577,9 @@ async def test_daily_text_of_many_feats():
 async def test_daily_card_gets_the_feats_and_the_pose(monkeypatch):
     drawn = []
 
-    def render(stars, *, badge, rows):
-        assert rows is False  # 인원수로 모양을 고른다
-        drawn.append((stars, badge))
+    def render(stars, *, total, badge, rows, motion):
+        assert rows is False and motion is True  # 인원수로 모양을 고른다
+        drawn.append((stars, total, badge))
         return b"PNG"
 
     monkeypatch.setattr(messages, "render_daily", render)
@@ -585,16 +587,53 @@ async def test_daily_card_gets_the_feats_and_the_pose(monkeypatch):
     people = [_person("🔥", *_MANY)] + [_person(f"친구{i}") for i in range(11)]
     await build_daily(nexon, Realm.CHALLENGERS, people[:1], NOW)
     await build_daily(nexon, Realm.MAIN, people, NOW)
-    (alone, badge), (many, none) = drawn
+    (alone, one, badge), (many, twelve, none) = drawn
     assert (badge, none) == ("챌린저스", None)
     [star] = alone
-    assert list(star.feats) == ["Lv.280", "전투력 5억", "유니온 9,000"]
-    assert (star.name, star.alt_name) == ("🔥", "단풍이")
-    assert len(many) == 10
-    # 한 사람에 그림 한 장. 혼자면 뛰고 여럿이면 서 있다. 카드에 없는 사람의 그림은 받지 않는다.
-    assert len(nexon.urls) == 11
-    assert "action=A06&emotion=E09&wmotion=W04" in nexon.urls[0]
-    assert all("action=A00&emotion=E09&wmotion=W04" in url for url in nexon.urls[1:])
+    assert star.deeds == [
+        Deed("Lv.280", reached=True, level=280),
+        Deed("전투력 5억", reached=True),
+        Deed("유니온 9,000", reached=True),
+    ]
+    assert (star.name, star.character) == ("🔥", "단풍이")
+    assert (len(many), one, twelve) == (10, 1, 12)
+    # 혼자면 서 있는 그림과 뛰는 그림, 얼굴 줄이면 서 있는 그림만. 카드에 없는 사람의 그림은 받지 않는다.
+    assert len(nexon.urls) == 12
+    assert "action=A06&emotion=E09&wmotion=W04" in nexon.urls[1]
+    assert all(
+        "action=A00&emotion=E09&wmotion=W04" in url
+        for url in nexon.urls[:1] + nexon.urls[2:]
+    )
+
+
+@pytest.mark.parametrize("people", [1, 3])
+async def test_daily_card_without_motion_is_a_still_picture(people):
+    nexon = _Nexon()
+    named = [_person(f"친구{i}") for i in range(people)]
+    message = await _daily(*named, nexon=nexon, motion=False)
+    assert message.files[0][0] == "news-main.png"
+    assert len(nexon.urls) == people and all("A00" in url for url in nexon.urls)
+
+
+async def test_each_of_three_gets_their_own_two_pictures(monkeypatch):
+    drawn = []
+
+    def render(stars, **kwargs):
+        drawn.extend((star.image, star.jump) for star in stars)
+        return b"PNG"
+
+    monkeypatch.setattr(messages, "render_daily", render)
+    nexon = _Nexon()
+
+    async def fetch_image(url, **_):
+        return url.encode()
+
+    nexon.fetch_image = fetch_image
+    people = [_person(f"친구{i}", url=f"https://img/{i}") for i in range(3)]
+    await _daily(*people, nexon=nexon)
+    for i, (still, jump) in enumerate(drawn):
+        assert still.startswith(b"https://img/%d?action=A00" % i)
+        assert jump.startswith(b"https://img/%d?action=A06" % i)
 
 
 async def test_daily_card_without_pictures_is_still_a_card():
@@ -689,19 +728,23 @@ def _busy(name="민지", *feats, **kwargs) -> Person:
 def test_spilled_labels(feats, expected):
     person = _busy("민지", *feats)
     assert person.line() == expected
-    drawn, rest = person.labels(drawn=True)
-    assert " · ".join([*drawn, rest] if rest else drawn) == expected
+    drawn, more = person.deeds(drawn=True)
+    rest = [f"외 {more}건"] if more else []
+    assert " · ".join([*map(str, drawn), *rest]) == expected
+    assert sum(deed.count for deed in drawn) + more == len(feats)
 
 
 def test_spilled_friend_names_on_the_card_and_in_text():
     ghost = _busy("민지", ("overtake", ("z",)))
-    assert ghost.labels(drawn=True) == (["예티 님을 역전"], "")
+    [deed], more = ghost.deeds(drawn=True)
+    assert (str(deed), more) == ("예티 님을 역전", 0)
     assert ghost.line() == "🔥🔥 님을 역전"
     friends = {"s": ("**<@1>**" + "가" * 24, "캐릭s")}
     rough = _busy("민지", ("overtake", ("s",)), friends=friends)
-    text, ([card], _) = rough.line(), rough.labels(drawn=True)
+    text, ([card], _) = rough.line(), rough.deeds(drawn=True)
     assert text.startswith(r"\*\*\<@1>\*\*")
-    assert card.startswith("**<@1") and card.endswith("… 님을 역전")
+    # 줄이는 것은 카드가 한다
+    assert str(card) == "**<@1>**" + "가" * 24 + " 님을 역전"
 
 
 @pytest.mark.parametrize(
@@ -723,7 +766,7 @@ async def test_spilled_text(people, second):
 async def test_spilled_card_is_always_rows(monkeypatch):
     drawn = []
 
-    def render(stars, *, badge, rows):
+    def render(stars, *, rows, **kwargs):
         drawn.append((stars, rows))
         return b"PNG"
 
@@ -732,8 +775,9 @@ async def test_spilled_card_is_always_rows(monkeypatch):
     person = _busy("민지", ("level", 288), ("destroy", 21), image_url="https://img/a")
     await _daily(person, nexon=nexon)
     [([star], rows)] = drawn
-    assert rows and list(star.feats) == ["Lv.288", "21성에서 파괴"]
-    assert "action=A00" in nexon.urls[0]  # 얼굴이 칸 가운데에 오게 서 있다
+    assert rows and list(map(str, star.deeds)) == ["Lv.288", "21성에서 파괴"]
+    [url] = nexon.urls
+    assert "action=A00" in url  # 얼굴이 칸 가운데에 오게 서 있다
 
 
 async def test_spilled_card_failure_falls_back_to_text(monkeypatch):
@@ -779,11 +823,11 @@ async def test_power_overtake_with_other_records():
     assert spilled.title == "친구 1명의 소식을 모았어요"
 
 
-async def test_power_overtake_card_is_rows(monkeypatch):
-    """상대 이름이 든 긴 글은 전신 카드에 다 들어가지 않는다."""
+async def test_power_overtake_card_is_chosen_by_people(monkeypatch):
+    """긴 글은 카드가 줄이므로 다른 기록처럼 전신 카드다(#301)."""
     drawn = []
 
-    def render(stars, *, badge, rows):
+    def render(stars, *, rows, **kwargs):
         drawn.append((stars, rows))
         return b"PNG"
 
@@ -791,10 +835,12 @@ async def test_power_overtake_card_is_rows(monkeypatch):
     await _daily(_passed("s"))
     await _daily(_passed("s", "d"), _person("하늘"))
     [([alone], one), ([first, second], two)] = drawn
-    assert one and two
-    assert list(alone.feats) == ["전투력으로 서준 님을 역전"]
-    assert list(first.feats) == ["전투력으로 서준 님 외 1명을 역전"]
-    assert list(second.feats) == ["Lv.288"]
+    assert not one and not two
+    assert alone.deeds == [
+        Deed("전투력으로 {name} 님을 역전", "서준", brief="전투력 {name} 님을 역전")
+    ]
+    assert list(map(str, first.deeds)) == ["전투력으로 서준 님 외 1명을 역전"]
+    assert list(map(str, second.deeds)) == ["Lv.288"]
 
 
 async def test_power_overtake_without_a_card(monkeypatch):

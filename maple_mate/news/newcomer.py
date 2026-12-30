@@ -1,18 +1,22 @@
 """새 친구 환영 (#175) — 그 서버에 처음 참여한 사람을 소식 채널에 알린다.
 
 봇이 초대된 직후의 환영 메시지(`onboarding/welcome.py`)와 다르다. 환영은 서버마다 한 사람에 한 번이고,
-참여자가 둘이 되는 순간에는 `/비교` 의 두 사람 카드를 서버마다 한 번 붙인다.
+참여자가 둘이 되는 순간에는 `/비교` 의 두 사람 카드를 서버마다 한 번 붙이고, 그 밖에는 새 친구 카드(#301)를 붙인다.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 
 import discord
 
 from ..bot import cooldowns, texts
+from ..bot.canvas import load_character
 from ..bot.names import safe_name
+from ..bot.newcomer_card import render_newcomer
+from ..character.motion import pose_image, walk_frames
 from ..compare import data, ids
 from ..compare.context import Context, Screen
 from ..compare.fields import power
@@ -25,6 +29,8 @@ from .messages import Message
 log = logging.getLogger(__name__)
 
 _FILE = "first-pair.gif"
+_CARD_LIMIT = 5.0  # 새 친구 카드를 기다리는 시간(초, 임시값). 넘으면 글만 올린다
+_SMILE = "E02"  # 걷기, 점프, 서기가 모두 웃는 얼굴이다 (DESIGN.md 의 `자세와 표정`)
 # 키를 삭제하면 환영한 기록도 지워진다. 지우고 다시 참여하기를 되풀이해도 채널에는 하루 한 번만 올린다.
 _ONCE_A_DAY = cooldowns.ComponentCooldown(86400.0)
 
@@ -58,8 +64,14 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
 
     title = texts.NEWCOMER.format(name=safe_name(interaction.user.display_name))
     if pair is None:
-        compare = ids.compare_id("power", None)
-        message = Message(title, (texts.NEWCOMER_LINE,), compare=compare)
+        as_of, files = await _hello(deps, interaction)
+        message = Message(
+            title,
+            (texts.NEWCOMER_LINE,),
+            as_of,
+            files,
+            ids.compare_id("power", None),
+        )
     else:
         world, screen = pair
         message = Message(
@@ -70,6 +82,63 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
             ids.compare_id("power", world),
         )
     await _send(interaction.client, deps, channels, [message])
+
+
+async def _hello(
+    deps: Deps, interaction: discord.Interaction
+) -> tuple[datetime | None, tuple[tuple[str, bytes], ...]]:
+    """(값의 시각, 새 친구 카드의 첨부). 카드 때문에 환영이 늦어지거나 빠지지 않는다."""
+    try:
+        async with asyncio.timeout(_CARD_LIMIT):
+            found = await _own_card(deps, interaction)
+    except Exception:
+        guild_id = interaction.guild_id
+        log.warning("새 친구 카드를 그리지 못함 (guild=%s)", guild_id, exc_info=True)
+        found = None
+    if found is None:
+        return None, ()
+    as_of, card = found
+    kind = "gif" if card.startswith(b"GIF") else "png"
+    return as_of, ((f"newcomer.{kind}", card),)
+
+
+async def _own_card(
+    deps: Deps, interaction: discord.Interaction
+) -> tuple[datetime, bytes] | None:
+    """방금 참여한 사람의 카드. 대표 캐릭터가 없거나 레벨이나 그림을 못 받으면 None."""
+    people, me = await data.participants(deps, interaction.guild), interaction.user
+    mine = (
+        (world, player)
+        for world in Realm  # 본서버 먼저
+        for player in people[world]
+        if player.discord_user_id == me.id
+    )
+    world, player = next(mine, (None, None))
+    if player is None:
+        return None
+    got = await data.refresh(deps, player, "level")
+    if not isinstance(got.value, data.Level):
+        return None
+    nexon, url, motion = deps.nexon, got.value.image_url, deps.config.card_motion
+    image, jump, walk = await asyncio.gather(
+        pose_image(nexon, url, "A00", _SMILE),
+        pose_image(nexon, url if motion else None, "A06", _SMILE),
+        walk_frames(nexon, url if motion else None, _SMILE),
+    )
+    if load_character(image) is None:
+        return None
+    card = await asyncio.to_thread(
+        render_newcomer,
+        me.display_name,
+        player.nickname,
+        got.value.entry.level,
+        image=image,
+        walk=walk,
+        jump=jump,
+        badge=world.value if world is Realm.CHALLENGERS else None,
+        motion=motion,
+    )
+    return got.at, card
 
 
 async def _first_pair(
