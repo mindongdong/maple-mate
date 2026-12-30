@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
 import discord
 import pytest
@@ -44,6 +45,8 @@ async def press(mine: Mine, *args, **kwargs) -> Press:
     """봇 전체에 넣는다. 다른 곳이 함께 답하면 `Press` 가 실패한다."""
     mine.click = Press(*args, **{"guild_id": None, "ephemeral": False, **kwargs})
     deps = mine.click.client.deps
+    friend = SimpleNamespace(mutual_guilds=mine.guilds)
+    mine.click.client.get_user = {ME: friend}.get
     await MapleMateBot(deps=deps, dev_guild_id=None).on_interaction(mine.click)
     return mine.click
 
@@ -207,6 +210,43 @@ async def test_stopped_alerts_are_told_with_the_way_back(mine, custom_id):
     assert texts.ALERT_RESUME not in clicked.buttons
 
 
+@pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])
+async def test_alerts_that_could_not_come_are_told_with_an_invite(mine, custom_id):
+    """함께 있는 서버가 없어 못 보냈으면 까닭과 초대 링크. 켜 둔 스위치는 그대로다 (#283)."""
+    usual = await press(mine, custom_id)
+    mine.apart = True  # 서버를 함께 쓰면 표시가 있어도 말하지 않는다
+    assert (await press(mine, custom_id)).text == usual.text
+    mine.guilds = []
+    clicked = await press(mine, custom_id)
+    [title, rest] = usual.text.split("\n", 1)
+    assert clicked.text == f"{title}\n{texts.ALERT_APART}\n\n{rest}"
+    invite = clicked.button("서버에 초대하기")
+    assert "client_id=1234" in invite.url
+    others = [b.to_component_dict() for b in clicked.items if b is not invite]
+    assert others == [b.to_component_dict() for b in usual.items]
+    assert invite.row == usual.items[-1].row  # `사용법` 이나 `뒤로` 의 옆
+    mine.apart = False  # 서버가 없다는 것만으로는 말하지 않는다
+    assert (await press(mine, custom_id)).text == usual.text
+
+
+@pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])
+async def test_a_stop_is_the_only_reason_told(mine, custom_id):
+    """막아서 멈춘 뒤 서버도 떠난 사람. 다시 켜는 길 하나만 보여 준다."""
+    mine.dm_stopped, mine.apart, mine.guilds = True, True, []
+    clicked = await press(mine, custom_id)
+    assert texts.ALERT_STOPPED in clicked.text
+    assert texts.ALERT_APART not in clicked.text
+    assert texts.ALERT_INVITE not in clicked.buttons
+
+
+@pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])
+async def test_my_settings_in_a_server_never_ask_to_invite(mine, custom_id):
+    """그 서버를 함께 쓴다. 캐시가 비어 있어도 묻지 않는다."""
+    mine.apart, mine.guilds = True, []
+    clicked = await press(mine, custom_id, guild_id=1)
+    assert texts.ALERT_APART not in clicked.text
+
+
 async def test_only_the_scheduler_answers_turning_them_back_on(mine, monkeypatch):
     """서버의 내 설정과 같은 버튼이다. 봇 DM 에서는 홈으로 바뀐다."""
     resumed = []
@@ -215,7 +255,7 @@ async def test_only_the_scheduler_answers_turning_them_back_on(mine, monkeypatch
         resumed.append(user_id)
         return Delivery.SENT
 
-    async def to_home(deps, user_id):
+    async def to_home(deps, user_id, *, bot):
         return home.Screen(discord.Embed(description="홈"))
 
     dm.RESUME_COOLDOWN._buckets.clear()
@@ -358,6 +398,13 @@ async def test_a_dm_button_opens_the_tab_in_a_new_message(mine, no_wait, tab, te
     assert clicked.items[-1].custom_id == me.HOME_ID
     files = clicked.log[-1][1]["attachments"]
     assert [f.fp.read() for f in files] == ([b"png"] if tab == "character" else [])
+
+
+async def test_the_alert_tab_in_a_new_message_tells_too(mine, no_wait):
+    mine.apart, mine.guilds = True, []
+    clicked = await press(mine, "mm:sch:open:alert")
+    assert texts.ALERT_APART in clicked.text
+    assert texts.ALERT_INVITE in clicked.buttons
 
 
 @pytest.mark.parametrize("where", [{"guild_id": 1}, {"group_dm": True}])

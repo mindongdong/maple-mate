@@ -97,7 +97,8 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
             nexon=None,
             config=SimpleNamespace(card_motion=True, game_achievements=True),
         )
-        click.client = SimpleNamespace(deps=deps)
+        friend = SimpleNamespace(mutual_guilds=["서버"])
+        click.client = SimpleNamespace(deps=deps, get_user={user: friend}.get)
         await me.handle_component(click)
         await server.handle_component(click)
 

@@ -123,7 +123,8 @@ TABLES = {
     "news_pending": Stored(
         SERVER, ("보낼 소식",), "id realm ocid kind detail created_at"
     ),
-    # 이름이 `scheduler:<유저 ID>` 인 행은 알림 설정, `guild:`·`first-pair:`·`exp-graph:`·`news-off:<서버 ID>` 는 서버 설정이다.
+    # 이름이 `scheduler:`·`apart:<유저 ID>` 인 행은 알림 설정, 나머지는 서버 설정이다:
+    # `guild:`·`first-pair:`·`exp-graph:`·`news-off:<서버 ID>`.
     # 나머지는 마지막으로 올린 공지처럼 누구의 것도 아니다. 아래 `test_named_marks…` 가 접두사를 지킨다
     "notice_state": Stored(SERVER, (_SERVER,), "category last_identifier updated_at"),
 }
@@ -199,13 +200,16 @@ def test_named_marks_are_the_ones_on_the_page():
     )
     assert {*re.findall(r'^([A-Z_]+_KEY) = "[\w-]+:"', source, re.M)} == {
         "ALERTED_KEY",
+        "APART_KEY",
         "GUILD_KEY",
         "FIRST_PAIR_KEY",
         "GRAPH_KEY",
         "NEWS_OFF_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
     }
-    assert "오늘 스케줄러 알림을 보냈다는 표시" in _rows(ME)[_ALERT]
+    for mark in ("오늘 스케줄러 알림을 보냈다는", "알림을 보내지 못했다는"):
+        assert f"{mark} 표시" in _rows(ME)[_ALERT]
+        assert f"{mark} 표시" in _rows("period")
     for mark in ("메이트가 있는 서버인지", "첫 비교 카드", "소식 없이 쓰기로 했는지"):
         assert mark in _rows(SERVER)[_SERVER]
 

@@ -164,7 +164,7 @@ class Account:
         async def has_personal_key(session_factory, user_id):
             return user_id in server.has_key
 
-        async def scheduler_home(deps, user_id, *, fresh=False):
+        async def scheduler_home(deps, user_id, *, bot, fresh=False):
             """내용은 test_scheduler_home 이 본다."""
             if self.home_fails:
                 raise RuntimeError

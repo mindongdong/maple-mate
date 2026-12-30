@@ -364,6 +364,7 @@ def _act(url: str, press: Press, command=None) -> Press:
                 config=SimpleNamespace(card_motion=True, game_achievements=True),
             )
             get_channel = press.guild and press.guild.get_channel
+            press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다
             press.client = SimpleNamespace(
                 deps=deps,
                 get_channel=get_channel,

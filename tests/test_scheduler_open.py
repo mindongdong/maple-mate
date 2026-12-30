@@ -19,6 +19,7 @@ from maple_mate.settings import me as settings
 
 ME = 10
 DM_CHANNEL = 777
+APP_ID = 1234  # 봇의 ID. 초대 링크에 들어간다
 _CLOCK = 1_000_000.0  # 0 은 Cooldown 이 지금 시각으로 바꿔 쓴다
 
 
@@ -50,7 +51,9 @@ class Press:
         )
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
         self.client = SimpleNamespace(
-            deps=SimpleNamespace(session_factory=None, nexon=None)
+            deps=SimpleNamespace(session_factory=None, nexon=None),
+            application_id=APP_ID,
+            get_user=lambda user_id: SimpleNamespace(mutual_guilds=["서버"]),
         )
         self.blocked = blocked
         self.user = SimpleNamespace(id=ME, send=self._send_dm)
@@ -150,7 +153,7 @@ def mine(monkeypatch):
     monkeypatch.setattr(home.fetch, "load", load)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
 
-    async def open_tab(deps, user_id, tab):  # 칸의 내용은 test_settings_dm 이 본다
+    async def open_tab(deps, user_id, tab, bot):  # 칸의 내용은 test_settings_dm 이 본다
         assert user_id == ME
         if state.tab_fails:
             raise RuntimeError("boom")

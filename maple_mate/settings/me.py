@@ -32,6 +32,8 @@ from ..notification.dm import (
     RESUME_COOLDOWN,
     RESUME_ID,
     Delivery,
+    invite_button,
+    is_apart,
     resume,
     resume_answer,
     resume_button,
@@ -204,7 +206,7 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
     return _screen(make_embed(texts.ME, text), buttons)
 
 
-async def dm_home(deps: Deps, user_id: int) -> dict:
+async def dm_home(deps: Deps, user_id: int, bot: discord.Client) -> dict:
     """봇 DM 의 `설정`."""
     sf = deps.session_factory
     count = len(await service.get_characters(sf, user_id))
@@ -233,6 +235,11 @@ async def dm_home(deps: Deps, user_id: int) -> dict:
         again = resume_button()
         again.row = 1
         buttons.append(again)
+    elif await is_apart(bot, sf, user_id):
+        text = f"{texts.ALERT_APART}\n\n{text}"
+        invite = invite_button(bot)
+        invite.row = 1
+        buttons.append(invite)
     buttons.append(
         discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL, row=1)
     )
@@ -436,7 +443,9 @@ def _clock(hour: int) -> str:
     return f"{hour:02}:00"
 
 
-async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
+async def alerts(
+    deps: Deps, user_id: int, bot: discord.Client, *, in_dm: bool = False
+) -> dict:
     on = await _alerts_on(deps, user_id)
     saved = await scheduler.get_subscription(deps.session_factory, user_id)
     hour = saved.hour if saved else scheduler.DEFAULT_HOUR
@@ -452,6 +461,9 @@ async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     if await notification.dm_stopped(deps.session_factory, user_id):
         links.insert(0, resume_button())
         guide = f"{texts.ALERT_STOPPED}\n\n{guide}"
+    elif in_dm and await is_apart(bot, deps.session_factory, user_id):
+        links.insert(0, invite_button(bot))
+        guide = f"{texts.ALERT_APART}\n\n{guide}"
     for link in links:
         link.row = 3
     # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
@@ -463,8 +475,9 @@ async def alerts(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
 
 
 async def _open_alerts(deps: Deps, interaction: discord.Interaction) -> None:
-    in_dm = in_bot_dm(interaction)
-    await _show(interaction, await alerts(deps, interaction.user.id, in_dm=in_dm))
+    me, in_dm = interaction.user.id, in_bot_dm(interaction)
+    screen = await alerts(deps, me, interaction.client, in_dm=in_dm)
+    await _show(interaction, screen)
 
 
 async def _set_scheduler(
@@ -652,7 +665,7 @@ async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
 
 async def _open_home(deps: Deps, interaction: discord.Interaction) -> None:
     if in_bot_dm(interaction):
-        screen = await dm_home(deps, interaction.user.id)
+        screen = await dm_home(deps, interaction.user.id, interaction.client)
     else:
         screen = await home(deps, interaction)
     await _show(interaction, screen)
@@ -720,9 +733,9 @@ async def _handle_in_dm(interaction: discord.Interaction, custom_id: str) -> Non
     await _safely(interaction, step, HOME_ID)
 
 
-async def open_tab(deps: Deps, user_id: int, tab: str) -> Screen:
+async def open_tab(deps: Deps, user_id: int, tab: str, bot: discord.Client) -> Screen:
     """봇 DM 에 새 메시지로 여는 설정의 한 칸(`scheduler.commands.TABS`)."""
-    draw = {"alert": alerts, "character": characters, "key": key}[tab]
+    draw = {"alert": partial(alerts, bot=bot), "character": characters, "key": key}[tab]
     screen = await draw(deps, user_id, in_dm=True)
     picture = next((file.fp.read() for file in screen["attachments"]), None)
     return Screen(screen["embed"], screen["view"].children, picture)

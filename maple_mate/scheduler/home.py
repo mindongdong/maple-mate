@@ -17,7 +17,7 @@ from ..bot.scheduler_done_card import render_scheduler_done
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
-from ..notification.dm import resume_button
+from ..notification.dm import invite_button, is_apart, resume_button
 from ..notification.service import dm_stopped
 from ..onboarding.key_notice import KEY_ID, dead_key, dead_key_buttons, how_button
 from ..onboarding.start import OPEN_ID as RELOAD_ID
@@ -89,10 +89,16 @@ def button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.B
     return discord.ui.Button(label=label, custom_id=custom_id, style=style)
 
 
-async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
+async def home(
+    deps: Deps,
+    user_id: int,
+    *,
+    fresh: bool = False,
+    bot: discord.Client | None = None,
+) -> Screen:
     """전 캐릭터의 남은 것 한 장. 캐릭터가 하나면 그 캐릭터의 할 일이다. 저장된 묶음 끄기를 적용한다.
 
-    fresh = 넥슨에서 다시 받는다.
+    fresh = 넥슨에서 다시 받는다. bot = 본인이 연 화면이면 넘긴다. 알림을 보내지 못했으면 그 까닭이 나온다.
     """
     if not await has_personal_key(deps.session_factory, user_id):
         return await no_key(deps, user_id)
@@ -115,17 +121,21 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         return Screen(embed, [refresh, to_settings])
 
     picture = await _picture(deps, got, got.characters, rows, excluded)
-    notes, items = [], []
+    notes, items, apart = [], [], ""
     if len(rows) > 1 and any(row.left for row in rows):
         items.append(menu(rows))
-    if await dm_stopped(deps.session_factory, user_id):
+    stopped = await dm_stopped(deps.session_factory, user_id)
+    if stopped:
         notes.append(texts.ALERT_STOPPED)
         items.append(resume_button())
     elif saved is None or not saved.enabled:
         notes.append(texts.SCHEDULER_ALERT_OFF)
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
+    if not stopped and bot and await is_apart(bot, deps.session_factory, user_id):
+        apart = texts.ALERT_APART
+        items.append(invite_button(bot))
     notes.append(hidden(excluded))
-    lines = [_missing(got.failed), " · ".join(filter(None, notes))]
+    lines = [_missing(got.failed), apart, " · ".join(filter(None, notes))]
     return Screen(
         **under("\n".join(filter(None, lines)), got.at),
         buttons=[*items, refresh, to_settings],
@@ -200,10 +210,10 @@ def _missing(names: Sequence[str]) -> str:
     return texts.SCHEDULER_MISSING.format(who=who)
 
 
-async def turn_on_alert(deps: Deps, user_id: int) -> Screen:
+async def turn_on_alert(deps: Deps, user_id: int, bot: discord.Client) -> Screen:
     if await has_personal_key(deps.session_factory, user_id):
         await service.turn_on(deps.session_factory, user_id)
-    return await home(deps, user_id)
+    return await home(deps, user_id, bot=bot)
 
 
 def emotion(row: HomeRow) -> str:

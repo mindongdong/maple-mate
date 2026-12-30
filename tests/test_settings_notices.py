@@ -367,6 +367,17 @@ async def test_a_dm_that_is_still_closed_can_be_tried_again(stopped, press):
     assert _items(screen)[1] == buttons
 
 
+async def test_without_a_server_the_way_to_a_server_is_told(stopped, press):
+    """멈춘 사람이 서버도 떠났다. 없는 서버의 DM 설정을 고치라고 하지 않는다 (#283)."""
+    stopped.delivery, stopped.guilds = Delivery.APART, []
+    screen = _changed(await press(dm.RESUME_ID))
+    assert screen["embed"].description == texts.ALERT_APART
+    assert screen["embed"].thumbnail.url == Mate.STUCK.value
+    buttons = [("다시 시도", "mm:me:alert:resume"), ("스케줄러로", "mm:sch:home")]
+    assert _items(screen)[1] == buttons
+    assert stopped.dm_stopped  # 멈춤은 풀지 않는다
+
+
 async def test_other_settings_buttons_in_the_dm_do_not_resume(stopped, press):
     await press("mm:me:alert")
     await press("mm:me:alert:resume:1")
