@@ -107,7 +107,8 @@ def test_every_id_in_the_code_is_in_the_table():
 def test_the_table_is_what_the_handlers_take():
     """이어 붙여 만드는 id 까지. 표에만 있거나 처리기에만 있는 버튼이 없다."""
     tabs = {f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS}
-    simple = {*start._STEPS, me.HOME_ID, *me._STEPS, server.HOME_ID, *server._COOLDOWNS}
+    simple = {*start._STEPS, me.HOME_ID, *me._STEPS}
+    simple |= {server.HOME_ID, *server._COOLDOWNS, *server._GRAPH}
     others = {i for i in _IDS if i.startswith("mm:sch:")}
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}

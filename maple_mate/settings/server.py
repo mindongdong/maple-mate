@@ -1,4 +1,5 @@
-"""서버 설정 `mm:server:*` — 소식, 공지, 썬데이를 올릴 채널 고르기 (ADR-0034 결정 14·15, #110, #111).
+"""서버 설정 `mm:server:*` — 소식, 공지, 썬데이를 올릴 채널 고르기와 주간 경험치 그래프 켜고 끄기
+(ADR-0034 결정 14·15, #110, #111, #269).
 
 소식 채널 메뉴는 채널에 공개된 환영 메시지에도 있어 누구나 누를 수 있다. 그래서 누를 때마다 서버 관리 권한과
 채널을 확인하고, 답은 누른 사람만 본다.
@@ -18,13 +19,22 @@ from ..bot.scope import in_uninvited_guild
 from ..dependencies import Deps
 from ..news import service as news
 from ..notification import service as notification
-from ..onboarding.start import SETTINGS_ID, _button, _screen, _show, start_button
+from ..onboarding.start import (
+    SETTINGS_ID,
+    _button,
+    _screen,
+    _show,
+    _switch,
+    start_button,
+)
 
 log = logging.getLogger(__name__)
 
 PREFIX = "mm:server:"
 HOME_ID = "mm:server:home"
 NEWS_ID = "mm:server:news"
+_GRAPH_ID = "mm:server:graph:"
+_GRAPH = {f"{_GRAPH_ID}on": True, f"{_GRAPH_ID}off": False}
 
 # 채널에 올리는 데 필요한 봇 권한과 디스코드의 한국어 이름. 소식은 그림 파일이라 파일 첨부까지 든다.
 SEND_PERMISSIONS = {
@@ -123,6 +133,8 @@ async def _panel(deps: Deps, guild: discord.Guild) -> dict:
         lines += ["", texts.SERVER_PICK_AGAIN]
     if await news.is_stopped(deps.session_factory, guild.id):
         lines += ["", texts.NEWS_STOPPED]
+    on, _ = await news.graph_state(deps.session_factory, guild.id)
+    items.append(_switch(texts.SERVER_GRAPH, _GRAPH_ID.rstrip(":"), on))
     embed = make_embed(texts.SERVER_TITLE, "\n".join(lines))
     return _screen(embed, [*items, _back(SETTINGS_ID)])
 
@@ -172,7 +184,7 @@ async def _pick(
 async def handle_component(interaction: discord.Interaction) -> None:
     """서버 설정의 버튼과 메뉴면 처리한다(그 외 컴포넌트는 무시). 권한은 누를 때마다 본다."""
     custom_id = (interaction.data or {}).get("custom_id") or ""
-    if custom_id not in (HOME_ID, *_COOLDOWNS):
+    if custom_id not in (HOME_ID, *_GRAPH, *_COOLDOWNS):
         return
     if interaction.guild is None or in_uninvited_guild(interaction):
         return
@@ -185,6 +197,10 @@ async def handle_component(interaction: discord.Interaction) -> None:
             screen = _screen(embed, [back])
         elif custom_id == HOME_ID:
             screen = await _panel(deps, interaction.guild)
+        elif custom_id in _GRAPH:
+            guild = interaction.guild
+            await news.set_graph(deps.session_factory, guild.id, _GRAPH[custom_id])
+            screen = await _panel(deps, guild)
         else:
             screen = await _pick(
                 deps, interaction, custom_id.removeprefix(PREFIX), in_panel=in_panel

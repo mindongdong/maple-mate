@@ -29,7 +29,7 @@ class ChannelSettings(Base):
     sunday_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
-    # 쓰지 않는다(#129) — 정기 경험치 발송을 없앴다. 이전 버전으로 되돌릴 때를 위해 값은 남긴다.
+    # 쓰지 않는다(#129) — 매일의 경험치 발송을 없앴고, 주간 그래프는 소식 채널로 간다(#269). 이전 버전으로 되돌릴 때를 위해 값은 남긴다.
     exp_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
@@ -57,6 +57,7 @@ class NoticeState(Base):
     # "key_merge_notice"(키 통합 안내 DM 을 한 바퀴 돌렸다, #109)
     # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, 없는 것을 확인했으면 앞에 `-`, #149)
     # "first-pair:<서버 ID>"(첫 비교 카드를 올린 서버, #175)
+    # "exp-graph:<서버 ID>"(주간 경험치 그래프를 끝낸 주의 월요일 — `2027-01-11`, 껐으면 `off 2027-01-11`, #269)
     # "scheduler:<유저 ID>"(오늘 정시 스케줄러 알림을 보냈다 — 다음 날 지운다, #183)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_identifier: Mapped[str | None] = mapped_column(String(128), nullable=True)

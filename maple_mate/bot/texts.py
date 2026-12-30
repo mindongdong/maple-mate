@@ -58,7 +58,7 @@ START_CONSENT_PARTS = (
     ),
     (
         "소식",
-        "참여 인사, 순위가 바뀐 순간, 레벨업과 새 기록, 강화 성공과 파괴를 알려요\n"
+        "참여 인사, 순위가 바뀐 순간, 레벨업과 새 기록, 매주의 경험치 그래프, 강화 성공과 파괴를 알려요\n"
         "강화는 대표가 아닌 캐릭터도 나오고, 레전드리는 몇 번 만에 띄웠는지도 알려요",
     ),
     (
@@ -108,6 +108,7 @@ SERVER_NONE = "고르지 않음"
 SERVER_PICK_AGAIN = (
     "참여자만 보던 방식이 없어져 소식이 멈췄어요. 소식을 올릴 채널을 골라 주세요"
 )
+SERVER_GRAPH = "주간 경험치 그래프"
 SERVER_NEWS_SAVED = "이제 {channel}에 소식을 올려요"
 SERVER_MANAGER_ONLY = "서버 설정은 서버 관리 권한이 있는 사람만 바꿀 수 있어요"
 SERVER_WRONG_CHANNEL = "이 채널에는 소식을 올릴 수 없어요. 글 채널을 골라 주세요"
@@ -162,6 +163,9 @@ GRAPH_LEVEL_UP = "레벨업"
 GRAPH_GAIN = "+{gain:.2f}레벨"
 GRAPH_NO_POINTS = "아직 기록이 없어요"
 GRAPH_FIRST_DAY = "기록을 모으고 있어요. 내일부터 선이 그려져요"
+# 월요일에 소식 채널로 (#269)
+GRAPH_WEEKLY = "지난 7일 동안 친구들이 오른 모습이에요"
+GRAPH_WEEKLY_TOP = "레벨이 높은 {count}명만 담았어요"
 
 ME_ALERT = "알림"
 ME_ALERT_TITLE = "DM으로 받을 알림"

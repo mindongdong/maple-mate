@@ -1,6 +1,6 @@
-"""run_exp_snapshot_job 오케스트레이션 단위테스트 — 발송 없이 매일 기록만 모은다 (#129).
+"""run_exp_snapshot_job 오케스트레이션 단위테스트 — 매일 기록을 모은다 (#129).
 
-모든 I/O(DB·넥슨·디스코드)를 페이크로 막고 제어흐름만 검증한다.
+모든 I/O(DB·넥슨·디스코드)를 페이크로 막고 제어흐름만 검증한다. 뒤이은 주간 그래프는 `test_weekly_graph.py`.
 """
 
 from __future__ import annotations
@@ -45,6 +45,10 @@ def collected(monkeypatch):
         calls.append(("fetch", [t.ocid for t in targets]))
         return 0
 
+    async def send_weekly(bot, deps):
+        calls.append(("weekly", []))
+
+    monkeypatch.setattr(broadcast, "send_weekly", send_weekly)
     monkeypatch.setattr(
         broadcast, "get_all_character_targets", get_all_character_targets
     )
@@ -54,13 +58,12 @@ def collected(monkeypatch):
 
 
 async def test_job_collects_every_character_once(collected):
-    # 알림 설정은 읽지 않는다(session_factory 가 object() 라 읽으면 실패한다).
     await broadcast.run_exp_snapshot_job(_bot(), _deps())
     assert collected == [
         (step, [ocid])
         for ocid in ("본캐", "부캐", "친구")
         for step in ("backfill", "fetch")
-    ]
+    ] + [("weekly", [])]
 
 
 async def test_one_failing_character_does_not_stop_the_next(collected, monkeypatch):
@@ -70,7 +73,7 @@ async def test_one_failing_character_does_not_stop_the_next(collected, monkeypat
 
     monkeypatch.setattr(broadcast.service, "backfill", backfill)
     await broadcast.run_exp_snapshot_job(_bot(), _deps())
-    assert collected == [("fetch", ["부캐"]), ("fetch", ["친구"])]
+    assert collected == [("fetch", ["부캐"]), ("fetch", ["친구"]), ("weekly", [])]
 
 
 # ── refresh: 매 실행 멱등 백필 → D-1 적재 ────────────────────────────────────

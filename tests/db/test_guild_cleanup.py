@@ -28,6 +28,7 @@ FORGOTTEN = {
     "news_pending",
     "news_card_day",
 }
+MARKS = ("first-pair", "exp-graph")  # `notice_state` 의 이름에 서버가 든 행
 
 
 def seed(url: str) -> None:
@@ -74,7 +75,10 @@ def seed(url: str) -> None:
         ],
         "notice_state": [
             {"category": name}
-            for name in ("job:news", "sunday", *(f"first-pair:{g}" for g in (G, STAY)))
+            for name in (
+                *("job:news", "sunday"),
+                *(f"{key}:{g}" for key in MARKS for g in (G, STAY)),
+            )
         ],
     }
     for table, values in rows.items():
@@ -114,7 +118,7 @@ def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
             r
             for r in values
             if (table not in FORGOTTEN or str(guild_id) not in r)
-            and not r.startswith(f"(first-pair:{guild_id},")
+            and not r.startswith(tuple(f"({key}:{guild_id}," for key in MARKS))
         ]
         for table, values in rows.items()
     }

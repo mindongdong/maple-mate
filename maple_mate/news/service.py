@@ -33,9 +33,10 @@ from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
 from . import enhance
-from .daily import INSTANT, JUDGED, KINDS, Feat
+from .daily import HOUR, INSTANT, JUDGED, KINDS, Feat
 from .models import (
     FIRST_PAIR_KEY,
+    GRAPH_KEY,
     GuildWelcome,
     NewsBest,
     NewsCardDay,
@@ -234,7 +235,8 @@ async def enable_channel(
 ) -> None:
     """소식을 올릴 채널로 고른다. 서버의 다른 채널은 꺼서 한 곳만 남긴다.
 
-    소식이 멈춰 있던 서버면 비교 기억을 비운다 — 멈춘 동안의 변화가 첫 확인에 쏟아지지 않는다.
+    소식이 멈춰 있던 서버면 비교 기억을 비운다 — 멈춘 동안의 변화가 첫 확인에 쏟아지지 않는다. 주간 경험치
+    그래프도 다음 월요일부터다(#269).
     """
     values = {"news_alert": True, "news_private": False, "news_stopped_at": None}
     async with session_factory() as session:
@@ -246,6 +248,7 @@ async def enable_channel(
         if running is None:
             for state in (NewsState, NewsPairState, NewsPending):
                 await session.execute(delete(state).where(state.guild_id == guild_id))
+            await session.execute(_end_week(guild_id, graph_week(datetime.now(KST))))
         await session.execute(
             update(ChannelSettings)
             .where(
@@ -578,6 +581,72 @@ async def add_overflow(
     async with session_factory() as session:
         await session.execute(pg_insert(NewsPending).values(rows))
         await session.commit()
+
+
+# ── 주간 경험치 그래프 (#269) ───────────────────────────────────────────────
+
+_GRAPH_OFF = "off"
+_GRAPH_MARK = NoticeState.last_identifier
+_GRAPH_DONE = func.btrim(func.replace(_GRAPH_MARK, _GRAPH_OFF, ""))
+
+
+def graph_week(now: datetime) -> date:
+    """지금 끝낼 주의 월요일. 월요일 10시에 바뀐다."""
+    day = (now.astimezone(KST) - timedelta(hours=HOUR)).date()
+    return day - timedelta(days=day.weekday())
+
+
+async def graph_state(
+    session_factory: SessionFactory, guild_id: int
+) -> tuple[bool, date | None]:
+    """(켜져 있는지, 마지막으로 끝낸 주). 기본은 켜짐."""
+    async with session_factory() as session:
+        row = await session.get(NoticeState, f"{GRAPH_KEY}{guild_id}")
+    mark = (row and row.last_identifier) or ""
+    done = mark.removeprefix(_GRAPH_OFF).strip()
+    return not mark.startswith(_GRAPH_OFF), date.fromisoformat(done) if done else None
+
+
+async def set_graph(session_factory: SessionFactory, guild_id: int, on: bool) -> None:
+    """켜고 끈다. 끝낸 주는 남아, 껐다 켜도 같은 주에 다시 올리지 않는다."""
+    mark = "" if on else _GRAPH_OFF
+    async with session_factory() as session:
+        await session.execute(
+            pg_insert(NoticeState)
+            .values(category=f"{GRAPH_KEY}{guild_id}", last_identifier=mark)
+            .on_conflict_do_update(
+                index_elements=["category"],
+                set_={
+                    "last_identifier": func.btrim(func.concat(mark, " ", _GRAPH_DONE))
+                },
+            )
+        )
+        await session.commit()
+
+
+async def end_graph_week(
+    session_factory: SessionFactory, guild_id: int, week: date
+) -> bool:
+    """이 주를 끝낸 것으로 적는다. 켜져 있고 처음 끝냈으면 True. 함께 불러도 한 번만 True 다."""
+    async with session_factory() as session:
+        mark = await session.scalar(_end_week(guild_id, week))
+        await session.commit()
+    return mark == week.isoformat()
+
+
+def _end_week(guild_id: int, week: date) -> Insert:
+    done = week.isoformat()
+    off = _GRAPH_MARK.startswith(_GRAPH_OFF)
+    return (
+        pg_insert(NoticeState)
+        .values(category=f"{GRAPH_KEY}{guild_id}", last_identifier=done)
+        .on_conflict_do_update(
+            index_elements=["category"],
+            set_={"last_identifier": case((off, f"{_GRAPH_OFF} {done}"), else_=done)},
+            where=_GRAPH_DONE != done,
+        )
+        .returning(_GRAPH_MARK)
+    )
 
 
 async def owners(

@@ -171,6 +171,14 @@ BUTTONS = [
         )
         for kind in ("news", "notice", "sunday")
     ),
+    Button("mm:server:graph:off", MANAGER, SERVER, ("notice_state",)),
+    Button(
+        "mm:server:graph:on",
+        MANAGER,
+        SERVER,
+        ("notice_state",),
+        before=("mm:server:graph:off",),
+    ),
     # 스케줄러. 서버에서 열면 누른 사람의 DM 으로 간다
     Button("mm:sch:open", ANYONE, BOTH),
     Button("mm:sch:open:alert", ANYONE, BOTH),
