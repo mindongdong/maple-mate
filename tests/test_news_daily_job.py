@@ -234,7 +234,7 @@ async def test_everything_new_is_one_message(world):
     assert message["content"].endswith(f"\n-# <t:{as_of}:R> 기준 · NEXON Open API")
     assert "embeds" not in message and message["silent"] is True
     ids = [b.custom_id for b in message["view"].children]
-    assert ids == ["mm:compare:level:main", "mm:me:home"]
+    assert ids == ["mm:compare:level:main", "mm:news:cheer", "mm:me:home"]
     assert message["allowed_mentions"].users is False
     assert len(message["files"]) == 1
 

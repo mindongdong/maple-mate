@@ -107,6 +107,7 @@ class MapleMateBot(discord.Client):
         """고정 custom_id 버튼·입력창 라우팅 — 뷰 수명·봇 재시작과 무관하게 동작해야 한다(ADR-0026)."""
         if interaction.type is discord.InteractionType.component:
             from ..compare.commands import handle_component as handle_compare
+            from ..news.commands import handle_component as handle_news
             from ..onboarding.start import handle_component as handle_start
             from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.me import handle_component as handle_me
@@ -115,6 +116,7 @@ class MapleMateBot(discord.Client):
             pressed = interaction.data.get("custom_id")
             old_buttons.reroute(interaction)
             await handle_compare(interaction)
+            await handle_news(interaction)
             await handle_start(interaction)
             await handle_me(interaction)
             await handle_server(interaction)

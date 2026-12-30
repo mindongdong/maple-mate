@@ -406,6 +406,7 @@ async def test_success_is_sent_at_the_next_check_and_only_once(world):
     assert _buttons(message) == {
         "내 것과 비교": gear_id(Realm.MAIN, 1, "s22", "o1", CAPE),
         "비교하기": LUCK,
+        "축하하기": "mm:news:cheer",
         "내 설정": SETTINGS,
     }
     assert message["allowed_mentions"].users is False
@@ -640,7 +641,8 @@ async def test_news_without_a_gear_to_compare_has_no_button(world, why):
         world.star(1, 21, 22, at=at, who="부캐" if why == "부캐" else None)
     await world.run(now)
     [message] = world.sent[9]
-    assert list(_buttons(message)) == ["비교하기", "내 설정"]
+    cheer = [] if why in ("파괴", "뒤의 소식") else ["축하하기"]
+    assert list(_buttons(message)) == ["비교하기", *cheer, "내 설정"]
 
 
 async def test_the_button_is_there_while_the_race_rests(world):

@@ -576,6 +576,14 @@ NEWS_LINE_TRIES = "\u00a0·\u00a0{tries}"
 NEWS_GEAR = "내 것과 비교"
 NEWS_COMPARE = "비교하기"
 
+# ── 축하하기 (#304) ─────────────────────────────────────────────────────────
+
+NEWS_CHEER = "축하하기"
+NEWS_CHEERED = "-# {who} 님이 축하했어요"  # 본문의 맨 아래 줄. who 는 멘션들이다
+NEWS_CHEER_NOT_JOINED = "이 서버에 참여한 친구만 축하할 수 있어요"
+NEWS_CHEER_FULL = "축하는 열 명까지 남길 수 있어요"
+NEWS_CHEER_FAILED = "지금은 표시할 수 없어요. 잠시 뒤에 다시 눌러 주세요"
+
 # ── 메이플 업적 소식 (#310). said = "하드 세렌 1인 격파에 성공했어요", feat = "하드 스우 1인 격파" ──
 
 NEWS_GAME = "{name} 님이 {said}"

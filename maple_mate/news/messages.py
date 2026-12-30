@@ -154,6 +154,7 @@ class Message:
     silent: bool = False  # 알림 소리 없이
     item: str | None = None  # `내 것과 비교` 의 custom_id. 맨 앞 소식의 아이템이다
     graph: str | None = None  # 주간 경험치 그래프의 `30일 보기` 의 custom_id
+    cheer: bool = False  # `축하하기` 를 붙일 소식인지. 묶음이면 붙지 않는다(#304)
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]
@@ -484,6 +485,13 @@ async def _achieved_card(
     )
 
 
+def _cheers(news: Event | Enhanced | Achieved) -> bool:
+    """친구들이 축하할 소식인지. 파괴, 추격, 벌리기는 아니다."""
+    if isinstance(news, Enhanced):
+        return news.feat.kind is not FeatKind.DESTROY
+    return isinstance(news, Achieved) or news.kind in (Kind.OVERTAKE, Kind.RECLAIM)
+
+
 def _file_name(realm: Realm, card: bytes) -> str:
     """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
     kind = "gif" if card.startswith(b"GIF") else "png"
@@ -555,6 +563,7 @@ async def build_message(
         bundled=len(events) > 1,
         silent=overnight,
         item=top.item_id if isinstance(top, Enhanced) else None,
+        cheer=_cheers(top),
     )
 
 
@@ -774,4 +783,5 @@ async def build_daily(
         _files(realm, card),
         compare_id(field, realm),
         silent=True,
+        cheer=not spilled,
     )

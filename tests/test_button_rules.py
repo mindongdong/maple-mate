@@ -18,6 +18,7 @@ import maple_mate
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM, NEW_IDS_UNINVITED
 from maple_mate.compare import commands as compare
+from maple_mate.news import commands as news
 from maple_mate.onboarding import start
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
@@ -113,7 +114,7 @@ def test_the_table_is_what_the_handlers_take():
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}
     compared = {b.id.rstrip(":") for b in BUTTONS if b.who is Who.MEMBER}
-    assert screens == compared
+    assert screens | {news.CHEER_ID} == compared
     assert simple | others == {b.id for b in BUTTONS if b.who is not Who.MEMBER}
 
 
@@ -198,7 +199,7 @@ def test_every_button_goes_through_on_interaction():
         'ID = "mm:me:char:rename"',
         'PREFIX = "mm:gift:"',
         'made = f"mm:gift:{user_id}"',
-        'made = f"mm:news:{user_id}"',
+        'made = f"mm:news:cheer:{user_id}"',
         'made = f"mm:server:all:{kind}"',
         'made = f"{ALERT_ID}:off"',
         'made = f"{home.ALERT_ID}:off"',

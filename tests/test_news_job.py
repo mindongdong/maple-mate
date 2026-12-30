@@ -190,6 +190,22 @@ async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     assert await _check() is None
 
 
+@pytest.mark.parametrize("motion", [True, False])
+async def test_the_card_moves_only_when_it_is_on(store, monkeypatch, motion):
+    asked = []
+
+    async def build_message(nexon, events, scene, **kwargs):
+        asked.append(kwargs["motion"])
+        return Message("소식")
+
+    monkeypatch.setattr(broadcast, "build_message", build_message)
+    monkeypatch.setattr(DEPS, "config", SimpleNamespace(card_motion=motion))
+    store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
+    store.progress["o2"] = 288.4
+    assert await _check() is not None
+    assert asked == [motion]
+
+
 @pytest.mark.parametrize(
     ("event", "led", "caption"),
     [
