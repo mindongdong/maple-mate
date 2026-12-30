@@ -463,7 +463,7 @@
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `item_equipment_part` | string | 장비 파츠 명 |
-| `item_equipment_slot` | string | 장비 슬롯 위치. 제로는 `보조무기`에 대검과 아스트라 아워글라스가 함께 올 수 있다. `item_equipment_part`로 나눈다 |
+| `item_equipment_slot` | string | 장비 슬롯 위치. 제로는 `보조무기`에 대검과 아스트라 아워글라스가 함께 올 수 있다. `item_equipment_part`로 나눈다. 제로의 이 칸은 게임의 전투력에 들어가지 않는다(실측, [ADR-0032](../adr/0032-best-preset-combat-power.md)) |
 | `item_name` | string | 장비 명 |
 | `item_icon` | string | 장비 아이콘 이미지 URL |
 | `item_description` | string \| null | 장비 설명 |

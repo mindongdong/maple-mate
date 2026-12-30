@@ -390,11 +390,11 @@ def test_weapon_attack_is_converted_to_bow(name, base, add, total, expected):
     assert adjusted == pytest.approx(expected, abs=1)
 
 
-def _zero_items(*subs: tuple[str, str]) -> list[dict]:
+def _zero_items(*subs: tuple[str, str], attack: int = 1000) -> list[dict]:
     """태도(무기 칸)와, 보조무기 칸에 함께 오는 (이름, 부위)."""
     items = [("라즐리", "무기", "태도"), *((n, "보조무기", part) for n, part in subs)]
     return [
-        _item(name, slot, attack_power=1000) | {"item_equipment_part": part}
+        _item(name, slot, attack_power=attack) | {"item_equipment_part": part}
         for name, slot, part in items
     ]
 
@@ -403,14 +403,8 @@ _LAPIS = ("라피스", "대검")
 _HOURGLASS = ("아스트라 아워글라스", "모래시계")
 
 
-@pytest.mark.parametrize(
-    ("subs", "counted"),
-    [
-        ([_LAPIS], ["라즐리"]),
-        ([_LAPIS, _HOURGLASS], ["라즐리", "아스트라 아워글라스"]),
-    ],
-)
-def test_zero_counts_one_weapon_and_the_hourglass(subs, counted):
+@pytest.mark.parametrize("subs", [[_LAPIS], [_LAPIS, _HOURGLASS], [_HOURGLASS, _LAPIS]])
+def test_zero_counts_only_the_long_sword(subs):
     items = _zero_items(*subs)
     m = _materials(
         job="제로",
@@ -421,7 +415,7 @@ def test_zero_counts_one_weapon_and_the_hourglass(subs, counted):
         },
     )
     for preset in (1, 2):
-        assert [i["item_name"] for i in cp._preset_items(m, preset)] == counted
+        assert [i["item_name"] for i in cp._preset_items(m, preset)] == ["라즐리"]
 
 
 def test_other_jobs_keep_their_secondary_weapon():
@@ -430,12 +424,32 @@ def test_other_jobs_keep_their_secondary_weapon():
     assert cp._preset_items(m, 1) == items
 
 
-def test_hourglass_does_not_break_the_ratio_check():
-    # 공격력의 절반이 아워글라스 몫이다. 빼고 계산하면 비율이 2.28 로 나와 계산을 포기한다.
-    items = _zero_items(_LAPIS, _HOURGLASS)
-    m = _materials(job="제로", equipment={"preset_no": 1, "item_equipment": items})
-    power = round(_HUNT_POWER * 2 * 1.287)
-    assert _best(_with_power(m, power)) == pytest.approx(power, abs=1)
+@pytest.mark.parametrize("glass_in", [(1,), (2,), (1, 2)])
+@pytest.mark.parametrize(
+    ("other_hat", "expected"),
+    [
+        (400, Estimate(96000, 2)),  # 공격력 1000 → 1200
+        (200, Estimate(80000, 1)),  # 같은 세팅은 지금 켜 둔 것
+        (0, Estimate(80000, 1)),
+    ],
+)
+def test_hourglass_never_changes_the_estimate(other_hat, expected, glass_in):
+    def zero(hat: int, *glasses: int) -> PowerMaterials:
+        """태도 800. 1번 세팅의 모자는 200, 2번 세팅의 모자는 hat."""
+        worn = {}
+        for preset, attack in ((1, 200), (2, hat)):
+            subs = [_LAPIS, _HOURGLASS] if preset in glasses else [_LAPIS]
+            items = _zero_items(*subs, attack=800)
+            worn[preset] = [*items, _item("모자", attack_power=attack)]
+        equipment = {
+            "preset_no": 1,
+            "item_equipment": worn[1],
+            "item_equipment_preset_2": worn[2],
+        }
+        return _with_power(_materials(job="제로", equipment=equipment), 80000)
+
+    assert estimate_best_power(zero(other_hat)) == expected
+    assert estimate_best_power(zero(other_hat, *glass_in)) == expected
 
 
 # ── 익셉셔널 강화 ────────────────────────────────────────────────────────────

@@ -1,24 +1,25 @@
-"""#315 확인 — 익셉셔널 강화와 아스트라 아워글라스를 세기 전과 뒤의 비율(실제 전투력 ÷ 계산값).
+"""전투력 계산 확인 — 익셉셔널 강화와 아스트라 아워글라스를 셀 때와 세지 않을 때의 비율(실제 ÷ 계산값, #315).
 
-이름, ocid, 키는 찍지 않는다. 고치기 전의 값은 응답에서 그 수치를 뺀 재료를 지금 코드에 넣어 얻는다.
+이름, ocid, 키는 찍지 않는다. `지금 식` 은 combat_power.py 그대로다(익셉셔널은 세고 아워글라스는 세지 않는다).
+나머지 둘은 재료를 바꿔 같은 코드에 넣는다. 2026-12-30에 잰 결과와 정한 것은 ADR-0032에 있다.
 
     uv run python -m scripts.check_combat_ratio names.txt --limit 80
 
-names.txt 는 캐릭터 이름을 한 줄에 하나씩 적은 파일이다(레포 밖에 둔다). 키는 NEXON_APP_KEY 에서 읽고,
-네트워크가 키를 넣어 주는 환경이면 없어도 된다. 한 명에 약 16번 부른다(개발 단계 키는 하루 1,000번이라 60명씩 이틀에 나눈다).
+names.txt 는 캐릭터 이름을 한 줄에 하나씩 적은 파일이다(레포 밖에 둔다). 네 묶음을 20명씩 적는다. 키는
+NEXON_APP_KEY 에서 읽고, 네트워크가 키를 넣어 주는 환경이면 없어도 된다. 한 명에 약 16번 부른다(개발 단계 키는
+하루 1,000번이라 60명씩 이틀에 나눈다).
 
-- `고친 뒤` 의 중앙값이 `고치기 전` 보다 `나머지` 에 가까우면 둔다. 멀면 combat_power.py 에서
-  `이 줄만 지운다`, `아래 줄만 지운다` 고 적힌 한 줄을 지운다. 둘은 따로 지운다.
+- 익셉셔널: `지금 식` 의 중앙값이 `익셉셔널을 세지 않음` 보다 `나머지` 에 가까우면 세는 것이 맞다.
+- 아워글라스: `지금 식` 의 중앙값이 `대검만 낀 제로` 와 같으면 세지 않는 것이 맞다. `아워글라스까지 셈` 이 더
+  가까우면 게임이 바뀐 것이다.
 - 차이가 `±` (중앙값의 오차)보다 작으면 가를 수 없다. 사람을 늘린다.
-- `태도의 데미지·보공 뺌` 이 `나머지` 에 더 가까우면 아워글라스를 낄 때 태도의 두 수치를 빼야 한다.
-- 마지막 줄의 배수가 1.287 과 다르면 고친다.
+- 마지막 줄의 배수는 자가 점검에만 쓰이고 구한 전투력에서는 상쇄된다. 제로가 점검 범위를 벗어날 때 고친다.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import copy
 import logging
 import os
 import re
@@ -36,20 +37,14 @@ from maple_mate.registration.realm import is_challengers
 
 MIN_THROTTLE = 0.2  # 개발 단계 키의 한도는 초당 5번
 CALLS_PER_PERSON = 16
-EXCEPTIONAL, HOURGLASS = "익셉셔널", "아워글라스"
+HOURGLASS = "아워글라스"
 GROUPS = (
     "익셉셔널을 낀 사람(제로 제외)",
     "아워글라스를 낀 제로",
     "대검만 낀 제로",
     "나머지",
 )
-VARIANTS = (
-    "고치기 전",
-    "익셉셔널만 셈",
-    "아워글라스만 셈",
-    "고친 뒤",
-    "고친 뒤, 태도의 데미지·보공 뺌",
-)
+VARIANTS = ("익셉셔널을 세지 않음", "지금 식", "아워글라스까지 셈")
 
 
 class _Probe(float):
@@ -101,42 +96,26 @@ def group_of(m: cp.PowerMaterials) -> str:
     return GROUPS[0] if any(map(has_exceptional, worn(m))) else GROUPS[3]
 
 
-def without(m: cp.PowerMaterials, *what: str) -> cp.PowerMaterials:
-    """지금 낀 장비에서 그 수치를 뺀 재료. 빼면 고치기 전의 계산과 같다."""
+def without_exceptional(m: cp.PowerMaterials) -> cp.PowerMaterials:
     items = [
-        {k: v for k, v in i.items() if k != "item_exceptional_option"}
-        if EXCEPTIONAL in what
-        else i
-        for i in worn(m)
-        if not (HOURGLASS in what and is_hourglass(m, i))
+        {k: v for k, v in i.items() if k != "item_exceptional_option"} for i in worn(m)
     ]
     return replace(m, equipment={**m.equipment, "item_equipment": items})
 
 
-def without_blade_damage(m: cp.PowerMaterials) -> cp.PowerMaterials:
-    """무기 칸(태도)의 기본·추가 옵션, 잠재, 소울에서 데미지와 보공을 뺀 재료."""
-    items = copy.deepcopy(worn(m))
-    for item in items:
-        if item["item_equipment_slot"] != "무기":
-            continue
-        item["item_total_option"] |= {"damage": "0", "boss_damage": "0"}
-        for key in list(item):
-            if re.fullmatch(r"(additional_)?potential_option_\d|soul_option", key):
-                text = item[key] or ""
-                if "데미지" in text and "크리티컬" not in text:
-                    item[key] = None
+def with_hourglass(m: cp.PowerMaterials) -> cp.PowerMaterials:
+    """아워글라스까지 센 재료. 계산은 제로의 보조무기 칸을 빼므로 다른 칸으로 옮겨 넣는다."""
+    items = [
+        i | {"item_equipment_slot": HOURGLASS} if is_hourglass(m, i) else i
+        for i in worn(m)
+    ]
     return replace(m, equipment={**m.equipment, "item_equipment": items})
 
 
 def ratios(m: cp.PowerMaterials) -> list[float]:
-    found = [
-        ratio_of(without(m, EXCEPTIONAL, HOURGLASS)),
-        ratio_of(without(m, HOURGLASS)),
-        ratio_of(without(m, EXCEPTIONAL)),
-        ratio_of(m),
-    ]
+    found = [ratio_of(without_exceptional(m)), ratio_of(m)]
     if any(is_hourglass(m, i) for i in worn(m)):
-        found.append(ratio_of(without_blade_damage(m)))
+        found.append(ratio_of(with_hourglass(m)))
     return found
 
 
@@ -158,7 +137,7 @@ def line(label: str, values: list[float]) -> str:
 def report(rows: list[tuple[str, list[float]]], skipped: Counter) -> str:
     lines = [f"계산한 사람 {len(rows)}명"]
     lines += [f"  뺀 사람 {n}명: {why}" for why, n in skipped.most_common()]
-    after: dict[str, float] = {}
+    now: dict[str, float] = {}
     for group in GROUPS:
         people = [values for g, values in rows if g == group]
         lines.append(f"\n{group}: {len(people)}명")
@@ -167,9 +146,9 @@ def report(rows: list[tuple[str, list[float]]], skipped: Counter) -> str:
             if column:
                 lines.append(line(label, column))
         if people:
-            after[group] = statistics.median(values[3] for values in people)
-    if {GROUPS[2], GROUPS[3]} <= after.keys():
-        new = 1.287 * after[GROUPS[2]] / after[GROUPS[3]]
+            now[group] = statistics.median(values[1] for values in people)
+    if {GROUPS[2], GROUPS[3]} <= now.keys():
+        new = 1.287 * now[GROUPS[2]] / now[GROUPS[3]]
         lines.append(
             f"\n제로의 고유 배수: 지금 1.287, 대검만 낀 제로로 다시 구하면 {new:.3f}"
         )
@@ -224,8 +203,6 @@ async def main() -> None:
     parser.add_argument("--limit", type=int, default=60, help="많아야 몇 명(기본 60)")
     parser.add_argument("--throttle", type=float, default=0.25, help="호출 간격(초)")
     args = parser.parse_args()
-    if not hasattr(cp, "_exceptional_total"):
-        sys.exit("#315가 들어간 코드에서 돌려야 합니다")
 
     logging.disable(logging.CRITICAL)
     names = read_names(args.names, args.limit)
