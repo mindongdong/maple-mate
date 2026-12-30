@@ -5,7 +5,7 @@ import discord
 import pytest
 
 from maple_mate.news import newcomer
-from maple_mate.onboarding import start
+from maple_mate.onboarding import renewal_notice, start
 from maple_mate.registration import realm
 from maple_mate.scheduler import commands as scheduler
 
@@ -52,6 +52,12 @@ def forget_presses():
     shared = start._OPENS_IN_GUILD, start._SUBMITS_IN_GUILD, newcomer._ONCE_A_DAY
     for cooldown in (*shared, *scheduler._OPEN_COOLDOWNS.values()):
         cooldown._buckets.clear()
+
+
+@pytest.fixture(autouse=True)
+def forget_startup(monkeypatch):
+    """앞 테스트가 `setup_hook` 으로 켠 첫날 안내를 끈다. 켜진 채면 소식 테스트가 안내까지 확인한다."""
+    monkeypatch.setattr(renewal_notice, "_here", renewal_notice._Process())
 
 
 @pytest.fixture
