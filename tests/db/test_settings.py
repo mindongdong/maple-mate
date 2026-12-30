@@ -226,10 +226,10 @@ def test_a_character_saved_after_the_menu_was_shown_stays(user_db):
 def test_choosing_the_representative(user_db):
     add_characters(user_db, ME, "a", "b")  # 프로필 행이 없던 유저
     text, _ = press(user_db, "mm:me:home")
-    assert "대표 닉b" in text
+    assert "**닉b" in text
     press(user_db, "mm:me:char:rep", "a")
     assert representative(user_db) == "a"
-    assert "대표 닉a" in press(user_db, "mm:me:home")[0]
+    assert "**닉a" in press(user_db, "mm:me:home")[0]
     press(user_db, "mm:me:char:rep", "auto")
     assert representative(user_db) is None
 

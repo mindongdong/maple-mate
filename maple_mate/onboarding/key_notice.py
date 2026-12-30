@@ -12,6 +12,7 @@ import discord
 
 from ..bot import status, texts
 from ..bot.dm import send_dm
+from ..bot.embeds import Mate
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..registration import key_state
@@ -19,7 +20,7 @@ from ..registration import key_state
 log = logging.getLogger(__name__)
 
 KEY_ID = "mm:start:key"  # 키 입력창을 연다. 봇 DM 에서도 받는다
-_HOW_URL = "https://maplemate.site/getting-started"
+_HOW_URL = "https://maplemate.site/getting-started#api-key"  # 등록할 때 적을 값의 표
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 
 
@@ -27,8 +28,14 @@ _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료
 
 
 def dead_key() -> discord.Embed:
-    """무효인 키를 가진 사람이 어느 화면을 열든 나오는 안내. `again_button` 을 함께 단다."""
-    return status.error(texts.KEY_DEAD)
+    """무효인 키를 가진 사람이 어느 화면을 열든 나오는 안내. `dead_key_buttons` 를 함께 단다."""
+    embed = status.error(texts.KEY_DEAD_GUIDE, mate=Mate.STUCK)
+    embed.title = texts.KEY_DEAD_TITLE
+    return embed
+
+
+def dead_key_buttons() -> list[discord.ui.Button]:
+    return [again_button(), how_button()]
 
 
 def again_button() -> discord.ui.Button:
@@ -37,14 +44,15 @@ def again_button() -> discord.ui.Button:
 
 
 def how_button() -> discord.ui.Button:
+    """사이트의 키 발급 절. 키를 넣으라는 화면이면 서버와 봇 DM 어디든 이 버튼 하나를 쓴다."""
     return discord.ui.Button(label=texts.KEY_HOW, url=_HOW_URL)
 
 
 async def send_dead_key(bot: discord.Client, user_id: int) -> bool:
     """키가 새로 무효가 된 순간의 DM. `key_state.on_dead` 가 부른다."""
-    embed = status.error(texts.KEY_DEAD_DM)
-    embed.title = texts.KEY_DEAD_TITLE
-    view = _view(again_button(), how_button())
+    embed = dead_key()
+    embed.description = texts.KEY_DEAD_DM
+    view = _view(*dead_key_buttons())
     return await send_dm(bot, user_id, embed=embed, view=view)
 
 

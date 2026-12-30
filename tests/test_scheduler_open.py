@@ -10,6 +10,7 @@ import pytest
 
 from maple_mate.bot import core, texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.nexon.client import KST
 from maple_mate.registration.key_state import KeyState
 from maple_mate.scheduler import commands, fetch, home
@@ -309,12 +310,13 @@ async def test_without_a_key_the_start_screen_opens(bot, mine):
     await bot.on_interaction(press)
     screen = press.last("edit")
     assert screen["embed"].title == "스케줄러를 시작해요"
+    assert screen["embed"].thumbnail.url == Mate.HELLO.value
     assert screen["embed"].description == (
         "API 키를 한 번 등록하면 캐릭터를 자동으로 가져오고, 매일 남은 것을 챙겨 드려요"
     )
     assert _buttons(screen) == [
         ("API 키 등록", "mm:start:key"),
-        ("키 발급 방법", "https://maplemate.site/getting-started"),
+        ("키 발급 방법", "https://maplemate.site/getting-started#api-key"),
     ]
     assert mine.built == []
 
@@ -342,8 +344,10 @@ async def test_open_in_server_with_blocked_dm(bot, mine):
     await bot.on_interaction(press)
     assert press.last("send")["ephemeral"] is True
     answer = press.last("edit")
+    assert answer["embed"].title == "DM을 보낼 수 없어요"
+    assert answer["embed"].thumbnail.url == Mate.STUCK.value
     assert answer["embed"].description == (
-        "DM을 보낼 수 없어요\n디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
+        "디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
         "메이트와의 DM에서 /스케줄러를 입력해 주세요"
     )
     assert _buttons(answer) == [("다시 시도", "mm:sch:open")]

@@ -11,6 +11,7 @@ from dataclasses import replace
 import discord
 
 from ..bot import status, texts
+from ..bot.embeds import Mate
 from ..bot.names import safe_name
 from ..registration.realm import Realm
 from . import data, ids, item, solo
@@ -26,7 +27,8 @@ async def meet(ctx: Context, member: discord.Member) -> Screen | Notice:
         return Notice(status.empty(texts.PAIR_BOT))
     if not _worlds(ctx, (member.id,)):
         # 키 없음, 동의 전, 키 무효를 가르지 않는다 — 고른 사람의 상태가 새지 않게.
-        return Notice(status.empty(texts.PAIR_NOT_JOINED), [solo.invite_button()])
+        embed = status.empty(texts.PAIR_NOT_JOINED, mate=Mate.HELLO)
+        return Notice(embed, [solo.invite_button()])
     users = ctx.me, member.id
     worlds = _worlds(ctx, users)
     if not worlds:

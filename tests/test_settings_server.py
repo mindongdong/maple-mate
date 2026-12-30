@@ -10,6 +10,7 @@ import pytest
 
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.news import service
 from maple_mate.notification import service as notification
 from maple_mate.settings import server
@@ -165,6 +166,7 @@ async def test_the_missing_permission_is_named_and_nothing_is_saved(saved, name,
         "권한을 추가한 뒤 다시 골라 주세요"
     )
     assert ids == [NEWS]
+    assert clicked.log[-1][1]["embed"].thumbnail.url == Mate.STUCK.value
 
 
 async def test_all_missing_permissions_are_named_together(saved):

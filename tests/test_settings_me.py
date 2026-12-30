@@ -226,15 +226,17 @@ async def press(mine: Mine, *args, **kwargs) -> Press:
 # ── 첫 화면 ─────────────────────────────────────────────────────────────────
 
 
-async def test_home_has_four_lines_and_four_buttons(mine):
+async def test_home_starts_with_my_character_and_follows_the_buttons(mine):
     home = await press(mine, me.HOME_ID)
     assert home.text == (
         "내 설정\n"
-        "**캐릭터**　대표 핑크빈 Lv.287, 모두 3개\n"
-        "**참여**　이 서버에서 참여 중\n"
+        "**핑크빈 Lv.287**\n"
+        "대표 캐릭터 · 모두 3개\n\n"
         "**알림**　스케줄러, 썬데이\n"
+        "**참여**　참여 중\n"
         "**API 키**　정상"
     )
+    assert home.log[-1][1]["embed"].thumbnail.url is None
     assert home.buttons == {
         "캐릭터": "mm:me:char",
         "알림": "mm:me:alert",
@@ -249,13 +251,13 @@ async def test_home_opens_without_anything_saved(mine):
     mine.characters, mine.key, mine.kinds = [], NO_KEY, set()
     mine.scheduler = mine.member = None
     home = await press(mine, me.HOME_ID)
-    assert re.findall("　(.*)", home.text) == ["없음", "참여 전", "꺼짐", "미등록"]
+    assert re.findall("　(.*)", home.text) == ["없음", "꺼짐", "참여 전", "미등록"]
 
 
 async def test_home_tells_when_the_key_stopped_working(mine):
     mine.key = DEAD_KEY
     home = await press(mine, me.HOME_ID)
-    assert "이 서버에서 쉬는 중" in home.text and "다시 등록 필요" in home.text
+    assert "**참여**　쉬는 중" in home.text and "다시 등록 필요" in home.text
 
 
 async def test_home_also_tells_that_the_keys_were_merged(mine):
@@ -267,7 +269,8 @@ async def test_home_also_tells_that_the_keys_were_merged(mine):
 
 async def test_a_name_with_markup_stays_plain(mine):
     mine.characters = [CharacterInfo("o1", "**별**", None, True)]
-    assert r"대표 \*\*별\*\*, 모두 1개" in (await press(mine, me.HOME_ID)).text
+    text = (await press(mine, me.HOME_ID)).text
+    assert "**\\*\\*별\\*\\***\n대표 캐릭터 · 모두 1개" in text
 
 
 async def test_only_managers_see_the_server_settings(mine):
@@ -681,7 +684,10 @@ async def test_the_scheduler_alert_needs_a_key(mine):
 
 async def test_enhancement_and_destruction_news_are_separate(mine):
     clicked = await press(mine, me.JOIN_ID)
-    assert clicked.text == "이 서버의 비교와 소식에 참여하고 있어요"
+    assert clicked.text == (
+        "이 서버의 비교와 소식에 참여하고 있어요\n"
+        "강화 소식과 파괴 소식을 꺼도 강화 운 순위에는 나와요"
+    )
     assert clicked.buttons == {
         "강화 소식 켜짐": "mm:me:join:enhance:off",
         "파괴 소식 꺼짐": "mm:me:join:destroy:on",
@@ -707,22 +713,28 @@ async def test_leaving_and_joining_again(mine):
 async def test_a_participant_without_a_key_is_told_why_they_are_missing(mine):
     mine.key = NO_KEY
     clicked = await press(mine, me.JOIN_ID)
-    assert "지금은 비교와 소식에 나오지 않아요" in clicked.text
+    assert clicked.text == texts.ME_JOIN_PAUSED
     assert "시작하기" in clicked.buttons and "참여 취소" in clicked.buttons
 
 
 async def test_a_dead_key_leads_to_registering_it_again(mine):
-    """키가 무효면 어느 칸이든 같은 글과 `키 다시 등록` 이 나온다(#109)."""
+    """키가 무효면 어느 칸이든 같은 글과 버튼이 나온다(#109)."""
     mine.key = DEAD_KEY
     joined = await press(mine, me.JOIN_ID)
-    assert "지금은 비교와 소식에 나오지 않아요" in joined.text
+    assert joined.text == texts.ME_JOIN_PAUSED
     assert joined.buttons["키 다시 등록"] == "mm:start:key"
     alert = await press(mine, "mm:me:alert:sch:on")
     mine.characters = []
     empty = await press(mine, me.CHARACTER_ID)
     for clicked, back in ((alert, me.ALERT_ID), (empty, me.HOME_ID)):
-        assert clicked.text == texts.KEY_DEAD
-        assert clicked.buttons == {"키 다시 등록": "mm:start:key", "뒤로": back}
+        assert clicked.text == f"{texts.KEY_DEAD_TITLE}\n{texts.KEY_DEAD_GUIDE}"
+        assert list(clicked.buttons.items()) == [
+            ("키 다시 등록", "mm:start:key"),
+            ("키 발급 방법", None),
+            ("뒤로", back),
+        ]
+        how = clicked.button("키 발급 방법")
+        assert how.url == "https://maplemate.site/getting-started#api-key"
     assert mine.calls == []
 
 

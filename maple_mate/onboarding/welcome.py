@@ -10,7 +10,7 @@ import logging
 import discord
 
 from ..bot import texts
-from ..bot.embeds import make_embed
+from ..bot.embeds import Mate, make_embed
 from ..dependencies import Deps
 from ..news import service as news
 from ..scheduler.commands import open_button
@@ -54,7 +54,9 @@ def _message(news_channels: list[str]) -> dict:
     view.add_item(settings_button())
     view.add_item(open_button(texts.SCHEDULER_OPEN_IN_DM))
     view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL))
-    embed = make_embed(texts.WELCOME_TITLE, text, footer=texts.WELCOME_MANAGER_ONLY)
+    embed = make_embed(
+        texts.WELCOME_TITLE, text, footer=texts.WELCOME_MANAGER_ONLY, mate=Mate.HELLO
+    )
     return {"embed": embed, "view": view}
 
 

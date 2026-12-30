@@ -44,6 +44,7 @@ from maple_mate.bot.daily_card import (
     render_daily,
     render_enhance,
 )
+from maple_mate.bot.embeds import Mate
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
@@ -58,6 +59,7 @@ from maple_mate.bot.tokens import COLOR
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
 from maple_mate.compare.fields import luck
+from maple_mate.onboarding.key_notice import dead_key
 from maple_mate.scheduler.category_filter import ALL_BUCKETS
 from maple_mate.scheduler.service import HomeRow
 
@@ -66,6 +68,7 @@ OUT = _ROOT / ".cards"
 BASELINES = _ROOT / "tests/cards"
 _CHARACTERS = _ROOT / "site/scripts/characters"
 _ICONS = _ROOT / "docs/mockups/item/icons"
+_MASCOTS = _ROOT / "site/public/mascot"
 UPDATE = "의도한 변경이면 `PYTHONPATH=. uv run python scripts/card_gallery.py --update`"
 
 LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
@@ -818,9 +821,9 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "스케줄러 상세, 긴 이름과 그림 없음": lambda: _hardest_detail(
         7, "최초의 대적자와 함께 오는 아주 긴 이름의 보스", look=None
     ),
-    "빈 상태": lambda: status.empty("API 키를 한 번 등록하면 바로 비교할 수 있어요"),
+    "빈 상태": lambda: status.empty(texts.COMPARE_NO_KEY, mate=Mate.HELLO),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
-    "오류": lambda: status.error("지금은 넥슨 점검 중이라 새로 불러올 수 없어요"),
+    "오류": lambda: status.error(texts.COMPARE_MAINTENANCE, mate=Mate.SLEEP),
     "일부 누락": lambda: status.notice(
         "\n".join(
             missing_lines(
@@ -832,10 +835,10 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
             )
         )
     ),
-    "예외, 키 무효": lambda: status.error(texts.KEY_DEAD),
+    "예외, 키 무효": dead_key,
     "예외, 참여 전 내 카드": lambda: _solo(caption=texts.COMPARE_NOT_JOINED),
     "예외, 내 데이터 없음": lambda: status.empty(
-        "\n".join(missing_lines([("민지", Missing.NEW_CHARACTER)]))
+        "\n".join(missing_lines([("민지", Missing.NEW_CHARACTER)])), mate=Mate.HELLO
     ),
     "예외, 장애 안내": lambda: status.notice(
         "\n".join(
@@ -855,12 +858,28 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
 
 
 def _embed(embed: discord.Embed) -> Image.Image:
-    """디스코드 임베드 모양 — 왼쪽 색 줄과 글."""
-    lines = embed.description.split("\n")
-    c = Canvas(WIDTH, 32 + len(lines) * 30, embed.color.to_rgb())
+    """디스코드 임베드 모양 — 왼쪽 색 줄, 제목과 글, 오른쪽 위의 마스코트."""
+    lines = [*filter(None, [embed.title]), *embed.description.split("\n")]
+    height = 32 + len(lines) * 30
+    mate = embed.thumbnail.url
+    c = Canvas(WIDTH, max(height, 104) if mate else height, embed.color.to_rgb())
     c.box(6, 0, WIDTH, c.image.height, 0, PANEL)
     for i, line in enumerate(lines):
-        c.text(24, 18 + i * 30, c.printable(line), SIZE_BODY, TEXT, anchor="la")
+        title = i == 0 and embed.title is not None
+        c.text(
+            24,
+            18 + i * 30,
+            c.printable(line),
+            SIZE_BODY,
+            NAME if title else TEXT,
+            bold=title,
+            anchor="la",
+        )
+    if mate:
+        side = 80 * SCALE  # 디스코드 PC 의 썸네일 크기
+        with Image.open(_MASCOTS / mate.rpartition("/")[2]) as face:
+            face = face.convert("RGBA").resize((side, side), Image.LANCZOS)
+        c.image.paste(face, ((WIDTH - 12) * SCALE - side, 12 * SCALE), face)
     return c.image
 
 

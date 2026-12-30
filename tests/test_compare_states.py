@@ -10,6 +10,7 @@ import discord
 import pytest
 
 from maple_mate.bot import texts
+from maple_mate.bot.embeds import Mate
 from maple_mate.compare import commands, data, ids, people
 from maple_mate.compare.people import my_character
 from maple_mate.history.luck import Summary
@@ -112,11 +113,15 @@ async def test_a_rejected_key_asks_for_a_new_one(server, custom_id):
         click = await _run(server, 50)
     assert _is_private(click) and files(click.result) == []
     embed = click.result["embed"]
-    assert embed.description == (
-        "API 키가 더는 동작하지 않아요. 새 키를 넣으면 설정과 참여가 그대로 돌아와요"
-    )
+    assert embed.title == "API 키가 더는 동작하지 않아요"
+    assert embed.description == "새 키를 넣으면 설정과 참여가 그대로 돌아와요"
+    assert embed.thumbnail.url == Mate.STUCK.value
     assert embed.color == discord.Color.red()
-    assert custom_ids(click.result) == {"키 다시 등록": "mm:start:key"}
+    buttons = click.result["view"].children
+    assert [(b.label, b.custom_id or b.url) for b in buttons] == [
+        ("키 다시 등록", "mm:start:key"),
+        ("키 발급 방법", "https://maplemate.site/getting-started#api-key"),
+    ]
     assert server.nexon.total == 0
 
 
@@ -124,6 +129,7 @@ async def test_no_key_is_not_a_rejected_key(server):
     server.fill(2)
     click = await _run(server, 50)
     assert click.result["embed"].description == texts.COMPARE_NO_KEY
+    assert click.result["embed"].thumbnail.url == Mate.HELLO.value
     assert custom_ids(click.result) == {"시작하기": "mm:start:open"}
 
 
@@ -231,6 +237,7 @@ async def test_an_outage_shows_the_last_values(server, words, custom_id, code, l
     # 강화 운은 앱 키를 쓰지 않아 점검인지는 모른다.
     want = texts.COMPARE_UNAVAILABLE if "luck" in custom_id else line
     assert click.result["embed"].description == want
+    assert click.result["embed"].thumbnail.url is None  # 카드가 이미 크다
     # 평소 버튼은 그대로 두고 둘째 줄에 더한다.
     usual, now = custom_ids(before.result), custom_ids(click.result)
     assert now == usual | {texts.RETRY: ids.retry_id(custom_id)}
@@ -310,6 +317,7 @@ async def test_an_outage_without_a_last_value(server, words, custom_id, hours):
     assert _is_private(click) and files(click.result) == [] and words() == drawn
     assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
     assert click.result["embed"].color == discord.Color.red()
+    assert click.result["embed"].thumbnail.url == Mate.SLEEP.value
     assert custom_ids(click.result) == {texts.RETRY: ids.retry_id(custom_id)}
 
 

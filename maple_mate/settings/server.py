@@ -13,7 +13,7 @@ from contextlib import suppress
 import discord
 
 from ..bot import cooldowns, status, texts
-from ..bot.embeds import make_embed
+from ..bot.embeds import Mate, make_embed
 from ..bot.scope import in_uninvited_guild
 from ..dependencies import Deps
 from ..news import service as news
@@ -161,7 +161,7 @@ async def _pick(
         text = texts.SERVER_NEED_PERMISSIONS.format(
             channel=channel.mention, missing=", ".join(missing)
         )
-        return _screen(status.error(text), again)
+        return _screen(status.error(text, mate=Mate.STUCK), again)
     await _save(deps, guild.id, kind, channel.id)
     if in_panel:
         return await _panel(deps, guild)
