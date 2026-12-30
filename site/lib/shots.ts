@@ -1,7 +1,7 @@
 /** 사이트의 그림. 카드는 봇이 그린 것 그대로다(site/scripts/render_demo_shots.py). */
 export const SHOTS = {
   compare: {
-    file: 'compare.png', width: 1560, height: 900,
+    file: 'compare.png', width: 1560, height: 960,
     alt: '핑크빈이 1위, 돌의정령이 2위, 주황버섯이 3위로 시상대에 선 전투력 비교 카드',
   },
   level: {

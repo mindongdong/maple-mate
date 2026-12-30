@@ -676,10 +676,11 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
         caption=lambda t: f"@{t.nickname}",
     )
     climbers = captured["climbers"]
-    assert [(c.name, c.owner, c.power_text) for c in climbers] == [
-        ("높음", "@높음", "2억"),
-        ("낮음", "@낮음", "1억"),  # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
-        ("미상", "@미상", "—"),
+    assert [(c.name, c.world, c.power_text, c.gap) for c in climbers] == [
+        ("높음", "@높음", "2억", ""),
+        # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
+        ("낮음", "@낮음", "1억", "1억 차"),
+        ("미상", "@미상", "—", ""),
     ]
     assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
     assert file.filename == "spec.gif" and embed.image.url == "attachment://spec.gif"

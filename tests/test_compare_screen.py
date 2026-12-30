@@ -81,21 +81,63 @@ async def test_command_posts_the_podium_with_me(server, monkeypatch, count):
     assert not click.log[1][1].get("ephemeral")
     [file] = files(click.result)
     assert file.filename == "compare.gif"
-    for name in ("캐릭1", "캐릭2", "캐릭3", f"캐릭{count}"):
-        assert name in words
-    assert ("별명3 (나)" in words) is (count == 3)
+    assert {f"별명{i}" for i in range(1, count + 1)} <= words.all()
+    assert (" (나)" in words) is (count == 3)
     assert ("나" in words) is (count > 3)
+
+
+@pytest.mark.parametrize("me", [1, 4, 7])
+async def test_everyone_is_on_the_card_whoever_asks(server, monkeypatch, me):
+    """9명까지는 4위부터 모두가 칸으로 나온다. `나` 표시만 부른 사람을 따른다(#277)."""
+    server.fill(7)
+    drawn = drawn_texts(monkeypatch)
+    await _run(server, me)
+    at = {value: (x, y) for value, x, y, *_ in drawn}
+    cells = sorted((y, x, name) for name, (x, y) in at.items() if y > 480)
+    assert [n for *_, n in cells if n.startswith("별")] == [
+        f"별명{i}" for i in range(4, 8)
+    ]
+    marks = [value for value in at if value in ("나", " (나)")]
+    assert marks == ["나" if me > 3 else " (나)"]
+
+
+async def test_the_gap_is_what_is_left_after_the_first(server, monkeypatch):
+    server.fill(4)
+    server.nexon.power |= {"o1": 482_100_000, "o2": 410_500_000, "o3": 324_000_000}
+    words = _written(monkeypatch)
+    await _run(server, 1)
+    assert {w for w in words.all() if w.startswith("1위와")} == {
+        "1위와 7160만 차",
+        "1위와 1억 5810만 차",
+    }
+
+
+async def test_shared_first_has_no_gap(server, monkeypatch):
+    server.fill(3)
+    server.nexon.power["o2"] = server.nexon.power["o1"]
+    words = _written(monkeypatch)
+    await _run(server, 1)
+    assert {w for w in words.all() if w.startswith("1위와")} == {"1위와 2억 차"}
+
+
+@pytest.mark.parametrize(("second", "gap"), [(1, "1억 차"), (2, "동률")])
+async def test_the_gap_of_two_is_between_them(server, monkeypatch, second, gap):
+    server.join(1, 200_000_000)
+    server.join(2, second * 100_000_000)
+    words = _written(monkeypatch)
+    await _run(server, 1)
+    assert gap in words and not [w for w in words.all() if w.startswith("1위와")]
 
 
 async def test_only_the_leader_is_orange(server, monkeypatch):
     server.fill(6)
     words = _written(monkeypatch)
     await _run(server, 5)
-    from maple_mate.bot.canvas import ACCENT, MUTED
+    from maple_mate.bot.canvas import ACCENT, TEXT
 
-    assert words.color("1위") == {ACCENT}
-    assert words.color("2위") == words.color("3위") == {MUTED}
-    assert words.color("5") == {MUTED}
+    assert words.color("1위") == words.color("별명1") == {ACCENT}
+    assert words.color("2위") == words.color("3위") == {TEXT}
+    assert words.color("5") == {TEXT}
 
 
 async def test_result_tells_the_time_and_the_source(server):
@@ -129,7 +171,7 @@ async def test_two_people_and_one_person(server, monkeypatch):
     server.fill(2)
     words = _written(monkeypatch)
     click = await _run(server, 2)
-    assert "별명2 (나)" in words
+    assert "별명2" in words and " (나)" in words
     assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
     server.targets[Realm.MAIN].pop()
     alone = await _run(server, 1)
@@ -156,7 +198,7 @@ async def test_people_who_left_the_server_are_not_shown(server, monkeypatch):
     del server.members[1]
     words = _written(monkeypatch)
     click = await _run(server, 5)
-    assert "캐릭1" not in words and "캐릭2" in words
+    assert "별명1" not in words and "별명2" in words
     assert not click.result["embed"].description  # 빠졌다는 글에도 없다
     assert server.nexon.calls["o1"] == 0
 
@@ -230,7 +272,7 @@ async def test_a_button_on_another_message_answers_me_only(
     assert click.steps == ["send", "edit"]
     assert click.log[0][1]["ephemeral"] is True
     # 연 사람이 아니라 누른 사람 기준이다.
-    assert {"캐릭4", "캐릭5", "캐릭6"} <= words.all()
+    assert {"별명4", "별명5", "별명6", "나"} <= words.all()
 
 
 async def test_my_private_message_changes_in_place(server):
@@ -271,7 +313,7 @@ async def test_an_id_in_the_button_does_not_change_who_is_asking(server, monkeyp
     words = _written(monkeypatch)
     click = await _press(server, 6, "mm:compare:power:main:1", opened_by=1)
     assert click.steps == ["send", "edit"]
-    assert {"캐릭5", "캐릭6"} <= words.all() and "나" in words
+    assert {"별명5", "별명6"} <= words.all() and "나" in words
     outsider = await _press(server, 99, "mm:compare:power:main", opened_by=1)
     assert outsider.result["embed"].description == texts.COMPARE_NO_KEY
 
@@ -293,7 +335,8 @@ async def test_world_button(server, monkeypatch):
         "본서버": "mm:compare:power:main",
     }
     # 내 캐릭터가 없는 쪽은 나 없이 순위만 나오고, 챌린저스 표시가 붙는다.
-    assert "챌린저스" in words and "나" not in words and "캐릭3" not in words
+    assert "챌린저스" in words and "나" not in words and "별명3" not in words
+    assert " (나)" not in words and "별명1" in words
 
 
 async def test_opens_the_world_i_play_in(server, monkeypatch):
@@ -301,7 +344,7 @@ async def test_opens_the_world_i_play_in(server, monkeypatch):
     server.join(9, 5_000, 281.0, CHAL)
     words = _written(monkeypatch)
     await _run(server, 9)
-    assert "캐릭9" in words and "캐릭1" not in words
+    assert "별명9" in words and "별명1" not in words
 
 
 async def test_a_world_that_became_empty_falls_back(server):
@@ -404,7 +447,7 @@ async def test_only_one_person_left_gets_the_solo_card(server, monkeypatch):
         words = _written(monkeypatch)
         click = await _press(server, 1, f"mm:compare:{field}:main", opened_by=1)
         assert files(click.result)[0].filename == "compare.png"
-        assert "캐릭1" in words
+        assert "별명1" in words
         assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
 
 

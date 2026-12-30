@@ -129,7 +129,7 @@ async def test_the_two_on_a_card_stay_the_same_for_anyone(server, monkeypatch):
     pair = "mm:pair:power:main:1.2"
     click = await _press(server, Click(server, 5, pair, opened_by=1))
     names = {word for word, *_ in drawn}
-    assert {"캐릭1", "캐릭2"} <= names and "캐릭5" not in names
+    assert {"별명1", "별명2"} <= names and "별명5" not in names
     assert click.steps == ["send", "edit"]
 
 

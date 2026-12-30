@@ -44,6 +44,21 @@ def one_line(c: Canvas, cx: float, base_y: float, parts: Sequence[tuple]) -> Non
         x += c.width(text, size, bold)
 
 
+def same_size(
+    c: Canvas,
+    values: Sequence[str],
+    room: float,
+    sizes: Sequence[int],
+    *,
+    bold: bool = True,
+) -> int:
+    """이 글들이 모두 room 안에 드는 가장 큰 크기. sizes 는 큰 것부터고, 다 넘치면 마지막 것."""
+    for size in sizes:
+        if all(c.width(value, size, bold) <= room for value in values):
+            return size
+    return sizes[-1]
+
+
 def name_tag(
     c: Canvas,
     cx: float,
@@ -55,19 +70,20 @@ def name_tag(
     rank: str = "",
     accent: bool = False,
     mine: bool = False,
+    size: int = SIZE_NAME,
 ) -> None:
     """이름표 — 서버 별명 크게, 그 아래 `1위 · 캐릭터 이름`. y 부터 58 안에 그린다.
 
-    rank 는 `공동 1위` 처럼 다 쓴 글, accent 는 1위다. 두 이름이 같으면 한 번만 쓰고,
+    rank 는 `공동 1위` 처럼 다 쓴 글, accent 는 1위, size 는 별명의 크기다. 두 이름이 같으면 한 번만 쓰고,
     그릴 수 있는 별명이 없으면 캐릭터 이름을 크게 쓴다.
     """
     name = c.printable(name)
     owner = c.printable(owner) or name
     me = [(" (나)", SIZE_BODY, MUTED, False)] if mine else []
     left = int(room - sum(c.width(text, size, bold) for text, size, _, bold in me))
-    shown = c.fit(owner, SIZE_NAME, True, left)
+    shown = c.fit(owner, size, True, left)
     color = ACCENT if accent else NAME
-    one_line(c, cx, y + 24, [(shown, SIZE_NAME, color, True), *me])
+    one_line(c, cx, y + size - 4, [(shown, size, color, True), *me])
 
     below = [(rank, SIZE_SMALL, ACCENT if accent else TEXT, True)] if rank else []
     if name and name != owner:
@@ -75,7 +91,7 @@ def name_tag(
         used = c.width(rank, SIZE_SMALL, True) + c.width(dot, SIZE_SMALL, False)
         shown = dot + c.fit(name, SIZE_SMALL, False, int(room - used))
         below.append((shown, SIZE_SMALL, MUTED, False))
-    one_line(c, cx, y + 50, below)
+    one_line(c, cx, y + size + 22, below)
 
 
 # ── 제목 줄 ─────────────────────────────────────────────────────────────────

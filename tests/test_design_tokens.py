@@ -259,12 +259,6 @@ def test_news_card_has_no_outer_frame():
     assert image.width == tokens.PX["width"] * canvas.SCALE
 
 
-def test_longest_power_fits_the_narrow_podium():
-    column = 138  # 네다섯 명일 때의 단상 폭 (podium_card._layout)
-    size = tokens.PX["size-small"]
-    assert Canvas(1, 1).width("1234억 5678만", size, True) <= column - 8
-
-
 def test_level_and_world_fit_the_character_tile():
     tile = (tokens.PX["width"] - 24 * 2 - 8 * 4) / 5  # 한 줄에 다섯 칸
     size = tokens.PX["size-note"]

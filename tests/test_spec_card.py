@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import io
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
-from maple_mate.bot.canvas import ACCENT, SCALE, Canvas, foot_y, load_character
+from maple_mate.bot.canvas import (
+    ACCENT,
+    SCALE,
+    STAND,
+    WIDTH,
+    Canvas,
+    foot_y,
+    load_character,
+)
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.character import motion
 from maple_mate.character.commands import rank_emotions
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+
+from .card_helpers import opened, painted, text_boxes, texts
 
 _RED = (200, 30, 30)
 
@@ -28,33 +39,19 @@ def _frame(shift: int = 0) -> bytes:
 _WALK = [_frame(i) for i in range(4)]
 
 
-def _climber(name="닉", power=100, frames=_WALK, owner="별명") -> Climber:
-    return Climber(name, owner, power, "1억", frames)
+def _climber(name="닉", frames=_WALK, **kwargs) -> Climber:
+    given = {"world": "", "power_text": "1억", "gap": "3만 차"} | kwargs
+    return Climber(name, frames=frames, **given)
+
+
+def _card(*climbers: Climber) -> bytes:
+    return render_spec_card(climbers, frame_ms=180)
 
 
 def _open(gif: bytes) -> Image.Image:
     image = Image.open(io.BytesIO(gif))
     assert image.format == "GIF"
     return image
-
-
-def _near(pixel, color) -> bool:
-    return max(abs(a - b) for a, b in zip(pixel, color)) <= 8
-
-
-def _podium_tops(gif: bytes, count: int, column: int, gap: int, floor: int):
-    """단상마다 왼쪽 위 모서리 바로 안쪽 세로줄을 바닥부터 훑어 단상 높이를 잰다."""
-    image = _open(gif).convert("RGB")
-    left = (780 - count * column - (count - 1) * gap) / 2
-    heights = []
-    for i in range(count):
-        x = int((left + i * (column + gap) + 12) * SCALE)
-        y = floor * SCALE - 4
-        color = image.getpixel((x, y))
-        while _near(image.getpixel((x, y)), color):
-            y -= 1
-        heights.append(floor - y / SCALE)
-    return heights
 
 
 @pytest.mark.parametrize(
@@ -73,42 +70,72 @@ def test_rank_emotions(count, emotions):
 
 @pytest.mark.parametrize("count", [1, 3, 5])
 def test_card_walks_and_loops(count):
-    image = _open(
-        render_spec_card([_climber(power=100 - i) for i in range(count)], frame_ms=180)
-    )
+    image = _open(_card(*[_climber()] * count))
     assert image.n_frames == 4 and image.info["duration"] == 180
     assert image.info["loop"] == 0
 
 
-def test_podium_heights_differ_even_with_huge_gap():
-    """4억과 920만처럼 차이가 커도 순위마다 높이가 다르고 숫자 자리는 남는다."""
-    powers = (1_240_000_000, 410_500_000, 9_200_000)
-    gif = render_spec_card([_climber(power=p, frames=()) for p in powers], frame_ms=180)
-    first, second, third = _podium_tops(gif, 3, 170, 44, 350)
-    assert first > second > third >= 45
+def test_five_stands_go_down_by_rank_and_only_the_first_is_accent():
+    image = opened(_card(*[_climber(frames=())] * 5))
+    heights = []
+    for i in range(5):
+        x = 24 + i * 148.8  # 단상 폭 136.8, 사이 12
+        color = ACCENT if i == 0 else STAND
+        _, top, _, _ = painted(image, color, (x + 10, 250, x + 16, 392), near=3)
+        heights.append(round(392 - top))
+        assert painted(image, ACCENT, (x, 380, x + 130, 392)) is None or i == 0
+    assert heights == [132, 110, 92, 78, 66]
 
 
-def test_only_first_podium_is_accent():
-    gif = render_spec_card([_climber(), _climber(power=50)], frame_ms=180)
-    image = _open(gif).convert("RGB")
-    y = (350 - 6) * SCALE
-    assert _near(image.getpixel((190 * SCALE, y)), ACCENT)
-    assert not _near(image.getpixel((430 * SCALE, y)), ACCENT)
+def test_the_character_name_is_big_and_the_rank_is_below(monkeypatch):
+    """모두 내 캐릭터라 별명이 없다. 챌린저스 캐릭터만 월드를 덧붙인다."""
+    drawn = texts(monkeypatch)
+    _card(_climber("가나"), _climber("다라", world="챌린저스2"), _climber("마바"))
+    size = {value: size for value, _, _, size, _ in drawn}
+    assert size["가나"] == size["다라"] > size["1위"]
+    assert " · 챌린저스2" in size and "전투력" in size
+
+
+@pytest.mark.parametrize(
+    ("count", "shown"),
+    [(2, {"3만 차"}), (3, {"1위와 3만 차"}), (4, set()), (5, set())],
+)
+def test_gap_is_written_up_to_three(monkeypatch, count, shown):
+    drawn = texts(monkeypatch)
+    _card(_climber(gap=""), *[_climber()] * (count - 1))
+    assert {value for value, *_ in drawn if "차" in value} == shown
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
+def test_long_words_stay_apart(monkeypatch, count):
+    """가장 긴 이름과 전투력. 값이 작아지면 이름도 값보다 크지 않다."""
+    boxes, drawn = text_boxes(monkeypatch), texts(monkeypatch)
+    big = "1234억 5678만"
+    _card(*[_climber("W" * 12, (), power_text=big, world="챌린저스2")] * count)
+    size = {value: size for value, _, _, size, _ in drawn}
+    [name] = [value for value in size if value.startswith("W")]
+    assert size[name] <= size[big]
+    for word in (big, name):
+        found = sorted({box for value, box, _ in boxes if value == word})
+        assert len(found) == count
+        assert found[0][0] >= 0 and found[-1][2] <= WIDTH * SCALE
+        for left, right in pairwise(found):
+            assert left[2] < right[0]
 
 
 def test_missing_or_broken_picture_becomes_silhouette():
     mixed = [_climber(), _climber(frames=()), _climber(frames=[b"broken"] * 4)]
-    assert _open(render_spec_card(mixed, frame_ms=180)).n_frames == 4
-    alone = [_climber(frames=()), _climber(frames=(), power=None)]
-    assert _open(render_spec_card(alone, frame_ms=180)).n_frames == 1
+    assert _open(_card(*mixed)).n_frames == 4
+    alone = [_climber(frames=()), _climber(frames=(), gap="")]
+    assert _open(_card(*alone)).n_frames == 1
 
 
 def test_unknown_power_and_odd_names_do_not_break():
     people = [
-        _climber(power=None, name="LongNickName", owner="아주아주아주 긴 서버 별명🍁"),
-        _climber(power=None, owner=""),
+        _climber(name="LongNickName🍁", power_text="—", gap=""),
+        _climber(name="🍁", power_text="—", gap=""),
     ]
-    _open(render_spec_card(people, frame_ms=180))
+    _open(_card(*people))
 
 
 def test_load_character_rejects_empty_and_broken():

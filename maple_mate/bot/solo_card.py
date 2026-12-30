@@ -6,51 +6,57 @@
 from __future__ import annotations
 
 from .canvas import (
-    BADGE_ROW,
     LINE,
     MUTED,
     NAME,
     SIZE_BODY,
-    SIZE_HERO,
-    SIZE_SMALL,
+    SIZE_MOMENT,
+    SIZE_NAME,
+    SIZE_VALUE,
     TEXT,
     WIDTH,
     Canvas,
     load_character,
 )
+from .card_parts import same_size, title_row
 from .tokens import PX
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_FLOOR = 304
+_FLOOR = 316
 _PAD = PX["space-4"]
 _CAPTION_ROW = 40
-_TEXT_X = 408
+_TEXT_X = 400
 
 
 def render_solo(
     name: str,
-    detail: str,
-    label: str,
+    owner: str,
     value: str,
     *,
+    title: str,
+    detail: str = "",
     caption: str = "",
     image: bytes | None = None,
-    badge: str | None = None,
+    **marks,
 ) -> bytes:
-    """예: `단풍이`, `Lv.285 (34%)`, `전투력`, `2억 8700만`. caption 은 바닥 줄 한 줄."""
-    height = _FLOOR + _PAD
-    height += (_CAPTION_ROW if caption else 0) + (BADGE_ROW if badge else 0)
-    c = Canvas(WIDTH, height)
-    c.character(load_character(image), 212, _FLOOR, zoom=3.5, half=42, height=80)
-    c.box(64, _FLOOR, 360, _FLOOR + 3, 1, LINE)
-    name = c.fit(name, SIZE_HERO, True, WIDTH - _TEXT_X - _PAD)
-    c.text(_TEXT_X, 84, name, SIZE_HERO, NAME, bold=True, anchor="la")
-    detail = c.fit(detail, SIZE_BODY, False, WIDTH - _TEXT_X - _PAD)
-    c.text(_TEXT_X, 129, detail, SIZE_BODY, TEXT, anchor="la")
-    c.text(_TEXT_X, 186, label, SIZE_SMALL, MUTED, anchor="la")
-    c.text(_TEXT_X, 212, value, SIZE_HERO, NAME, bold=True, anchor="la")
+    """예: `단풍이`, 별명 `민지`, `2억 8700만`, 제목 `전투력`, `Lv.286 79%`.
+
+    caption 은 바닥 줄 한 줄, marks 는 `title_row` 에 넘기는 표시다.
+    """
+    c = Canvas(WIDTH, _FLOOR + _PAD + (_CAPTION_ROW if caption else 0))
+    c.character(load_character(image), 206, _FLOOR, zoom=3.5, half=44, height=76)
+    c.box(58, _FLOOR, 354, _FLOOR + 3, 1, LINE)
+    room = WIDTH - _TEXT_X - _PAD
+    name = c.printable(name)
+    owner = c.printable(owner) or name
+    shown = c.fit(owner, SIZE_NAME, True, room)
+    c.text(_TEXT_X, 148, shown, SIZE_NAME, NAME, bold=True, anchor="ls")
+    detail = " · ".join(filter(None, (detail, name if name != owner else "")))
+    detail = c.fit(detail, SIZE_BODY, False, room)
+    c.text(_TEXT_X, 176, detail, SIZE_BODY, MUTED, anchor="ls")
+    size = same_size(c, [value], room, (SIZE_MOMENT, SIZE_VALUE))
+    c.text(_TEXT_X, 248, value, size, NAME, bold=True, anchor="ls")
     if caption:
-        c.text(WIDTH / 2, _FLOOR + _PAD, caption, SIZE_SMALL, TEXT)
-    if badge:
-        c.badge(badge)
+        c.text(WIDTH / 2, _FLOOR + _PAD, caption, SIZE_BODY, TEXT)
+    title_row(c, title, **marks)
     return c.png()

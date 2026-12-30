@@ -198,9 +198,11 @@ COMPARE_NO_CHARACTER = "아직 비교할 캐릭터가 없어요"
 COMPARE_UNAVAILABLE = "지금은 넥슨에서 기록을 불러올 수 없어요"
 COMPARE_MAINTENANCE = "지금은 넥슨 점검 중이라 새로 불러올 수 없어요"
 COMPARE_STALE = "{month}월 {day}일 {time} 기준 · 지금 값이 아니에요"
+CARD_POWER = "전투력"
 CARD_STALE = "지금 값이 아니에요"
 COMPARE_MY_WEEK = "지난 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
+COMPARE_BEHIND = "1위와 {gap}"
 COMPARE_ONLY_ME = "방금 올린 카드가 있어 이번에는 나만 볼 수 있게 열었어요"
 
 # ── /비교: 한 명과 친구 초대 (#113) ─────────────────────────────────────────
@@ -230,12 +232,10 @@ COMPARE_RANK_BACK = "돌아가기"
 
 # ── /비교: 강화 운 (#117) ───────────────────────────────────────────────────
 
-LUCK_BADGE = "재미로 보는 최근 7일 스타포스 운"
-LUCK_LABEL = "스타포스 운"
+LUCK_NOTE = "최근 7일 · 재미로 봐요"
 LUCK_TOP = "상위 {top}%"
 LUCK_BEST = "상위 1% 미만"
 LUCK_WORST = "상위 99% 초과"
-LUCK_TIERUPS = "잠재 등업 {count}번 · {owner}"
 LUCK_NOBODY = "최근 7일 동안 강화 기록이 없어요"
 
 # ── /비교: 아이템 (#118) ────────────────────────────────────────────────────

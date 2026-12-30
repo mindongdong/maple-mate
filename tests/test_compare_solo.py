@@ -66,9 +66,10 @@ async def test_alone_i_see_my_card_and_the_invite_button(server, drawn):
     assert click.steps == ["send", "followup", "delete"]
     assert files(click.result)[0].filename == "compare.png"
     [(args, kwargs)] = drawn
-    assert args == ("캐릭1", "Lv.285 (34%)", "전투력", "2억 8700만")
+    assert args == ("캐릭1", "별명1", "2억 8700만")
+    assert (kwargs["title"], kwargs["detail"]) == ("전투력", "Lv.285 34%")
     assert kwargs["caption"] == "친구가 참여하면 여기에서 함께 비교해요"
-    assert kwargs["badge"] is None and kwargs["image"]
+    assert not kwargs["challengers"] and not kwargs["stale"] and kwargs["image"]
     [button] = click.result["view"].children
     assert (button.label, button.custom_id) == ("친구 초대하기", "mm:invite")
     assert button.style is discord.ButtonStyle.primary
@@ -79,7 +80,8 @@ async def test_every_field_is_the_same_card(server, drawn, spot):
     server.join(1, 287_000_000, 285.34)
     click = await _press(server, 1, f"mm:compare:{spot}", opened_by=1)
     [(args, kwargs)] = drawn
-    assert args[2:] == ("전투력", "2억 8700만") and kwargs["caption"]
+    assert (kwargs["title"], args[2]) == ("전투력", "2억 8700만")
+    assert kwargs["caption"]
     assert labels(click.result) == ["친구 초대하기"]
 
 
@@ -95,7 +97,7 @@ async def test_people_are_counted_in_each_world(server, drawn):
     ]
     click = await _press(server, 1, "mm:compare:level:chal", opened_by=1, at=60)
     [(_, kwargs)] = drawn
-    assert kwargs["badge"] == "챌린저스" and kwargs["caption"]
+    assert kwargs["challengers"] and kwargs["caption"]
     assert custom_ids(click.result) == {
         "친구 초대하기": "mm:invite",
         "본서버": "mm:compare:power:main",

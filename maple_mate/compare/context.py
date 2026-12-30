@@ -32,7 +32,7 @@ class Context:
     world: Realm
     field: str = "power"
     only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
-    note: str | None = None  # 월드 대신 카드에 붙이는 표시
+    note: str = ""  # 월드 대신 카드의 제목 옆에 적는 말
     stale: datetime | None = None  # 넥슨 장애라 마지막 값으로 그릴 때 그 값의 시각
     joined: bool = True  # 누른 사람이 이 서버에 참여했는지
     public: bool = (
@@ -53,17 +53,22 @@ class Context:
         return not self.only or player.discord_user_id in self.only
 
     @property
+    def marks(self) -> dict:
+        """카드의 제목 줄(`card_parts.title_row`)에 넘기는 표시."""
+        challengers = not self.note and self.world is Realm.CHALLENGERS
+        stale = self.stale is not None
+        return {"challengers": challengers, "note": self.note, "stale": stale}
+
+    @property
     def badge(self) -> str | None:
-        """카드 맨 아래의 표시."""
-        marks = [self.note]
-        if not self.note and self.world is Realm.CHALLENGERS:
-            marks = [self.world.value]
+        """제목 줄이 없는 카드(레벨, 아이템)의 맨 아래 표시."""
+        marks = [self.world.value] if self.world is Realm.CHALLENGERS else []
         if at := self.stale:
             time = f"{at:%H:%M}"
             marks.append(
                 texts.COMPARE_STALE.format(month=at.month, day=at.day, time=time)
             )
-        return " · ".join(filter(None, marks)) or None
+        return " · ".join(marks) or None
 
 
 @dataclass(frozen=True)

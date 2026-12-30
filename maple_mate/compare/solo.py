@@ -14,8 +14,7 @@ from ..character.motion import pose_image
 from ..news.rules import news_day
 from ..nexon.client import KST
 from . import data, limits
-from .cast import Place
-from .context import Context, Notice
+from .context import Context, Notice, Player
 
 # 채널 → 초대 글을 마지막으로 올린 날. 재시작으로 사라지면 그날 한 번 더 올릴 수 있다.
 _invited: dict[int, date] = {}
@@ -28,13 +27,17 @@ def alone(ctx: Context) -> bool:
 
 async def draw(
     ctx: Context,
-    place: Place,
+    player: Player,
     image_url: str | None,
-    detail: str,
-    label: str,
     value: str,
+    *,
+    title: str,
+    detail: str = "",
 ) -> bytes:
-    """참여자가 한 명이거나, 한 명만 값이 있거나, 참여하기 전일 때의 카드."""
+    """참여자가 한 명이거나, 한 명만 값이 있거나, 참여하기 전일 때의 카드.
+
+    detail 은 캐릭터 이름 앞에 적는 말이다.
+    """
     caption = texts.SOLO_CAPTION if alone(ctx) else ""
     if not ctx.joined:
         caption = texts.COMPARE_NOT_JOINED
@@ -43,13 +46,14 @@ async def draw(
     )
     return await asyncio.to_thread(
         render_solo,
-        place.player.nickname,
-        detail,
-        label,
+        player.nickname,
+        player.owner,
         value,
+        title=title,
+        detail=detail,
         caption=caption,
         image=image,
-        badge=ctx.badge,
+        **ctx.marks,
     )
 
 
