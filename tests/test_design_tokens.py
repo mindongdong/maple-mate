@@ -41,6 +41,7 @@ def _css_rgb(name: str) -> tuple[int, ...]:
         ("PANEL", "panel"),
         ("TILE", "tile"),
         ("LINE", "line"),
+        ("STAND", "stand"),
         ("NAME", "name"),
         ("TEXT", "text"),
         ("MUTED", "muted"),
@@ -170,6 +171,7 @@ def _contrast(a: str, b: str) -> float:
             (grade, "bg") for grade in tokens.COLOR if grade.startswith("grade-")
         ),
         ("name", "line"),  # 단상 숫자
+        *((text, "stand") for text in ("name", "text")),
         ("badge", "badge-bg"),
     ],
 )
@@ -177,8 +179,13 @@ def test_text_is_readable_on_its_background(text, background):
     assert _contrast(text, background) >= 4.5
 
 
-def test_smallest_text_is_16px():
-    assert min(v for k, v in tokens.PX.items() if k.startswith("size-")) == 16
+PHONE_WIDTH = 310  # 휴대폰 디스코드가 카드를 보여 주는 폭(어림). 순회표 10번에서 잰다
+MIN_ON_PHONE = 7
+
+
+def test_smallest_text_reads_on_a_phone():
+    smallest = min(v for k, v in tokens.PX.items() if k.startswith("size-"))
+    assert smallest * PHONE_WIDTH / tokens.PX["width"] >= MIN_ON_PHONE
 
 
 # ── 카드 코드 ───────────────────────────────────────────────────────────────
@@ -252,10 +259,10 @@ def test_news_card_has_no_outer_frame():
     assert image.width == tokens.PX["width"] * canvas.SCALE
 
 
-def test_longest_power_fits_the_narrow_podium():
-    column = 138  # 네다섯 명일 때의 단상 폭 (podium_card._layout)
-    size = tokens.PX["size-small"]
-    assert Canvas(1, 1).width("1234억 5678만", size, True) <= column - 8
+def test_level_and_world_fit_the_character_tile():
+    tile = (tokens.PX["width"] - 24 * 2 - 8 * 4) / 5  # 한 줄에 다섯 칸
+    size = tokens.PX["size-note"]
+    assert Canvas(1, 1).width("Lv.300 챌린저스", size, False) <= tile
 
 
 def test_nanum_gothic_is_tried_first():

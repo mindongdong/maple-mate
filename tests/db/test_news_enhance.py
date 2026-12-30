@@ -13,6 +13,7 @@ from maple_mate.news.service import Switches
 from maple_mate.nexon.client import KST
 from maple_mate.registration import service as registration
 
+from ..news_helpers import CONFIG, news_in
 from .helpers import alembic, bot, fetch, insert
 from .test_accounts import (
     CIPHER,
@@ -83,7 +84,7 @@ def test_members_from_before_the_switch_are_off(legacy_db):
     join(legacy_db, (GUILD, ME))
     migrate(legacy_db, "upgrade", "head")
     register_key(legacy_db, FRIEND, "new")
-    bot(legacy_db, lambda sf: service.join(sf, GUILD, FRIEND))
+    bot(legacy_db, lambda sf: service.join(sf, GUILD, FRIEND, achievements=True))
     found = bot(legacy_db, lambda sf: service.enhance_switches(sf, GUILD))
     assert found == {FRIEND: Switches(True, True)}
 
@@ -184,8 +185,8 @@ class Discord:
         return SimpleNamespace(id=guild_id, chunked=True, get_member=get_member)
 
     def get_channel(self, channel_id):
-        async def send(*, embeds, **kwargs):
-            self.sent += [(channel_id, e.title) for e in embeds]
+        async def send(**message):
+            self.sent += [(channel_id, title) for title, _ in news_in(message)]
 
         return SimpleNamespace(id=channel_id, send=send)
 
@@ -223,7 +224,10 @@ def test_each_server_hears_only_what_was_turned_on(user_db, monkeypatch, caplog)
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
+                discord,
+                SimpleNamespace(
+                    config=CONFIG, session_factory=sf, nexon=nexon, cipher=CIPHER
+                ),
             ),
         )
         return discord.sent

@@ -5,6 +5,8 @@
 - **개정:** 2026-12-29 — 이슈 #149의 완료 기준. 봇이 서버에서 나가면 그 서버의 설정과 참여 기록을 지운다(결정 2)
 - **개정:** 2026-12-29 — 권하는 답으로 골랐고 소유자가 나중에 검토한다(#149). 유예 없이 지우는 것, 환영 기록과 소식 판정 기억(보낼 일일 소식, 카드 수 포함)까지 지우는 것, 봇이 꺼져 있던 동안의 퇴장은 두 번 확인하는 것, 다시 초대되면 새 서버로 보는 것(결정 2)
 - **개정:** 2026-12-29 — 소유자 결정(#108). 저장할 순위에서 서로 다른 날 두 번 이어서 빠진 캐릭터를 지운다(결정 4). #109에서 넣은 "지우지 않고 25개에서 멈춤"을 대신한다
+- **개정:** 2026-12-30 — 소유자 결정(#309). 업적 소식을 서버마다 켜고 끈다. 지금 참여 중인 사람은 꺼진 채로 시작한다(결정 2). 이룬 메이플 업적은 유저에 하나로 저장하고 키와 함께 지운다
+- **개정:** 2026-12-30 — 참여는 두고 강화 운에서만 빠질 수 있게 서버마다 켜고 끈다. 지금 참여 중인 사람은 켜진 채로 옮긴다(결정 2). 권하는 답으로 골랐고 소유자가 나중에 검토한다(#287)
 - **일자:** 2026-12-28
 - **관련 문서:** 이슈 #103(이 결정)·#93(확정한 방향), [이관 계획](../account-model-migration-plan.md), [ADR-0001](0001-nexon-personal-key-model.md)(개인 키), [ADR-0006](0006-multi-character-data-model.md)(등록 모델), [ADR-0019](0019-user-install-dm-workspace.md)(DM 워크스페이스), [ADR-0024](0024-history-cache-account-key.md)(이력 캐시 이름표), [ADR-0025](0025-account-character-sync.md)(계정 동기화), [ADR-0031](0031-server-news.md)(소식 참여)
 - **대체:** ADR-0006의 서버별 키, ADR-0019 결정 1·2(`guild_id=0` 별도 데이터), ADR-0025 결정 4·6(후보를 직접 고르기, 자동 동기화 없음)
@@ -27,7 +29,7 @@ flowchart LR
     E["user_exp_snapshot<br/>일별 경험치"]
   end
   subgraph G["서버 단위"]
-    M["news_member<br/>참여 동의 · 강화/파괴 소식"]
+    M["news_member<br/>참여 동의 · 강화 운 · 강화/파괴/업적 소식"]
     W["guild_welcome<br/>환영한 기록"]
     CS["channel_settings<br/>소식 채널 · 공개 범위"]
     ST["news_state · news_pair_state<br/>소식 판정 기억"]
@@ -49,19 +51,25 @@ flowchart LR
 | `user_notification` | `discord_user_id, kind` | `kind`는 `notice`, `sunday` |
 | `user_scheduler_subscription` | `discord_user_id` | `hour`, `excluded_categories`, 켜짐 여부([ADR-0036](0036-dm-personal-scheduler.md): 알림을 꺼도 시각과 묶음을 남긴다) |
 | `user_exp_snapshot` | `discord_user_id, ocid, snapshot_date` | 지금의 `exp_snapshot`에서 `guild_id`만 뺀다 |
-| `news_member`(기존) | `guild_id, discord_user_id` | `enhance_news`, `destroy_news`를 더한다 |
+| `news_member`(기존) | `guild_id, discord_user_id` | `enhance_news`, `destroy_news`, `achievement_news`, `luck_shown`을 더한다 |
 | `guild_welcome` | `guild_id, discord_user_id` | `welcomed_at` |
+| `news_game_achievement` | `discord_user_id` | `accounts`, `states`, `checked_at`([ADR-0031](0031-server-news.md) 결정 17) |
 
 1. **키·캐릭터·대표·개인 알림은 유저에 하나다.** DM도 같은 데이터를 쓰고 `guild_id=0`은 없앤다.
-2. **서버에는 참여 동의와 소식 설정만 남는다.** 동의는 비교와 소식을 함께 허락한다. 테이블은 `news_member`를 이름
+2. **서버에는 참여 동의와 강화 운, 소식 설정만 남는다.** 동의는 비교와 소식을 함께 허락한다. 테이블은 `news_member`를 이름
    그대로 쓴다. 뜻만 넓어지고, 이름을 바꾸면 이전 버전으로 되돌릴 때 깨진다.
    - **강화 소식과 파괴 소식은 서버마다 켜고 끈다.** 참여를 서버마다 정하므로 같은 행에 둔다. 새로 참여하면 둘 다 켜진 상태다.
      리뉴얼 전부터 참여 중인 사람은 둘 다 끈 채로 옮기고 본인이 내 설정에서 켠다.
      참여를 취소하면 이 설정도 지워진다.
+   - **업적 소식(`achievement_news`)도 같은 행에서 서버마다 켜고 끈다(#309).** 열의 기본값은 꺼짐이고, 참여할 때 동의 화면이 업적을
+     말했으면 봇이 켜서 넣는다. 그래서 전부터 참여 중인 사람과 `GAME_ACHIEVEMENTS=0`인 동안 참여한 사람은 꺼진 채다.
+   - **강화 운(`luck_shown`)도 같은 행에서 서버마다 켜고 끈다(#287).** 개인 키로만 읽는 값이 채널에 나가는 곳은 소식과 강화 운인데
+     강화 운에만 끄는 길이 없었다. 열의 기본값은 켜짐이다. 전부터 참여 중인 사람도 켜진 채라 순위가 배포 전과 같다. 두 소식을 끄면
+     강화 운에서도 빠지게 하면, 소식이 꺼진 채 옮겨진 기존 서버의 강화 운이 비게 된다.
    - **환영한 기록은 `guild_welcome`에 따로 둔다.** 참여를 취소해도 남아, 다시 참여할 때 환영을 또 올리지 않는다.
      `news_member`는 이전 버전이 행이 있으면 참여로 읽으므로, 취소한 사람의 행을 거기에 남기지 않는다.
      환영은 이 행을 새로 넣은 쪽만 올린다(#175). 둘째 사람의 첫 비교 카드는 `notice_state`의 `first-pair:<서버 ID>` 행으로
-     서버마다 한 번이고, 봇이 서버에서 나가면 함께 지운다.
+     서버마다 한 번이고, 봇이 서버에서 나가면 함께 지운다. 소식 없이 쓰기로 한 서버의 `news-off:<서버 ID>`도 같다(#273).
    - **봇이 서버에서 나가면 그 서버의 채널 설정, 참여 동의, 환영 기록, 소식 판정 기억을 지운다(#149).** 디스코드가 봇이
      그 서버에 없다고 답할 때만 지우고, 장애면 미룬다. 봇이 꺼져 있던 동안의 퇴장은 한 시간 넘게 떨어진 두 번의
      확인에서 이어서 없을 때만 지운다. 유저 단위 데이터는 그대로다. 다시 초대되면 새 서버와 같다.

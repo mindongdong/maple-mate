@@ -611,6 +611,7 @@ def test_every_endpoint_the_bot_calls_has_its_switches():
         ),
         (["notice-update", "notice-event"], ["notice", "sunday"]),
         (["캐릭터 그림"], []),
+        (["user/achievement"], []),
     ],
 )
 def test_switches_follow_the_broken_endpoints(names, features):

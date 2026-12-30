@@ -45,9 +45,9 @@ class Fetched:
 class Loaded:
     characters: tuple[Fetched, ...]  # 레벨이 높은 순. 조회 대상이 아닌 캐릭터는 없다
     failed: tuple[str, ...]  # 못 받은 캐릭터의 이름, 레벨이 높은 순
-    at: datetime
+    at: datetime  # 받은 시각. 받는 사이에 자정이 지났으면 물은 시각
     source: tuple = field(repr=False)  # 부를 때의 (키 암호문, 캐릭터들)
-    # (ocid, 표정) → 얼굴 그림. 받지 못했으면 None
+    # (ocid, 표정) → 서 있는 그림. 받지 못했으면 None
     pictures: dict[tuple[str, str], bytes | None] = field(default_factory=dict)
     last: tuple[Fetched, ...] = ()  # 못 받은 캐릭터 가운데 오늘 받아 둔 값이 있는 것
 
@@ -99,7 +99,7 @@ def forget_old() -> None:
 async def faces(
     deps: Deps, got: Loaded, emotions: Mapping[str, str]
 ) -> dict[str, bytes | None]:
-    """ocid 마다 서 있는 그림. emotions = ocid → 표정."""
+    """ocid 마다 서 있는 그림. 얼굴과 전신을 모두 여기서 잘라 쓴다. emotions = ocid → 표정."""
 
     async def face(character: Fetched) -> None:
         key = character.ocid, emotions[character.ocid]
@@ -115,7 +115,7 @@ async def faces(
 
 async def _fetch(deps: Deps, user_id: int, source: tuple) -> Loaded:
     key, wanted = source
-    asked = datetime.now(KST)  # 받는 사이에 자정이 지나면 어제 값으로 본다
+    asked = datetime.now(KST)
     homeworks, urls = await asyncio.gather(
         _homeworks(deps, user_id, key, wanted),
         asyncio.gather(*(_image_url(deps.nexon, ocid) for ocid, _ in wanted)),
@@ -132,7 +132,9 @@ async def _fetch(deps: Deps, user_id: int, source: tuple) -> Loaded:
             # 넥슨이 준 글은 남기지 않는다
             reason = getattr(homework, "code", None) or type(homework).__name__
             log.warning("스케줄러 조회 실패 (ocid=%s): %s", ocid, reason)
-    return Loaded(tuple(characters), tuple(failed), now, source, last=tuple(last))
+    # 받는 사이에 자정이 지났으면 물은 날의 값이다. 다음에 열 때 새로 묻는다
+    at = now if now.date() == asked.date() else asked
+    return Loaded(tuple(characters), tuple(failed), at, source, last=tuple(last))
 
 
 async def _homeworks(

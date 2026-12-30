@@ -10,9 +10,9 @@ from itertools import pairwise
 
 from ...bot import texts
 from ...bot.cooldowns import SPEC_PER
-from ...bot.news_card import Gap, RaceCard, Runner, render_race_card
+from ...bot.level_card import Racer, render_level
 from ...character.motion import pose_image
-from ...news.messages import format_gap, gap_label, level_label
+from ...news.messages import format_gap, gap_label, percent
 from ...nexon.client import KST
 from .. import cast, data, people, solo
 from ..context import Context, Player, Screen
@@ -23,6 +23,15 @@ READY = True
 WORLDS = True
 
 _AHEAD, _ME, _BEHIND = ("A02.1", "E01"), ("A00", "E02"), ("A02.1", "E07")
+
+
+def label(got: data.Level | data.Power) -> str:
+    """시상대와 얼굴 칸, 전투력의 한 명 카드에 적는 레벨."""
+    return f"Lv.{got.entry.level} {percent(got.entry)}%"
+
+
+def gap(ahead: float, behind: float) -> str:
+    return gap_label(ahead - behind) if ahead != behind else texts.COMPARE_TIED
 
 
 async def build(ctx: Context) -> Screen:
@@ -36,9 +45,14 @@ async def build(ctx: Context) -> Screen:
     if len(line) == 1:
         [only] = line
         level = loaded.values[only.player]
-        text = level_label(level.entry)
-        owner = only.player.owner
-        picture = await solo.draw(ctx, only, level.image_url, owner, LABEL, text)
+        picture = await solo.draw(
+            ctx,
+            only.player,
+            level.image_url,
+            f"Lv.{level.entry.level}",
+            title=LABEL,
+            exp=_ratio(level),
+        )
     else:
         picture = await draw(ctx, loaded.values, line, await _my_week(ctx, line))
     return Screen(
@@ -54,9 +68,9 @@ async def draw(
     ctx: Context,
     levels: Mapping[Player, data.Level],
     line: Sequence[cast.Place],
-    caption: str = "",
+    week: str = "",
 ) -> bytes:
-    """line 을 뒤 → 앞(왼쪽 → 오른쪽)으로 세운다. 두 명이나 세 명."""
+    """line 을 뒤 → 앞(왼쪽 → 오른쪽)으로 세운다. 두 명이나 세 명. week 는 내가 7일 동안 오른 만큼."""
     mine = cast.index_of(line, ctx.me)
     images = await asyncio.gather(
         *(
@@ -71,25 +85,30 @@ async def draw(
             for i, p in enumerate(line)
         )
     )
-    runners = [
-        Runner(
+    racers = [
+        Racer(
             place.player.nickname,
-            f"{level_label(levels[place.player].entry)} · "
-            f"{'공동 ' if place.tied else ''}{place.rank}위",
-            place.value,
-            image,
-            accent_name=place.rank == 1,
-            accent_dot=place.rank == 1,
+            place.player.owner,
+            levels[place.player].entry.level,
+            _ratio(levels[place.player]),
+            rank=f"{'공동 ' if place.tied else ''}{place.rank}위",
+            accent=place.rank == 1,
+            mine=i == mine,
+            image=image,
         )
-        for place, image in zip(line, images, strict=True)
+        for i, (place, image) in enumerate(zip(line, images, strict=True))
     ]
     # 나와 바로 위 친구의 격차만 강조한다.
     gaps = [
-        Gap(_gap(ahead.value - behind.value), accent=i == mine)
+        (gap(ahead.value, behind.value), i == mine)
         for i, (behind, ahead) in enumerate(pairwise(line))
     ]
-    card = RaceCard(runners, gaps, caption, ctx.badge)
-    return await asyncio.to_thread(render_race_card, card)
+    return await asyncio.to_thread(render_level, racers, gaps, week=week, **ctx.marks)
+
+
+def _ratio(got: data.Level) -> float:
+    """그 레벨에서 채운 경험치(0~1)."""
+    return got.value - got.entry.level
 
 
 def _pose(i: int, mine: int | None, count: int) -> tuple[str, str]:
@@ -98,10 +117,6 @@ def _pose(i: int, mine: int | None, count: int) -> tuple[str, str]:
         return _ME
     leading = i == count - 1 if mine is None else i > mine
     return _AHEAD if leading else _BEHIND
-
-
-def _gap(gap: float) -> str:
-    return gap_label(gap) if gap else texts.COMPARE_TIED
 
 
 async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> str:
@@ -117,4 +132,4 @@ async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> str:
     gain = line[mine].value - before if before is not None else 0
     if gain < 0.01:
         return ""
-    return texts.COMPARE_MY_WEEK.format(gain=format_gap(gain))
+    return format_gap(gain)

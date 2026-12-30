@@ -8,9 +8,9 @@ from datetime import datetime
 
 import discord
 
-from ..bot import texts
 from ..bot.status import Missing
 from ..dependencies import Deps
+from ..metrics.service import Item
 from ..registration.realm import Realm
 from ..registration.service import Target
 
@@ -20,6 +20,7 @@ class Player(Target):
     """비교에 나올 수 있는 사람과 그 월드의 대표 캐릭터."""
 
     owner: str = ""  # 서버 별명
+    luck_shown: bool = True  # 이 서버의 강화 운에 나오는지(#287)
 
 
 @dataclass(frozen=True)
@@ -31,8 +32,9 @@ class Context:
     people: Mapping[Realm, Sequence[Player]]
     world: Realm
     field: str = "power"
+    hidden: Sequence[Player] = ()  # 강화 운을 꺼 `people` 에서 뺀 참여자
     only: tuple[int, ...] = ()  # 이 유저들만 세운다(`나와 비교`). 순위는 모두에서 센다
-    note: str | None = None  # 월드 대신 카드에 붙이는 표시
+    note: str = ""  # 월드 대신 카드의 제목 옆에 적는 말
     stale: datetime | None = None  # 넥슨 장애라 마지막 값으로 그릴 때 그 값의 시각
     joined: bool = True  # 누른 사람이 이 서버에 참여했는지
     public: bool = (
@@ -53,17 +55,11 @@ class Context:
         return not self.only or player.discord_user_id in self.only
 
     @property
-    def badge(self) -> str | None:
-        """카드 맨 아래의 표시."""
-        marks = [self.note]
-        if not self.note and self.world is Realm.CHALLENGERS:
-            marks = [self.world.value]
-        if at := self.stale:
-            time = f"{at:%H:%M}"
-            marks.append(
-                texts.COMPARE_STALE.format(month=at.month, day=at.day, time=time)
-            )
-        return " · ".join(filter(None, marks)) or None
+    def marks(self) -> dict:
+        """카드의 제목 줄(`card_parts.title_row`)에 넘기는 표시."""
+        challengers = not self.note and self.world is Realm.CHALLENGERS
+        stale = self.stale is not None
+        return {"challengers": challengers, "note": self.note, "stale": stale}
 
 
 @dataclass(frozen=True)
@@ -77,6 +73,8 @@ class Screen:
     buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴
     private: bool = False  # 연 사람이 눌러도 그 메시지를 바꾸지 않고 본인에게만 답한다
     outage: str | None = None  # 마지막 값으로 그렸으면 카드 밑에 적을 넥슨 장애 안내
+    notes: Sequence[str] = ()  # 빠진 사람의 이유 다음에 적는 글
+    counted: Item | None = None  # 그려서 보여 주면 셀 사용 지표
 
     @property
     def retry(self) -> bool:
@@ -94,3 +92,4 @@ class Notice:
     buttons: Sequence[discord.ui.Button] = ()
     cast: Sequence[Player] = ()  # `아이템` 이 비교할 사람
     retry: bool = False  # `다시 시도` 를 붙인다
+    counted: Item | None = None  # 답한 뒤에 셀 사용 지표

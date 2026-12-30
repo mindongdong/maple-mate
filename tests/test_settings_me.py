@@ -41,11 +41,19 @@ class Mine:
         self.key = KeyInfo(KeyState.READY)
         self.kinds: set[str] = {"sunday"}
         self.scheduler = scheduler.Subscription(ME, 21)
-        self.member = SimpleNamespace(enhance_news=True, destroy_news=False)
+        self.member = SimpleNamespace(
+            luck_shown=True,
+            enhance_news=True,
+            destroy_news=False,
+            achievement_news=True,
+        )
         self.saved = True
         self.stopped = False
+        self.unset = False  # 참여자가 있는데 소식 채널을 고른 적이 없는 서버
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈춘 서버
         self.dm_stopped = False  # DM 이 막혀 알림이 멈춘 사람
+        self.apart = False  # 함께 있는 서버가 없어 알림을 못 보냈다는 표시
+        self.guilds = ["서버"]  # 지금 봇과 함께 있는 서버
         self.calls: list[tuple] = []
         self.pictures = 0
 
@@ -87,9 +95,14 @@ class Mine:
         async def is_stopped(sf, guild_id):
             return self.closed
 
+        async def channel_unset(sf, guild_id):
+            return self.unset
+
+        monkeypatch.setattr(news, "channel_unset", channel_unset)
         monkeypatch.setattr(news, "needs_channel", needs_channel)
         monkeypatch.setattr(news, "is_stopped", is_stopped)
         read(notification, "dm_stopped", lambda kw: self.dm_stopped)
+        read(notification, "was_apart", lambda kw: self.apart)
         for module, name in (
             (service, "set_representative"),
             (service, "reset_representative"),
@@ -139,6 +152,7 @@ class Press:
         group_dm: bool = False,
         offered: tuple[str, ...] = ("o1", "o2", "o3"),
         at: float = 0.0,
+        achievements: bool = True,
     ) -> None:
         self.log: list[tuple[str, dict]] = []
         self.type = discord.InteractionType.component
@@ -152,8 +166,15 @@ class Press:
         self.user = SimpleNamespace(id=user_id, send=self._send_dm)
         self.permissions = discord.Permissions(manage_guild=manager)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
-        deps = SimpleNamespace(session_factory="DB", cipher="키", nexon=None)
-        self.client = SimpleNamespace(deps=deps)
+        config = SimpleNamespace(game_achievements=achievements)
+        deps = SimpleNamespace(
+            session_factory="DB", cipher="키", nexon=None, config=config
+        )
+        self.client = SimpleNamespace(
+            deps=deps,
+            application_id=1234,
+            get_user=lambda user_id: SimpleNamespace(mutual_guilds=["서버"]),
+        )
         menu = SimpleNamespace(
             custom_id=me.SHOW_ID, options=[SimpleNamespace(value=v) for v in offered]
         )
@@ -226,15 +247,17 @@ async def press(mine: Mine, *args, **kwargs) -> Press:
 # ── 첫 화면 ─────────────────────────────────────────────────────────────────
 
 
-async def test_home_has_four_lines_and_four_buttons(mine):
+async def test_home_starts_with_my_character_and_follows_the_buttons(mine):
     home = await press(mine, me.HOME_ID)
     assert home.text == (
         "내 설정\n"
-        "**캐릭터**　대표 핑크빈 Lv.287, 모두 3개\n"
-        "**참여**　이 서버에서 참여 중\n"
+        "**핑크빈 Lv.287**\n"
+        "대표 캐릭터 · 모두 3개\n\n"
         "**알림**　스케줄러, 썬데이\n"
+        "**참여**　참여 중\n"
         "**API 키**　정상"
     )
+    assert home.log[-1][1]["embed"].thumbnail.url is None
     assert home.buttons == {
         "캐릭터": "mm:me:char",
         "알림": "mm:me:alert",
@@ -249,13 +272,13 @@ async def test_home_opens_without_anything_saved(mine):
     mine.characters, mine.key, mine.kinds = [], NO_KEY, set()
     mine.scheduler = mine.member = None
     home = await press(mine, me.HOME_ID)
-    assert re.findall("　(.*)", home.text) == ["없음", "참여 전", "꺼짐", "미등록"]
+    assert re.findall("　(.*)", home.text) == ["없음", "꺼짐", "참여 전", "미등록"]
 
 
 async def test_home_tells_when_the_key_stopped_working(mine):
     mine.key = DEAD_KEY
     home = await press(mine, me.HOME_ID)
-    assert "이 서버에서 쉬는 중" in home.text and "다시 등록 필요" in home.text
+    assert "**참여**　쉬는 중" in home.text and "다시 등록 필요" in home.text
 
 
 async def test_home_also_tells_that_the_keys_were_merged(mine):
@@ -267,7 +290,8 @@ async def test_home_also_tells_that_the_keys_were_merged(mine):
 
 async def test_a_name_with_markup_stays_plain(mine):
     mine.characters = [CharacterInfo("o1", "**별**", None, True)]
-    assert r"대표 \*\*별\*\*, 모두 1개" in (await press(mine, me.HOME_ID)).text
+    text = (await press(mine, me.HOME_ID)).text
+    assert "**\\*\\*별\\*\\***\n대표 캐릭터 · 모두 1개" in text
 
 
 async def test_only_managers_see_the_server_settings(mine):
@@ -279,6 +303,16 @@ async def test_only_managers_see_the_server_settings(mine):
     assert manager.buttons["서버 설정"] == "mm:server:home"
     assert manager.button("서버 설정").row == 1
     assert texts.SERVER_PICK_AGAIN in manager.text
+
+
+async def test_only_managers_are_told_that_no_channel_is_picked(mine):
+    line = "소식을 올릴 채널을 아직 고르지 않았어요. 채널을 고르면 친구들의 소식이 올라와요"
+    assert line not in (await press(mine, me.HOME_ID, manager=True)).text
+    mine.unset = True
+    assert line not in (await press(mine, me.HOME_ID)).text
+    manager = await press(mine, me.HOME_ID, manager=True)
+    assert manager.text.endswith(f"\n\n{line}")
+    assert manager.buttons["서버 설정"] == "mm:server:home"
 
 
 # ── 본인만, 누른 사람 기준 ──────────────────────────────────────────────────
@@ -679,12 +713,25 @@ async def test_the_scheduler_alert_needs_a_key(mine):
 # ── 참여 ────────────────────────────────────────────────────────────────────
 
 
+# 동의 화면을 보지 않고 전부터 참여한 사람도 켜기 전에 읽는다
+TOLD = (
+    "업적 소식을 켜면 새로 이룬 메이플 업적과, 켠 친구 중 몇 번째인지가 채널에 올라와요."
+    " 몇 번째인지는 전에 이룬 것도 세요"
+)
+
+
 async def test_enhancement_and_destruction_news_are_separate(mine):
     clicked = await press(mine, me.JOIN_ID)
-    assert clicked.text == "이 서버의 비교와 소식에 참여하고 있어요"
+    assert clicked.text == (
+        "이 서버의 비교와 소식에 참여하고 있어요\n"
+        "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요\n"
+        f"{TOLD}"
+    )
     assert clicked.buttons == {
+        "강화 운 켜짐": "mm:me:join:luck:off",
         "강화 소식 켜짐": "mm:me:join:enhance:off",
         "파괴 소식 꺼짐": "mm:me:join:destroy:on",
+        "업적 소식 켜짐": "mm:me:join:achievement:off",
         "참여 취소": me.LEAVE_ID,
         "뒤로": me.HOME_ID,
     }
@@ -694,6 +741,51 @@ async def test_enhancement_and_destruction_news_are_separate(mine):
         ("set_history_news", GUILD_ID, ("enhance_news", False)),
         ("set_history_news", GUILD_ID, ("destroy_news", True)),
     ]
+
+
+async def test_luck_is_turned_on_and_off_alone(mine):
+    await press(mine, "mm:me:join:luck:off")
+    mine.member.luck_shown = False
+    clicked = await press(mine, "mm:me:join:luck:on")
+    assert mine.calls == [
+        ("set_history_news", GUILD_ID, ("luck_shown", False)),
+        ("set_history_news", GUILD_ID, ("luck_shown", True)),
+    ]
+    assert clicked.buttons["강화 운 꺼짐"] == "mm:me:join:luck:on"
+
+
+async def test_achievement_news_are_turned_on_and_off(mine):
+    await press(mine, "mm:me:join:achievement:off")
+    await press(mine, "mm:me:join:achievement:on")
+    assert mine.calls == [
+        ("set_history_news", GUILD_ID, ("achievement_news", False)),
+        ("set_history_news", GUILD_ID, ("achievement_news", True)),
+    ]
+
+
+@pytest.mark.parametrize("value", ["on", "off"])
+async def test_closed_achievement_news_have_no_switch(mine, value):
+    """`GAME_ACHIEVEMENTS=0`. 앞서 띄운 버튼을 눌러도 바뀌지 않고 지금 칸이 나온다."""
+    clicked = await press(mine, f"mm:me:join:achievement:{value}", achievements=False)
+    assert mine.calls == [] and "참여 취소" in clicked.buttons
+    assert not any("업적" in said for said in (*clicked.buttons, clicked.text))
+
+
+@pytest.mark.parametrize("key", [KeyInfo(KeyState.READY), NO_KEY, DEAD_KEY])
+async def test_the_switches_and_the_rest_are_two_rows(mine, key):
+    mine.key = key
+    rows: dict[int, list[str]] = {}
+    for item in (await press(mine, me.JOIN_ID)).items:
+        rows.setdefault(item.row or 0, []).append(item.label)
+    assert [label.rsplit(" ", 1)[0] for label in rows[0]] == [
+        "강화 운",
+        "강화 소식",
+        "파괴 소식",
+        "업적 소식",
+    ]
+    assert rows[1][-2:] == ["참여 취소", "뒤로"]
+    assert len(rows[1]) == (2 if key.state is KeyState.READY else 3)
+    assert rows.keys() == {0, 1} and max(map(len, rows.values())) <= 5
 
 
 async def test_leaving_and_joining_again(mine):
@@ -707,22 +799,28 @@ async def test_leaving_and_joining_again(mine):
 async def test_a_participant_without_a_key_is_told_why_they_are_missing(mine):
     mine.key = NO_KEY
     clicked = await press(mine, me.JOIN_ID)
-    assert "지금은 비교와 소식에 나오지 않아요" in clicked.text
+    assert clicked.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}"
     assert "시작하기" in clicked.buttons and "참여 취소" in clicked.buttons
 
 
 async def test_a_dead_key_leads_to_registering_it_again(mine):
-    """키가 무효면 어느 칸이든 같은 글과 `키 다시 등록` 이 나온다(#109)."""
+    """키가 무효면 어느 칸이든 같은 글과 버튼이 나온다(#109)."""
     mine.key = DEAD_KEY
     joined = await press(mine, me.JOIN_ID)
-    assert "지금은 비교와 소식에 나오지 않아요" in joined.text
+    assert joined.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}"
     assert joined.buttons["키 다시 등록"] == "mm:start:key"
     alert = await press(mine, "mm:me:alert:sch:on")
     mine.characters = []
     empty = await press(mine, me.CHARACTER_ID)
     for clicked, back in ((alert, me.ALERT_ID), (empty, me.HOME_ID)):
-        assert clicked.text == texts.KEY_DEAD
-        assert clicked.buttons == {"키 다시 등록": "mm:start:key", "뒤로": back}
+        assert clicked.text == f"{texts.KEY_DEAD_TITLE}\n{texts.KEY_DEAD_GUIDE}"
+        assert list(clicked.buttons.items()) == [
+            ("키 다시 등록", "mm:start:key"),
+            ("키 발급 방법", None),
+            ("뒤로", back),
+        ]
+        how = clicked.button("키 발급 방법")
+        assert how.url == "https://maplemate.site/getting-started#api-key"
     assert mine.calls == []
 
 

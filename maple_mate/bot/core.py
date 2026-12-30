@@ -75,6 +75,7 @@ class MapleMateBot(discord.Client):
         self._disconnected_at: float | None = None
 
     async def setup_hook(self) -> None:
+        from ..onboarding import renewal_notice
         from ..onboarding.key_notice import send_dead_key
 
         key_state.on_dead = partial(send_dead_key, self)
@@ -102,6 +103,7 @@ class MapleMateBot(discord.Client):
             )
         command_links.register(synced)  # 안내 문구의 `/명령` → 누르는 링크(ADR-0026)
         await emojis.sync(self)  # 움직이는 이모지 — 없는 것만 올림(ADR-0029)
+        await renewal_notice.start(self.deps)
         # 알림 스케줄러를 1회 시작(setup_hook 은 재연결과 무관하게 한 번만 호출됨, Q7).
         if self.scheduler is None:
             self.scheduler = start_scheduler(self, self.deps)
@@ -111,6 +113,7 @@ class MapleMateBot(discord.Client):
         if interaction.type is discord.InteractionType.component:
             from ..compare.commands import handle_component as handle_compare
             from ..cs.intake import handle_component as handle_cs
+            from ..news.commands import handle_component as handle_news
             from ..onboarding.start import handle_component as handle_start
             from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.me import handle_component as handle_me
@@ -121,6 +124,7 @@ class MapleMateBot(discord.Client):
             if await paused.stop(interaction):
                 return
             await handle_compare(interaction)
+            await handle_news(interaction)
             await handle_start(interaction)
             await handle_me(interaction)
             await handle_server(interaction)

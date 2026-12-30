@@ -16,7 +16,7 @@ from ..error_log import service as error_log
 from ..nexon.client import KST
 from ..registration import service as reg
 from . import motion, service
-from .service import PowerInfo, format_eok
+from .service import PowerInfo, format_eok, format_power_gap
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ async def build_spec_comparison(
     """단상 카드 GIF (임베드, 첨부) (ADR-0033).
 
     최고 프리셋 전투력(ADR-0032) 내림차순으로 단상에 세운다. 미상은 맨 뒤. caption = 캐릭터
-    이름 아래 작은 글씨(월드). 그림을 못 받은 사람은 실루엣이 된다.
+    이름 아래 순위 옆의 작은 글씨(월드). 그림을 못 받은 사람은 실루엣이 된다.
     """
 
     def _power(outcome) -> int | None:
@@ -93,15 +93,20 @@ async def build_spec_comparison(
             for o, emotion in zip(ranked, rank_emotions(len(ranked)), strict=True)
         )
     )
+    top, *others = map(_power, ranked)
+    gaps = [
+        format_power_gap(top, power) if top is not None and power is not None else ""
+        for power in others
+    ]
     climbers = [
         spec_card.Climber(
             name=o.target.nickname,
-            owner=caption(o.target),
-            power=_power(o),
+            world=caption(o.target),
             power_text=format_eok(_power(o)),
+            gap=gap,
             frames=walk,
         )
-        for o, walk in zip(ranked, frames, strict=True)
+        for o, gap, walk in zip(ranked, ["", *gaps], frames, strict=True)
     ]
     # 렌더(CPU)는 워커 스레드로 — 이벤트루프 비차단(D6).
     gif = await asyncio.to_thread(

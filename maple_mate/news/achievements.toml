@@ -1,9 +1,11 @@
-# 업적 기준값 (#127). 바꾸면 PRODUCT.md 의 업적 표도 같이 고친다.
+# 레벨업과 유니온·전투력 기록의 기준값 (#127, #284). 게임 안의 업적은 game_achievements.toml 이다.
+# 바꾸면 PRODUCT.md 의 레벨업 기준과 기록 표도 같이 고친다.
 
+# start 부터 step 마다 끝없이. 레벨은 260부터 오를 때마다
 [level]
-values = [260, 270, 275, 280]
+start = 260
+step = 1
 
-# start 부터 step 마다 끝없이
 [union]
 start = 8000
 step = 1000

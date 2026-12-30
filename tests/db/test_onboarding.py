@@ -76,8 +76,14 @@ class Click:
         self.user = SimpleNamespace(id=user_id)
         self.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True))
         self.created_at = SimpleNamespace(timestamp=lambda: 1_000_000.0)
-        deps = SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
-        self.client = SimpleNamespace(deps=deps)
+        deps = SimpleNamespace(
+            session_factory=sf,
+            nexon=nexon,
+            cipher=CIPHER,
+            config=SimpleNamespace(card_motion=True, game_achievements=True),
+        )
+        friend = SimpleNamespace(mutual_guilds=["서버"])
+        self.client = SimpleNamespace(deps=deps, get_user={user_id: friend}.get)
         self.response = SimpleNamespace(
             is_done=lambda: bool(self.shown), edit_message=self.edit_original_response
         )

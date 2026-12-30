@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import discord
@@ -13,12 +13,13 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from maple_mate.compare import commands, data, gate, limits, people, solo
+from maple_mate.compare import brag, commands, data, gate, limits, people, solo
 from maple_mate.error_log import service as error_log
-from maple_mate.history import luck, potential_service
+from maple_mate.history import luck
 from maple_mate.history import service as history_service
 from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
+from maple_mate.leaderboard import service as exp
 from maple_mate.metrics import service as metrics
 from maple_mate.news import service as news
 from maple_mate.nexon.client import KST, NexonClient
@@ -26,6 +27,7 @@ from maple_mate.notification import service as notification
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
+from maple_mate.scheduler import service as reminders
 from maple_mate.security.crypto import KeyCipher
 from maple_mate.settings import notices
 
@@ -52,8 +54,10 @@ class FakeNexon:
     def __init__(self) -> None:
         self.level: dict[str, float] = {}  # ocid → 레벨 + 경험치
         self.power: dict[str, int] = {}
-        self.fail: dict[str, str] = {}  # ocid → 넥슨 오류 코드
+        self.fail: dict[str, str] = {}  # ocid, 개인 키, 이력의 종류 → 넥슨 오류 코드
         self.worn: dict[str, list[dict]] = {}  # ocid → 아이템 비교가 받을 장비
+        self.gear: dict[str, dict] = {}  # ocid → 장비 응답 통째로
+        self.world: dict[str, str] = {}  # ocid → 월드. 없으면 스카니아
         self.born: dict[str, str] = {}  # ocid → 캐릭터 생성일
         self.latency = 0.0
         self.picture_latency = 0.0
@@ -109,7 +113,11 @@ class FakeNexon:
         day = request.url.params["date"]
         self.history.append((key, kind, day))
         await asyncio.sleep(self.latency)
-        code = "OPENAPI00005" if key == "app_key" else self.fail.get(key)
+        code = (
+            "OPENAPI00005"
+            if key == "app_key"
+            else self.fail.get(key) or self.fail.get(kind)
+        )
         if code:
             error = {"error": {"name": code, "message": f"bad {key}"}}
             return httpx.Response(_ERRORS[code], json=error)
@@ -132,7 +140,7 @@ class FakeNexon:
                 "character_class": "히어로",
                 "character_level": int(level),
                 "character_exp_rate": f"{level % 1 * 100:.2f}",
-                "world_name": "스카니아",
+                "world_name": self.world.get(ocid, "스카니아"),
                 "character_guild_name": f"길드{ocid}",
                 "character_image": f"https://{IMAGE_HOST}/static/{ocid}?w=1",
                 "character_date_create": self.born.get(ocid, "2015-04-23T00:00+09:00"),
@@ -140,7 +148,9 @@ class FakeNexon:
             },
             "character/stat": m.stat,
             "character/item-equipment": (
-                {"item_equipment": self.worn[ocid]} if self.worn else m.equipment
+                {"item_equipment": self.worn[ocid]}
+                if ocid in self.worn
+                else self.gear.get(ocid, m.equipment)
             ),
             "character/set-effect": m.set_effect,
             "character/hyper-stat": m.hyper_stat,
@@ -157,6 +167,25 @@ class FakeNexon:
         }[name]
 
 
+class _Guild:
+    """가짜 `discord.Guild`."""
+
+    def __init__(self, server: Server) -> None:
+        self._server = server
+        self.id, self.chunked = GUILD_ID, True
+
+    @property
+    def members(self) -> list[SimpleNamespace]:
+        bots = self._server.bots
+        return [
+            SimpleNamespace(id=uid, display_name=name, bot=uid in bots)
+            for uid, name in self._server.members.items()
+        ]
+
+    def get_member(self, uid: int) -> SimpleNamespace | None:
+        return next((m for m in self.members if m.id == uid), None)
+
+
 class Server:
     """한 디스코드 서버. 참여자는 `join` 으로 넣는다. 전투력은 사람마다 다르다."""
 
@@ -169,29 +198,32 @@ class Server:
             session_factory=None,
             combat_power_cache={},
             cipher=self.cipher,
-            config=SimpleNamespace(compare_warm=True),
+            config=SimpleNamespace(
+                compare_warm=True, game_achievements=True, card_motion=True
+            ),
         )
         self.asked: list[int] = []  # 개인 키를 읽은 유저
         self.errors: list[dict] = []  # error_log 에 남은 줄
         self.targets: dict[Realm, list[Target]] = {realm: [] for realm in Realm}
-        self.members: dict[int, str] = {}
+        self.members: dict[
+            int, str
+        ] = {}  # 서버에 있는 사람. 참여하지 않은 사람은 직접 넣는다
+        self.bots: set[int] = set()  # members 가운데 봇
         self.has_key: set[int] = set()
         self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
+        self.luck_off: set[int] = set()  # 강화 운을 끈 유저
         self.outsiders: dict[int, tuple[Realm, Target]] = {}  # 참여 전 유저의 대표
         self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
         self.counted: Counter[str] = Counter()  # 사용 지표(#133)
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈췄는지
+        self.private = False  # 참여자만 보던 소식이라 멈췄는지
+        self.unset = False  # 참여자가 있는데 소식 채널을 고른 적이 없는지
         self.dm_stopped: set[int] = set()  # DM 이 막혀 알림이 멈춘 유저
+        self.alerts: dict[int, bool] = {}  # 스케줄러 알림을 저장한 유저 → 켰는지
         self.weekly: float | None = None  # 7일 전 진행도
-        self.guild = SimpleNamespace(
-            id=GUILD_ID,
-            chunked=True,
-            get_member=lambda uid: (
-                SimpleNamespace(display_name=self.members[uid])
-                if uid in self.members
-                else None
-            ),
-        )
+        # (유저, ocid) → 매일 10시 잡이 적어 둔 진행도
+        self.records: dict[tuple[int, str], dict[date, float]] = {}
+        self.guild = _Guild(self)
 
     def join(
         self, user_id: int, power: int, level: float = 280.0, world: Realm = Realm.MAIN
@@ -239,6 +271,19 @@ def attempt(
     }
 
 
+# 운이 좋은 사람의 강화 다섯 번. 순위에 서는 가장 적은 횟수다.
+LUCKY = [attempt(star, star + 1) for star in range(15, 20)]
+
+
+def remember_powers(server: Server) -> None:
+    """모두의 전투력을 1번 프리셋으로 계산해 두었다. 없으면 장비가 지금 낀 것이라는 글이 붙는다."""
+    now = datetime.now(KST)
+    for target in (t for targets in server.targets.values() for t in targets):
+        value = server.nexon.power[target.ocid]
+        power = data.Power(value, None, None, preset=1, preset_at=now)
+        data._values["power", target.ocid] = data.Got(power, now)
+
+
 def _fake_history(server: Server, monkeypatch) -> None:
     """이력이 쓰는 DB. 날짜마다 받아 둔 기록은 메모리에 둔다."""
     stored: dict[tuple, tuple[list[dict], datetime]] = {}
@@ -283,8 +328,6 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(data, "get_history_targets", get_history_targets)
     monkeypatch.setattr(history_service, "_cached_records", read_stars)
     monkeypatch.setattr(history_service, "_store_records", write_stars)
-    monkeypatch.setattr(potential_service, "_cached", read)
-    monkeypatch.setattr(potential_service, "_store", write)
     monkeypatch.setattr(luck, "load_learned_levels", learned)
     monkeypatch.setattr(luck, "learn_equipment_levels", learn)
     monkeypatch.setattr(error_log, "record", record)
@@ -293,7 +336,7 @@ def _fake_history(server: Server, monkeypatch) -> None:
 def forget_limits() -> None:
     """누른 수를 처음부터 센다."""
     limits._cooldowns.clear()
-    for cooldown in (*limits._ACTIONS, *limits._POSTS):
+    for cooldown in (*limits._ACTIONS, *limits._ITEM_ACTIONS, *limits._POSTS):
         cooldown._buckets.clear()
 
 
@@ -307,11 +350,15 @@ async def server(monkeypatch):
     forget_limits()
     limits._busy.clear()
     solo._invited.clear()
+    brag._posted.clear()
     notices._told.clear()
     metrics._followed.clear()
 
     async def participants(session_factory, guild_id):
         return {world: list(targets) for world, targets in server.targets.items()}
+
+    async def luck_off(session_factory, guild_id):
+        return server.luck_off
 
     async def standing(session_factory, guild_id, user_id):
         if user_id not in server.has_key:
@@ -335,6 +382,16 @@ async def server(monkeypatch):
     async def is_stopped(session_factory, guild_id):
         return server.closed and guild_id == GUILD_ID
 
+    async def needs_channel(session_factory, guild_id):
+        return server.private and guild_id == GUILD_ID
+
+    async def channel_unset(session_factory, guild_id):
+        return server.unset and guild_id == GUILD_ID
+
+    async def get_subscription(session_factory, user_id):
+        on = server.alerts.get(user_id)
+        return None if on is None else SimpleNamespace(enabled=on)
+
     async def dm_stopped(session_factory, user_id):
         return user_id in server.dm_stopped
 
@@ -344,12 +401,23 @@ async def server(monkeypatch):
     async def progress_on(session_factory, target, day):
         return server.weekly
 
+    async def history_of(session_factory, whose, dates):
+        return {
+            key: [(day, server.records.get(key, {}).get(day)) for day in dates]
+            for key in whose
+        }
+
+    monkeypatch.setattr(exp, "history_of", history_of)
     monkeypatch.setattr(people, "participants", participants)
+    monkeypatch.setattr(people, "luck_off", luck_off)
     monkeypatch.setattr(people, "standing", standing)
     monkeypatch.setattr(gate, "key_state", key_state)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(metrics, "count", count)
     monkeypatch.setattr(news, "is_stopped", is_stopped)
+    monkeypatch.setattr(news, "needs_channel", needs_channel)
+    monkeypatch.setattr(news, "channel_unset", channel_unset)
+    monkeypatch.setattr(reminders, "get_subscription", get_subscription)
     monkeypatch.setattr(notification, "dm_stopped", dm_stopped)
     monkeypatch.setattr(people, "my_character", my_character)
     monkeypatch.setattr(people, "progress_on", progress_on)
@@ -378,13 +446,19 @@ class Click:
         at: float = 0.0,
         channel_id: int = CHANNEL_ID,
         manager: bool = False,
+        posted: float = 1.0,
+        writes: bool = True,
     ) -> None:
+        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지."""
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
         self.channel_id = channel_id
+        self.channel = None  # 스레드가 아닌 채널
         self.extras: dict = {}
-        self.permissions = discord.Permissions(manage_guild=manager)
+        self.permissions = discord.Permissions(
+            manage_guild=manager, send_messages=writes
+        )
         self.user = SimpleNamespace(
             id=user_id, display_name=server.members.get(user_id, f"별명{user_id}")
         )
@@ -403,6 +477,7 @@ class Click:
                 id=message_id,
                 flags=SimpleNamespace(ephemeral=ephemeral),
                 interaction_metadata=opener if opened_by else None,
+                created_at=datetime.now(timezone.utc) - timedelta(minutes=posted),
             )
         self.response = SimpleNamespace(
             send_message=self._record("send"), defer=self._record("defer")
@@ -440,3 +515,24 @@ def custom_ids(message: dict) -> dict[str, str]:
 
 def files(message: dict) -> list[discord.File]:
     return message.get("files") or message.get("attachments") or []
+
+
+def _thread(locked: bool = False) -> discord.Thread:
+    thread = object.__new__(discord.Thread)
+    thread.locked = locked
+    return thread
+
+
+# 이름 → (누른 스레드, 누른 사람의 권한, 채널에 글을 올릴 수 있는지)
+WRITERS = {
+    "채널": (None, {"send_messages": True}, True),
+    "읽기 채널": (None, {"send_messages_in_threads": True}, False),
+    "스레드": (_thread(), {"send_messages_in_threads": True}, True),
+    "읽기 스레드": (_thread(), {"send_messages": True}, False),
+    "잠긴 스레드": (_thread(True), {"send_messages_in_threads": True}, False),
+    "스레드 관리자": (
+        _thread(True),
+        {"send_messages_in_threads": True, "manage_threads": True},
+        True,
+    ),
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ import httpx
 import pytest
 
 from maple_mate.history.luck import summarize
+from maple_mate.history.potential_service import fetch_potential_records
 from maple_mate.history.service import get_history_targets, get_my_history_target
 from maple_mate.nexon.errors import NexonAPIError
 from maple_mate.onboarding import key_notice
@@ -134,7 +136,7 @@ def test_a_blocked_dm_is_not_tried_again(world):
 
 
 def test_two_histories_at_once_tell_once(world):
-    """강화 운은 스타포스와 잠재를 함께 부른다."""
+    """강화 운을 여는 사이 소식이 잠재 기록을 받는다."""
     add_profile(world.url, ME)
     add_characters(world.url, ME, "a")
     join(world.url, (GUILD, ME))
@@ -143,8 +145,12 @@ def test_two_histories_at_once_tell_once(world):
     async def look(deps):
         [target] = await get_history_targets(deps.session_factory, GUILD)
         for _ in range(2):  # 두 번째는 무효가 되기 전에 읽어 둔 키다
-            with pytest.raises(NexonAPIError):
-                await summarize(deps, target, _NOW)
+            both = await asyncio.gather(
+                summarize(deps, target, _NOW),
+                fetch_potential_records(deps, target, [_NOW.date()], now=_NOW),
+                return_exceptions=True,
+            )
+            assert [type(got) for got in both] == [NexonAPIError] * 2
         for marking in list(key_state._marking):
             await marking
 

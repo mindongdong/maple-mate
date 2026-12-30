@@ -11,14 +11,14 @@
 | 봇 배포 | Railway. main에 병합하면 바로 운영에 배포된다 | #178 |
 | 빌드 | `Dockerfile`. 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
 | 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다. 정시 스케줄러 알림만은 사람마다 그날 보냈다는 표시를 남겨 다시 돌아도 한 번만 간다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
-| 마이그레이션 | 컨테이너가 뜰 때 `alembic upgrade head`가 자동으로 돈다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
+| 마이그레이션 | 컨테이너가 뜰 때 DB에 붙은 뒤 `alembic upgrade head`가 자동으로 돈다. SQL 시간 상한(10초)은 봇의 연결에만 있어 긴 마이그레이션을 끊지 않는다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행, 오류 급증(`errors`), 장애 채널에 쓸 수 있는지(`ops_channel`)를 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 감시와 알림 | 운영 서버의 장애 채널 한 곳에 고장과 복구를 한 번씩 올린다. 봇이 1분마다 자기 상태를 보고 `ADMIN_CHANNEL_ID` 채널에 직접 올리고(2번 이어질 때, 10분에 ERROR 5건이면 급증), GitHub Actions의 `Watch`가 5분마다 밖에서 `/health`를 불러 응답 없음, `down`, `ops_channel`의 고장을 웹후크로 올린다. 배포 실패와 크래시는 Railway의 웹후크가 올린다. `Watch`는 Actions 비밀 `OPS_HEALTH_URL`과 `OPS_DISCORD_WEBHOOK`이 없으면 건너뛰고, 1.1.0이 main에 나간 뒤부터 돈다. 연결은 소유자가 1.1.0을 내보낼 때 한다 | [error_log/watch.py](../maple_mate/error_log/watch.py), [ops/watch.py](../ops/watch.py), [watch.yml](../.github/workflows/watch.yml), #155, #160 |
 | 기능 스위치 | 운영자가 `/ops/switches`로 기능 여덟 개를 배포 없이 끄고 켠다. 값은 `notice_state`에 있어 재시작해도 남고, 꺼진 이름은 `/health`의 `off`에 나온다. 쓰는 법은 [기능 스위치](#기능-스위치)에 있다. 1.1.0이 main에 나간 뒤부터 된다 | [switches.py](../maple_mate/switches.py), #156 |
-| 재시작 | 실패로 끝나거나 뜬 뒤에 `/health`가 이어서 실패하면 Railway가 10회까지 다시 켠다. 그 뒤로는 [자동 복구](#자동-복구)가 하루 한 번 다시 켠다(켜 두었을 때만) | [railway.json](../railway.json), [Railway 문서](https://docs.railway.com/deployments/restart-policy), #157 |
+| 재시작 | 실패로 끝나거나 뜬 뒤에 `/health`가 이어서 실패하면 Railway가 10회까지 다시 켠다. 그 뒤로는 [자동 복구](#자동-복구)가 하루 한 번 다시 켠다(켜 두었을 때만). 뜰 때 DB에 붙지 못하면 1초부터 30초까지 간격을 늘리며 5분 기다린 뒤 코드 1로 끝나므로, 재시작 10번이면 55분쯤 버틴다. 틀린 비밀번호와 마이그레이션 오류는 바로 실패한다. **기다리는 동안에는 `/health`에 답이 없다.** 새 배포라면 300초 안에 뜨지 못할 때 실패로 끝나고 이전 배포가 남는다. 떠 있던 배포가 기다릴 때 Railway가 답 없음을 보고 먼저 다시 켜는지는 테스트 환경에서 본다(#101) | [railway.json](../railway.json), [Railway 문서](https://docs.railway.com/deployments/restart-policy), [database/wait.py](../maple_mate/database/wait.py), #157, #266 |
 | 롤백 | 마이그레이션이 없는 배포는 [자동 복구](#자동-복구)가 되돌린다(켜 두었을 때만). 나머지는 수동이다. Railway의 롤백은 이미지와 변수만 되돌리고 DB 변경은 되돌리지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기). Railway 화면에서 되돌렸으면 main도 되돌린다. 그대로 두면 다음 배포에 다시 나간다 | #138, #157 |
-| 놓친 잡 | 봇이 뜬 지 30초 뒤와 10분마다, 예정 시각이 지났는데 끝난 기록이 없는 잡을 다시 돌린다. 썬데이와 경험치 기록은 그날 안, 계정 갱신은 1시간, 정시 스케줄러 알림은 30분, 소식은 10분까지다. 공지, 운영 요약, 미리 받기는 다음 차례를 기다린다. 같은 예정은 3번까지이고 꺼 둔 기능은 돌리지 않는다 | [notification/scheduler.py](../maple_mate/notification/scheduler.py), #157 |
-| 장애 리허설 | 봇 강제 종료, 앱 키 오류, DB 단절을 로컬에서 돌렸고 CI가 PR마다 다시 돈다. 테스트 환경에서는 아직이다(#101). **DB가 꺼진 동안에는 봇을 다시 배포하거나 변수를 바꾸지 않는다.** 봇이 뜨지 못하고 재시작 10번을 금방 다 쓸 수 있다 | [장애 리허설](fault-rehearsal.md), #164 |
+| 놓친 잡 | 봇이 뜬 지 30초 뒤와 10분마다, 예정 시각이 지났는데 끝난 기록이 없는 잡을 다시 돌린다. 썬데이와 경험치 기록(주간 그래프도 이 잡이 올린다)은 그날 안, 계정 갱신은 1시간, 정시 스케줄러 알림은 30분, 소식은 10분까지다. 공지, 운영 요약, 미리 받기는 다음 차례를 기다린다. 같은 예정은 3번까지이고 꺼 둔 기능은 돌리지 않는다 | [notification/scheduler.py](../maple_mate/notification/scheduler.py), #157 |
+| 장애 리허설 | 봇 강제 종료, 앱 키 오류, DB 단절을 로컬에서 돌렸고 CI가 PR마다 다시 돈다. 테스트 환경에서는 아직이다(#101). DB가 꺼진 동안 다시 뜬 봇은 끝나지 않고 기다렸다가 DB가 돌아오면 이어서 뜬다 | [장애 리허설](fault-rehearsal.md), #164, #266 |
 | DB | Railway 서비스 `maple-mate-db`. Postgres 18(`postgres-ssl:18`), 볼륨 500MB, 공개 주소 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-29 확인) |
 | DB 백업 | **레포는 준비됐고 Railway에서 아직 켜지 않았다.** 그때까지 백업은 1개뿐이고 2027-01-12에 만료된다. 켜면 매일 04:40(KST)에 예약 서비스가 `pg_dump`로 떠서 저장소에 올리고 최근 7개를 남긴다. 다음 예정 시각에서 1시간이 지나도 없으면 `/health`의 `jobs.db_backup`이 `late`다 | [DB 백업과 복구](db-backup.md), #159 |
 | Railway 접근 | 에이전트는 1.0.0까지 읽기만 한다. 재배포와 되돌리기도 하지 않는다. 도구와 범위는 [Railway 접근](#railway-접근)에 있다 | #136 (2026-12-29 소유자 결정) |
@@ -80,10 +80,10 @@
 
 | 이름 | 끄면 멈추는 것 |
 | --- | --- |
-| `compare` | `/비교`, 우클릭 `나와 비교`, 비교 카드의 버튼, 새 친구 환영의 첫 비교 카드 |
+| `compare` | `/비교`, 우클릭 `나와 비교`, 비교 카드의 버튼(전체 순위, 경험치 그래프, 아이템, `자세히`, 자랑, 친구 초대), 소식의 `내 것과 비교`와 `30일 보기`, 새 친구 환영의 첫 비교 카드, 경험치 그래프의 30일 채우기 |
 | `scheduler` | 봇 DM의 `/스케줄러`와 스케줄러의 버튼 |
 | `start` | 시작하기 (키 등록, 참여 동의) |
-| `news` | 즉시 카드, 일일 소식, 새 친구 환영 |
+| `news` | 즉시 카드, 일일 소식, 메이플 업적의 조회와 소식, 주간 경험치 그래프, 첫날 안내, 새 친구 환영, 소식 채널의 첫 글, `축하하기` |
 | `notice` | 공지 알림 |
 | `sunday` | 썬데이 알림. 수동 썬데이 발송은 그대로다 |
 | `reminder` | 스케줄러 정시 알림 |
@@ -110,8 +110,10 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 
 - 스위치 여덟 개의 상태가 답으로 오면(200) 바로 적용된 것이다. 다른 답이거나 답이 없으면 **바뀌었는지 모른다.** 거의 바뀌지 않은 것이지만, 저장이 끝난 뒤 답만 늦으면 바뀌었을 수 있다. 1분 뒤에 위의 상태 보기로 확인하고, 그대로면 다시 보낸다. DB가 멈춰 있어도 10초 안에 답한다.
 - 이미 돌고 있던 잡은 끝까지 돈다.
+- 매일 10:00의 경험치 기록은 끄지 못한다. 빠진 날은 그래프와 `며칠 만에 바뀐 순위`에 구멍이 된다.
+- 첫날 안내는 한 번만 가는 글이라 `news`, `compare`, `start`가 모두 켜질 때까지 기다린다.
 - `note`는 100자까지이고 유저에게 보이지 않는다.
-- 꺼진 동안의 공지와 순위 변화는 다시 켠 뒤 첫 확인에서 올라온다. 썬데이와 정시 알림은 그 시각이 지나면 보내지 않는다.
+- 꺼진 동안의 공지와 순위 변화는 다시 켠 뒤 첫 확인에서 올라온다. 썬데이와 정시 알림은 그 시각이 지나면 보내지 않는다. 주간 경험치 그래프는 수요일 10:00까지 켜지면 다음 10:00에, 그 뒤면 다음 월요일에 올라온다.
 - DB를 읽지 못하면 마지막으로 읽은 값을 쓴다. 뜬 뒤 한 번도 읽지 못했으면 모두 켜진 채로 돌고, 1분마다 다시 읽는다.
 
 ## 자동 복구
@@ -280,6 +282,7 @@ Settings → Secrets and variables → Actions → Variables에서 소유자만 
 | `scheduler/character-state` | `scheduler`, `reminder` |
 | `notice`, `notice-update` | `notice` |
 | `notice-event`, `notice-event/detail` | `sunday` |
+| `user/achievement` | 끄지 않는다. 업적 소식만 빠지고 나머지 소식은 그대로 올라온다. 저장한 것은 남는다 |
 | `character/hexamatrix`, 캐릭터 그림, 장비 아이콘 | 끄지 않는다 |
 
 짝은 [ops/incident.py](../ops/incident.py)의 `ENDPOINTS`에 있다. 봇이 부르는 엔드포인트가 바뀌면 함께 고친다.

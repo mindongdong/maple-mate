@@ -32,7 +32,7 @@ from .expected_cost import (
     net_meso,
 )
 from .models import HistoryCache
-from .starforce_data import parse_event_range
+from .starforce_data import MAX_STAR, parse_event_range
 
 log = logging.getLogger(__name__)
 
@@ -477,7 +477,8 @@ def aggregate_starforce(
     시작★=첫(시간순) before_star, 최종★=기간 내 최고 after_star, 아이템별 성수 이벤트 마스크로
     expected += expected_meso(이벤트 보정), total_meso += Σ실지불(할인 반영). 미매칭(레벨 미상)
     아이템은 unmatched_items 로 분리. 운빨(luck_score) = 실지불 총합이 같은 이벤트 조건 분포에서
-    차지하는 백분위(메소 기반).
+    차지하는 백분위(메소 기반). 최고★에 처음 닿은 시도까지는 끝낸 구간, 그 뒤는 다음 별로 가는
+    끝내지 못한 구간으로 나눠 넘긴다(#278).
 
     계정 전체화: 그룹 키 = (character_name, target_item). 동명 장비를 캐릭터별로 분리해
     서로 다른 캐릭터의 같은 이름 장비가 한 묶음으로 합쳐지는 버그를 막는다.
@@ -512,22 +513,30 @@ def aggregate_starforce(
         start_star = ordered[0].before_star
         final_star = max(a.after_star for a in item_attempts)
         destroy_stars, discount_stars = _event_masks(item_attempts)
-        item_actual = actual_paid_meso(
-            level, [(a.before_star, a.cost_discount) for a in item_attempts]
+        best = max(start_star, final_star)
+        done = 0  # 끝낸 구간의 시도 수
+        if best == MAX_STAR:  # 더 올릴 별이 없다
+            done = len(ordered)
+        elif best > start_star:
+            done = 1 + [a.after_star for a in ordered].index(best)
+        finished, unfinished = (
+            actual_paid_meso(level, [(a.before_star, a.cost_discount) for a in part])
+            for part in (ordered[:done], ordered[done:])
         )
         expected += expected_meso(
             level, start_star, final_star, destroy_stars, discount_stars
         )
-        total_meso += item_actual
+        total_meso += finished + unfinished
         matched_count += len(item_attempts)
         luck_items.append(
             ClimbItem(
                 level,
                 start_star,
-                final_star,
-                item_actual,
+                best,
+                finished,
                 destroy_stars,
                 discount_stars,
+                unfinished,
             )
         )
 

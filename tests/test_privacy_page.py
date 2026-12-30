@@ -22,6 +22,7 @@ from maple_mate.guilds.service import KEEP as LEFT_BEHIND
 from maple_mate.history.service import HISTORY_CACHE_RETENTION_DAYS
 from maple_mate.leaderboard.service import RETENTION_DAYS as EXP_DAYS
 from maple_mate.metrics.service import Item
+from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.notification.scheduler import OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE
 from maple_mate.registration.auto_sync import MAX_SAVED_CHARACTERS
 from maple_mate.registration.service import _OWNED, MAX_CHARACTERS_PER_USER
@@ -86,6 +87,9 @@ TABLES = {
     "news_enhance_mark": Stored(
         ME, ("강화 기록을 어디까지 확인했는지(시각)",), "kind seen_at"
     ),
+    "news_game_achievement": Stored(
+        ME, ("메이플 업적을 이뤘는지",), "accounts states checked_at"
+    ),
     "news_best": Stored(
         ME,
         ("대표 캐릭터의 최고 레벨·유니온·전투력",),
@@ -109,7 +113,9 @@ TABLES = {
     ),
     "news_card_day": Stored(SERVER, (_SERVER,), "realm day cards"),
     "news_member": Stored(
-        SERVER, ("참여 여부",), "created_at enhance_news destroy_news"
+        SERVER,
+        ("참여 여부",),
+        "created_at luck_shown enhance_news destroy_news achievement_news",
     ),
     "guild_welcome": Stored(SERVER, ("환영한 기록",), "welcomed_at"),
     "news_state": Stored(SERVER, (_RIVALS,), "realm ocid level progress"),
@@ -119,7 +125,8 @@ TABLES = {
     "news_pending": Stored(
         SERVER, ("보낼 소식",), "id realm ocid kind detail created_at"
     ),
-    # 이름이 `scheduler:<유저 ID>` 인 행은 알림 설정, `guild:`·`first-pair:<서버 ID>` 는 서버 설정이다.
+    # 이름이 `scheduler:`·`apart:<유저 ID>` 인 행은 알림 설정, 나머지는 서버 설정이다:
+    # `guild:`·`first-pair:`·`exp-graph:`·`news-off:<서버 ID>`.
     # 나머지는 마지막으로 올린 공지처럼 누구의 것도 아니다. 아래 `test_named_marks…` 가 접두사를 지킨다
     "notice_state": Stored(SERVER, (_SERVER,), "category last_identifier updated_at"),
 }
@@ -198,13 +205,18 @@ def test_named_marks_are_the_ones_on_the_page():
     )
     assert {*re.findall(r'^([A-Z_]+_KEY) = "[\w-]+:"', source, re.M)} == {
         "ALERTED_KEY",
+        "APART_KEY",
         "GUILD_KEY",
         "FIRST_PAIR_KEY",
+        "GRAPH_KEY",
+        "NEWS_OFF_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
         "CATCH_UP_KEY",  # 위와 같다 (#157)
     }
-    assert "오늘 스케줄러 알림을 보냈다는 표시" in _rows(ME)[_ALERT]
-    for mark in ("메이트가 있는 서버인지", "첫 비교 카드"):
+    for mark in ("오늘 스케줄러 알림을 보냈다는", "알림을 보내지 못했다는"):
+        assert f"{mark} 표시" in _rows(ME)[_ALERT]
+        assert f"{mark} 표시" in _rows("period")
+    for mark in ("메이트가 있는 서버인지", "첫 비교 카드", "소식 없이 쓰기로 했는지"):
         assert mark in _rows(SERVER)[_SERVER]
 
 
@@ -212,6 +224,36 @@ def test_the_number_of_saved_characters_is_real():
     section = _section(ME)
     assert f"레벨이 높은 {MAX_CHARACTERS_PER_USER}개" in section
     assert f"한 사람에 {MAX_SAVED_CHARACTERS}개가 되면 더 넣지 않아요" in section
+
+
+def test_the_page_tells_about_achievements():
+    """동의 화면의 `메이플 업적` 과 같은 말을 한다(#309)."""
+    row = _rows(ME)["메이플 업적을 이뤘는지"]
+    assert f"업적 {len(ACHIEVEMENTS)}개" in row
+    assert "강화·파괴·업적 소식을" in _rows(SERVER)["참여 여부"]
+    assert "새로 이룬 업적" in _section("out")
+    assert "업적 소식을 켠 친구 중 몇 번째인지" in _section("out")  # (#310)
+    assert "업적" in _rows(SERVER)["보낼 소식"]
+    assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
+
+
+def test_the_page_tells_how_to_leave_luck():
+    """참여는 두고 강화 운에서만 빠질 수 있다(#287)."""
+    assert "강화 운과 강화·파괴·업적 소식을 켰는지" in _rows(SERVER)["참여 여부"]
+    assert "강화 운은 내 설정의 참여에서 따로 끌 수 있어요" in _section("out")
+
+
+def test_the_page_tells_how_many_rolls_go_out():
+    """동의 화면의 `소식` 과 같은 말을 한다(#306)."""
+    assert "레전드리를 몇 번 만에 띄웠는지" in _section("out")
+
+
+def test_the_page_tells_about_cheers():
+    """누른 사람의 이름이 공개 소식에 남고, 참여자가 아니면 빼지 못한다(#304)."""
+    assert "`축하하기`를 누르면 그 소식에 내 이름이 남아요" in _section("out")
+    (line,) = re.findall(r"^- .*`축하하기`로 남긴 이름.*$", _section("delete"), re.M)
+    assert "참여를 취소하거나 키를 삭제해도 남고" in line
+    assert "스스로 뺄 수 없어요" in line
 
 
 def test_the_page_tells_when_a_character_leaves():
@@ -232,8 +274,12 @@ COUNTED = {
     Item.COMPARE_CARD: "올라간 비교 카드 수",
     Item.FOLLOW_PRESS: "다른 사람의 카드에서 버튼을 누른 횟수",
     Item.FOLLOWED_CARD: "그런 카드 수",
+    Item.ITEM_VIEW: "아이템 화면을 본 횟수",
+    Item.GRAPH_VIEW: "경험치 그래프를 본 횟수",
     Item.NEWS_SENT: "올린 소식 수",
     Item.NEWS_REACTION: "소식의 버튼을 누른 횟수",
+    Item.ITEM_NEWS: "소식과 자랑 카드의 `내 것과 비교`를 누른 횟수",
+    Item.BRAG: "올라간 자랑 카드 수",
 }
 
 
@@ -300,6 +346,7 @@ def test_buttons_on_the_page_are_real():
     named = {*re.findall(r"`([^`]+)`", _section("delete"))}
     real = {texts.ME_KEY_DELETE, texts.ME_DATA_DELETE, texts.ME_KEY_CHANGE}
     real |= {texts.ME_LEAVE, texts.ME_SHOW, texts.SCHEDULER_SETTINGS}
+    real |= {texts.ME_JOIN_SWITCHES["luck"], texts.NEWS_CHEER}
     assert named == real
 
 

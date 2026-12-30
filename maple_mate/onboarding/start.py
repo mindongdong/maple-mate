@@ -16,7 +16,7 @@ from contextlib import suppress
 import discord
 
 from ..bot import cooldowns, status, texts
-from ..bot.embeds import make_embed
+from ..bot.embeds import Mate, make_embed
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import ids, people
 from ..compare.people import Standing
@@ -28,7 +28,13 @@ from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_state
 from ..registration.realm import realm_of
 from ..scheduler import fetch
-from .key_notice import KEY_ID, again_button, dead_key, show_merge_notice
+from .key_notice import (
+    KEY_ID,
+    dead_key,
+    dead_key_buttons,
+    how_button,
+    show_merge_notice,
+)
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +42,6 @@ SETTINGS_ID = "mm:me:home"  # 내 설정(`settings/me.py`)
 OPEN_ID = "mm:start:open"
 JOIN_ID, LATER_ID = "mm:start:join", "mm:start:later"
 SUBMIT_ID = "mm:start:submit"  # 입력창 제출
-_KEY_SITE = "https://openapi.nexon.com"
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 _MODAL_TIMEOUT = 600.0
 
@@ -55,6 +60,15 @@ Step = Callable[[Deps, discord.Interaction], Awaitable[None]]
 def _button(label: str, custom_id: str, *, primary: bool = True) -> discord.ui.Button:
     style = discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary
     return discord.ui.Button(label=label, custom_id=custom_id, style=style)
+
+
+def _switch(label: str, custom_id: str, on: bool) -> discord.ui.Button:
+    """켜져 있으면 초록이고 누르면 꺼진다."""
+    return discord.ui.Button(
+        label=f"{label} {texts.ME_ON if on else texts.ME_OFF}",
+        custom_id=f"{custom_id}:{'off' if on else 'on'}",
+        style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
+    )
 
 
 def start_button(label: str = texts.START) -> discord.ui.Button:
@@ -82,14 +96,12 @@ def _screen(
     return {"content": None, "embed": embed, "attachments": files, "view": view}
 
 
-def _key_site() -> discord.ui.Button:
-    return discord.ui.Button(label=texts.START_KEY_SITE, url=_KEY_SITE)
-
-
 def key_guide() -> dict:
     return _screen(
-        make_embed(texts.START_KEY_TITLE, texts.START_KEY_GUIDE),
-        [_button(texts.START_KEY_INPUT, KEY_ID), _key_site(), settings_button()],
+        make_embed(
+            texts.START_KEY_TITLE, texts.START_KEY_GUIDE, parts=texts.START_KEY_STEPS
+        ),
+        [_button(texts.START_KEY_INPUT, KEY_ID), how_button(), settings_button()],
     )
 
 
@@ -97,19 +109,19 @@ def key_rejected() -> dict:
     """넥슨이 거절했거나 모양이 틀린 키."""
     embed = status.error(texts.START_KEY_RECOPY)
     embed.title = texts.START_KEY_REJECTED
-    return _screen(embed, [_button(texts.START_KEY_AGAIN, KEY_ID), _key_site()])
+    return _screen(embed, [_button(texts.START_KEY_AGAIN, KEY_ID), how_button()])
 
 
 def key_unchecked() -> dict:
     """넥슨이 답하지 못해 키를 확인하지 못했다. 키는 저장되지 않았다."""
-    embed = status.error(texts.START_KEY_UNCHECKED)
+    embed = status.error(texts.START_KEY_UNCHECKED, mate=Mate.SLEEP)
     return _screen(embed, [_button(texts.START_KEY_AGAIN, KEY_ID)])
 
 
 def no_characters() -> dict:
     """키는 저장했고, 계정에 캐릭터가 없다."""
     return _screen(
-        status.empty(texts.START_NO_CHARACTER),
+        status.empty(texts.START_NO_CHARACTER, mate=Mate.HELLO),
         [
             _button(texts.START_RELOAD, OPEN_ID),
             _button(texts.START_OTHER_KEY, KEY_ID, primary=False),
@@ -119,7 +131,8 @@ def no_characters() -> dict:
 
 def list_unavailable() -> dict:
     """키는 저장했는데 캐릭터 목록을 받지 못했다."""
-    return _screen(status.error(texts.START_NO_LIST), [start_button(texts.RETRY)])
+    embed = status.error(texts.START_NO_LIST, mate=Mate.SLEEP)
+    return _screen(embed, [start_button(texts.RETRY)])
 
 
 async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
@@ -128,9 +141,15 @@ async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
         lines.append(texts.START_TWO_WORLDS)
     if len(characters) >= service.MAX_CHARACTERS_PER_USER:
         lines.append(texts.START_TOP_LEVELS)
+    parts = [*texts.START_CONSENT_PARTS]
+    if deps.config.game_achievements:
+        parts.insert(-1, texts.START_CONSENT_ACHIEVEMENT)
     return _screen(
         make_embed(
-            texts.START_CONSENT_TITLE, texts.START_CONSENT, footer=" · ".join(lines)
+            texts.START_CONSENT_TITLE,
+            texts.START_CONSENT,
+            footer=" · ".join(lines),
+            parts=parts,
         ),
         [
             _button(texts.START_JOIN, JOIN_ID),
@@ -214,7 +233,7 @@ async def _ask_for_key(deps: Deps, interaction: discord.Interaction) -> None:
     if interaction.guild_id is None:
         screen = (await home.no_key(deps, me)).edit()
     elif await key_state(deps.session_factory, me) is KeyState.INVALID:
-        screen = _screen(dead_key(), [again_button()])
+        screen = _screen(dead_key(), dead_key_buttons())
     else:
         screen = key_guide()
     await _show(interaction, screen)
@@ -317,18 +336,26 @@ async def after_key(
 
 async def _join(deps: Deps, interaction: discord.Interaction) -> None:
     from ..news import newcomer  # 비교의 안내도 이 파일을 쓴다
+    from ..settings import notices
 
     stage = await stage_of(deps, interaction)
     if stage is Standing.NO_KEY:  # 그 사이 키를 지웠다
         await _ask_for_key(deps, interaction)
         return
     await _show(interaction, _screen(status.loading(texts.COMPARE_LOADING)))
-    await join(deps.session_factory, interaction.guild_id, interaction.user.id)
+    await join(
+        deps.session_factory,
+        interaction.guild_id,
+        interaction.user.id,
+        achievements=deps.config.game_achievements,
+    )
     try:
         await after_join(deps, interaction)
     finally:  # 본인이 화면을 닫았어도 환영은 한다
         if stage is Standing.NOT_JOINED:
             await newcomer.greet(deps, interaction)
+    if stage is Standing.NOT_JOINED and not await notices.show_stops(deps, interaction):
+        await notices.show_next(deps, interaction)
 
 
 async def after_join(deps: Deps, interaction: discord.Interaction) -> None:

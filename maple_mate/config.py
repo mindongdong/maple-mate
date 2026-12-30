@@ -37,6 +37,12 @@ _CS_KEYS = _CS_TOKEN_KEY, _CS_REPO_KEY, _CS_CHANNEL_KEY = (
     "CS_REPO",
     "CS_CHANNEL_ID",
 )
+# 한 번 움직이고 멈추는 카드. 0 이면 마지막 장의 PNG 로 보낸다(#295).
+_CARD_MOTION_KEY = "CARD_MOTION"
+# 메이플 업적 소식. 0 이면 조회, 저장, 소식, 동의 화면의 업적이 모두 없다(#309).
+_GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
+# 기존 서버에 한 번 올리는 개편 안내. 소유자가 글을 본 뒤 1 로 켠다(#275).
+_RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
 
 
 class ConfigError(RuntimeError):
@@ -76,6 +82,9 @@ class Config:
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
+    card_motion: bool  # 한 번 움직이는 카드를 GIF 로 보내는지. 기본은 켬
+    game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
+    renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
     cs: Cs | None = None  # 없으면 문의를 받지 않는다
     switch_token: str | None = field(default=None, repr=False)
 
@@ -125,10 +134,18 @@ class Config:
             except ValueError:
                 invalid.append(_NEXON_THROTTLE_KEY)
 
-        # 선택 스위치: 비어 있으면 켠다. 0 과 1 만 받는다.
-        warm = (env.get(_COMPARE_WARM_KEY) or "").strip() or "1"
-        if warm not in ("0", "1"):
-            invalid.append(_COMPARE_WARM_KEY)
+        # 선택 스위치: 비어 있으면 기본값. 0 과 1 만 받는다.
+        switches: dict[str, bool] = {}
+        for key, default in (
+            (_COMPARE_WARM_KEY, "1"),
+            (_CARD_MOTION_KEY, "1"),
+            (_GAME_ACHIEVEMENTS_KEY, "1"),
+            (_RENEWAL_NOTICE_KEY, "0"),
+        ):
+            raw = (env.get(key) or "").strip() or default
+            if raw not in ("0", "1"):
+                invalid.append(key)
+            switches[key] = raw == "1"
 
         # 문의: 셋 중 하나라도 비면 끈다. 모두 있으면 모양을 본다.
         cs = None
@@ -158,7 +175,10 @@ class Config:
             admin_channel_id=ints["ADMIN_CHANNEL_ID"],
             dev_guild_id=opt_ints["DEV_GUILD_ID"],
             nexon_throttle=nexon_throttle,
-            compare_warm=warm == "1",
+            compare_warm=switches[_COMPARE_WARM_KEY],
+            card_motion=switches[_CARD_MOTION_KEY],
+            game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
+            renewal_notice=switches[_RENEWAL_NOTICE_KEY],
             cs=cs,
             switch_token=switch_token,
         )

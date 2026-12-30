@@ -16,6 +16,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.core import Base
 
+# notice_state 의 `apart:<유저 ID>` 행 — 함께 있는 서버가 없어 정기 알림을 보내지 못한 사람(#283).
+APART_KEY = "apart:"
+
 
 class ChannelSettings(Base):
     __tablename__ = "channel_settings"
@@ -29,7 +32,7 @@ class ChannelSettings(Base):
     sunday_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
-    # 쓰지 않는다(#129) — 정기 경험치 발송을 없앴다. 이전 버전으로 되돌릴 때를 위해 값은 남긴다.
+    # 쓰지 않는다(#129) — 매일의 경험치 발송을 없앴고, 주간 그래프는 소식 채널로 간다(#269). 이전 버전으로 되돌릴 때를 위해 값은 남긴다.
     exp_alert: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
@@ -55,12 +58,17 @@ class NoticeState(Base):
     # category 예: "notice", "notice-update"(공지 카테고리별 마지막 식별자), "sunday"(마지막 발송 주차),
     # "news:daily"(일일 소식을 마지막으로 판정한 날짜), "job:news"(잡의 마지막 실행 — updated_at, #154),
     # "key_merge_notice"(키 통합 안내 DM 을 한 바퀴 돌렸다, #109)
+    # "renewal_notice"(개편 안내 — updated_at 이 1.0.0 을 처음 켠 때, 값은 `sent`·`closed`, #275)
     # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, 없는 것을 확인했으면 앞에 `-`, #149)
     # "first-pair:<서버 ID>"(첫 비교 카드를 올린 서버, #175)
     # "switch:<이름>"(끈 기능 — 값은 운영자 메모, updated_at 은 끈 시각, #156)
     # "catch_up:<잡>"(놓친 잡을 다시 돌린 예정 시각과 횟수, #157)
     # "cs:panel"(문의 채널에 올린 안내 — 값은 "<채널 ID>:<메시지 ID>", #161)
+    # "exp-graph:<서버 ID>"(주간 경험치 그래프를 끝낸 주의 월요일 — `2027-01-11`, 껐으면 `off 2027-01-11`, #269)
+    # "news-off:<서버 ID>"(서버 관리 권한자가 소식을 끈 서버. 채널을 다시 고르면 뜻이 없다, #273)
     # "scheduler:<유저 ID>"(오늘 정시 스케줄러 알림을 보냈다 — 다음 날 지운다, #183)
+    # "apart:<유저 ID>"(정기 알림을 보내지 못했고 함께 있는 서버가 없었다 — updated_at 이 마지막으로 못 보낸 때.
+    # 다음 알림이 가면 지운다, #283)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_identifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

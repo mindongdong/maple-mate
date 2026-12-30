@@ -238,10 +238,9 @@ def _patch_exp_payload(monkeypatch, payload) -> dict:
         targets,
         *,
         labels,
-        title,
         period_days=30,
     ):
-        captured.update(targets=targets, labels=labels, title=title)
+        captured.update(targets=targets, labels=labels)
         return payload
 
     monkeypatch.setattr(leaderboard_broadcast, "build_targets_payload", fake)
@@ -277,7 +276,6 @@ async def test_level_is_private_with_the_owner_line(monkeypatch):
     await handle_my_exp(_deps(), interaction)
 
     assert build["labels"] == {"o1": "본캐", "o2": "챌캐"}
-    assert build["title"] == texts.ME_LEVEL
     assert interaction.response.private  # 본인에게만
     [sent] = interaction.followup.sent
     assert sent["files"] == ["graph.png"]

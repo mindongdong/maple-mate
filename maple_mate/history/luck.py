@@ -1,6 +1,6 @@
 """한 사람의 최근 7일 강화 요약 (#117) — `/비교` 강화 운 분야의 값.
 
-스타포스는 운, 잠재는 등업 횟수만 낸다. 쓴 메소는 PC방·MVP 할인을 알 수 없어 내지 않는다.
+스타포스의 운과 강화 횟수만 낸다. 쓴 메소는 PC방·MVP 할인을 알 수 없어 내지 않는다.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ from .equipment_level import (
     load_learned_levels,
     match_level,
 )
-from .potential_service import aggregate_potential, fetch_potential_records
 from .service import (
     DEFAULT_PRESET,
     KST,
@@ -33,28 +32,21 @@ from .service import (
 
 log = logging.getLogger(__name__)
 
+# 이보다 적으면 순위에 세우지 않는다. 3번까지는 절반 넘게 같은 숫자를 받기도 한다(ADR-0016).
+MIN_TRIES = 5
+
 
 class Summary(NamedTuple):
     top: int  # 화면에 적는 `상위 N%`. 0 은 `1% 미만`, 100 은 `99% 초과`
-    tierups: int  # 잠재와 에디셔널 잠재의 등업 횟수
+    tries: int  # 운을 낸 시도 수. 10성 이상이고 장비 레벨을 아는 것만 센다
 
 
 async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary | None:
     """계정 전체를 합친다. 10성 이상 강화가 없으면 None. target.ocid 는 장비를 볼 캐릭터."""
     today = now.astimezone(KST).date()
     dates = resolve_period(DEFAULT_PRESET, None, None, today)
-    try:
-        async with asyncio.TaskGroup() as group:  # 하나가 실패하면 나머지도 멈춘다
-            stars = group.create_task(
-                fetch_starforce_records(deps, target, dates, now=now)
-            )
-            potential = group.create_task(
-                fetch_potential_records(deps, target, dates, now=now)
-            )
-    except ExceptionGroup as failed:
-        raise failed.exceptions[0] from None
-
-    attempts = [a for a in stars.result() if a.before_star >= MIN_AGGREGATE_STAR]
+    records = await fetch_starforce_records(deps, target, dates, now=now)
+    attempts = [a for a in records if a.before_star >= MIN_AGGREGATE_STAR]
     if not attempts:
         return None
     items = {a.target_item for a in attempts} - EXCLUDED_ITEMS
@@ -74,8 +66,7 @@ async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary
         )
     if luck.luck_score is None:
         return None
-    tierups = aggregate_potential(*potential.result()).tierup_total
-    return Summary(top_percent(luck.luck_score), tierups)
+    return Summary(top_percent(luck.luck_score), luck.matched_count)
 
 
 def top_percent(score: float) -> int:

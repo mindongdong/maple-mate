@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import random
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maple_mate.bot.dm import Delivery
 from maple_mate.news import broadcast, daily
 from maple_mate.news import service as news
 from maple_mate.notification import dm, scheduler
 from maple_mate.notification import service as notification
+from maple_mate.registration import legacy
 from maple_mate.registration import service as registration
 from maple_mate.scheduler import service as reminders
 
+from ..news_helpers import CONFIG
 from ..test_dm_block import BLOCKED, PASSING, Bot
 from ..test_news_exceptions import CLOSED, _Channel
 from .helpers import alembic, bot, fetch, insert
@@ -161,6 +167,53 @@ def test_turning_a_stopped_channel_off_leaves_nothing_to_tell(user_db):
     assert bot(user_db, lambda sf: news.is_stopped(sf, GUILD)) is False
 
 
+# ── 채널을 고른 적 없는 서버 (#273) ─────────────────────────────────────────
+
+
+def _unset(url: str) -> bool:
+    return bot(url, lambda sf: news.channel_unset(sf, GUILD))
+
+
+def test_a_server_that_never_picked_is_unset_once_someone_joins(user_db):
+    settings = {"guild_id": GUILD, "channel_id": 5, "notice_alert": True}
+    insert(user_db, "channel_settings", [settings])  # 공지만 켰다
+    _on(user_db, (OTHER_GUILD, 6))
+    assert _unset(user_db) is False  # 참여자가 없다
+    add_profile(user_db, ME)
+    join(user_db, (OTHER_GUILD, ME))
+    assert _unset(user_db) is False
+    join(user_db, (GUILD, ME))
+    assert _unset(user_db) is True
+    assert bot(user_db, lambda sf: news.channel_unset(sf, OTHER_GUILD)) is False
+    fetch(user_db, "UPDATE user_profile SET key_invalid_at = now() RETURNING 1")
+    assert _unset(user_db) is False  # 비교와 소식에 나올 사람이 없다
+
+
+@pytest.mark.parametrize("off", ["켜짐", "멈춤", "비공개", "고르지 않음"])
+def test_turning_the_news_off_is_remembered(user_db, off):
+    """`소식 없이 쓰기` 와 서버 설정의 빈 메뉴가 부르는 것이 같다. 표시는 DB 에 있어 다시 켜도 남는다."""
+    add_profile(user_db, ME)
+    join(user_db, (GUILD, ME), (OTHER_GUILD, ME))
+    if off != "고르지 않음":
+        _on(user_db, (GUILD, 5))
+    if off == "멈춤":
+        bot(user_db, lambda sf: news.stop_channel(sf, GUILD, 5))
+    if off == "비공개":
+        fetch(user_db, "UPDATE channel_settings SET news_private = true RETURNING 1")
+    assert _unset(user_db) is (off == "고르지 않음")
+    for _ in range(2):  # 두 번 눌러도 같다
+        bot(user_db, lambda sf: news.disable_channel(sf, GUILD))
+        assert _unset(user_db) is False
+    assert not bot(user_db, lambda sf: news.is_stopped(sf, GUILD))
+    assert not bot(user_db, lambda sf: news.needs_channel(sf, GUILD))
+    assert bot(user_db, lambda sf: news.channel_unset(sf, OTHER_GUILD)) is True
+
+    bot(user_db, lambda sf: news.enable_channel(sf, GUILD, 7))
+    assert bot(user_db, news.enabled_channels) == [(GUILD, 7)]
+    bot(user_db, lambda sf: news.stop_channel(sf, GUILD, 7))  # 다시 고른 뒤 막혔다
+    assert bot(user_db, lambda sf: news.is_stopped(sf, GUILD)) is True
+
+
 def test_the_job_stops_one_server_and_the_other_goes_on(user_db, monkeypatch):
     monkeypatch.setattr(daily, "due", lambda now, last: False)
     for user, ocid in ((ME, "me"), (FRIEND, "friend")):
@@ -177,11 +230,12 @@ def test_the_job_stops_one_server_and_the_other_goes_on(user_db, monkeypatch):
         """이번에 서버마다 온 메시지 수."""
         before = [len(places[g].sent) for g in guilds]
         nexon.calls.clear()
-        deps = {"nexon": nexon, "cipher": CIPHER}
+        deps = {"nexon": nexon, "cipher": CIPHER, "config": CONFIG}
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(
-                discord, SimpleNamespace(session_factory=sf, **deps)
+                discord,
+                SimpleNamespace(session_factory=sf, **deps),
             ),
         )
         return [len(places[g].sent) - n for g, n in zip(guilds, before, strict=True)]
@@ -300,6 +354,66 @@ def test_another_bot_on_the_same_db_stops_nobody(user_db):
     assert _notice(user_db, Bot()) == 2
 
 
+def _marks(url: str) -> list[int]:
+    """못 보냈다는 표시가 있는 유저."""
+    rows = fetch(url, "SELECT category FROM notice_state WHERE category LIKE 'apart:%'")
+    return sorted(int(name.removeprefix("apart:")) for (name,) in rows)
+
+
+def test_someone_without_a_server_is_marked_and_still_tried(user_db):
+    """못 보낸 것을 다음에 열 때 알린다. 알림이 가면 표시를 지운다 (#283)."""
+    _alerts_on(user_db, ME, FRIEND)
+    before = _saved(user_db)
+    away = Bot({ME: PASSING["함께 있는 서버 없음"]})
+    assert _notice(user_db, away) == 1
+    assert _marks(user_db) == [ME]
+    sql = "SELECT updated_at FROM notice_state WHERE category LIKE 'apart:%'"
+    [(first,)] = fetch(user_db, sql)
+    assert _receivers(user_db) == [[ME, FRIEND]] * 3
+    assert fetch(user_db, BLOCKS) == [] and _saved(user_db) == before
+    assert bot(user_db, lambda sf: notification.was_apart(sf, ME)) is True
+    assert bot(user_db, lambda sf: notification.was_apart(sf, FRIEND)) is False
+
+    assert (
+        _notice(user_db, away) == 1
+    )  # 다음 회차에도 못 갔다. 행은 하나고 시각만 바뀐다
+    [(again,)] = fetch(user_db, sql)
+    assert again > first
+    assert _notice(user_db, Bot()) == 2
+    assert _marks(user_db) == []
+
+
+def test_turning_every_alert_off_hides_the_mark(user_db):
+    _alerts_on(user_db, ME)
+    bot(user_db, lambda sf: notification.mark_apart(sf, ME))
+
+    async def turn_off(sf):
+        for kind in ("notice", "sunday"):
+            assert await notification.was_apart(sf, ME)
+            await notification.unsubscribe_dm(sf, ME, kind)
+        await reminders.clear_subscription(sf, discord_user_id=ME)
+        assert not await notification.was_apart(sf, ME)
+        await reminders.turn_on(sf, ME)
+        assert await notification.was_apart(sf, ME)
+
+    bot(user_db, turn_off)
+
+
+def test_deleting_everything_forgets_the_mark(user_db):
+    """키 없이 공지만 켰다가 끈 사람도 표시를 지울 수 있다. 뒤늦게 실패한 알림이 되살리지 않는다."""
+    on = [{"discord_user_id": u, "kind": "notice"} for u in (ME, FRIEND)]
+    insert(user_db, "user_notification", on)
+    for user in (ME, FRIEND):
+        bot(user_db, lambda sf, u=user: notification.mark_apart(sf, u))
+    bot(user_db, lambda sf: notification.unsubscribe_dm(sf, ME, "notice"))
+    assert bot(user_db, lambda sf: registration.has_saved_data(sf, ME)) is True
+    bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, ME))
+    assert _marks(user_db) == [FRIEND]
+    bot(user_db, lambda sf: notification.mark_apart(sf, ME))
+    assert _marks(user_db) == [FRIEND]
+    assert bot(user_db, lambda sf: registration.has_saved_data(sf, ME)) is False
+
+
 def test_the_first_time_stays(user_db):
     _alerts_on(user_db, ME)
     sql = "SELECT blocked_at FROM user_dm_block"
@@ -337,6 +451,108 @@ def test_deleting_the_key_forgets_the_stop(user_db):
     register_key(user_db, ME, "new")
     subscribe(user_db, ME)
     assert _receivers(user_db)[2] == [ME]
+
+
+# ── 삭제와 겹친 알림 (#348) ─────────────────────────────────────────────────
+
+WAITING = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+_FAIL = (notification.mark_apart, notification.block_dm)
+
+
+async def _until_blocked(sf, *tasks: asyncio.Task) -> None:
+    """모두 끝났거나 잠금을 기다릴 때까지."""
+    async with asyncio.timeout(5), sf() as session:
+        while (left := sum(not task.done() for task in tasks)) and left > (
+            await session.scalar(sa.text(WAITING))
+        ):
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["처음", "이미 적힘"])
+def test_an_alert_that_fails_while_deleting_leaves_nothing(
+    user_db, monkeypatch, marked
+):
+    """삭제가 모두 지우고 커밋하기 직전에 알림이 실패했다."""
+    user = 1_234_567_890_123_456_789  # 디스코드 ID 의 크기
+    _alerts_on(user_db, user, FRIEND)
+    if marked:
+        for fail in _FAIL:
+            bot(user_db, lambda sf, f=fail: f(sf, user))
+    forget, late = legacy.delete_user, []
+
+    async def go(sf):
+        async def last_step(session, user_id):
+            await forget(session, user_id)
+            late.extend(asyncio.create_task(fail(sf, user)) for fail in _FAIL)
+            await _until_blocked(sf, *late)
+            assert not any(task.done() for task in late)
+            for fail in _FAIL:  # 다른 사람의 알림은 기다리지 않는다
+                await asyncio.wait_for(fail(sf, FRIEND), 5)
+
+        monkeypatch.setattr(legacy, "delete_user", last_step)
+        await registration.delete_user(sf, CIPHER, user)
+        await asyncio.gather(*late)
+        assert len(late) == 2
+        assert await registration.has_saved_data(sf, user) is False
+
+    bot(user_db, go)
+    assert _marks(user_db) == [FRIEND] and fetch(user_db, BLOCKS) == [(FRIEND,)]
+
+
+@pytest.mark.parametrize("fail", _FAIL, ids=lambda f: f.__name__)
+def test_deleting_waits_for_an_alert_being_written(user_db, fail):
+    """알림이 먼저 적고 있으면 삭제가 기다렸다가 그것까지 지운다."""
+    _alerts_on(user_db, ME)
+
+    async def go(sf):
+        written, finish = asyncio.Event(), asyncio.Event()
+
+        class Slow(AsyncSession):
+            async def commit(self):
+                written.set()
+                await finish.wait()
+                await super().commit()
+
+        slow = async_sessionmaker(sf.kw["bind"], class_=Slow)
+        marking = asyncio.create_task(fail(slow, ME))
+        await asyncio.wait_for(written.wait(), 5)
+        deleting = asyncio.create_task(registration.delete_user(sf, CIPHER, ME))
+        await _until_blocked(sf, deleting)
+        assert not deleting.done()
+        finish.set()
+        await asyncio.gather(marking, deleting)
+        assert await registration.has_saved_data(sf, ME) is False
+
+    bot(user_db, go)
+    assert _marks(user_db) == [] and fetch(user_db, BLOCKS) == []
+
+
+def test_deleting_and_alerts_at_once_never_deadlock(user_db):
+    """교착이면 Postgres 가 한쪽을 오류로 끊어 gather 가 실패한다."""
+
+    async def go(sf):
+        for _ in range(30):
+            for user in (ME, FRIEND):
+                await reminders.turn_on(sf, user)
+                for kind in ("notice", "sunday"):
+                    await notification.subscribe_dm(sf, user, kind)
+            jobs = [
+                work(sf, user)
+                for user in (ME, FRIEND)
+                for work in (
+                    *_FAIL,
+                    notification.clear_apart,
+                    lambda sf, user: registration.delete_user(sf, CIPHER, user),
+                    notification.unblock_dm,
+                    *_FAIL,
+                )
+            ]
+            random.shuffle(jobs)
+            await asyncio.wait_for(asyncio.gather(*jobs), 10)
+            for user in (ME, FRIEND):
+                assert await registration.has_saved_data(sf, user) is False
+
+    bot(user_db, go)
 
 
 def test_the_reminder_stops_and_does_not_ask_nexon(alerts):  # noqa: F811

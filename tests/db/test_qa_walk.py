@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,13 +18,15 @@ import pytest
 
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.compare import data, limits, solo
+from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.metrics import service as metrics
+from maple_mate.nexon.client import KST
+from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import fetch as scheduler
-from maple_mate.settings import me
+from maple_mate.settings import me, notices
 
 from ..card_helpers import texts as drawn_texts
-from ..compare_helpers import attempt
+from ..compare_helpers import attempt, custom_ids
 from .helpers import bot, insert
 from .test_accounts import CIPHER
 from .test_permissions import CHANNEL, DM, GUILD, Nexon, Press, _guild
@@ -47,7 +50,7 @@ class Town(Nexon):
                 self.power[ocid] = 100_000_000 * (count - i)
                 self.level[ocid] = 290 - i * 0.35
         for i, user in enumerate(self.users[:-1] or self.users):
-            tries = [attempt(15, 16)] * (i % 4 + 1) + [attempt(16, 15)] * (i % 3)
+            tries = [attempt(15, 16)] * (i % 4 + 5) + [attempt(16, 15)] * (i % 3)
             self.records[f"typed-{user}", "starforce"] = tries
 
     async def _answer(self, request):
@@ -74,6 +77,7 @@ class Click(Press):
             self.guild.get_member = lambda user: (
                 SimpleNamespace(display_name=f"별명{user}") if user in members else None
             )
+            self.guild.members = [SimpleNamespace(id=u, bot=False) for u in members]
 
     def _answer(self, where: str, message: dict) -> None:
         self.messages.append((where, message))
@@ -109,7 +113,11 @@ class Walk:
     def __init__(self, sf, nexon, town: Town, out: Path | None) -> None:
         self.town, self.out, self.shots = town, out, 0
         self.deps = SimpleNamespace(
-            session_factory=sf, nexon=nexon, cipher=CIPHER, combat_power_cache={}
+            session_factory=sf,
+            nexon=nexon,
+            cipher=CIPHER,
+            combat_power_cache={},
+            config=SimpleNamespace(card_motion=True, game_achievements=True),
         )
         self.bot = MapleMateBot(deps=self.deps, dev_guild_id=None)
         self.bot._register_commands()
@@ -130,6 +138,7 @@ class Walk:
 
     def _click(self, *args, **kwargs) -> Click:
         click = Click(self.town, *args, **kwargs)
+        click.user.mutual_guilds = ["서버"]
         click.client = SimpleNamespace(
             deps=self.deps,
             get_channel=click.guild and click.guild.get_channel,
@@ -141,8 +150,9 @@ class Walk:
     def check(self, click: Click) -> None:
         """`PRODUCT.md` 화면 체크리스트 가운데 기계로 볼 수 있는 것."""
         assert click.messages or click.modals, "답이 없다"
+        pressed = click.data["custom_id"] or ""
         for where, message in click.messages:
-            look(where, message)
+            look(where, message, beside=pressed.startswith("mm:info:"))
         for user in {STRANGER, *self.town.users} - self.joined - {click.user.id}:
             assert not click.says(user), f"참여하지 않은 사람이 나왔다: {user}"
         self._keep(click)
@@ -163,8 +173,11 @@ class Walk:
             picture.write_bytes(file.fp.getvalue())
 
 
-def look(where: str, message: dict) -> None:
-    """한 메시지의 버튼 줄, 카드 밖의 글, 멘션, 파일 크기, 공개 범위."""
+def look(where: str, message: dict, *, beside: bool = False) -> None:
+    """한 메시지의 버튼 줄, 카드 밖의 글, 멘션, 파일 크기, 공개 범위.
+
+    beside = 보던 화면 옆에 새로 연 것(`자세히`). 넘길 친구도 자랑할 내 장비도 없으면 버튼이 없다.
+    """
     embeds = [e for e in (message.get("embed"), *message.get("embeds", ())) if e]
     view, words = message.get("view"), [e.description or "" for e in embeds]
     text = "\n".join([message.get("content") or "", *words])
@@ -176,7 +189,9 @@ def look(where: str, message: dict) -> None:
     assert len(rows) <= 2 and max(rows.values(), default=0) <= 5, rows
     files = _files(message)
     if files:
-        assert rows, "카드에 다음 행동 버튼이 없다"
+        assert rows or beside, "카드에 다음 행동 버튼이 없다"
+        content = (message.get("content") or "").split("\n")
+        words.append("\n".join(x for x in content if not x.startswith("-# ")))
         assert all(len(word.split("\n")) <= 3 for word in words)
     for file in files:
         size = file.fp.getbuffer().nbytes
@@ -195,7 +210,8 @@ def forgotten(monkeypatch):
     """간격과 하루 한도를 없애고, 메모리에 둔 값을 비운다."""
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, data._locks, limits._busy, solo._invited
-    for memory in (*kept, me._looks, scheduler._loaded, scheduler._today):
+    kept += (notices._told,)
+    for memory in (*kept, brag._posted, me._looks, scheduler._loaded, scheduler._today):
         memory.clear()
     metrics._followed.clear()
     Press.drawn = drawn_texts(monkeypatch)
@@ -226,7 +242,14 @@ async def everyone_joins(w: Walk) -> None:
         cards = [m for where, m in done.messages if where == "모두" and _files(m)]
         welcomed = [text for text in done.public if f"별명{user}" in text]
         assert len(welcomed) == 1, done.public
-        assert len(cards) == (1 if n == 2 else 0), f"{n}명째의 첫 비교 카드"
+        [[card]] = [_files(m) for m in cards]
+        kind = "first-pair" if n == 2 else "newcomer"
+        assert card.filename.startswith(kind), f"{n}명째의 카드"
+        # 카드와 환영 다음에 본인만 보는 안내 한 장
+        assert done.messages[-1][0] == "본인만"
+        assert done.labels == ["DM에서 스케줄러 열기", "내 설정"]
+        opened = await w.press("mm:sch:open", user, own=True)
+        assert opened.public == [] and opened.labels == ["DM으로 가기"]
 
 
 async def everyone_compares(w: Walk) -> None:
@@ -237,31 +260,100 @@ async def everyone_compares(w: Walk) -> None:
         card = await w.command("비교", user)
         assert card.public and card.cards
         labels = set(card.labels)
-        assert labels >= (FIELDS if count >= 2 else {"친구 초대하기"})
+        assert labels >= FIELDS or count == 1
+        # 참여하지 않은 사람이 있으니 9명까지는 부를 수 있다
+        assert card.labels.count("친구 초대하기") == (count < 10)
         assert ("전체 순위" in labels) == (count >= 10)
         assert ("챌린저스" in labels) == (challengers > 0)
         assert card.says(user)
-        if count >= 3:  # 누가 실행해도 1·2·3위가 선다
-            assert all(card.says(top) for top in users[:3])
+        if count >= 3:  # 누가 실행해도 1·2·3위가 서고, 9명까지는 모두가 나온다
+            assert all(card.says(top) for top in users[: 3 if count >= 10 else count])
         for button in card.last["view"].children:
             opened = await w.press(button.custom_id, user, own=True)
             assert opened.messages, button.label
+            if button.label == "친구 초대하기":
+                assert not opened.touched, "보던 카드가 안내로 바뀌었다"
+                assert len(opened.public) == (user == users[0]), "하루 한 장이다"
             if button.label == "강화 운":  # 기록이 없는 사람은 카드 대신 안내
                 assert bool(opened.cards) == (user != users[-1])
+            if button.label == "아이템":
+                await everyone_turns_items(w, user, button.custom_id, opened)
         if count >= 10:
             for field in ("power", "level"):
                 first = await w.press(f"mm:rank:{field}:main:1", user, own=True)
                 assert all(first.says(top) for top in users[:10])
         if count >= 2:
+            await everyone_opens_graphs(w, user)
             other = await w.press("mm:compare:level:main", user)
             assert other.public == [], "남이 연 카드의 답은 본인만 본다"
             friend = next(u for u in users if u != user)
             picked = SimpleNamespace(id=friend, bot=False, display_name="별명")
             pair = await w.command("나와 비교", user, picked)
             assert pair.says(user) and pair.says(friend)
+            await everyone_opens_news(w, user, friend)
+            await everyone_brags(w, user, friend)
         picked = SimpleNamespace(id=STRANGER, bot=False, display_name="별명")
         alone = await w.command("나와 비교", user, picked)
         assert alone.public == [] and "친구 초대하기" in alone.labels
+
+
+async def everyone_turns_items(w: Walk, user: int, custom_id: str, mine: Click) -> None:
+    """내 카드의 아이템을 한 번 넘기고, 카드에 없던 친구가 눌러 자기 줄을 보고 자세히 연다."""
+    users = w.town.users
+    assert mine.cards and mine.says(user) and "돌아가기" in mine.labels
+    [turn] = [b for b in mine.last["view"].children if b.custom_id.endswith(":hat")]
+    assert (await w.press(turn.custom_id, user, own=True)).cards
+    for friend in (users[0], users[-1]):
+        theirs = await w.press(custom_id, friend)
+        assert theirs.public == [] and theirs.cards
+        assert theirs.says(friend) and theirs.says(user)
+        detail = custom_ids(theirs.last)["자세히"]
+        opened = await w.press(detail, friend)
+        assert opened.public == [] and opened.cards and opened.says(friend)
+
+
+async def everyone_opens_graphs(w: Walk, user: int) -> None:
+    """레벨 카드에서 경험치 그래프를 열고, 그 화면의 버튼을 모두 누른다."""
+    level = await w.press("mm:compare:level:main", user, own=True)
+    opened = await w.press(custom_ids(level.last)["경험치 그래프"], user, own=True)
+    assert opened.cards and opened.says(user), "내 쪽이 열리지 않았다"
+    assert opened.labels[:3] == ["7일", "30일", "돌아가기"]
+    assert ("챌린저스" in opened.labels) == (len(w.town.challengers) >= 2)
+    turns = {"이전", "다음"} & set(opened.labels)
+    assert bool(turns) == (len(w.town.users) > 10)
+    for button in opened.last["view"].children:
+        assert (await w.press(button.custom_id, user, own=True)).cards
+    for friend in (w.town.users[0], w.town.users[-1]):
+        theirs = await w.press(custom_ids(opened.last)["7일"], friend)
+        assert theirs.public == [] and theirs.cards and theirs.says(friend)
+
+
+async def everyone_opens_news(w: Walk, user: int, friend: int) -> None:
+    """친구와 나의 강화 소식에서 `내 것과 비교` 를 누르고 비교로 간다."""
+    for hero in (friend, user):
+        news = ids.gear_id(Realm.MAIN, hero, "s22", f"a{hero}", "모자")
+        opened = await w.press(news, user)
+        assert opened.public == [] and opened.cards
+        assert opened.says(hero) and opened.says(user)
+        assert {"자세히", "비교하기"} <= set(opened.labels)
+        assert (
+            await w.press(custom_ids(opened.last)["비교하기"], user, own=True)
+        ).cards
+
+
+async def everyone_brags(w: Walk, user: int, friend: int) -> None:
+    """나는 `자세히` 에서 내 모자를 채널에 올리고, 친구와 내가 그 카드에서 `내 것과 비교` 를 누른다."""
+    detail = ids.info_id("compare", "power", Realm.MAIN, (friend, user), "hat")
+    opened = await w.press(detail, user, own=True)
+    assert "내 모자 자랑하기" in opened.labels
+    done = await w.press(custom_ids(opened.last)["내 모자 자랑하기"], user, own=True)
+    [card] = [m for where, m in done.messages if where == "모두"]
+    assert _files(card) and f"별명{user}" in card["content"]
+    assert not done.says(friend), "남의 이름이 올라갔다"
+    for presser in (friend, user):
+        answer = await w.press(custom_ids(card)["내 것과 비교"], presser)
+        assert answer.public == [] and answer.cards
+        assert answer.says(user) and answer.says(friend)
 
 
 async def settings_and_dm(w: Walk) -> None:
@@ -291,11 +383,35 @@ async def settings_and_dm(w: Walk) -> None:
     assert not left.says(first), "참여를 취소한 사람이 나왔다"
     labels = set(left.labels)
     assert ("전체 순위" in labels) == (len(users) - 1 >= 10)
-    assert ("친구 초대하기" in labels) == (len(users) == 2)
+    assert ("친구 초대하기" in labels) == (len(users) - 1 < 10)
     await w.press("mm:me:key:delete:yes", user, own=True)
     w.joined.discard(user)
     gone = await w.command("비교", user)
     assert gone.public == [] and "시작하기" in gone.labels
+
+
+def month(town: Town) -> list[dict]:
+    """매일 10시 잡이 모은 30일. 세 번째마다 새로 온 사람이라 사흘뿐이고, 네 번째마다 열흘이 비었다."""
+    today = datetime.now(KST).date()
+    rows = []
+    for i, user in enumerate(town.users):
+        for ago in range(1, 31):
+            if (i % 3 == 2 and ago > 3) or (i % 4 == 3 and 8 <= ago <= 18):
+                continue
+            for letter in "ab":
+                now = town.level[f"{letter}{user}"]
+                level, rate = divmod(now - ago * 0.01 * (i % 5 + 1), 1)
+                rows.append(
+                    {
+                        "discord_user_id": user,
+                        "ocid": f"{letter}{user}",
+                        "snapshot_date": today - timedelta(days=ago),
+                        "realm": "본서버",
+                        "character_level": int(level),
+                        "exp_rate": rate * 100,
+                    }
+                )
+    return rows
 
 
 @pytest.mark.parametrize(
@@ -307,12 +423,15 @@ def test_a_server_of_this_size(user_db, forgotten, count, challengers):
     settings = {"guild_id": GUILD, "channel_id": CHANNEL, "news_alert": True}
     insert(user_db, "channel_settings", [settings])
 
+    town = Town(count, challengers)
+    insert(user_db, "user_exp_snapshot", month(town))
+
     async def steps(w: Walk) -> None:
         await everyone_joins(w)
         await everyone_compares(w)
         await settings_and_dm(w)
 
-    walk(user_db, Town(count, challengers), steps, f"{count}명")
+    walk(user_db, town, steps, f"{count}명")
 
 
 # ── 검사 자신 ───────────────────────────────────────────────────────────────

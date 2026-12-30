@@ -13,6 +13,7 @@ OLD_COMMAND = "없어진 명령이에요. 서버에서는 /비교, 봇 DM에서�
 RETRY = "다시 시도"
 BROKEN = "잠깐 문제가 생겼어요"
 PAUSED = "이 기능은 지금 잠시 쉬고 있어요"  # 운영자가 끈 기능 (#156)
+IS = ("이에요", "예요")  # 이름 뒤에 붙인다. 받침이 있을 때와 없을 때(`names.with_is`)
 
 # ── 키 등록 ─────────────────────────────────────────────────────────────────
 
@@ -23,15 +24,18 @@ KEY_PLACEHOLDER = "넥슨 Open API에서 발급한 키를 붙여 넣어 주세�
 START = "시작하기"
 START_LOADING = "캐릭터를 불러오고 있어요"
 START_KEY_TITLE = "API 키를 한 번만 등록해 주세요"
-START_KEY_GUIDE = (
-    "캐릭터는 제가 알아서 불러오고 계속 갱신할게요\n\n"
-    "1. openapi.nexon.com에 로그인\n"
-    "2. 애플리케이션 등록 (서비스 단계)\n"
-    "3. 마이 페이지에서 API 키 복사\n"
-    "4. 아래 버튼을 눌러 붙여 넣기"
-)
+START_KEY_GUIDE = "캐릭터는 제가 알아서 불러오고 계속 갱신할게요"
 START_KEY_INPUT = "API 키 입력"
-START_KEY_SITE = "키 발급하러 가기"
+START_KEY_STEPS = (  # (작은 제목, 글)
+    (
+        "넥슨 사이트에서 키 발급",
+        "1. openapi.nexon.com에 로그인\n"
+        "2. 애플리케이션 등록 (서비스 단계)\n"
+        "3. 마이 페이지에서 API 키 복사\n\n"
+        "등록할 때 적을 내용은 키 발급 방법에 있어요",
+    ),
+    ("여기에 붙여 넣기", f"4. 복사한 키를 `{START_KEY_INPUT}`에 붙여 넣기"),
+)
 START_KEY_MODAL = "API 키 등록"
 START_KEY_LABEL = "넥슨 개인 API 키"
 START_KEY_SAFE = "키는 암호화해서 보관하고, 채널에 남지 않아요"
@@ -46,9 +50,30 @@ START_NO_CHARACTER = "이 키의 계정에는 아직 메이플 캐릭터가 없�
 START_RELOAD = "다시 불러오기"
 START_OTHER_KEY = "다른 키 입력"
 START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"
-START_CONSENT = (
-    "참여한 친구에게 내 캐릭터가 보이고, 나도 친구를 볼 수 있어요."
-    " 강화 성공과 파괴도 올라가고, 내 설정에서 끌 수 있어요"
+START_CONSENT = "채널에 올라오는 카드와 소식은 참여하지 않은 사람도 볼 수 있어요"
+# (작은 제목, 글). 채널에 새로 나오는 것이 생기면 처리방침의 `밖으로 나가는 것` 과 함께 고친다
+START_CONSENT_PARTS = (
+    (
+        "비교",
+        "카드에 내 별명과 대표 캐릭터가 나오고, 나도 친구를 볼 수 있어요\n"
+        "레벨과 경험치, 전투력, 장비(별·추옵·작·잠재), 계정 전체의 최근 7일 강화 운(스타포스)을 비교해요",
+    ),
+    (
+        "소식",
+        "참여 인사, 순위가 바뀐 순간, 레벨업과 새 기록, 매주의 경험치 그래프, 강화 성공과 파괴를 알려요\n"
+        "강화는 대표가 아닌 캐릭터도 나오고, 레전드리는 몇 번 만에 띄웠는지도 알려요",
+    ),
+    (
+        "끄기",
+        "강화 운과 강화 성공·파괴 소식은 내 설정에서 끌 수 있어요",
+    ),
+)
+# `끄기` 앞에 넣는다. 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 나오지 않는다 (#309)
+START_CONSENT_ACHIEVEMENT = (
+    "메이플 업적",
+    "내 메이플 계정에서 보스 첫 격파와 1인 격파, 해방 같은 업적을 새로 이루면 알려요\n"
+    "업적 소식을 켠 친구 중 몇 번째인지도 함께 알려요\n"
+    "전에 이룬 것은 올리지 않고, 업적 소식은 내 설정에서 끌 수 있어요",
 )
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
 START_TOP_LEVELS = "레벨이 높은 캐릭터부터 가져왔어요"
@@ -59,10 +84,9 @@ START_LATER_NOTICE = "키와 캐릭터는 저장했어요. 참여는 언제든 �
 # ── 키 안내 (#109) ──────────────────────────────────────────────────────────
 
 KEY_DEAD_TITLE = "API 키가 더는 동작하지 않아요"
-KEY_DEAD = f"{KEY_DEAD_TITLE}. 새 키를 넣으면 설정과 참여가 그대로 돌아와요"
-KEY_DEAD_DM = (
-    "새 키를 넣으면 설정과 참여가 그대로 돌아와요\n그동안 스케줄러 알림은 쉬어요"
-)
+KEY_DEAD_GUIDE = "새 키를 넣으면 설정과 참여가 그대로 돌아와요"
+KEY_DEAD = f"{KEY_DEAD_TITLE}. {KEY_DEAD_GUIDE}"
+KEY_DEAD_DM = f"{KEY_DEAD_GUIDE}\n그동안 스케줄러 알림은 쉬어요"
 KEY_AGAIN = "키 다시 등록"
 KEY_HOW = "키 발급 방법"
 KEY_MERGED_TITLE = "API 키를 하나로 모았어요"
@@ -81,6 +105,24 @@ WELCOME_NEWS_CHANNEL = "지금은 {channel}에 소식을 올리고 있어요"
 WELCOME_MANAGER_ONLY = "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
 WELCOME_GUIDE = "사용법"
 
+# ── 개편 안내 (#275) ────────────────────────────────────────────────────────
+
+RENEWAL_TITLE = "메이트가 새로워졌어요"
+RENEWAL = (
+    "이제 서버의 명령은 `/비교` 하나예요."
+    " 전투력, 레벨, 강화 운, 아이템을 한 번에 비교해요\n"
+    "등록한 키와 캐릭터는 그대로예요."
+    f" 비교에는 참여한 친구만 나오니 아직이라면 {START_JOIN}를 눌러 주세요"
+)
+# 셋째 줄. 소식이 올라가는 서버는 메이플 업적 소식을 열었는지에 따라 다르다
+RENEWAL_SWITCHES = {
+    True: "전부터 참여한 분은 강화, 파괴, 업적 소식이 꺼져 있어요."
+    " 내 설정의 참여에서 켤 수 있어요",
+    False: "전부터 참여한 분은 강화 소식과 파괴 소식이 꺼져 있어요."
+    " 내 설정의 참여에서 켤 수 있어요",
+}
+RENEWAL_NO_NEWS = "소식을 올릴 채널을 고르면 친구들의 소식이 올라와요"
+
 # ── 서버 설정 (#110, #111) ────────────────────────────────────────────────────────
 
 SERVER_NEWS_PICK = "소식을 올릴 채널 고르기"
@@ -93,6 +135,13 @@ SERVER_NONE = "고르지 않음"
 SERVER_PICK_AGAIN = (
     "참여자만 보던 방식이 없어져 소식이 멈췄어요. 소식을 올릴 채널을 골라 주세요"
 )
+# 소식 채널을 고른 적 없는 서버의 관리자에게 (#273)
+SERVER_NEWS_UNSET = (
+    "소식을 올릴 채널을 아직 고르지 않았어요. 채널을 고르면 친구들의 소식이 올라와요"
+)
+SERVER_QUIET = "소식 없이 쓰기"
+SERVER_QUIET_DONE = "소식은 올리지 않을게요. 서버 설정에서 언제든 켤 수 있어요"
+SERVER_GRAPH = "주간 경험치 그래프"
 SERVER_NEWS_SAVED = "이제 {channel}에 소식을 올려요"
 SERVER_MANAGER_ONLY = "서버 설정은 서버 관리 권한이 있는 사람만 바꿀 수 있어요"
 SERVER_WRONG_CHANNEL = "이 채널에는 소식을 올릴 수 없어요. 글 채널을 골라 주세요"
@@ -109,6 +158,23 @@ ALERT_STOPPED = "DM을 보낼 수 없어 알림을 멈췄어요"
 ALERT_RESUME = "알림 다시 켜기"
 ALERT_RESUMING = "DM을 보내 보고 있어요"
 ALERT_RESUMED = "알림을 다시 켰어요"
+ALERT_APART = "알림을 보내지 못했어요. 메이트가 있는 서버에 함께 있으면 받을 수 있어요"
+ALERT_INVITE = "서버에 초대하기"
+
+# ── 참여 직후 첫 비교 카드 뒤에 (#281) ──────────────────────────────────────────
+
+NEXT_NO_CHANNEL = (
+    "이 서버는 아직 소식을 올릴 채널이 없어요."
+    " 서버 관리 권한이 있는 분이 고르면 소식이 올라와요"
+)
+NEXT_SCHEDULER = (
+    "DM의 스케줄러에서 내 모든 캐릭터의 남은 일일·주간·보스를 한 화면으로 볼 수 있어요."
+    " 알림을 켜면 매일 챙겨 드려요"
+)
+NEXT_SETTINGS = (
+    "대표 캐릭터, 알림, 참여는 내 설정에서 바꿔요."
+    " 아무나 우클릭하고 앱에서 `메이트 설정`을 골라도 열려요"
+)
 
 # ── 내 설정 (#111, #122) ──────────────────────────────────────────────────────────
 
@@ -119,7 +185,7 @@ ME_ON = "켜짐"
 ME_OFF = "꺼짐"
 
 ME_CHARACTER = "캐릭터"
-ME_CHARACTER_SUMMARY = "대표 {name}, 모두 {count}개"
+ME_CHARACTER_SUMMARY = "**{name}**\n대표 캐릭터 · 모두 {count}개"
 ME_CHARACTER_NONE = "없음"
 ME_CHARACTER_NOTE = "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
 # 봇 DM 의 설정에서 (#184)
@@ -137,9 +203,21 @@ ME_LEVEL = "내 캐릭터 레벨"
 ME_POWER = "내 캐릭터 전투력"
 ME_POWER_TOP = "레벨이 높은 {count}개만 보여 드려요"
 ME_LEVEL_EMPTY = "아직 레벨 기록이 없어요. 넥슨 기록은 하루 늦게 들어와요"
-ME_LEVEL_NO_POINTS = "아직 기록이 없어요"
 ME_NOT_UPDATED = "아직 넥슨 기록이 갱신되기 전이에요"
 ME_NOT_FOUND = "넥슨에서 기록을 찾을 수 없어요"
+
+# 경험치 그래프 (#268)
+GRAPH_TITLE = "경험치 그래프"
+GRAPH_DAYS = "지난 {days}일"
+GRAPH_LEVEL_UP = "레벨업"
+GRAPH_GAIN = "+{gain:.2f}레벨"
+GRAPH_NO_POINTS = "아직 기록이 없어요"
+GRAPH_FIRST_DAY = "기록을 모으고 있어요. 내일부터 선이 그려져요"
+GRAPH_PERIOD = "{days}일"
+# 월요일에 소식 채널로 (#269)
+GRAPH_WEEKLY = "지난 7일 동안 친구들이 오른 모습이에요"
+GRAPH_WEEKLY_TOP = "레벨이 높은 {count}명만 담았어요"
+GRAPH_WEEKLY_MONTH = "30일 보기"
 
 ME_ALERT = "알림"
 ME_ALERT_TITLE = "DM으로 받을 알림"
@@ -154,16 +232,29 @@ ME_ALERT_SHOW_NOTE = (
 ME_ALERT_NEEDS_KEY = "스케줄러 알림은 API 키가 있어야 받을 수 있어요"
 
 ME_JOIN = "참여"
-ME_JOIN_SUMMARY = "이 서버에서 참여 중"
-ME_JOIN_SUMMARY_PAUSED = "이 서버에서 쉬는 중"
+ME_JOIN_SUMMARY = "참여 중"
+ME_JOIN_SUMMARY_PAUSED = "쉬는 중"
 ME_JOIN_SUMMARY_NONE = "참여 전"
-ME_JOINED = "이 서버의 비교와 소식에 참여하고 있어요"
+ME_JOINED = (
+    "이 서버의 비교와 소식에 참여하고 있어요\n"
+    "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요"
+)
 ME_JOIN_PAUSED = (
     "쓸 수 있는 API 키가 없어 지금은 비교와 소식에 나오지 않아요."
     " 키를 등록하면 참여가 그대로 돌아와요"
 )
+# 업적이 적힌 동의 화면을 보지 않고 참여한 사람도 켜기 전에 읽는다. 업적 소식을 닫으면 나오지 않는다 (#348)
+ME_JOIN_ACHIEVEMENT = (
+    "업적 소식을 켜면 새로 이룬 메이플 업적과, 켠 친구 중 몇 번째인지가 채널에 올라와요."
+    " 몇 번째인지는 전에 이룬 것도 세요"
+)
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
-ME_JOIN_NEWS = {"enhance": "강화 소식", "destroy": "파괴 소식"}
+ME_JOIN_SWITCHES = {
+    "luck": "강화 운",
+    "enhance": "강화 소식",
+    "destroy": "파괴 소식",
+    "achievement": "업적 소식",
+}
 ME_LEAVE = "참여 취소"
 
 ME_KEY = "API 키"
@@ -191,9 +282,11 @@ COMPARE_NOT_JOINED = "참여하면 친구들과 비교할 수 있어요"
 COMPARE_NO_CHARACTER = "아직 비교할 캐릭터가 없어요"
 COMPARE_UNAVAILABLE = "지금은 넥슨에서 기록을 불러올 수 없어요"
 COMPARE_MAINTENANCE = "지금은 넥슨 점검 중이라 새로 불러올 수 없어요"
-COMPARE_STALE = "{month}월 {day}일 {time} 기준 · 지금 값이 아니에요"
-COMPARE_MY_WEEK = "지난 7일 동안 {gain} 올랐어요"
+CARD_POWER = "전투력"
+CARD_STALE = "지금 값이 아니에요"
+COMPARE_MY_WEEK = "{name} 님은 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
+COMPARE_BEHIND = "1위와 {gap}"
 COMPARE_ONLY_ME = "방금 올린 카드가 있어 이번에는 나만 볼 수 있게 열었어요"
 
 # ── /비교: 한 명과 친구 초대 (#113) ─────────────────────────────────────────
@@ -204,6 +297,7 @@ INVITE_START = "시작하기"
 INVITE = f"{{who}} 님이 함께 비교할 친구를 기다려요. {COMPARE_NO_KEY}"
 INVITE_POSTED = "이 채널에 초대 글을 올렸어요"
 INVITE_ALREADY = "오늘은 이 채널에 이미 초대 글을 올렸어요"
+INVITE_CLOSED = "이 채널에는 글을 쓸 수 없어서 초대 글을 올릴 수 없어요"
 
 # ── /비교: 나와 비교 (#114) ─────────────────────────────────────────────────
 
@@ -223,19 +317,49 @@ COMPARE_RANK_BACK = "돌아가기"
 
 # ── /비교: 강화 운 (#117) ───────────────────────────────────────────────────
 
-LUCK_BADGE = "재미로 보는 최근 7일 스타포스 운"
-LUCK_LABEL = "스타포스 운"
+LUCK_NOTE = "최근 7일 · 재미로 봐요"
 LUCK_TOP = "상위 {top}%"
 LUCK_BEST = "상위 1% 미만"
 LUCK_WORST = "상위 99% 초과"
-LUCK_TIERUPS = "잠재 등업 {count}번 · {owner}"
 LUCK_NOBODY = "최근 7일 동안 강화 기록이 없어요"
+LUCK_FEW_TRIES = "최근 7일 동안 10성 이상 강화를 5번 이상 한 친구가 없어요"
+LUCK_OFF = "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
+LUCK_ALL_OFF = "강화 운에 나오는 친구가 없어요"
+LUCK_TRIES = "강화 {tries}"
+LUCK_TRIES_COUNT = "{count}번"
+LUCK_TRIES_MANY = "999번+"
 
 # ── /비교: 아이템 (#118) ────────────────────────────────────────────────────
 
 COMPARE_ITEM = "아이템"
-COMPARE_ITEM_PICK = "다른 부위 고르기"
-COMPARE_ITEM_MAIN = "무기·보조무기·엠블렘"
+COMPARE_ITEM_PICK = "부위 고르기"
+COMPARE_ITEM_NO_JOB = "{who}의 직업을 아직 몰라서 {what} 뺐어요"
+COMPARE_ITEM_DETAIL = "자세히"
+COMPARE_FRIEND_PREVIOUS = "이전 친구"
+COMPARE_FRIEND_NEXT = "다음 친구"
+COMPARE_ITEM_NOW = "{who}은 지금 낀 장비예요"
+# 소식의 `내 것과 비교` (#292). part = 번호를 뗀 부위와 `이에요`, `예요`
+GEAR_STAR = "{who}이 {star}성에 성공한 {part}"
+GEAR_LEGEND = "{who}이 레전드리를 띄운 {part}"
+GEAR_SOON = "방금 강화한 값은 넥슨 기록에 조금 뒤에 반영돼요"
+GEAR_NOW = "지금 넥슨에 기록된 값이에요"
+GEAR_NOT_WORN = "{who}은 지금 이 아이템을 끼고 있지 않아요"
+GEAR_LEFT = "이 소식의 주인공은 지금 참여하고 있지 않아요"
+# 자랑 (#293). part = 번호를 뗀 부위. 올린 글에는 조사까지 붙여 넣는다
+BRAG_BUTTON = "내 {part} 자랑하기"
+BRAG_BEFORE = "자랑하면 이 채널의 모두에게 내 별명과 캐릭터, 이 장비가 보여요"
+BRAG = "{who}이 {part} 자랑해요"
+BRAG_POSTED = "채널에 올렸어요"
+BRAG_ENOUGH = "이 채널에는 하루에 세 번까지 자랑할 수 있어요"
+BRAG_CLOSED = "이 채널에는 글을 쓸 수 없어서 자랑할 수 없어요"
+BRAG_NOT_WORN = "지금은 이 부위를 끼고 있지 않아요"
+GEAR_BRAG = "{who}이 자랑한 {part}"
+GEAR_BRAG_LEFT = "이 장비를 자랑한 친구는 지금 참여하고 있지 않아요"
+CARD_NOT_WORN = "끼지 않았어요"
+CARD_OVERALL = "한벌옷이에요"
+CARD_NO_POTENTIAL = "잠재 없음"
+CARD_NONE = "없음"
+CARD_SPECIAL_RING = "특수 반지 {level}레벨"
 
 # ── 스케줄러 (#180, #181, #182, #183, #185, #186) ───────────────────────────
 
@@ -245,20 +369,22 @@ SCHEDULER_ALERT_SETTINGS = "알림 설정"
 SCHEDULER_LOADING = "오늘 남은 것을 불러오고 있어요"
 SCHEDULER_TITLE = "오늘의 스케줄러"
 SCHEDULER_LEFT = "{count}개 남음"
+SCHEDULER_TODAY_DONE = "오늘은 끝"
+SCHEDULER_LATER = "주간·월간 {count}개"
 SCHEDULER_DONE = "다 끝냈어요"
 SCHEDULER_COMPLETED = "완료 {count}개"
+SCHEDULER_DONE_CHARACTERS = "다 끝낸 캐릭터 {count}"
 SCHEDULER_HIDDEN = "{buckets} 숨김"
 SCHEDULER_ALERT_OFF = "알림이 꺼져 있어요"
 SCHEDULER_TURN_ON_ALERT = "알림 켜기"
 SCHEDULER_ALERT_LEFT = "오늘 스케줄러가 {count}개 남았어요"
+SCHEDULER_ALERT_TODAY_DONE = "오늘 스케줄러는 끝냈어요. 주간·월간은 {count}개 남았어요"
 SCHEDULER_ALERT_DONE = "오늘 스케줄러를 다 끝냈어요"
+# 정시 알림의 글 밑. 디스코드가 읽는 때에 맞춰 "3시간 후" 로 바꿔 보여 준다
+SCHEDULER_ALERT_RESET = "일일 초기화 <t:{at}:R>"
 SCHEDULER_PICK = "캐릭터 골라서 자세히 보기"
 SCHEDULER_ALL = "전체 보기"
-SCHEDULER_DAILY = "일일"
 SCHEDULER_WEEKLY = "주간"
-SCHEDULER_BOSS_DAILY = "일간 보스"
-SCHEDULER_BOSS_WEEKLY = "주간 보스"
-SCHEDULER_BOSS_MONTHLY = "월간 보스"
 SCHEDULER_BOSS = "보스"
 SCHEDULER_GUILD = "길드"
 SCHEDULER_DUE_TODAY = "오늘까지"
@@ -284,8 +410,8 @@ SCHEDULER_SETTINGS = "설정"
 SCHEDULER_BACK = "스케줄러로"
 SCHEDULER_SENT = "DM으로 스케줄러를 보냈어요"
 SCHEDULER_GO_TO_DM = "DM으로 가기"
+SCHEDULER_DM_FAILED_TITLE = "DM을 보낼 수 없어요"
 SCHEDULER_DM_FAILED = (
-    "DM을 보낼 수 없어요\n"
     "디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
     "메이트와의 DM에서 /스케줄러를 입력해 주세요"
 )
@@ -295,6 +421,8 @@ SCHEDULER_DM_FAILED = (
 MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
 MISSING_NEW_CHARACTER = "{who}은 새 캐릭터라 아직 넥슨에 기록이 없어요"
 MISSING_NO_HISTORY = "{who}은 이 기간에 강화 기록이 없어요"
+MISSING_FEW_TRIES = "{who}은 10성 이상 강화가 5번보다 적어 빠졌어요"
+MISSING_LUCK_OFF = "{who}은 강화 운에 나오지 않아요"
 MISSING_UNAVAILABLE = "{who} 기록은 지금 불러올 수 없어요"
 MISSING_REST = "외 {count}명은 지금 비교할 수 없어요"
 
@@ -306,6 +434,8 @@ NEWS_APPROACH = "{actor} 님이 {others} 님을 바짝 따라붙었어요"
 NEWS_WIDEN = "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요"
 NEWS_OVERNIGHT = "밤사이 소식 {count}건"
 NEWS_RECOVERED = "그동안의 소식 {count}건"
+# 본문의 맨 끝 줄. 디스코드가 읽는 때에 맞춰 "3분 전 기준" 으로 바꿔 보여 준다
+NEWS_AS_OF = "<t:{at}:R> 기준"
 
 # ── 소식의 본문. 응원은 종류마다 3가지를 돌려 쓴다. other = 뒤처지거나 쫓기는 사람 ──
 
@@ -331,15 +461,19 @@ NEWS_WIDEN_CHEERS = (
 )
 NEWS_FORECAST = "이 속도면 {days}쯤 뒤에 역전이에요"
 
-# ── 소식 카드의 한 줄 설명 ──────────────────────────────────────────────────
+# ── 순위 소식 카드 (#299) ───────────────────────────────────────────────────
 
-NEWS_CAPTION_LED = "{days}일 만에 바뀐 순위"
-NEWS_CAPTION_PLACE = "이제 {place}위"
-NEWS_CAPTION_BEFORE = "전에는 {gap}"
+NEWS_CARD_OVERTAKE = "역전!"
+NEWS_CARD_AGAIN = "다시"  # `역전!` 위에
+NEWS_CARD_AFTER = "{days} 만에"  # 그 아래에
+NEWS_CARD_PLACE = "이제 {place}위"
+NEWS_CARD_APPROACH = "레벨 · 추격"
+NEWS_CARD_WIDEN = "레벨 · 벌리기"
 
 # ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
 
-DAILY_TITLE = "오늘의 소식"
+DAILY_TITLE = "오늘의 소식"  # 카드의 제목
+DAILY_REACHED = "달성!"
 DAILY_ONE = "{name} 님 {feat} 달성!"
 DAILY_ONE_MANY = "{name} 님이 새 기록을 {count}개나 세웠어요"
 DAILY_MANY = "친구 {count}명이 새 기록을 세웠어요"
@@ -348,35 +482,51 @@ DAILY_PLACES = (
     "함께하는 친구 중 두 번째예요",
     "함께하는 친구 중 세 번째예요",
 )
-DAILY_ONE_MORE = "{name} 님도 해냈어요"
-DAILY_MORE = "{name} 님 외 {count}명도 해냈어요"
+# 두 명부터는 응원 대신 이름. who = "서준, 지우 님", "서준, 지우, 하늘, 민지, 도윤 님 외 2명"
+DAILY_NAMES = "{who}을 함께 축하해 주세요!"
 DAILY_CHEERS = (
     "함께 축하해 주세요!",
     "다음 기록도 응원할게요",
     "오늘도 멋진 하루였어요",
 )
-# 카드를 못 그렸을 때의 한 줄
+# 한 사람이 전투력 역전 하나만 이룬 날 (#285). who = "지우 님", "지우 님 외 1명". other = 앞지른 상대
+DAILY_POWER_OVERTAKE = "{name} 님이 {who}의 전투력을 앞질렀어요"
+DAILY_POWER_CHEERS = (
+    "{other} 님, 다시 따라잡을 수 있어요!",
+    "{other} 님의 반격을 기다릴게요",
+    "{other} 님, 다음 강화도 응원할게요",
+)
+DAILY_POWER = "전투력으로 {who}을 역전"
+DAILY_POWER_BRIEF = "전투력 {who}을 역전"  # 한 줄에 두 명인 카드의 좁은 칸
+# 카드를 못 그렸을 때와, 여러 명인 날 메이플 업적이나 전투력 역전을 이룬 사람의 한 줄 (#348)
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
 
 # ── 새 친구 환영 (#175) ─────────────────────────────────────────────────────
 
 NEWCOMER = "{name} 님이 참여했어요"
+NEWCOMER_CARD = "새 친구"
 NEWCOMER_LINE = "반가워요!"
 NEWCOMER_PAIR = "반가워요! 이제 둘이 비교할 수 있어요"
+
+# ── 새로 켠 소식 채널의 첫 글 (#286). names = "서준 님, 지우 님" ─────────────
+
+NEWS_OPENED = "이제 이 채널에 소식을 올려요"
+NEWS_OPENED_WHO = "지금 {names}이 참여하고 있어요"
+NEWS_OPENED_MANY = "지금 {name} 님 외 {count}명이 참여하고 있어요"
+NEWS_OPENED_PAIR = "이제 둘이 비교할 수 있어요"
 
 # ── 하루 상한을 넘친 소식이 든 일일 소식 (#128). who = "서준 님", "서준 님 외 1명" ──
 
 DAILY_SPILLED = "친구 {count}명의 소식을 모았어요"
-DAILY_SPILLED_ONE_MORE = "{name} 님의 소식도 있어요"
-DAILY_SPILLED_MORE = "{name} 님 외 {count}명의 소식도 있어요"
-# 파괴와 추격도 섞여 있어 축하 대신 응원을 쓴다
+# 파괴와 추격도 섞여 있어 축하하지 않는다
+DAILY_SPILLED_NAMES = "{who}의 소식이에요"
 DAILY_SPILLED_CHEERS = (
     "모두의 모험을 응원할게요",
     "다음 소식도 기대할게요",
     "오늘도 신나는 하루가 될 거예요",
 )
-# 카드를 못 그렸을 때의 한 줄. 상대의 이름이 이어져 콜론으로 가른다
+# 위 `DAILY_LINE` 의 자리에 쓰는 한 줄. 상대의 이름이 이어져 콜론으로 가른다
 DAILY_SPILLED_LINE = "{name} 님: {feats}"
 DAILY_WHO = "{name} 님"
 DAILY_WHO_MORE = "{name} 님 외 {count}명"
@@ -397,6 +547,8 @@ NEWS_STAR_CHEERS = (
     "오늘은 별이 편을 들어 줬어요",
     "숨 참고 지켜본 보람이 있어요",
 )
+# 조건을 모두 채운 성공은 응원 대신 이것을 적는다(#294)
+NEWS_ONLY_ONE = "참여한 친구 {count}명이 낀 {part} 중 {star}성 이상은 이것뿐이에요"
 NEWS_LEGEND_CHEERS = (
     "초록빛이 반짝반짝해요. 축하해요!",
     "오늘 운은 여기에 다 모였나 봐요",
@@ -408,8 +560,14 @@ NEWS_DESTROY_CHEERS = (
     "메이트도 눈을 질끈 감았어요. 다음 도전을 응원할게요",
     "오늘은 별이 조금 무거웠나 봐요. 다음 별은 가벼울 거예요",
 )
+# 레전드리가 몇 번 만인지 (#306). 셀 수 있으면 응원 대신 적는다. 많고 적음은 말하지 않는다
+NEWS_TRIES = "{count:,}번 만에"
+NEWS_TRIES_ONCE = "한 번에"
+NEWS_LEGEND_ROLLS = "유니크에서 {tries} 올렸어요"
+# 언제 유니크가 됐는지 모를 때. 기록에서 본 만큼만 말한다
+NEWS_LEGEND_SEEN = "최근 7일 기록에서 {count:,}번 돌린 끝에 올렸어요"
 # 카드의 첫 줄
-NEWS_STAR_CARD = "★ {star}성 성공!"
+NEWS_STAR_CARD = "★ {star}성"
 NEWS_LEGEND_CARD = "레전드리!"
 NEWS_DESTROY_CARD = "{star}성에서 파괴"
 # 여러 건일 때의 한 줄. 앞이 굵은 이름, 뒤가 내용
@@ -420,6 +578,8 @@ NEWS_ENHANCE_LINE = "{name} 님 {item}"
 # 줄바꿈 없는 빈칸. 휴대폰에서 `· 잠재` 만 다음 줄로 떨어지지 않는다
 NEWS_POTENTIAL = "\u00a0·\u00a0잠재"
 NEWS_ADDITIONAL = "\u00a0·\u00a0에디셔널"
+NEWS_LINE_TRIES = "\u00a0·\u00a0{tries}"
+NEWS_GEAR = "내 것과 비교"
 NEWS_COMPARE = "비교하기"
 
 # ── 문의 (#161) ─────────────────────────────────────────────────────────────
@@ -461,3 +621,28 @@ CS_ANSWERS = {
     "idea": "제안으로 적어 뒀어요. 고마워요",
     "later": "운영자가 확인하고 있어요",
 }
+
+# ── 축하하기 (#304) ─────────────────────────────────────────────────────────
+
+NEWS_CHEER = "축하하기"
+NEWS_CHEERED = "-# {who} 님이 축하했어요"  # 본문의 맨 아래 줄. who 는 멘션들이다
+NEWS_CHEER_NOT_JOINED = "이 서버에 참여한 친구만 축하할 수 있어요"
+NEWS_CHEER_FULL = "축하는 열 명까지 남길 수 있어요"
+NEWS_CHEER_FAILED = "지금은 표시할 수 없어요. 잠시 뒤에 다시 눌러 주세요"
+
+# ── 메이플 업적 소식 (#310). said = "하드 세렌 1인 격파에 성공했어요", feat = "하드 스우 1인 격파" ──
+
+NEWS_GAME = "{name} 님이 {said}"
+# 넥슨에 하루 이틀 늦게 들어와도 맞는 말만 쓴다
+NEWS_GAME_CHEERS = (
+    "멋지게 해냈어요. 축하해요!",
+    "기다리던 순간이 왔어요. 축하해요!",
+    "함께 축하해 주세요!",
+)
+# 카드의 칸과 글. 인원수는 적지 않는다. 채널 인원보다 적으면 누가 껐는지 짐작하게 된다
+NEWS_GAME_AMONG = "업적 소식을 켠 친구 중"
+NEWS_GAME_PLACES = ("가장 먼저", "두 번째로", "세 번째로")
+NEWS_GAME_PLACE = f"{NEWS_GAME_AMONG} {{place}} 해냈어요"
+NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
+NEWS_GAME_LABEL = "업적"  # 여러 건일 때의 굵은 이름
+DAILY_GAME = "{name} 님 {feat}!"

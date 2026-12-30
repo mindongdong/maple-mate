@@ -13,6 +13,7 @@ import pytest
 from maple_mate.bot import texts
 from maple_mate.compare import commands, data, ids, limits
 from maple_mate.compare.context import Context, Screen
+from maple_mate.compare.item import SLOTS
 from maple_mate.registration.realm import Realm
 
 from .compare_helpers import CHANNEL_ID, Click, custom_ids, files, labels
@@ -110,7 +111,8 @@ async def test_the_eleventh_press_in_twenty_seconds_waits(server, cheap):
     [
         "mm:rank:power:main:0",
         "mm:pair:level:main:1.2",
-        "mm:item:compare:power:main:2.1.3:main",
+        "mm:info:compare:power:main:1.2:hat:0",
+        "mm:brag:main:hat",
         "mm:invite",
     ],
 )
@@ -121,6 +123,46 @@ async def test_every_button_waits_and_retries_itself(server, cheap, custom_id):
     held = await _press(server, 1, custom_id)
     assert _held(held)
     assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(custom_id)}
+
+
+async def test_the_wait_of_the_detail_is_a_new_message(server, cheap):
+    """보던 줄 화면을 안내로 덮지 않는다. `다시 시도` 는 그 안내를 카드로 바꾼다."""
+    server.fill(3)
+    for _ in range(10):
+        await _press(server, 1)
+    detail = "mm:info:compare:power:main:2.1.3:hat"
+    for opened in ({"opened_by": 1}, {"opened_by": 2}, {"ephemeral": True}):
+        held = await _press(server, 1, detail, **opened)
+        assert held.steps == ["send", "edit"] and _held(held)
+        assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(detail)}
+    click = await _press(server, 1, ids.retry_id(detail), ephemeral=True, at=21)
+    assert click.steps == ["defer", "edit"] and files(click.result)
+
+
+async def test_a_walk_through_every_slot_does_not_wait(server):
+    """`/비교` 부터 25번으로 24부위를 다 본다. 장비는 전투력과 함께 받아 두어 넥슨을 부르지 않는다."""
+    server.fill(4)
+    for uid in range(1, 5):
+        gear = [
+            {"item_name": slot, "item_equipment_slot": slot} for slot in SLOTS.values()
+        ]
+        server.nexon.worn[f"o{uid}"] = gear
+    screen = (await _run(server, 1)).result
+    asked, seen, pressed = server.nexon.total, [], custom_ids(screen)["아이템"]
+    while pressed.split(":")[-1] not in seen:
+        seen.append(pressed.split(":")[-1])
+        click = await _press(server, 1, pressed, at=len(seen) / 2)
+        assert not _held(click)
+        pressed = custom_ids(click.result)["다음"]
+    assert seen == list(SLOTS) and len(seen) + 1 == 25
+    assert server.nexon.total == asked
+    # 한도는 따로 세어, 다 넘긴 뒤에도 분야를 바꿀 수 있다.
+    assert not _held(await _press(server, 1, LEVEL, at=13))
+    for _ in range(6):
+        assert not _held(await _press(server, 1, pressed, at=13))
+    held = await _press(server, 1, pressed, at=13)
+    assert _held(held)
+    assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(pressed)}
 
 
 async def test_commands_wait_too(server, cheap):
@@ -274,8 +316,8 @@ async def test_calls_do_not_grow_with_presses(server, clock):
         for uid in (1, 2, 3, 4):
             for kind in KINDS:
                 await _load(server, uid, kind, second)
-    # 40분마다: 전투력 13회(레벨이 함께 온다), 아이템 1회. 길드는 기억한다.
-    assert all(server.nexon.calls[f"o{uid}"] == 3 * 14 for uid in (1, 2, 3, 4))
+    # 40분마다: 전투력 13회. 레벨과 아이템이 함께 온다. 길드는 기억한다.
+    assert all(server.nexon.calls[f"o{uid}"] == 3 * 13 for uid in (1, 2, 3, 4))
 
 
 @pytest.mark.parametrize("why", ["갱신 전", "새 캐릭터"])

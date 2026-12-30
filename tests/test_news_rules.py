@@ -189,7 +189,7 @@ def test_becoming_neighbors_resets_the_anchor():
 
 
 def test_a_level_up_alone_is_not_news_of_the_moment():
-    """레벨업과 업적은 하루 한 번 일일 소식에만 나온다(#126)."""
+    """레벨업과 기록은 하루 한 번 일일 소식에만 나온다(#126)."""
     before, after = {"a": 290.0, "b": 284.9}, {"a": 290.0, "b": 285.1}
     assert run(before, after, {AB: PairState("a", 5.1)})[0] == []
     assert run({"a": 259.9}, {"a": 260.0})[0] == []

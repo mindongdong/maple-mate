@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from maple_mate.bot.names import safe_name, with_topic
+from maple_mate.bot.names import safe_name, with_is, with_object, with_topic
 
 
 @pytest.mark.parametrize(
@@ -35,6 +35,8 @@ def test_ordinary_names_are_unchanged(name):
         "> 인용",
         "- 목록",
         "-# 작은 글",
+        "discord.gg/abc",
+        "1. 목록",
         "\\",
         "**<@1>** [a](https://b_c)",
     ],
@@ -45,7 +47,7 @@ def test_markup_is_escaped_and_reads_the_same(name):
     assert re.sub(r"\\([^0-9A-Za-z\s])", r"\1", out) == name
     # 이스케이프된 글자를 글자로 치면 꾸밈·멘션·링크·주소를 여는 기호가 남지 않는다
     left = re.sub(r"\\[^0-9A-Za-z\s]", "x", out)
-    assert not re.search(r"[*_~|`<\[\\]|://|^[#>-]", left)
+    assert not re.search(r"[*_~|`<\[\\]|/|^[#>-]|^\d+\.", left)
 
 
 @pytest.mark.parametrize("word", ["everyone", "here"])
@@ -82,3 +84,25 @@ def test_joined_emoji_survives():
 )
 def test_topic_particle_follows_the_sound(name, said):
     assert with_topic(name) == said
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("모자", "모자예요"),
+        ("기계 심장", "기계 심장이에요"),
+        ("벨트", "벨트예요"),
+        ("Star", "Star이에요"),
+        ("별_탕", "별\\_탕이에요"),
+    ],
+)
+def test_the_verb_follows_the_sound(name, said):
+    assert with_is(name) == said
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [("모자", "모자를"), ("기계 심장", "기계 심장을"), ("Star", "Star을(를)")],
+)
+def test_the_object_particle_follows_the_sound(name, said):
+    assert with_object(name) == said

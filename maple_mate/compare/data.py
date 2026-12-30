@@ -17,17 +17,17 @@ from weakref import WeakValueDictionary
 import discord
 
 from ..bot import status, texts
+from ..bot.embeds import Mate
 from ..bot.status import Missing
-from ..character.equipment_slots import SLOT_CHOICES
-from ..character.item import ItemSlotView, find_slot_item, parse_item
+from ..character.item import Worn, choose_worn
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
 from ..error_log import service as error_log
-from ..history.luck import summarize
+from ..history.luck import MIN_TRIES, summarize
 from ..history.service import get_history_targets
 from ..news.rules import Entry
 from ..news.service import to_entry
-from ..nexon.client import KST
+from ..nexon.client import KST, NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError, to_error_log_type
 from ..registration.realm import Realm
 from ..registration.service import fetch_each
@@ -76,7 +76,8 @@ class Nothing(Exception):
     def notice(self) -> Notice:
         ctx = self.ctx
         me = [p for p in ctx.players if p.discord_user_id == ctx.me and ctx.shows(p)]
-        return Notice(status.empty(self.text), cast=me, retry=True)
+        embed = status.empty(self.text, mate=Mate.HELLO)
+        return Notice(embed, cast=me, retry=True)
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,11 @@ class Power:
     value: int
     image_url: str | None
     entry: Entry | None
+    # 최고 프리셋 계산값인지. 아니면 7일 최고값으로 대신한 것이라 훨씬 낮을 수 있다(ADR-0032)
+    estimated: bool = False
+    preset: int | None = None  # 계산값이 나온 장비 프리셋. 계산하지 못했으면 None
+    preset_at: datetime | None = None  # 그 프리셋을 계산한 시각
+    worn: Worn | None = None  # 계산에 쓴 장비. 재료를 일부만 받았거나 비었으면 None
 
 
 @dataclass(frozen=True)
@@ -99,11 +105,8 @@ class Level:
 @dataclass(frozen=True)
 class Luck:
     value: int  # 100 − `상위 N%` 의 N. 클수록 운이 좋다
-    tierups: int  # 잠재 등업 횟수
+    tries: int  # 운을 낸 강화 횟수
     image_url: str | None = None  # 카드에 설 사람만 `with_images` 가 채운다
-
-
-Worn = Mapping[str, ItemSlotView]  # 부위 → 지금 낀 장비. 끼지 않은 부위는 없다
 
 
 class Got(NamedTuple):
@@ -146,9 +149,14 @@ async def participants(
     if not guild.chunked:
         await asyncio.wait_for(guild.chunk(), _CHUNK_LIMIT)
     found = await people.participants(deps.session_factory, guild.id)
+    luck_off = await people.luck_off(deps.session_factory, guild.id)
     return {
         world: [
-            Player(**vars(target), owner=member.display_name)
+            Player(
+                **vars(target),
+                owner=member.display_name,
+                luck_shown=target.discord_user_id not in luck_off,
+            )
             for target in targets
             if (member := guild.get_member(target.discord_user_id)) is not None
         ]
@@ -156,28 +164,44 @@ async def participants(
     }
 
 
-async def load(ctx: Context, kind: str, per: float) -> Loaded:
+async def load(
+    ctx: Context,
+    kind: str,
+    per: float,
+    *,
+    guest: Player | None = None,
+    since: Mapping[Player, datetime] | None = None,
+    without_me: bool = False,
+) -> Loaded:
     """이 월드 참여자들의 값. 넥슨에 물어야 할 때만 유저별 간격 per 를 센다.
+
+    guest = `ctx.players` 에 없지만 함께 보여 줄 나. 값이 없으면 막지 않고 이유만 남긴다.
+    without_me = 내 값이 없어도 막지 않고 이유만 남긴다.
+    since = 그 사람은 이 시각 뒤에 받은 값만 쓴다. 넥슨 장애면 그 전의 마지막 값도 표시와 함께 쓴다.
 
     볼 값이 없으면 Unavailable(넥슨 장애)이나 Nothing 을 올린다.
     """
-    known = {p: _known(kind, p) for p in ctx.players}
+    ages = {p: age_since(kind, at) for p, at in (since or {}).items()}
+    players = [*ctx.players, guest] if guest else ctx.players
+    known = {p: _known(kind, p, ages.get(p)) for p in players}
     stale = [p for p, got in known.items() if got is None]
     if stale:
         limits.spend(ctx.interaction, kind, per)
-        fetched = await asyncio.gather(*(refresh(ctx.deps, p, kind) for p in stale))
+        fetched = await asyncio.gather(
+            *(refresh(ctx.deps, p, kind, max_age=ages.get(p)) for p in stale)
+        )
         known.update(zip(stale, fetched, strict=True))
     last: dict[Player, Got] = {}
-    if outage := _outage(ctx, known):
+    if outage := _outage(ctx, known, guest):
         failed = [p for p, g in known.items() if g.value is Missing.UNAVAILABLE]
-        last = {p: g for p in failed if (g := _last(kind, p))}
+        last = {p: g for p in failed if (g := remembered(kind, p))}
         known |= last
     got = {p: g for p, g in known.items() if not isinstance(g.value, Missing)}
-    left_out = [p for p in known if p not in got and ctx.shows(p)]
-    if any(map(ctx.shows, got)):
-        blocking = [p for p in left_out if p.discord_user_id == ctx.me]
-    else:
-        blocking = left_out
+    left_out = [p for p in known if p not in got and (p == guest or ctx.shows(p))]
+    blocking = [p for p in left_out if p != guest]
+    if any(ctx.shows(p) for p in got if p != guest):
+        me = None if without_me else ctx.me
+        blocking = [p for p in blocking if p.discord_user_id == me]
     if blocking:
         reasons = [(p.owner, known[p].value) for p in blocking]
         if outage and all(why is Missing.UNAVAILABLE for _, why in reasons):
@@ -191,21 +215,32 @@ async def load(ctx: Context, kind: str, per: float) -> Loaded:
     )
 
 
-def _outage(ctx: Context, known: Mapping[Player, Got]) -> str | None:
+def age_since(kind: str, at: datetime) -> timedelta:
+    """at 뒤에 받은 값만 남는 나이. 1초보다 작으면 방금 받은 값도 못 쓴다."""
+    age = min(_FRESH.get(kind, FRESH), datetime.now(KST) - at)
+    return max(age, timedelta(seconds=1))
+
+
+def _outage(
+    ctx: Context, known: Mapping[Player, Got], guest: Player | None
+) -> str | None:
     """넥슨 장애면 안내, 아니면 None. 앱 키가 막혔거나 카드에 설 사람을 모두 조회하지 못한 때다."""
-    failed = [g.value is Missing.UNAVAILABLE for p, g in known.items() if ctx.shows(p)]
+    failed = {
+        p: g.value is Missing.UNAVAILABLE for p, g in known.items() if ctx.shows(p)
+    }
+    nobody = all(bad for p, bad in failed.items() if p != guest)
     state, at = ctx.deps.nexon.app_key_result or ("ok", None)
     if at and datetime.now(KST) - at >= _STATE_FOR:
         state = "ok"
-    if all(failed) or (any(failed) and state in BLOCKED):
+    if nobody or (any(failed.values()) and state in BLOCKED):
         if state == "maintenance":
             return texts.COMPARE_MAINTENANCE
         return texts.COMPARE_UNAVAILABLE
     return None
 
 
-def _last(kind: str, player: Player) -> Got | None:
-    """24시간 안에 받은 마지막 값."""
+def remembered(kind: str, player: Player) -> Got | None:
+    """24시간 안에 받은 마지막 값. 넥슨에 묻지 않는다."""
     got = _values.get((kind, _whose(kind, player)))
     if got is None or isinstance(got.value, Missing):
         return None
@@ -230,7 +265,7 @@ async def image_url(deps: Deps, player: Player) -> str | None:
     """그림 주소는 레벨과 함께 온다. 지금 받지 못하면 마지막에 받은 주소를 쓴다."""
     got = await picture(refresh(deps, player, "level"), None)
     if got is None or isinstance(got.value, Missing):
-        got = _last("level", player)
+        got = remembered("level", player)
     return got and got.value.image_url
 
 
@@ -254,12 +289,24 @@ async def refresh(
             return known
         value = await _fetch(deps, player, kind, background)
         got = Got(value, datetime.now(KST))
-        (_failed if _is_failure(got) else _values)[kind, whose] = got
-        # 전투력을 받으면 레벨도 함께 온다.
-        if isinstance(value, Power) and value.entry:
-            level = Level(value.entry, value.image_url)
-            _values["level", player.ocid] = Got(level, got.at)
+        if _is_failure(got):
+            _failed[kind, whose] = got
+        else:
+            _keep(kind, whose, got)
+        # 전투력을 받으면 레벨과 장비도 함께 온다.
+        if isinstance(value, Power):
+            if value.entry:
+                level = Level(value.entry, value.image_url)
+                _keep("level", player.ocid, Got(level, got.at))
+            if value.worn:
+                _keep("item", player.ocid, Got(value.worn, got.at))
         return got
+
+
+def _keep(kind: str, whose: str | int, got: Got) -> None:
+    """앞선 실패는 지운다 — 나중에 이 값이 `since` 보다 낡으면 그 실패가 답이 된다."""
+    _values[kind, whose] = got
+    _failed.pop((kind, whose), None)
 
 
 def forget_old() -> None:
@@ -271,8 +318,9 @@ def forget_old() -> None:
 
 
 def _is_failure(got: Got) -> bool:
-    """강화 기록이 없는 것은 실패가 아니라 답이다."""
-    return isinstance(got.value, Missing) and got.value is not Missing.NO_HISTORY
+    """강화 기록이 없거나 적은 것은 실패가 아니라 답이다."""
+    answers = (Missing.NO_HISTORY, Missing.FEW_TRIES)
+    return isinstance(got.value, Missing) and got.value not in answers
 
 
 def _again(failure: Got) -> timedelta:
@@ -340,6 +388,9 @@ async def _power(deps: Deps, ocid: str) -> Power | Missing:
     try:
         best = await fetch_best_power(nexon, ocid, today, cache=deps.combat_power_cache)
         basic = await nexon.character_basic(ocid)  # 계산하며 받은 응답을 다시 쓴다
+        # 일부만 받았으면 응답을 이미 버려서, 장비를 보려면 넥슨을 또 부른다.
+        complete = best.value is not None and best.complete
+        worn = await _worn_again(nexon, ocid, best.preset) if complete else None
     finally:
         nexon.forget(ocid)  # 재료 응답이 한 명에 약 0.7MB
     if best.value is None:
@@ -347,7 +398,30 @@ async def _power(deps: Deps, ocid: str) -> Power | Missing:
         if born >= (today - timedelta(days=1)).isoformat():
             return Missing.NEW_CHARACTER
         return Missing.UNAVAILABLE
-    return Power(best.value, basic.get("character_image"), to_entry(basic))
+    image, entry = basic.get("character_image"), to_entry(basic)
+    power = Power(best.value, image, entry, best.estimated)
+    if complete:
+        at = datetime.now(KST) if best.preset else None
+        return replace(power, preset=best.preset, preset_at=at, worn=worn)
+    if last := _computed(ocid):  # 한 번 덜 받은 것으로 보여 줄 세팅이 바뀌지 않게
+        return replace(power, preset=last.preset, preset_at=last.preset_at)
+    return power
+
+
+async def _worn_again(nexon: NexonClient, ocid: str, preset: int | None) -> Worn | None:
+    """전투력을 계산하며 받은 장비 응답을 다시 쓴다(넥슨 호출 0번). 장비 때문에 전투력을 잃지 않는다."""
+    try:
+        return choose_worn(await nexon.character_item_equipment(ocid), preset)
+    except Exception:
+        log.warning("장비를 읽지 못함 (%s)", ocid, exc_info=True)
+        return None
+
+
+def _computed(ocid: str) -> Power | None:
+    """24시간 안에 프리셋을 계산한 전투력."""
+    got = _values.get(("power", ocid))
+    at = got and got.value.preset_at
+    return got.value if at and datetime.now(KST) - at < KEEP else None
 
 
 async def _level(deps: Deps, ocid: str) -> Level | Missing:
@@ -385,21 +459,20 @@ async def _luck(deps: Deps, player: Player) -> Luck | Missing:
         return Missing.UNAVAILABLE
     if summary is None:
         return Missing.NO_HISTORY
-    return Luck(100 - summary.top, summary.tierups)
+    if summary.tries < MIN_TRIES:
+        return Missing.FEW_TRIES
+    return Luck(100 - summary.top, summary.tries)
 
 
-async def _worn(deps: Deps, ocid: str) -> Worn:
+async def _worn(deps: Deps, ocid: str) -> Worn | Missing:
     nexon = deps.nexon
     nexon.forget(ocid)
     try:
         equipment = await nexon.character_item_equipment(ocid)
     finally:
         nexon.forget(ocid)  # 응답이 한 명에 약 0.7MB
-    return {
-        slot: parse_item(raw, slot)
-        for slot in SLOT_CHOICES
-        if (raw := find_slot_item(equipment, slot)) is not None
-    }
+    last = _computed(ocid)
+    return choose_worn(equipment, last and last.preset) or Missing.NOT_UPDATED
 
 
 _FETCH = {"power": _power, "level": _level, "item": _worn}

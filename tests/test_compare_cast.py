@@ -49,8 +49,23 @@ def test_podium_of_two_puts_the_leader_on_the_right():
         (99, []),  # 내 캐릭터가 없는 쪽
     ],
 )
-def test_row_below_the_podium(me, below):
-    assert _ids(cast.below(_places(*range(7, 0, -1)), me)) == below
+def test_row_below_the_podium_with_a_ranking_button(me, below):
+    assert _ids(cast.below(_places(*range(7, 0, -1)), me, 10)) == below
+
+
+@pytest.mark.parametrize("me", [1, 4, 9, 99])
+@pytest.mark.parametrize("count", range(1, 10))
+def test_everyone_is_below_without_the_button(count, me):
+    """9명까지는 누가 불러도 4위부터 모두가 같은 순서로 나온다(#277)."""
+    places = _places(*range(count, 0, -1))
+    assert _ids(cast.below(places, me, count)) == [*range(4, count + 1)]
+
+
+def test_people_without_a_value_still_count():
+    """참여자는 열 명인데 값이 있는 사람이 다섯이다. `전체 순위` 버튼이 있어 한 줄만 나온다."""
+    places = _places(*range(5, 0, -1))
+    assert _ids(cast.below(places, 1, 10)) == []
+    assert _ids(cast.below(places, 1, 9)) == [4, 5]
 
 
 def test_ties_share_a_rank_and_skip_the_next():
@@ -65,16 +80,18 @@ def test_ties_share_a_rank_and_skip_the_next():
 def test_shared_third_stands_the_same_person_whoever_asks():
     places = _places(9, 8, 5, 5, 5, names={3: "하늘", 4: "가람", 5: "나무"})
     assert _ids(cast.podium(places)) == [2, 1, 4]  # 캐릭터 이름 가나다순
-    assert _ids(cast.below(places, 4)) == []
-    assert _ids(cast.below(places, 5)) == [5, 3]
-    assert _ids(cast.below(places, 3)) == [5, 3]
-    assert _ranks(cast.below(places, 3)) == [(3, True), (3, True)]
+    assert _ids(cast.below(places, 4, 10)) == []
+    assert _ids(cast.below(places, 5, 10)) == [5, 3]
+    assert _ids(cast.below(places, 3, 10)) == [5, 3]
+    for me in (1, 3, 4):  # 못 선 사람은 `공동 3위` 칸으로 맨 앞에 나온다
+        assert _ranks(cast.below(places, me, 5)) == [(3, True), (3, True)]
+        assert _ids(cast.below(places, me, 5)) == [5, 3]
 
 
 def test_shared_first_beyond_three_still_shows_me():
     places = _places(5, 5, 5, 5)
     assert _ranks(places) == [(1, True)] * 4
-    assert _ids(cast.below(places, 4)) == [4]
+    assert _ids(cast.below(places, 4, 10)) == [4]
 
 
 def test_same_name_and_value_falls_back_to_the_character():

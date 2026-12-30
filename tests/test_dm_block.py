@@ -63,7 +63,23 @@ class Bot:
 
 
 @pytest.fixture
-def blocked(monkeypatch) -> set[int]:
+def apart(monkeypatch) -> set[int]:
+    """함께 있는 서버가 없어 못 보냈다는 표시가 있는 유저 (#283)."""
+    users: set[int] = set()
+
+    async def mark_apart(sf, user_id):
+        users.add(user_id)
+
+    async def clear_apart(sf, user_id):
+        users.discard(user_id)
+
+    monkeypatch.setattr(service, "mark_apart", mark_apart)
+    monkeypatch.setattr(service, "clear_apart", clear_apart)
+    return users
+
+
+@pytest.fixture
+def blocked(monkeypatch, apart) -> set[int]:
     """멈춘 유저."""
     users: set[int] = set()
 
@@ -116,6 +132,54 @@ async def test_other_dms_do_not_stop_the_alerts(blocked, error):
     assert blocked == set()
 
 
+# ── 함께 있는 서버가 없어 못 보낸 것 (#283) ──────────────────────────────────
+
+NOT_TOLD = {name: e for name, e in PASSING.items() if e is not NO_SERVER}
+
+
+@pytest.mark.parametrize(
+    ("error", "guilds"),
+    [(NO_SERVER, ()), (NO_SERVER, ("서버",)), (BLOCKED["받지 않음"], ())],
+    ids=["50278", "50278, 캐시에는 서버", "50007, 서버 없음"],
+)
+async def test_someone_who_shares_no_server_is_marked(blocked, apart, error, guilds):
+    apart.add(FRIEND)
+    for _ in range(2):  # 다음 회차에도 보내 본다
+        bot = Bot({ME: error}, guilds=guilds)
+        assert await dm.send_alert(bot, "DB", ME, content="알림") is False
+        assert bot.tried == [ME] and blocked == set()
+    assert apart == {ME, FRIEND}
+
+
+async def test_an_alert_that_arrives_removes_the_mark(blocked, apart):
+    apart |= {ME, FRIEND}
+    assert await dm.send_alert(Bot(guilds=()), "DB", ME, content="알림") is True
+    assert apart == {FRIEND}
+
+
+@pytest.mark.parametrize("marked", [True, False])
+@pytest.mark.parametrize("error", [*NOT_TOLD.values(), BLOCKED["받지 않음"]])
+async def test_other_failures_leave_the_mark_alone(blocked, apart, error, marked):
+    apart |= {ME} if marked else set()
+    assert await dm.send_alert(Bot({ME: error}), "DB", ME, content="알림") is False
+    assert apart == ({ME} if marked else set())
+    assert blocked == ({ME} if error is BLOCKED["받지 않음"] else set())
+
+
+async def test_other_dms_do_not_mark(apart):
+    assert await bot_dm.send_dm(Bot({ME: NO_SERVER}), ME, content="키 안내") is False
+    assert apart == set()
+
+
+async def test_an_alert_counts_as_sent_when_the_mark_stays(monkeypatch, caplog):
+    async def broken(*args):
+        raise RuntimeError("비밀")
+
+    monkeypatch.setattr(service, "clear_apart", broken)
+    assert await dm.send_alert(Bot(), "DB", ME, content="알림") is True
+    assert "RuntimeError" in caplog.text and "비밀" not in caplog.text
+
+
 # ── 공지와 썬데이 ───────────────────────────────────────────────────────────
 
 
@@ -145,11 +209,12 @@ async def test_failing_to_write_the_stop_does_not_stop_the_next_person(
 # ── 다시 켜기 ───────────────────────────────────────────────────────────────
 
 
-async def test_resuming_sends_one_dm_and_then_unblocks(blocked):
+async def test_resuming_sends_one_dm_and_then_unblocks(blocked, apart):
     blocked |= {ME, FRIEND}
+    apart |= {ME, FRIEND}
     bot = Bot()
     assert await dm.resume(bot, "DB", ME) is Delivery.SENT
-    assert blocked == {FRIEND}
+    assert blocked == apart == {FRIEND}  # 갔으니 못 보냈다고 말하지 않는다
     [(user_id, message)] = bot.dms
     assert user_id == ME and message["embed"].description == "알림을 다시 켰어요"
     [button] = message["view"].children
@@ -160,7 +225,7 @@ async def test_resuming_sends_one_dm_and_then_unblocks(blocked):
     ("error", "delivery", "text"),
     [
         (BLOCKED["받지 않음"], Delivery.BLOCKED, texts.SCHEDULER_DM_FAILED),
-        (NO_SERVER, Delivery.APART, texts.SCHEDULER_DM_FAILED),
+        (NO_SERVER, Delivery.APART, texts.ALERT_APART),
         (PASSING["500"], Delivery.FAILED, texts.BROKEN),
         (PASSING["시간 초과"], Delivery.FAILED, texts.BROKEN),
     ],

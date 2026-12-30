@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import replace
 
 import discord
 from discord import app_commands
@@ -26,6 +25,7 @@ from ..notification.dm import (
     RESUME_COOLDOWN,
     RESUME_ID,
     Delivery,
+    dm_failed,
     resume,
     resume_answer,
 )
@@ -59,9 +59,11 @@ _OPEN_COOLDOWNS = {
 # ── 스케줄러 열기 ───────────────────────────────────────────────────────────
 
 
-def open_button(label: str = texts.SCHEDULER_OPEN) -> discord.ui.Button:
+def open_button(
+    label: str = texts.SCHEDULER_OPEN, *, primary: bool = False
+) -> discord.ui.Button:
     """스케줄러를 여는 버튼. 봇 DM 에서는 새 메시지로, 서버에서는 누른 사람의 DM 으로 연다."""
-    return button(label, OPEN_ID)
+    return button(label, OPEN_ID, primary=primary)
 
 
 def settings_button(tab: str, label: str) -> discord.ui.Button:
@@ -83,7 +85,10 @@ async def handle_open(interaction: discord.Interaction, tab: str | None = None) 
 
     async def draw(deps: Deps) -> Screen:
         me = interaction.user.id
-        screen = await (open_tab(deps, me, tab) if tab else home.home(deps, me))
+        bot = interaction.client
+        screen = await (
+            open_tab(deps, me, tab, bot) if tab else home.home(deps, me, bot=bot)
+        )
         return screen if in_dm else await _send_to_dm(interaction, screen, again)
 
     # DM 에서 다시 시도하면 방금 만든 메시지를 고친다
@@ -96,16 +101,16 @@ async def fill_home(interaction: discord.Interaction, content: str | None) -> No
     """봇 DM 에서 이미 답한 자리를 홈으로 채운다. content = 홈 위의 한 줄 글."""
 
     async def draw(deps: Deps) -> Screen:
-        return replace(await _home(deps, interaction.user.id), content=content)
+        return (await _home(deps, interaction)).with_line(content)
 
     await _fill(interaction, draw, HOME_ID)
 
 
-async def _home(deps: Deps, user_id: int) -> Screen:
+async def _home(deps: Deps, interaction: discord.Interaction) -> Screen:
     """다른 화면에서 이어지는 홈. 그 버튼은 관문(`bot/paused.py`)이 막지 않아 여기서 본다."""
     if switches.is_off("scheduler"):
         return Screen(status.notice(texts.PAUSED), [_retry(OPEN_ID)])
-    return await home.home(deps, user_id)
+    return await home.home(deps, interaction.user.id, bot=interaction.client)
 
 
 async def _change(interaction: discord.Interaction, draw: Draw) -> None:
@@ -141,7 +146,7 @@ async def _handle_resume(interaction: discord.Interaction) -> None:
         me = interaction.user.id
         delivery = await resume(interaction.client, deps.session_factory, me)
         if delivery is Delivery.SENT:
-            return await _home(deps, me)
+            return await _home(deps, interaction)
         back = button(texts.SCHEDULER_BACK, HOME_ID)
         return Screen(resume_answer(delivery), [_retry(RESUME_ID), back])
 
@@ -156,7 +161,7 @@ async def _send_to_dm(
     try:
         message = await interaction.user.send(**screen.send())
     except discord.Forbidden:
-        return Screen(status.error(texts.SCHEDULER_DM_FAILED), [_retry(again)])
+        return Screen(dm_failed(), [_retry(again)])
     url = f"https://discord.com/channels/@me/{message.channel.id}"
     link = discord.ui.Button(label=texts.SCHEDULER_GO_TO_DM, url=url)
     return Screen(status.empty(texts.SCHEDULER_SENT), [link])
@@ -188,7 +193,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
     """스케줄러 버튼이면 처리한다(그 외 컴포넌트는 무시)."""
     data = interaction.data or {}
     custom_id = data.get("custom_id", "")
-    me = interaction.user.id
+    me, bot = interaction.user.id, interaction.client
     if custom_id == OPEN_ID:
         await handle_open(interaction)
     elif custom_id.startswith(f"{OPEN_ID}:"):
@@ -197,24 +202,26 @@ async def handle_component(interaction: discord.Interaction) -> None:
     elif not in_bot_dm(interaction):
         return
     elif custom_id == HOME_ID:
-        await _change(interaction, lambda deps: home.home(deps, me))
+        await _change(interaction, lambda deps: home.home(deps, me, bot=bot))
     elif custom_id == REFRESH_ID:
         await _handle_refresh(
-            interaction, custom_id, lambda deps: home.home(deps, me, fresh=True)
+            interaction,
+            custom_id,
+            lambda deps: home.home(deps, me, fresh=True, bot=bot),
         )
     elif custom_id == CHARACTER_ID:
         values = data.get("values") or []
         ocid = values[0] if len(values) == 1 else ""  # 없는 캐릭터는 홈으로 간다
-        await _change(interaction, lambda deps: detail.detail(deps, me, ocid))
+        await _change(interaction, lambda deps: detail.detail(deps, me, ocid, bot))
     elif custom_id.startswith(f"{CHARACTER_ID}:"):
         ocid = custom_id.removeprefix(f"{CHARACTER_ID}:")
         await _handle_refresh(
             interaction,
             custom_id,
-            lambda deps: detail.detail(deps, me, ocid, fresh=True),
+            lambda deps: detail.detail(deps, me, ocid, bot, fresh=True),
         )
     elif custom_id == ALERT_ID:
-        await _change(interaction, lambda deps: home.turn_on_alert(deps, me))
+        await _change(interaction, lambda deps: home.turn_on_alert(deps, me, bot))
     elif custom_id == RESUME_ID:
         await _handle_resume(interaction)
 

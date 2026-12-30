@@ -43,6 +43,12 @@ async def fetch_user(bot: discord.Client, user_id: int) -> discord.User | None:
         return None
 
 
+def shares_server(bot: discord.Client, user_id: int) -> bool:
+    """지금 봇과 함께 있는 서버가 하나라도 있는지. 캐시만 본다."""
+    user = bot.get_user(user_id)
+    return user is not None and bool(user.mutual_guilds)
+
+
 async def deliver(bot: discord.Client, user_id: int, **send_kwargs) -> Delivery:
     """본인 DM 발송. 실패는 앱로그만 남기고 까닭을 돌려준다."""
     user = await fetch_user(bot, user_id)
@@ -53,10 +59,10 @@ async def deliver(bot: discord.Client, user_id: int, **send_kwargs) -> Delivery:
         return Delivery.SENT
     except _TROUBLE as exc:
         log.warning("DM 발송 실패 (user=%s): %s", user_id, exc)
-        return _reason(user, exc)
+        return _reason(bot, user_id, exc)
 
 
-def _reason(user: discord.User, exc: Exception) -> Delivery:
+def _reason(bot: discord.Client, user_id: int, exc: Exception) -> Delivery:
     """본인이 막은 것은 서버를 함께 쓰는데도 못 보낸 것뿐이다."""
     if not isinstance(exc, discord.Forbidden):
         return Delivery.FAILED
@@ -64,7 +70,7 @@ def _reason(user: discord.User, exc: Exception) -> Delivery:
         return Delivery.APART
     if exc.code != _CANNOT_SEND:
         return Delivery.FAILED
-    return Delivery.BLOCKED if user.mutual_guilds else Delivery.APART
+    return Delivery.BLOCKED if shares_server(bot, user_id) else Delivery.APART
 
 
 async def send_dm(bot: discord.Client, user_id: int, **send_kwargs) -> bool:

@@ -10,6 +10,7 @@ import pytest
 
 from maple_mate.bot import core, texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.nexon.client import KST
 from maple_mate.registration.key_state import KeyState
 from maple_mate.scheduler import commands, fetch, home
@@ -18,6 +19,7 @@ from maple_mate.settings import me as settings
 
 ME = 10
 DM_CHANNEL = 777
+APP_ID = 1234  # 봇의 ID. 초대 링크에 들어간다
 _CLOCK = 1_000_000.0  # 0 은 Cooldown 이 지금 시각으로 바꿔 쓴다
 
 
@@ -49,7 +51,9 @@ class Press:
         )
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
         self.client = SimpleNamespace(
-            deps=SimpleNamespace(session_factory=None, nexon=None)
+            deps=SimpleNamespace(session_factory=None, nexon=None),
+            application_id=APP_ID,
+            get_user=lambda user_id: SimpleNamespace(mutual_guilds=["서버"]),
         )
         self.blocked = blocked
         self.user = SimpleNamespace(id=ME, send=self._send_dm)
@@ -149,7 +153,7 @@ def mine(monkeypatch):
     monkeypatch.setattr(home.fetch, "load", load)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
 
-    async def open_tab(deps, user_id, tab):  # 칸의 내용은 test_settings_dm 이 본다
+    async def open_tab(deps, user_id, tab, bot):  # 칸의 내용은 test_settings_dm 이 본다
         assert user_id == ME
         if state.tab_fails:
             raise RuntimeError("boom")
@@ -198,7 +202,7 @@ async def test_command_opens_one_home_as_a_plain_message(bot, mine, user_install
     assert texts.SCHEDULER_LOADING in press.last("send")["embed"].description
     assert not press.last("send")["ephemeral"]
     assert _is_home(press.last("edit"))
-    assert "NEXON Open API" in press.last("edit")["embed"].footer.text
+    assert "NEXON Open API" in press.last("edit")["content"]
     assert mine.built == [ME]
 
 
@@ -309,12 +313,13 @@ async def test_without_a_key_the_start_screen_opens(bot, mine):
     await bot.on_interaction(press)
     screen = press.last("edit")
     assert screen["embed"].title == "스케줄러를 시작해요"
+    assert screen["embed"].thumbnail.url == Mate.HELLO.value
     assert screen["embed"].description == (
         "API 키를 한 번 등록하면 캐릭터를 자동으로 가져오고, 매일 남은 것을 챙겨 드려요"
     )
     assert _buttons(screen) == [
         ("API 키 등록", "mm:start:key"),
-        ("키 발급 방법", "https://maplemate.site/getting-started"),
+        ("키 발급 방법", "https://maplemate.site/getting-started#api-key"),
     ]
     assert mine.built == []
 
@@ -342,8 +347,10 @@ async def test_open_in_server_with_blocked_dm(bot, mine):
     await bot.on_interaction(press)
     assert press.last("send")["ephemeral"] is True
     answer = press.last("edit")
+    assert answer["embed"].title == "DM을 보낼 수 없어요"
+    assert answer["embed"].thumbnail.url == Mate.STUCK.value
     assert answer["embed"].description == (
-        "DM을 보낼 수 없어요\n디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
+        "디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
         "메이트와의 DM에서 /스케줄러를 입력해 주세요"
     )
     assert _buttons(answer) == [("다시 시도", "mm:sch:open")]

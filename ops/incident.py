@@ -123,8 +123,10 @@ ENDPOINTS: dict[str, tuple[str, ...]] = {
     "scheduler/character-state": ("scheduler", "reminder"),
     **dict.fromkeys(("notice", "notice-update"), ("notice",)),
     **dict.fromkeys(("notice-event", "notice-event/detail"), ("sunday",)),
-    # 쓰는 화면이 없거나, 그림이 없어도 카드가 나온다
-    **dict.fromkeys(("character/hexamatrix", "캐릭터 그림", "장비 아이콘"), ()),
+    # 쓰는 화면이 없거나, 없어도 나머지가 그대로 나온다. 업적은 업적 소식만 빠진다
+    **dict.fromkeys(
+        ("character/hexamatrix", "user/achievement", "캐릭터 그림", "장비 아이콘"), ()
+    ),
 }
 MAX_BROKEN = 5  # 넘으면 넥슨 쪽 장애이거나 판이 바뀐 것이다. 고치지 않고 사람이 본다
 FRESH = timedelta(hours=3)  # 끄기 전에 이 안에 다시 본 결과가 있어야 한다

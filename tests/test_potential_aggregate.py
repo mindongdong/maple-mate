@@ -1,4 +1,4 @@
-"""잠재 파싱·집계 단위테스트 (순수). 캐릭터 필터·등업 버킷."""
+"""큐브·재설정 기록 읽기와 등급 판정 (순수)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from maple_mate.history.potential_service import (
     POTENTIAL_KIND,
     CubeRecord,
     ResetRecord,
+    _from_grade,
     _kind_of,
-    aggregate_potential,
     parse_cube_records,
     parse_reset_records,
 )
@@ -122,123 +122,14 @@ def test_kind_of_reset_by_potential_type() -> None:
     assert _kind_of(_reset(potential_type="에디셔널 잠재능력")) == ADDITIONAL_KIND
 
 
-# ── 집계: 등업 버킷(성공·from-등급·레전드리 제외·0건 제외·잠재/에디 분리) ──────
-
-
-def test_tierup_success_bucketed_by_from_grade() -> None:
-    # before 최고=에픽 → 에픽에서 등업. 잠재 큐브라 잠재 버킷.
-    summary = aggregate_potential([_cube(result="성공", before=("에픽", "레어"))], [])
-    assert summary.tierups_pot == (("에픽", 1),)
-    assert summary.tierups_add == ()
-    assert summary.tierup_total == 1
-
-
-def test_tierup_only_counts_success() -> None:
-    summary = aggregate_potential([_cube(result="실패", before=("에픽",))], [])
-    assert summary.tierups_pot == ()
-    assert summary.tierups_add == ()
-    assert summary.tierup_total == 0
-
-
-def test_tierup_excludes_legendary_from() -> None:
-    # 레전드리(종착)는 from 이 될 수 없음 → 성공이어도 등업에서 제외(양쪽 버킷).
-    summary = aggregate_potential(
-        [
-            _cube(result="성공", before=("레전드리", "유니크")),
-            _cube(
-                cube_type="에디셔널 큐브",
-                result="성공",
-                before_add=("레전드리", "유니크"),
-            ),
-        ],
-        [],
-    )
-    assert summary.tierups_pot == ()
-    assert summary.tierups_add == ()
-
-
-def test_tierup_orders_and_drops_zero_buckets() -> None:
-    cubes = [
-        _cube(result="성공", before=("레어",)),
-        _cube(result="성공", before=("유니크",)),
-        _cube(result="성공", before=("유니크",)),
-    ]
-    summary = aggregate_potential(cubes, [])
-    # 등급 오름차순(레어→유니크), 에픽(0건)은 생략.
-    assert summary.tierups_pot == (("레어", 1), ("유니크", 2))
-    assert summary.tierup_total == 3
-
-
-def test_tierup_combines_cube_and_reset() -> None:
-    summary = aggregate_potential(
-        [_cube(result="성공", before=("에픽",))],
-        [_reset(result="성공", before=("에픽",))],
-    )
-    assert summary.tierups_pot == (("에픽", 2),)
-
-
-def test_from_grade_uses_highest_before_grade_regardless_of_order() -> None:
-    # before 배열이 섞여 있어도 최고 등급이 from.
-    summary = aggregate_potential(
-        [_cube(result="성공", before=("레어", "유니크", "에픽"))], []
-    )
-    assert summary.tierups_pot == (("유니크", 1),)
-
-
-def test_additional_cube_tierup_goes_to_add_bucket_not_pot() -> None:
-    # 에디 큐브 성공 → 에디 버킷(before_add 의 from). 잠재 버킷은 불변(이전 버그=잠재로 샘).
-    summary = aggregate_potential(
-        [
-            _cube(
-                cube_type="에디셔널 큐브",
-                result="성공",
-                before=("레전드리",),  # 잠재는 레전드리(종착) — 잠재 버킷에 새면 안 됨
-                before_add=("에픽",),
-            )
-        ],
-        [],
-    )
-    assert summary.tierups_add == (("에픽", 1),)
-    assert summary.tierups_pot == ()
-
-
-def test_potential_reset_tierup_goes_to_pot_bucket() -> None:
-    # 잠재 메소 재설정 성공 → 잠재 버킷(before_pot 의 from).
-    summary = aggregate_potential(
-        [], [_reset(potential_type="잠재능력", result="성공", before=("유니크",))]
-    )
-    assert summary.tierups_pot == (("유니크", 1),)
-    assert summary.tierups_add == ()
-
-
-def test_tierup_mixed_input_splits_into_two_buckets() -> None:
-    # 잠재 큐브(에픽 등업) + 에디 큐브(레어 등업) 혼합 → 각 버킷에 동시 집계.
-    summary = aggregate_potential(
-        [
-            _cube(result="성공", before=("에픽",)),
-            _cube(
-                cube_type="에디셔널 큐브",
-                result="성공",
-                before=("레전드리",),
-                before_add=("레어",),
-            ),
-        ],
-        [],
-    )
-    assert summary.tierups_pot == (("에픽", 1),)
-    assert summary.tierups_add == (("레어", 1),)
-    assert summary.tierup_total == 2
-
-
-def test_empty_inputs_produce_zero_summary() -> None:
-    summary = aggregate_potential([], [])
-    assert summary.tierups_pot == ()
-    assert summary.tierups_add == ()
+def test_from_grade_uses_the_highest_regardless_of_order() -> None:
+    assert _from_grade(("레어", "유니크", "에픽")) == "유니크"
+    assert _from_grade(("", "모르는 등급")) is None
 
 
 def test_parse_cube_excludes_pulse_enhancer_resets() -> None:
     # 넥슨 9/17: 큐브 이력에 펄스 인핸서(어센던트 펄스 링 전용 특수 재화) 재설정이 섞여 온다(실측
-    # cube_type='펄스 인핸서'). 큐브가 아니라 등업 집계에서 뺀다.
+    # cube_type='펄스 인핸서'). 큐브가 아니라 뺀다.
     records = [_raw("단풍이"), {**_raw("단풍이"), "cube_type": "펄스 인핸서"}]
     parsed = parse_cube_records(records)
     assert [p.cube_type for p in parsed] == [records[0]["cube_type"]]
