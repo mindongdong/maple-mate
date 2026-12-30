@@ -28,6 +28,7 @@ from .test_scheduler_home import (  # noqa: F401
     SETTINGS,
     _changed,
     _items,
+    _picture,
     _state,
     _states,
     _words,
@@ -256,6 +257,25 @@ async def test_the_card_of_the_last_values(mine, press, clock):
     assert _items(screen) == (None, [RETRY, SETTINGS])
 
 
+@pytest.mark.parametrize("left", [True, False])
+@pytest.mark.parametrize("count", [1, 3])
+async def test_the_last_values_look_the_same(mine, press, clock, left, count):
+    """한 명의 할 일 목록과 다 끝낸 날에도 표시만 붙는다. 마지막 값으로는 움직이지 않는다."""
+    mine.characters = mine.characters[-count:]
+    if not left:
+        done = {ocid: _state(name, done=3) for ocid, name in mine.characters}
+        mine.nexon.answers |= done
+    clock(9, 40)
+    await press()
+    usual = _words(mine)
+    clock(21, 4)
+    _down(mine)
+    screen = _changed(await press())
+    assert _words(mine) == [*usual, _STALE]
+    assert _picture(screen) == ("scheduler.png", "PNG")
+    assert _items(screen) == (None, [RETRY, SETTINGS])
+
+
 async def test_the_oldest_time_is_shown(mine, press, clock):
     clock(9, 40)
     await press()
@@ -311,7 +331,7 @@ async def test_retry_returns_to_the_usual_home(mine, press, clock):
 @pytest.mark.parametrize("code", ["OPENAPI00003", "OPENAPI00004"])
 async def test_characters_nexon_does_not_cover(mine, press, clock, code):
     mine.nexon.answers["star"] = error(code)
-    assert not _changed(await press())["embed"].description  # 이유를 적지 않는다
+    assert _changed(await press())["embed"] is None  # 이유를 적지 않는다
     clock(21, 10)
     mine.nexon.answers = dict.fromkeys(_ALL, error(code))
     assert _changed(await press())["embed"].description == texts.SCHEDULER_EMPTY

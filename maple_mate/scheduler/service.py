@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -51,7 +51,6 @@ _GUILD_PREFIX_RE = re.compile(r"^\s*\[길드\]")
 CYCLE_WEEKLY = "bossWeekly"
 CYCLE_DAILY = "bossDaily"
 CYCLE_MONTHLY = "bossMonthly"
-_KNOWN_CYCLES = frozenset({CYCLE_WEEKLY, CYCLE_DAILY, CYCLE_MONTHLY})
 
 # 보스 난이도 영문 enum → 한글(라이브: easy/normal/hard/chaos; extreme 대비).
 _DIFFICULTY_KO = {
@@ -217,19 +216,6 @@ _PREFIX_RE = re.compile(r"^\s*\[[^\]]*\]\s*")  # 선두 `[..]` 한 그룹
 def strip_prefix(name: str) -> str:
     """콘텐츠명 앞 `[...]` 프리픽스 제거(없으면 그대로). 순수."""
     return _PREFIX_RE.sub("", name, count=1).strip()
-
-
-# ── 카테고리 버킷·집계(순수) ─────────────────────────────────────────────────
-
-
-def bosses_by_cycle(bosses: Sequence[BossItem], cycle: str) -> list[BossItem]:
-    """그 cycle 보스. 순수."""
-    return [b for b in bosses if b.cycle == cycle]
-
-
-def bosses_other_cycle(bosses: Sequence[BossItem]) -> list[BossItem]:
-    """알려진 3 cycle(일/주/월) 밖의 보스(폴백 필드용). 순수."""
-    return [b for b in bosses if b.cycle not in _KNOWN_CYCLES]
 
 
 # ── 카테고리 필터 재집계(순수, ADR-0014) ──────────────────────────────────────

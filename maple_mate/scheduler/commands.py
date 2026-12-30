@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import replace
 
 import discord
 from discord import app_commands
@@ -96,7 +95,7 @@ async def fill_home(interaction: discord.Interaction, content: str | None) -> No
     """봇 DM 에서 이미 답한 자리를 홈으로 채운다. content = 홈 위의 한 줄 글."""
 
     async def draw(deps: Deps) -> Screen:
-        return replace(await home.home(deps, interaction.user.id), content=content)
+        return (await home.home(deps, interaction.user.id)).with_line(content)
 
     await _fill(interaction, draw, HOME_ID)
 

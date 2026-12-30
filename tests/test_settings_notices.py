@@ -241,7 +241,7 @@ async def test_the_scheduler_tells_and_turns_it_back_on(stopped, press):
     assert _items(screen)[1] == [RESUME_BUTTON, REFRESH, SETTINGS]
     screen = _changed(await press(dm.RESUME_ID))
     assert stopped.resumed == [10]
-    assert not screen["embed"].description
+    assert screen["embed"] is None
     assert _items(screen)[1] == [REFRESH, SETTINGS]
     again = await press(dm.RESUME_ID, at=3)
     assert again.steps == ["send"] and stopped.resumed == [10]

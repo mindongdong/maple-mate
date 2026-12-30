@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 import discord
@@ -13,6 +13,7 @@ import discord
 from ..bot import status, texts
 from ..bot.embeds import Mate, append_source, format_footer, make_embed
 from ..bot.names import safe_name, with_topic
+from ..bot.scheduler_done_card import render_scheduler_done
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
 from ..dependencies import Deps
 from ..nexon.client import KST
@@ -40,22 +41,28 @@ _LEFT_FACE, _DONE_FACE = "E02", "E09"  # 웃음, 환호
 class Screen:
     """메시지 한 장. 새로 보낼 때는 `send`, 있는 메시지를 바꿀 때는 `edit` 의 인자를 쓴다."""
 
-    embed: discord.Embed
+    embed: discord.Embed | None = None  # 카드 밑의 안내나 그림 없는 화면
     buttons: Sequence[discord.ui.Item] = ()
-    picture: bytes | None = None
-    content: str | None = None  # 카드 위의 한 줄 글
+    picture: bytes | None = None  # PNG 나 GIF
+    content: str | None = None  # 카드 위의 글
     today: int | None = None  # 홈에서 마감이 오늘인 수. 새로 받은 카드가 아니면 None
     later: int = 0  # 그 밖에 남은 수
     outage: bool = False  # 넥슨 장애의 두 화면
 
+    def with_line(self, line: str | None) -> Screen:
+        """맨 위에 line 을 더한 화면."""
+        said = "\n".join(filter(None, [line, self.content]))
+        return replace(self, content=said or None)
+
     def send(self) -> dict:
+        embed = {} if self.embed is None else {"embed": self.embed}
         view = {"view": _view(self.buttons)} if self.buttons else {}
         file = {"file": self._file()} if self.picture else {}
         text = {"content": self.content} if self.content else {}
-        return {"embed": self.embed, **text, **file, **view}
+        return {**embed, **text, **file, **view}
 
     def edit(self) -> dict:
-        """앞 화면의 글, 버튼, 그림은 남기지 않는다."""
+        """앞 화면의 글, 안내, 버튼, 그림은 남기지 않는다."""
         view = _view(self.buttons) if self.buttons else None
         files = [self._file()] if self.picture else []
         return {
@@ -66,7 +73,8 @@ class Screen:
         }
 
     def _file(self) -> discord.File:
-        return discord.File(io.BytesIO(self.picture), "scheduler.png")
+        kind = "gif" if self.picture.startswith(b"GIF") else "png"
+        return discord.File(io.BytesIO(self.picture), f"scheduler.{kind}")
 
 
 def _view(buttons: Sequence[discord.ui.Item]) -> discord.ui.View:
@@ -82,7 +90,10 @@ def button(label: str, custom_id: str, *, primary: bool = False) -> discord.ui.B
 
 
 async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
-    """전 캐릭터의 남은 것 한 장. 저장된 묶음 끄기를 적용한다. fresh = 넥슨에서 다시 받는다."""
+    """전 캐릭터의 남은 것 한 장. 캐릭터가 하나면 그 캐릭터의 할 일이다. 저장된 묶음 끄기를 적용한다.
+
+    fresh = 넥슨에서 다시 받는다.
+    """
     if not await has_personal_key(deps.session_factory, user_id):
         return await no_key(deps, user_id)
     got = await fetch.load(deps, user_id, fresh=fresh)
@@ -90,9 +101,7 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         return await no_key(deps, user_id)  # 받다가 죽은 키로 드러났다
     saved = await service.get_subscription(deps.session_factory, user_id)
     excluded = saved.excluded if saved else frozenset()
-    day = got.at.date()
-    given = ((c.ocid, c.homework) for c in got.characters)
-    rows = service.home_rows(given, excluded, day)
+    rows = _rows(got, got.characters, excluded)
     to_settings = button(texts.SCHEDULER_SETTINGS, SETTINGS_ID)
     if not rows and got.failed:
         retry = button(texts.RETRY, REFRESH_ID, primary=True)
@@ -105,11 +114,9 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         embed = status.empty(texts.SCHEDULER_EMPTY, mate=Mate.HELLO)
         return Screen(embed, [refresh, to_settings])
 
-    emotions = {row.ocid: emotion(row) for row in rows}
-    faces = await fetch.faces(deps, got, emotions)
-    picture = await asyncio.to_thread(render_scheduler_home, rows, faces, day)
+    picture = await _picture(deps, got, got.characters, rows, excluded)
     notes, items = [], []
-    if any(row.left for row in rows):
+    if len(rows) > 1 and any(row.left for row in rows):
         items.append(menu(rows))
     if await dm_stopped(deps.session_factory, user_id):
         notes.append(texts.ALERT_STOPPED)
@@ -119,10 +126,46 @@ async def home(deps: Deps, user_id: int, *, fresh: bool = False) -> Screen:
         items.append(button(texts.SCHEDULER_TURN_ON_ALERT, ALERT_ID, primary=True))
     notes.append(hidden(excluded))
     lines = [_missing(got.failed), " · ".join(filter(None, notes))]
-    embed = notice("\n".join(filter(None, lines)), got.at)
-    today, later = sum(row.today for row in rows), sum(row.later for row in rows)
-    buttons = [*items, refresh, to_settings]
-    return Screen(embed, buttons, picture, today=today, later=later)
+    return Screen(
+        **under("\n".join(filter(None, lines)), got.at),
+        buttons=[*items, refresh, to_settings],
+        picture=picture,
+        today=sum(row.today for row in rows),
+        later=sum(row.later for row in rows),
+    )
+
+
+def _rows(
+    got: fetch.Loaded, characters: Sequence[fetch.Fetched], excluded: frozenset[str]
+) -> list[HomeRow]:
+    given = ((c.ocid, c.homework) for c in characters)
+    return service.home_rows(given, excluded, got.at.date())
+
+
+async def _picture(
+    deps: Deps,
+    got: fetch.Loaded,
+    characters: Sequence[fetch.Fetched],
+    rows: Sequence[HomeRow],
+    excluded: frozenset[str],
+    *,
+    badge: str | None = None,
+) -> bytes:
+    """rows 의 카드. 다 끝낸 날, 캐릭터가 하나일 때, 그 밖의 셋이 다르다. badge = 마지막 값의 표시."""
+    from . import detail  # 순환 import 회피
+
+    day, done = got.at.date(), not any(row.left for row in rows)
+    if len(rows) == 1 and not done:
+        [hw] = [c.homework for c in characters if c.ocid == rows[0].ocid]
+        return await detail.picture(deps, got, rows[0], hw, excluded, badge=badge)
+    faces = await fetch.faces(deps, got, {row.ocid: emotion(row) for row in rows})
+    if done:
+        # 마지막 값으로는 축하하지 않는다
+        motion = deps.config.card_motion and not badge
+        return await asyncio.to_thread(
+            render_scheduler_done, rows, faces, day, badge=badge, motion=motion
+        )
+    return await asyncio.to_thread(render_scheduler_home, rows, faces, day, badge=badge)
 
 
 async def _outage(
@@ -132,18 +175,14 @@ async def _outage(
     buttons: Sequence[discord.ui.Item],
 ) -> Screen:
     """새로 받은 것으로 그릴 캐릭터가 없다. 오늘 받아 둔 값이 있으면 그 값의 카드, 없으면 오류."""
-    given = ((c.ocid, c.homework) for c in got.last)  # 모두 got.at 과 같은 날의 값이다
-    rows = service.home_rows(given, excluded, got.at.date())
+    rows = _rows(got, got.last, excluded)  # 모두 got.at 과 같은 날의 값이다
     if not rows:
         embed = status.error(texts.SCHEDULER_UNAVAILABLE, mate=Mate.SLEEP)
         return Screen(embed, buttons, outage=True)
-    emotions = {row.ocid: emotion(row) for row in rows}
-    oldest = min(c.at for c in got.last if c.ocid in emotions)
+    shown = {row.ocid for row in rows}
+    oldest = min(c.at for c in got.last if c.ocid in shown)
     badge = texts.SCHEDULER_STALE.format(time=f"{oldest:%H:%M}")
-    faces = await fetch.faces(deps, got, emotions)
-    picture = await asyncio.to_thread(
-        render_scheduler_home, rows, faces, oldest.date(), badge=badge
-    )
+    picture = await _picture(deps, got, got.last, rows, excluded, badge=badge)
     embed = status.notice(texts.SCHEDULER_MAINTENANCE)
     embed.set_footer(text=append_source(None))  # 기준 시각은 카드의 알약에 있다
     return Screen(embed, buttons, picture, outage=True)
@@ -197,11 +236,14 @@ def menu(rows: Sequence[HomeRow], *, picked: str | None = None) -> discord.ui.Se
     )
 
 
-def notice(text: str, at: datetime) -> discord.Embed:
-    """카드 밑의 안내와 기준 시각."""
+def under(text: str, at: datetime) -> dict:
+    """카드에 붙는 안내와 기준 시각. 안내가 없으면 임베드 대신 카드 위의 작은 글 한 줄이다."""
+    as_of = append_source(format_footer(at, datetime.now(KST)))
+    if not text:
+        return {"content": f"-# {as_of}"}
     embed = status.notice(text)
-    embed.set_footer(text=append_source(format_footer(at, datetime.now(KST))))
-    return embed
+    embed.set_footer(text=as_of)
+    return {"embed": embed}
 
 
 async def no_key(deps: Deps, user_id: int) -> Screen:

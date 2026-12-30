@@ -1,100 +1,127 @@
-"""스케줄러 캐릭터 상세 카드 — 한 캐릭터의 남은 것 (순수 렌더, ADR-0036). 시안은 docs/mockups/dm-scheduler/home-next.png."""
+"""스케줄러 캐릭터 상세 카드 — 한 캐릭터의 남은 것 (순수 렌더, ADR-0036). 시안은 docs/mockups/visual-refresh/스케줄러."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from datetime import date
+from typing import NamedTuple
 
 from ..scheduler.service import HomeRow
 from . import texts
 from .canvas import (
     ACCENT,
+    LINE,
     MUTED,
     NAME,
     SIZE_BODY,
     SIZE_NAME,
-    SIZE_SMALL,
+    SIZE_TITLE,
+    SIZE_VALUE,
     TEXT,
     TILE,
     WIDTH,
     Canvas,
+    fade_sides,
     load_character,
 )
-from .scheduler_home_card import name_line, png, progress
+from .scheduler_home_card import BADGE_ROOM, day_text, left_text, png, progress
 from .tokens import PX
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
 _S2, _S3, _S4 = PX["space-2"], PX["space-3"], PX["space-4"]
-_FACE = 64
-_TOP = _S4 + _FACE + _S4  # 머리의 높이
-_TITLE_H = 30
-_ITEM_H = 44
-_SECTION_GAP = 20
-_ITEM_W = (WIDTH - _S4 * 2 - _S2) / 2
+_RIGHT = WIDTH - _S4
+_HEAD = 168  # 머리의 높이. 바닥선까지
+_HALF = 34  # 전신이 글까지 오지 않는 폭(원본 px)
+_TITLE_H = 38
+_ITEM_W, _ITEM_H = (_RIGHT - _S4 - _S2) / 2, 48
+_GAP = 20
 
 
-@dataclass(frozen=True)
-class Section:
-    """작은 제목 하나와 그 아래의 남은 것."""
+class Item(NamedTuple):
+    """남은 것 하나."""
 
-    title: str
-    due: str  # 마감. 없으면 빈 글
-    items: tuple[tuple[str, str], ...]  # (이름, 덧붙는 값)
-    today: bool  # 마감이 오늘인지
-
-    @property
-    def height(self) -> int:
-        lines = -(-len(self.items) // 2)
-        return _TITLE_H + lines * (_ITEM_H + _S2) - _S2
+    name: str
+    extra: str = ""  # 이름 옆의 난이도나 횟수
+    when: str = ""  # 칸 오른쪽의 마감이나 묶음
 
 
 def render_scheduler_detail(
-    row: HomeRow, info: str, sections: Sequence[Section], face: bytes | None
+    row: HomeRow,
+    info: str,
+    today: Sequence[Item],
+    later: Sequence[Item],
+    picture: bytes | None,
+    day: date,
+    *,
+    badge: str | None = None,
 ) -> bytes:
-    """info = 레벨과 월드. face = 캐릭터 PNG(300×300)."""
-    heights = [section.height for section in sections]
+    """info = 레벨과 월드. picture = 캐릭터 PNG(300×300). badge = 맨 아래의 표시 알약."""
+    parts = [_block_height(items) for items in (today, later) if items]
     if row.done:
-        heights.append(SIZE_SMALL)
-    c = Canvas(WIDTH, _TOP + sum(heights) + _SECTION_GAP * (len(heights) - 1) + _S4)
-    _head(c, row, info, face)
-    y = _TOP
-    for section in sections:
-        _section(c, section, y)
-        y += section.height + _SECTION_GAP
+        parts.append(SIZE_BODY)
+    height = _HEAD + _S4 + sum(parts) + _GAP * (len(parts) - 1) + _S4
+    c = Canvas(WIDTH, height + (BADGE_ROOM if badge else 0))
+    _head(c, row, info, picture, day)
+    y = _HEAD + _S4
+    if today:
+        title = texts.SCHEDULER_DUE_TODAY
+        c.text(_S4, y, title, SIZE_TITLE, NAME, bold=True, anchor="la")
+        y = _items(c, today, y, urgent=True)
+    if later:
+        title = texts.SCHEDULER_LATER.format(count=len(later))
+        c.text(_S4, y + 3, title, SIZE_BODY, MUTED, anchor="la")
+        y = _items(c, later, y, urgent=False)
     if row.done:
         completed = texts.SCHEDULER_COMPLETED.format(count=row.done)
-        c.text(_S4, y, completed, SIZE_SMALL, MUTED, anchor="la")
+        c.text(_S4, y, completed, SIZE_BODY, MUTED, anchor="la")
+    if badge:
+        c.badge(badge)
     return png(c.image)
 
 
-def _head(c: Canvas, row: HomeRow, info: str, face: bytes | None) -> None:
-    c.face(load_character(face), _S4, _S4, _FACE)
-    x, right = _S4 + _FACE + _S3, WIDTH - _S4
-    name_line(c, row, x, right, 22, SIZE_NAME, ACCENT if row.today else NAME)
-    c.text(right, 63, info, SIZE_BODY, MUTED, anchor="ra")
-    progress(c, x, right - c.width(info, SIZE_BODY, False) - _S3, 70, row)
+def _head(c: Canvas, row: HomeRow, info: str, picture: bytes | None, day: date) -> None:
+    image = load_character(picture)
+    if image is not None:
+        image = fade_sides(image, _HALF)
+    c.character(image, 88, _HEAD - 1, zoom=2 if image else 1.6, half=_HALF, height=80)
+    c.box(_S4, _HEAD - 1, _RIGHT, _HEAD + 2, 1, LINE)
+    x = 168
+    title = f"{texts.SCHEDULER_TITLE} · {day_text(day)}"
+    c.text(x, 30, title, SIZE_BODY, MUTED, anchor="la")
+    left, color = left_text(row.today, row.later), ACCENT if row.today else NAME
+    c.text(_RIGHT, 56, left, SIZE_VALUE, color, bold=True, anchor="ra")
+    room = _RIGHT - x - c.width(left, SIZE_VALUE, True) - _S3
+    name = c.fit(row.name, SIZE_NAME, True, room)
+    c.text(x, 61, name, SIZE_NAME, NAME, bold=True, anchor="la")
+    c.text(x, 98, info, SIZE_BODY, MUTED, anchor="la")
+    progress(c, x, _RIGHT, 134, row)
 
 
-def _section(c: Canvas, section: Section, y: float) -> None:
-    c.text(_S4, y, section.title, SIZE_SMALL, TEXT, bold=True, anchor="la")
-    if section.due:
-        x = _S4 + c.width(section.title, SIZE_SMALL, True)
-        c.text(x, y, f" · {section.due}", SIZE_SMALL, MUTED, anchor="la")
-    for i, (name, extra) in enumerate(section.items):
+def _block_height(items: Sequence[Item]) -> int:
+    return _TITLE_H + -(-len(items) // 2) * (_ITEM_H + _S2) - _S2
+
+
+def _items(c: Canvas, items: Sequence[Item], y: float, *, urgent: bool) -> float:
+    """y 에서 시작하는 덩어리의 칸들. 다음 덩어리의 y 를 돌려준다."""
+    for i, item in enumerate(items):
         line, column = divmod(i, 2)
         x = _S4 + column * (_ITEM_W + _S2)
-        _item(c, name, extra, x, y + _TITLE_H + line * (_ITEM_H + _S2))
+        _item(c, item, x, y + _TITLE_H + line * (_ITEM_H + _S2), urgent)
+    return y + _block_height(items) + _GAP
 
 
-def _item(c: Canvas, name: str, extra: str, x: float, y: float) -> None:
-    """항목 칸. 이름이 길면 줄이고, 덧붙는 값은 다 보인다."""
+def _item(c: Canvas, item: Item, x: float, y: float, urgent: bool) -> None:
+    """항목 칸. 이름이 길면 줄이고, 난이도와 마감은 다 보인다."""
     c.box(x, y, x + _ITEM_W, y + _ITEM_H, PX["radius-md"], TILE)
-    x, middle = x + _S3, y + _ITEM_H / 2
-    room = _ITEM_W - _S3 * 2
-    if extra:
-        room -= c.width(f" {extra}", SIZE_BODY, False)
-    name = c.fit(name, SIZE_BODY, False, room)
-    c.text(x, middle, name, SIZE_BODY, NAME, anchor="lm")
-    if extra:
-        x += c.width(f"{name} ", SIZE_BODY, False)
-        c.text(x, middle, extra, SIZE_BODY, MUTED, anchor="lm")
+    left, right, middle = x + _S3, x + _ITEM_W - _S3, y + _ITEM_H / 2
+    if item.when:
+        c.text(right, middle, item.when, SIZE_BODY, MUTED, anchor="rm")
+        right -= c.width(item.when, SIZE_BODY, False) + 12
+    if item.extra:
+        right -= c.width(item.extra, SIZE_BODY, False) + _S2
+    size, color = (SIZE_TITLE, NAME) if urgent else (SIZE_BODY, TEXT)
+    name = c.fit(item.name, size, urgent, right - left)
+    c.text(left, middle, name, size, color, bold=urgent, anchor="lm")
+    if item.extra:
+        left += c.width(name, size, urgent) + _S2
+        c.text(left, middle, item.extra, SIZE_BODY, MUTED, anchor="lm")

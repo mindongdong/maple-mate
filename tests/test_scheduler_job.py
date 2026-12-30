@@ -7,13 +7,11 @@
 
 from __future__ import annotations
 
-import io
 import logging
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
 
 from maple_mate.bot import texts
 from maple_mate.nexon.client import KST
@@ -31,6 +29,7 @@ from .test_scheduler_home import (  # noqa: F401
     WEDNESDAY,
     _changed,
     _items,
+    _picture,
     _state,
     _states,
     _words,
@@ -40,6 +39,22 @@ from .test_scheduler_home import (  # noqa: F401
 )
 
 FRIEND = ME + 1
+AS_OF = "-# 21:00 기준 · NEXON Open API"
+MIDNIGHT = int(datetime(2026, 12, 29, tzinfo=KST).timestamp())
+
+
+def _left(count: int) -> list[str]:
+    """오늘 것이 남은 날의 글. 다음 0시까지 남은 시간은 디스코드가 바꿔 보여 준다."""
+    said = f"오늘 스케줄러가 {count}개 남았어요"
+    return [said, f"-# 일일 초기화 <t:{MIDNIGHT}:R>"]
+
+
+def _said(sent: dict) -> list[str]:
+    """기준 시각을 뺀 글."""
+    lines = sent["content"].split("\n")
+    if "embed" not in sent:
+        assert lines.pop() == AS_OF
+    return lines
 
 
 class Clock(datetime):
@@ -76,6 +91,7 @@ def job(mine, monkeypatch):
         session_factory=None,
         nexon=mine.nexon,
         cipher=SimpleNamespace(decrypt=lambda encrypted: "개인 키"),
+        config=SimpleNamespace(card_motion=True),
     )
     monkeypatch.setattr(broadcast, "datetime", Clock)
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
@@ -90,8 +106,8 @@ def job(mine, monkeypatch):
 async def test_one_dm_that_looks_like_the_home(mine, job, press):
     [(user_id, sent)] = await job()
     assert user_id == ME
-    assert sent["content"] == "오늘 스케줄러가 5개 남았어요"
-    assert Image.open(io.BytesIO(sent["file"].fp.read())).format == "PNG"
+    assert sent["content"].split("\n") == [*_left(5), AS_OF]
+    assert _picture(sent) == ("scheduler.png", "PNG")
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개"} <= set(words)
     menu, buttons = _items(sent)
@@ -99,7 +115,7 @@ async def test_one_dm_that_looks_like_the_home(mine, job, press):
 
     opened = _changed(await press())
     assert _items(opened) == (menu, buttons) and _words(mine) == words
-    assert opened["embed"].to_dict() == sent["embed"].to_dict()
+    assert (opened["content"], opened["embed"]) == (AS_OF, None)
 
 
 @pytest.mark.parametrize("count", [1, 25, 30])
@@ -108,14 +124,15 @@ async def test_any_number_of_characters_is_one_dm(mine, job, count):
     for ocid, name in mine.characters:
         mine.nexon.answers[ocid] = _state(name, daily=1)
     [(_, sent)] = await job()
-    assert sent["content"] == f"오늘 스케줄러가 {min(count, 25)}개 남았어요"
+    assert _said(sent) == _left(min(count, 25))
 
 
 async def test_all_done_is_one_dm(mine, job):
     mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), _state("끝", done=3))
     [(_, sent)] = await job()
-    assert sent["content"] == "오늘 스케줄러를 다 끝냈어요"
+    assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
     assert "다 끝냈어요" in _words(mine)
+    assert _picture(sent) == ("scheduler.gif", "GIF")
     assert _items(sent) == (None, [REFRESH, SETTINGS])
 
 
@@ -125,21 +142,21 @@ async def test_only_the_week_left_is_one_dm_too(mine, job):
     mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), left)
     [(_, sent)] = await job()
     said = "오늘 스케줄러는 끝냈어요. 주간·월간은 9개 남았어요"
-    assert sent["content"] == said
+    assert _said(sent) == [said]
     assert "오늘은 끝" in _words(mine)
 
 
 async def test_a_wednesday_counts_the_weekly_bosses(mine, job):
     mine.at = WEDNESDAY
     [(_, sent)] = await job()
-    assert sent["content"] == "오늘 스케줄러가 11개 남았어요"
+    assert _said(sent) == _left(11)
 
 
 async def test_the_line_above_goes_away_when_the_message_changes(mine, job, press):
     """`5개 남았어요` 가 새로 받은 수 위에 남지 않게 한다."""
     [(_, sent)] = await job()
-    assert sent["content"]
-    assert _changed(await press("mm:sch:refresh"))["content"] is None
+    assert _said(sent) == _left(5)
+    assert _changed(await press("mm:sch:refresh"))["content"] == AS_OF
 
 
 async def test_hidden_buckets_are_out_of_the_alert_too(mine, job):
@@ -147,7 +164,7 @@ async def test_hidden_buckets_are_out_of_the_alert_too(mine, job):
     mine.nexon.answers["star"] = _state("별사탕", guild=(0, 0))
     mine.subscription = Subscription(ME, 21, frozenset({BUCKET_GUILD}))
     [(_, sent)] = await job()
-    assert sent["content"] == "오늘 스케줄러가 2개 남았어요"
+    assert _said(sent) == _left(2)
     assert sent["embed"].description == "길드 숨김"
 
 
@@ -156,13 +173,13 @@ async def test_only_hidden_ones_left_is_done(mine, job):
     mine.nexon.answers["bean"] = _state("핑크빈", boss=2, done=1)
     mine.subscription = Subscription(ME, 21, frozenset({BUCKET_BOSS}))
     [(_, sent)] = await job()
-    assert sent["content"] == "오늘 스케줄러를 다 끝냈어요"
+    assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
 
 
 async def test_some_failures_leave_the_rest(mine, job):
     mine.nexon.answers["star"] = error("OPENAPI00011")
     [(_, sent)] = await job()
-    assert sent["content"] == "오늘 스케줄러가 3개 남았어요"
+    assert _said(sent) == _left(3)
 
 
 # ── 보내지 않는 것 ──────────────────────────────────────────────────────────
@@ -259,6 +276,6 @@ async def test_the_values_are_fresh_and_then_reused(mine, job, press):
 
 async def test_homework_is_not_said(mine, job):
     [(_, sent)] = await job()
-    said = [sent["content"], str(sent["embed"].to_dict()), *_words(mine)]
+    said = [sent["content"], *_words(mine)]
     said += [str(item.to_component_dict()) for item in sent["view"].children]
     assert not any("숙제" in text for text in said)
