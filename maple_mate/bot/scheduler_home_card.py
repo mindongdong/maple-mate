@@ -97,7 +97,8 @@ def png(image: Image.Image) -> bytes:
     """
     half = image.resize((image.width // 2, image.height // 2), Image.Resampling.NEAREST)
     palette = Image.new("P", (1, 1))
-    tokens = [band for color in COLOR.values() for band in color]
+    # 단상 색은 스케줄러에 없다. 넣으면 비슷한 회색 몇 점이 그 색으로 밀린다.
+    tokens = [band for k, color in COLOR.items() if k != "stand" for band in color]
     palette.putpalette(tokens + half.quantize(200).getpalette())
     out = io.BytesIO()
     image.quantize(palette=palette, dither=Image.Dither.NONE).save(

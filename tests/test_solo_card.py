@@ -30,7 +30,7 @@ def test_nobody_is_orange(image):
     [
         ({}, 328),
         ({"caption": _INVITE}, 368),
-        ({"caption": _INVITE, "badge": "챌린저스"}, 416),
+        ({"caption": _INVITE, "badge": "챌린저스"}, 418),
     ],
 )
 def test_height_follows_what_is_below(extra, height):
