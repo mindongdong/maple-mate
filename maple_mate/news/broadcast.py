@@ -3,6 +3,7 @@
 15분마다 참여자의 현재 경험치를 직전 확인과 비교해, 소식이 생긴 서버의 채널에 보낸다.
 확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서, 넥슨 장애 동안의 변화는 복구 뒤 첫 확인에서
 한 메시지로 묶인다. 같은 확인에서 참여자의 강화 이력도 받아 성공·레전드리·파괴를 함께 보낸다(#125).
+메이플 업적도 이때 확인한다(#309).
 레벨업, 기록, 전투력 역전은 여기서 보내지 않고, 10시 이후의 첫 확인이 끝에서 일일 소식으로 모아 보낸다(#126).
 """
 
@@ -28,6 +29,7 @@ from ..registration.realm import Realm, is_challengers
 from ..registration.service import Target, get_targets
 from . import daily, enhance, service
 from .enhance import FeatKind
+from .game_achievements import Achievement
 from .messages import (
     Enhanced,
     Message,
@@ -357,6 +359,31 @@ async def find_enhanced(
             for target, feat in found.get(uid, ())
         ]
     return news
+
+
+# ── 메이플 업적 (#309) ──────────────────────────────────────────────────────
+
+
+async def find_achieved(
+    bot: discord.Client, deps: Deps, plans: Sequence[GuildPlan], now: datetime
+) -> dict[int, dict[int, list[Achievement]]]:
+    """서버 → 유저 → 새로 이룬 업적. 유저마다 한 번 묻고, 켜고 끈 것은 서버마다 본다."""
+    sf = deps.session_factory
+    ready = {plan.guild_id for plan in plans}
+    kept: set[int] = set()
+    asked: dict[int, set[int]] = {}
+    # 업적 소식을 닫았으면(`GAME_ACHIEVEMENTS=0`) 모두 끈 것과 같다. 묻지 않고 저장한 것을 지운다
+    for guild_id in await _channels(deps) if deps.config.game_achievements else ():
+        on = await service.achievement_members(sf, guild_id)
+        if guild_id in ready:
+            on = asked[guild_id] = {*member_names(bot.get_guild(guild_id), list(on))}
+        kept |= on  # 멤버 목록을 못 받은 서버의 참여자는 묻지 않지만 저장한 것은 남긴다
+    await service.prune_achievements(sf, kept)
+    found = await service.fetch_achievements(deps, set().union(*asked.values()), now)
+    return {
+        guild_id: {uid: found[uid] for uid in users if uid in found}
+        for guild_id, users in asked.items()
+    }
 
 
 async def still_here(
@@ -748,6 +775,10 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     except Exception:  # 강화 소식 때문에 순위 소식을 막지 않는다
         log.exception("강화 소식 확인 실패")
         enhanced = {}
+    try:  # 소식으로 보내는 것은 #310 에서 만든다
+        await find_achieved(bot, deps, plans, now)
+    except Exception:  # 업적 때문에 다른 소식을 막지 않는다
+        log.exception("메이플 업적 확인 실패")
     check = Check(now, current, enhanced=enhanced)
     sent = 0
     for plan in plans:

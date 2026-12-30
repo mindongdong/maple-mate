@@ -23,7 +23,7 @@ from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
-from .news_helpers import CONFIG, news_in
+from .news_helpers import CONFIG, news_in, nothing_achieved
 
 TEN = datetime(2027, 1, 8, 10, 0, tzinfo=KST)
 DAY, QUARTER = timedelta(days=1), timedelta(minutes=15)
@@ -165,6 +165,7 @@ class _World:
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
         monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
         monkeypatch.setattr(broadcast, "datetime", Clock)
+        monkeypatch.setattr(broadcast, "find_achieved", nothing_achieved)
         monkeypatch.setattr(broadcast.compare_data, "refresh", power)
         monkeypatch.setattr(registration.error_log, "record", record)
         broadcast._outages.clear()

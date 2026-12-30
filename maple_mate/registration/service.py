@@ -40,6 +40,7 @@ from ..news.models import (
     GuildWelcome,
     NewsBest,
     NewsEnhanceMark,
+    NewsGameAchievement,
     NewsMember,
     NewsPairState,
     NewsPending,
@@ -135,7 +136,7 @@ async def register_key(
     """개인 키 등록·교체. 유효성 검증 + Fernet 암호화 → user_profile upsert(키만).
 
     무효 표시와 키 통합 안내 표시를 지운다. 다른 키면 등록 시각을 새로 적고, 이전 키의 이력 캐시와
-    강화 소식이 어디까지 봤는지를 지운다.
+    강화 소식이 어디까지 봤는지, 이룬 메이플 업적을 지운다.
     """
     api_key_encrypted, err = await verify_and_encrypt_key(nexon, cipher, api_key)
     if api_key_encrypted is None:
@@ -157,11 +158,10 @@ async def register_key(
         }
         if old is None or _account_key(cipher, old) != account_key:
             values["key_registered_at"] = func.now()
-            await session.execute(
-                delete(NewsEnhanceMark).where(
-                    NewsEnhanceMark.discord_user_id == discord_user_id
+            for table in (NewsEnhanceMark, NewsGameAchievement):
+                await session.execute(
+                    delete(table).where(table.discord_user_id == discord_user_id)
                 )
-            )
         await session.execute(
             update(UserProfile)
             .where(UserProfile.discord_user_id == discord_user_id)
@@ -430,6 +430,7 @@ async def reset_representative(
 _OWNED = (
     NewsMember,
     NewsEnhanceMark,
+    NewsGameAchievement,
     GuildWelcome,
     UserNotification,
     UserDmBlock,

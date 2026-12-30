@@ -73,7 +73,12 @@ class Click:
         )
         self.user = SimpleNamespace(id=user_id, display_name=name)
         self.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True))
-        discord.deps = SimpleNamespace(session_factory=sf, nexon=None, cipher=CIPHER)
+        discord.deps = SimpleNamespace(
+            session_factory=sf,
+            nexon=None,
+            cipher=CIPHER,
+            config=SimpleNamespace(game_achievements=True),
+        )
         self.client = discord
         self.response = SimpleNamespace(
             is_done=lambda: self.answered, edit_message=self.edit_original_response

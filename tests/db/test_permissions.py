@@ -353,7 +353,11 @@ def _act(url: str, press: Press, command=None) -> Press:
     async def work(sf) -> None:
         async with Nexon().client() as nexon:
             deps = SimpleNamespace(
-                session_factory=sf, nexon=nexon, cipher=CIPHER, combat_power_cache={}
+                session_factory=sf,
+                nexon=nexon,
+                cipher=CIPHER,
+                combat_power_cache={},
+                config=SimpleNamespace(game_achievements=True),
             )
             get_channel = press.guild and press.guild.get_channel
             press.client = SimpleNamespace(

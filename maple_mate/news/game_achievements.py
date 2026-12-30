@@ -9,11 +9,14 @@ from __future__ import annotations
 import tomllib
 import unicodedata
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _GRADES = {"노멀", "레어", "에픽", "유니크", "레전드리"}
 _FIELDS = {"name", "what", "how", "said", "grade"}
+# 한 사람이 한 번의 확인에서 이만큼의 묶음을 새로 이룬 것으로 나오면 기준이 틀렸던 것으로 본다.
+# 한 메시지에 담는 소식 수(5)보다 하나 많다.
+FLOOD = 6
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,30 @@ def check(
         if states.get(item.id) is False and now[item.id]
     }
     return list(new.values()), now
+
+
+@dataclass(frozen=True)
+class Saved:
+    """한 사람의 기준. accounts = 업적이 온 메이플 계정 수, 0 이면 아직 믿지 않는다."""
+
+    accounts: int = 0
+    states: Mapping[str, bool] = field(default_factory=dict)
+
+
+def compare(saved: Saved, data: object) -> tuple[list[Achievement], Saved] | None:
+    """저장된 기준과 넥슨 응답 → (소식이 될 업적, 새 기준). 업적이 하나도 오지 않았으면 None (#309).
+
+    일부만 온 응답이 기준이 되면 다음 확인에서 옛 업적이 새것으로 보인다. 그래서 처음이거나, 메이플 계정이
+    늘었거나, 한꺼번에 너무 많이 나오면 소식 없이 적기만 하고, 새로 나오는 것이 없는 확인이 한 번 지나야 믿는다.
+    """
+    listed = [names for names in names_by_account(data) if names]
+    if not listed:
+        return None
+    new, states = check(saved.states, (name for names in listed for name in names))
+    if len(listed) <= saved.accounts and len(new) < FLOOD:
+        return new, Saved(saved.accounts, states)
+    settled = saved.states and not new
+    return [], Saved(len(listed) if settled else 0, states)
 
 
 ACHIEVEMENTS = load(Path(__file__).with_name("game_achievements.toml"))

@@ -66,6 +66,12 @@ START_CONSENT_PARTS = (
         "강화 성공과 파괴 소식은 내 설정에서 끌 수 있고, 꺼도 강화 운에는 그대로 나와요",
     ),
 )
+# `끄기` 앞에 넣는다. 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 나오지 않는다 (#309)
+START_CONSENT_ACHIEVEMENT = (
+    "메이플 업적",
+    "내 메이플 계정에서 보스 첫 격파와 1인 격파, 해방 같은 업적을 새로 이루면 알려요\n"
+    "전에 이룬 것은 올리지 않고, 업적 소식은 내 설정에서 끌 수 있어요",
+)
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
 START_TOP_LEVELS = "레벨이 높은 캐릭터부터 가져왔어요"
 START_JOIN = "참여하기"
@@ -192,7 +198,11 @@ ME_JOIN_PAUSED = (
     " 키를 등록하면 참여가 그대로 돌아와요"
 )
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
-ME_JOIN_NEWS = {"enhance": "강화 소식", "destroy": "파괴 소식"}
+ME_JOIN_NEWS = {
+    "enhance": "강화 소식",
+    "destroy": "파괴 소식",
+    "achievement": "업적 소식",
+}
 ME_LEAVE = "참여 취소"
 
 ME_KEY = "API 키"

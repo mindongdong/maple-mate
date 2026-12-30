@@ -109,7 +109,11 @@ class Walk:
     def __init__(self, sf, nexon, town: Town, out: Path | None) -> None:
         self.town, self.out, self.shots = town, out, 0
         self.deps = SimpleNamespace(
-            session_factory=sf, nexon=nexon, cipher=CIPHER, combat_power_cache={}
+            session_factory=sf,
+            nexon=nexon,
+            cipher=CIPHER,
+            combat_power_cache={},
+            config=SimpleNamespace(game_achievements=True),
         )
         self.bot = MapleMateBot(deps=self.deps, dev_guild_id=None)
         self.bot._register_commands()

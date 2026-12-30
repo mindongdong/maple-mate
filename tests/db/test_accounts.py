@@ -51,6 +51,7 @@ USER_TABLES = (
     "user_exp_snapshot",
     "news_member",
     "news_enhance_mark",
+    "news_game_achievement",
     "guild_welcome",
 )
 
@@ -269,6 +270,15 @@ def test_unreadable_old_keys_do_not_block_registering(user_db):
 # ── 키 삭제 ─────────────────────────────────────────────────────────────────
 
 
+def add_achieved(url: str, user: int) -> None:
+    """이룬 메이플 업적을 저장해 둔 사람(#309)."""
+    fetch(
+        url,
+        "INSERT INTO news_game_achievement (discord_user_id, accounts, states, checked_at)"
+        f""" VALUES ({user}, 1, '{{"숙적": true}}', '2026-12-01') RETURNING 1""",
+    )
+
+
 def seed_everything(url: str, user: int) -> None:
     add_profile(url, user)
     add_characters(url, user, f"a{user}", f"b{user}")
@@ -287,6 +297,7 @@ def seed_everything(url: str, user: int) -> None:
     insert(url, "guild_welcome", [{"guild_id": GUILD, "discord_user_id": user}])
     mark = {"discord_user_id": user, "kind": "starforce", "seen_at": T0}
     insert(url, "news_enhance_mark", [mark])
+    add_achieved(url, user)
     place = {"guild_id": GUILD, "discord_user_id": user}
     add_legacy_keys(url, (GUILD, user, f"key-{user}"), (0, user, f"old-{user}"))
     insert(url, "character", [{**place, "ocid": f"a{user}", "maple_nickname": "닉"}])
@@ -681,14 +692,16 @@ def test_days_led_reads_the_user_history(user_db):
 def test_joining_again_turns_the_news_settings_back_on(user_db):
     settings = "SELECT enhance_news, destroy_news FROM news_member"
     insert(user_db, "guild_welcome", [{"guild_id": GUILD, "discord_user_id": ME}])
-    bot(user_db, lambda sf: news.join(sf, GUILD, ME))
+    bot(user_db, lambda sf: news.join(sf, GUILD, ME, achievements=True))
     assert fetch(user_db, settings) == [(True, True)]
     fetch(user_db, "UPDATE news_member SET enhance_news = false RETURNING 1")
-    bot(user_db, lambda sf: news.join(sf, GUILD, ME))  # 이미 참여 중이면 그대로
+    bot(
+        user_db, lambda sf: news.join(sf, GUILD, ME, achievements=True)
+    )  # 이미 참여 중이면 그대로
     assert fetch(user_db, settings) == [(False, True)]
     bot(user_db, lambda sf: news.leave(sf, GUILD, ME))
     assert owners(user_db, "guild_welcome") == {ME}  # 다시 환영하지 않는다
-    bot(user_db, lambda sf: news.join(sf, GUILD, ME))
+    bot(user_db, lambda sf: news.join(sf, GUILD, ME, achievements=True))
     assert fetch(user_db, settings) == [(True, True)]
 
 
@@ -733,8 +746,8 @@ def test_changes_made_after_the_switch_survive_a_rollback(legacy_db):
     for user in (NEWCOMER, DM_ONLY):
         register_key(legacy_db, user, f"key-{user}")
         add_characters(legacy_db, user, f"main{user}")
-    bot(legacy_db, lambda sf: news.join(sf, 2, NEWCOMER))
-    bot(legacy_db, lambda sf: news.join(sf, 5, UNTOUCHED))
+    bot(legacy_db, lambda sf: news.join(sf, 2, NEWCOMER, achievements=True))
+    bot(legacy_db, lambda sf: news.join(sf, 5, UNTOUCHED, achievements=True))
     bot(legacy_db, lambda sf: news.leave(sf, 1, REPLACED))
     migrate(legacy_db, "downgrade", LEGACY_REVISION)
 

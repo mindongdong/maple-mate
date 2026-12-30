@@ -578,14 +578,16 @@ def test_the_revision_only_adds_one_empty_column(user_db):
         " WHERE table_schema = 'public'"
     )
     add_characters(user_db, ME, "a", "b", pinned=True)
+    move("downgrade", "a8d3b6e0f594")  # 그 뒤의 리비전은 보지 않는다
     kept, after = saved(user_db), set(fetch(user_db, columns))
     move("downgrade", "f7c2a5d9e483")
     before = set(fetch(user_db, columns))
     assert after - before == {("user_character", "missed_on", "YES")}
     assert before < after and saved(user_db) == kept
-    move("upgrade", "head")
+    move("upgrade", "a8d3b6e0f594")
     assert set(fetch(user_db, columns)) == after
     assert saved(user_db) == kept and missed(user_db) == {}
+    move("upgrade", "head")
     move("check")
 
 

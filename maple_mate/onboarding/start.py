@@ -141,12 +141,15 @@ async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
         lines.append(texts.START_TWO_WORLDS)
     if len(characters) >= service.MAX_CHARACTERS_PER_USER:
         lines.append(texts.START_TOP_LEVELS)
+    parts = [*texts.START_CONSENT_PARTS]
+    if deps.config.game_achievements:
+        parts.insert(-1, texts.START_CONSENT_ACHIEVEMENT)
     return _screen(
         make_embed(
             texts.START_CONSENT_TITLE,
             texts.START_CONSENT,
             footer=" · ".join(lines),
-            parts=texts.START_CONSENT_PARTS,
+            parts=parts,
         ),
         [
             _button(texts.START_JOIN, JOIN_ID),
@@ -339,7 +342,12 @@ async def _join(deps: Deps, interaction: discord.Interaction) -> None:
         await _ask_for_key(deps, interaction)
         return
     await _show(interaction, _screen(status.loading(texts.COMPARE_LOADING)))
-    await join(deps.session_factory, interaction.guild_id, interaction.user.id)
+    await join(
+        deps.session_factory,
+        interaction.guild_id,
+        interaction.user.id,
+        achievements=deps.config.game_achievements,
+    )
     try:
         await after_join(deps, interaction)
     finally:  # 본인이 화면을 닫았어도 환영은 한다

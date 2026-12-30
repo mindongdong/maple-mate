@@ -535,18 +535,22 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
         embed = make_embed(description=texts.ME_NOT_JOINED)
         return _screen(embed, [start_button(texts.START_JOIN), _back()])
     on = {"enhance": member.enhance_news, "destroy": member.destroy_news}
-    items = [
-        _switch(label, f"{JOIN_ID}:{kind}", on[kind])
-        for kind, label in texts.ME_JOIN_NEWS.items()
+    if deps.config.game_achievements:
+        on["achievement"] = member.achievement_news
+    switches = [
+        _switch(texts.ME_JOIN_NEWS[kind], f"{JOIN_ID}:{kind}", value)
+        for kind, value in on.items()
     ]
-    items += [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
+    items = [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
     text = texts.ME_JOINED
     state = await key_state(sf, user_id)
     if state is not KeyState.READY:
         text = texts.ME_JOIN_PAUSED
         dead = state is KeyState.INVALID
         items.insert(0, again_button() if dead else start_button())
-    return _screen(make_embed(description=text), items)
+    for item in items:
+        item.row = 1
+    return _screen(make_embed(description=text), [*switches, *items])
 
 
 async def _open_joining(deps: Deps, interaction: discord.Interaction) -> None:
@@ -564,6 +568,16 @@ async def _set_news(
         **{column: on},
     )
     await _open_joining(deps, interaction)
+
+
+async def _set_achievement_news(
+    on: bool, deps: Deps, interaction: discord.Interaction
+) -> None:
+    """업적 소식을 닫은 뒤(`GAME_ACHIEVEMENTS=0`) 앞서 띄운 버튼을 눌렀으면 바꾸지 않는다."""
+    if deps.config.game_achievements:
+        await _set_news("achievement_news", on, deps, interaction)
+    else:
+        await _open_joining(deps, interaction)
 
 
 async def _leave(deps: Deps, interaction: discord.Interaction) -> None:
@@ -666,6 +680,7 @@ for _value, _on in (("on", True), ("off", False)):
         ),
         f"{JOIN_ID}:enhance:{_value}": partial(_set_news, "enhance_news", _on),
         f"{JOIN_ID}:destroy:{_value}": partial(_set_news, "destroy_news", _on),
+        f"{JOIN_ID}:achievement:{_value}": partial(_set_achievement_news, _on),
     }
 
 

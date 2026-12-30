@@ -157,8 +157,9 @@ class Account:
             refresh = home.button("새로고침", home.REFRESH_ID)
             return home.Screen(discord.Embed(), [refresh], b"png")
 
-        async def join(session_factory, guild_id, user_id):
+        async def join(session_factory, guild_id, user_id, *, achievements):
             self.joined.append((guild_id, user_id))
+            self.achievements = achievements
             server.join(user_id, 90_000_000)
 
         monkeypatch.setattr(service, "register_key", register_key)
@@ -275,6 +276,9 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
         ("비교", ["계정 전체", "최근 7일 강화 운", "스타포스"]),
         ("소식", ["참여 인사", "순위", "레벨업과 새 기록", "강화 성공과 파괴"]),
         ("소식", ["대표가 아닌", "레전드리는 몇 번 만에"]),
+        ("메이플 업적", ["보스 첫 격파와 1인 격파", "해방", "새로 이루면 알려요"]),
+        ("메이플 업적", ["내 메이플 계정에서", "전에 이룬 것은 올리지 않고"]),
+        ("메이플 업적", ["업적 소식은 내 설정에서 끌 수 있어요"]),
         ("끄기", ["강화 성공과 파괴 소식", "내 설정에서 끌 수 있고"]),
         ("끄기", ["꺼도 강화 운에는 그대로 나와요"]),
     ],
@@ -282,8 +286,21 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
 async def test_consent_says_what_the_others_will_see(server, account, part, words):
     server.has_key.add(ME)
     consent = (await _press(server, start.OPEN_ID)).result
-    assert list(_fields(consent)) == ["비교", "소식", "끄기"]
+    assert list(_fields(consent)) == ["비교", "소식", "메이플 업적", "끄기"]
     assert [word for word in words if word not in _fields(consent)[part]] == []
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_who_did_not_read_about_achievements_joins_with_them_off(
+    server, account, on
+):
+    """`GAME_ACHIEVEMENTS=0` 이면 동의 글에 업적이 없고, 그동안 참여한 사람은 업적 소식이 꺼진 채다."""
+    server.deps.config.game_achievements = on
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    assert ("업적" in str(consent["embed"].to_dict())) is on
+    await _press(server, start.JOIN_ID)
+    assert account.achievements is on
 
 
 async def test_consent_says_who_will_see_it(server, account):
@@ -631,7 +648,7 @@ async def test_no_character_notice_fetches_again(server, account):
     from maple_mate.compare import commands as compare
 
     server.has_key.add(ME)
-    await start.join(None, GUILD_ID, ME)
+    await start.join(None, GUILD_ID, ME, achievements=True)
     server.targets[Realm.MAIN].clear()
 
     async def standing(*_):

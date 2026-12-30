@@ -22,6 +22,7 @@ from maple_mate.guilds.service import KEEP as LEFT_BEHIND
 from maple_mate.history.service import HISTORY_CACHE_RETENTION_DAYS
 from maple_mate.leaderboard.service import RETENTION_DAYS as EXP_DAYS
 from maple_mate.metrics.service import Item
+from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.notification.scheduler import OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE
 from maple_mate.registration.auto_sync import MAX_SAVED_CHARACTERS
 from maple_mate.registration.service import _OWNED, MAX_CHARACTERS_PER_USER
@@ -84,6 +85,9 @@ TABLES = {
     "news_enhance_mark": Stored(
         ME, ("강화 기록을 어디까지 확인했는지(시각)",), "kind seen_at"
     ),
+    "news_game_achievement": Stored(
+        ME, ("메이플 업적을 이뤘는지",), "accounts states checked_at"
+    ),
     "news_best": Stored(
         ME,
         ("대표 캐릭터의 최고 레벨·유니온·전투력",),
@@ -107,7 +111,7 @@ TABLES = {
     ),
     "news_card_day": Stored(SERVER, (_SERVER,), "realm day cards"),
     "news_member": Stored(
-        SERVER, ("참여 여부",), "created_at enhance_news destroy_news"
+        SERVER, ("참여 여부",), "created_at enhance_news destroy_news achievement_news"
     ),
     "guild_welcome": Stored(SERVER, ("환영한 기록",), "welcomed_at"),
     "news_state": Stored(SERVER, (_RIVALS,), "realm ocid level progress"),
@@ -207,6 +211,15 @@ def test_the_number_of_saved_characters_is_real():
     section = _section(ME)
     assert f"레벨이 높은 {MAX_CHARACTERS_PER_USER}개" in section
     assert f"한 사람에 {MAX_SAVED_CHARACTERS}개가 되면 더 넣지 않아요" in section
+
+
+def test_the_page_tells_about_achievements():
+    """동의 화면의 `메이플 업적` 과 같은 말을 한다(#309)."""
+    row = _rows(ME)["메이플 업적을 이뤘는지"]
+    assert f"업적 {len(ACHIEVEMENTS)}개" in row
+    assert "강화·파괴·업적 소식을 켰는지" in _rows(SERVER)["참여 여부"]
+    assert "새로 이룬 업적" in _section("out")
+    assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
 
 
 def test_the_page_tells_when_a_character_leaves():

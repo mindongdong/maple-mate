@@ -257,7 +257,7 @@ def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
     def run(now) -> dict[int, list[str]]:
         clock[0] = now
         discord.sent = {GUILD: [], OTHER_GUILD: []}
-        deps = {"nexon": nexon}
+        deps = {"nexon": nexon, "config": CONFIG}
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(

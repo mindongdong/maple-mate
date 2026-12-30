@@ -41,7 +41,9 @@ class Mine:
         self.key = KeyInfo(KeyState.READY)
         self.kinds: set[str] = {"sunday"}
         self.scheduler = scheduler.Subscription(ME, 21)
-        self.member = SimpleNamespace(enhance_news=True, destroy_news=False)
+        self.member = SimpleNamespace(
+            enhance_news=True, destroy_news=False, achievement_news=True
+        )
         self.saved = True
         self.stopped = False
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈춘 서버
@@ -139,6 +141,7 @@ class Press:
         group_dm: bool = False,
         offered: tuple[str, ...] = ("o1", "o2", "o3"),
         at: float = 0.0,
+        achievements: bool = True,
     ) -> None:
         self.log: list[tuple[str, dict]] = []
         self.type = discord.InteractionType.component
@@ -152,7 +155,10 @@ class Press:
         self.user = SimpleNamespace(id=user_id, send=self._send_dm)
         self.permissions = discord.Permissions(manage_guild=manager)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
-        deps = SimpleNamespace(session_factory="DB", cipher="키", nexon=None)
+        config = SimpleNamespace(game_achievements=achievements)
+        deps = SimpleNamespace(
+            session_factory="DB", cipher="키", nexon=None, config=config
+        )
         self.client = SimpleNamespace(deps=deps)
         menu = SimpleNamespace(
             custom_id=me.SHOW_ID, options=[SimpleNamespace(value=v) for v in offered]
@@ -691,6 +697,7 @@ async def test_enhancement_and_destruction_news_are_separate(mine):
     assert clicked.buttons == {
         "강화 소식 켜짐": "mm:me:join:enhance:off",
         "파괴 소식 꺼짐": "mm:me:join:destroy:on",
+        "업적 소식 켜짐": "mm:me:join:achievement:off",
         "참여 취소": me.LEAVE_ID,
         "뒤로": me.HOME_ID,
     }
@@ -700,6 +707,35 @@ async def test_enhancement_and_destruction_news_are_separate(mine):
         ("set_history_news", GUILD_ID, ("enhance_news", False)),
         ("set_history_news", GUILD_ID, ("destroy_news", True)),
     ]
+
+
+async def test_achievement_news_are_turned_on_and_off(mine):
+    await press(mine, "mm:me:join:achievement:off")
+    await press(mine, "mm:me:join:achievement:on")
+    assert mine.calls == [
+        ("set_history_news", GUILD_ID, ("achievement_news", False)),
+        ("set_history_news", GUILD_ID, ("achievement_news", True)),
+    ]
+
+
+@pytest.mark.parametrize("value", ["on", "off"])
+async def test_closed_achievement_news_have_no_switch(mine, value):
+    """`GAME_ACHIEVEMENTS=0`. 앞서 띄운 버튼을 눌러도 바뀌지 않고 지금 칸이 나온다."""
+    clicked = await press(mine, f"mm:me:join:achievement:{value}", achievements=False)
+    assert mine.calls == [] and "참여 취소" in clicked.buttons
+    assert not any("업적" in label for label in clicked.buttons)
+
+
+@pytest.mark.parametrize("key", [KeyInfo(KeyState.READY), NO_KEY, DEAD_KEY])
+async def test_the_switches_and_the_rest_are_two_rows(mine, key):
+    mine.key = key
+    rows: dict[int, list[str]] = {}
+    for item in (await press(mine, me.JOIN_ID)).items:
+        rows.setdefault(item.row or 0, []).append(item.label)
+    assert [label.split()[0] for label in rows[0]] == ["강화", "파괴", "업적"]
+    assert rows[1][-2:] == ["참여 취소", "뒤로"]
+    assert len(rows[1]) == (2 if key.state is KeyState.READY else 3)
+    assert rows.keys() == {0, 1} and max(map(len, rows.values())) <= 5
 
 
 async def test_leaving_and_joining_again(mine):
