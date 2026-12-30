@@ -14,7 +14,7 @@ from datetime import date, datetime
 import discord
 
 from ..bot import status, texts
-from ..bot.embeds import Mate
+from ..bot.embeds import Mate, make_embed
 from ..dependencies import Deps
 from ..news import service as news
 from ..nexon.client import KST
@@ -71,15 +71,15 @@ async def show_next(deps: Deps, interaction: discord.Interaction) -> None:
     """방금 참여한 사람이 다음에 할 수 있는 것. `show_stops` 가 보낸 것이 없을 때 부른다."""
     sf, me, guild_id = deps.session_factory, interaction.user.id, interaction.guild_id
     try:
-        lines, buttons = [texts.NEXT_SETTINGS], [settings_button()]
+        parts, buttons = [texts.NEXT_SETTINGS], [settings_button()]
         saved = await scheduler.get_subscription(sf, me)
         if saved is None or not saved.enabled:
-            lines.insert(0, texts.NEXT_SCHEDULER)
+            parts.insert(0, texts.NEXT_SCHEDULER)
             buttons.insert(0, open_button(texts.SCHEDULER_OPEN_IN_DM, primary=True))
         manager = interaction.permissions.manage_guild
         if not manager and await news.channel_unset(sf, guild_id):
-            lines.insert(0, texts.NEXT_NO_CHANNEL)
-        embed = status.empty("\n\n".join(lines), mate=Mate.CHEER)
+            parts.insert(0, texts.NEXT_NO_CHANNEL)
+        embed = make_embed(parts=parts, mate=Mate.CHEER)
         await _tell(interaction, (me, guild_id, "next"), embed, buttons)
     except Exception as exc:  # 비교 카드와 채널의 환영은 그대로 둔다
         log.error("참여 뒤의 안내를 보내지 못함: %s", type(exc).__name__)

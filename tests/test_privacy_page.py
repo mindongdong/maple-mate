@@ -237,6 +237,13 @@ def test_the_page_tells_about_achievements():
     assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
 
 
+def test_the_page_tells_what_goes_out_to_the_channel():
+    """유니온의 새 기록도 일일 소식으로 채널에 올라간다(#355)."""
+    out = _rows("out")["참여한 서버의 채널"]
+    for shown in ("레벨과 경험치", "유니온 레벨", "전투력", "장비", "강화 운"):
+        assert shown in out, shown
+
+
 def test_the_page_tells_how_to_leave_luck():
     """참여는 두고 강화 운에서만 빠질 수 있다(#287)."""
     assert "강화 운과 강화·파괴·업적 소식을 켰는지" in _rows(SERVER)["참여 여부"]
@@ -357,6 +364,14 @@ def test_backups_keep_what_the_page_says():
     assert f"보통 {days}일 안에 사라져요" in _section("period")
     # 지우는 방법만 읽어도 백업에는 남는다는 것을 안다
     assert f"[백업](#period)에는 보통 {days}일" in _section("delete")
+
+
+def test_the_page_tells_where_the_last_backup_before_the_renewal_is():
+    """`docs/release-1.0.0.md` 의 배포 직전 백업. 두는 곳과 기간이다(#355)."""
+    assert (
+        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2주 동안 따로 보관해요"
+        in _section("period")
+    )
 
 
 def test_memory_is_kept_as_long_as_the_page_says():

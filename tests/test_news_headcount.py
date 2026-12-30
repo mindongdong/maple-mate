@@ -382,7 +382,7 @@ async def test_each_world_counts_its_own_people_and_cards(town):
     now = await both.fill()
     both.success(1, now)
     both.success(11, now, who="챌캐11")
-    assert await both.news(now) == ["🏆 챌린저스 유나 님이 22성에 성공했어요"]
+    assert await both.news(now) == ["챌린저스 유나 님이 22성에 성공했어요"]
     assert [feat.realm for feat in both.pending] == [Realm.MAIN]
 
 
@@ -395,9 +395,7 @@ async def test_one_main_and_three_challengers(town):
     now = await both.fill(count=1)  # 본서버는 혼자라 강화만
     both.nexon.level["o1"] = 251.0
     both.nexon.level["c2"] = 269.5
-    assert await both.news(now) == [
-        "🏆 챌린저스 하늘 님이 민지 님의 경험치를 앞질렀어요"
-    ]
+    assert await both.news(now) == ["챌린저스 하늘 님이 민지 님의 경험치를 앞질렀어요"]
 
 
 # ── 인원이 줄 때 ────────────────────────────────────────────────────────────

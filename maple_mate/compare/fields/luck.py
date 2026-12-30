@@ -137,15 +137,19 @@ def _tries(luck: data.Luck) -> str:
 
 
 def sub(luck: data.Luck) -> str:
-    """단상과 한 명 카드의 값 아래에 적는 강화 횟수."""
+    """단상, 한 명 카드, 전체 순위 목록의 값 아래에 적는 강화 횟수."""
     return texts.LUCK_TRIES.format(tries=_tries(luck))
 
 
-def cell(luck: data.Luck) -> tuple[str, ...]:
-    """얼굴 칸에 적는 값과 횟수. 칸을 넘으면 `상위` 를 빼고, 그래도 넘으면 값만 적는다."""
+def cell(luck: data.Luck) -> tuple[str, str]:
+    """시상대 밑의 좁은 칸에 적는 값과 횟수, 그리고 칸을 넘는 카드에서 대신 쓰는 `상위` 를 뺀 글.
+
+    양 끝의 값은 `상위` 를 빼면 뜻이 흐려지고 횟수까지는 들어가지 않아 늘 값만 적는다.
+    """
     value, tries = label(luck), _tries(luck)
-    short = value.removeprefix("상위 ")
-    return f"{value} · {tries}", f"{short} · {tries}", value
+    if value in (texts.LUCK_BEST, texts.LUCK_WORST):
+        return value, ""
+    return f"{value} · {tries}", f"{value.removeprefix('상위 ')} · {tries}"
 
 
 def gap(ahead: int, behind: int) -> str:

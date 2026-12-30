@@ -254,7 +254,7 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     server.fill(2)
     guide = await _press(server, start.OPEN_ID)
     assert guide.steps == ["change"]
-    assert labels(guide.result) == ["API 키 입력", "키 발급 방법", "내 설정"]
+    assert labels(guide.result) == ["API 키 등록", "키 발급 방법", "내 설정"]
 
     asked = await _press(server, start.KEY_ID)
     assert asked.log == [] and isinstance(asked.modals[0], start.KeyModal)
@@ -289,7 +289,15 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
         ("비교", ["별명", "대표 캐릭터", "나도 친구를 볼 수"]),
         ("비교", ["레벨", "경험치", "전투력", "별·추옵·작·잠재"]),
         ("비교", ["계정 전체", "최근 7일 강화 운", "스타포스"]),
-        ("소식", ["참여 인사", "순위", "레벨업과 새 기록", "강화 성공과 파괴"]),
+        (
+            "소식",
+            [
+                "참여 인사",
+                "순위",
+                "레벨업과 유니온·전투력의 새 기록",
+                "강화 성공과 파괴",
+            ],
+        ),
         ("소식", ["대표가 아닌", "레전드리는 몇 번 만에"]),
         ("메이플 업적", ["보스 첫 격파와 1인 격파", "해방", "새로 이루면 알려요"]),
         ("메이플 업적", ["내 메이플 계정에서", "전에 이룬 것은 올리지 않고"]),
@@ -335,7 +343,7 @@ async def test_the_guide_has_every_step_to_get_a_key(server, account):
     assert outside[0] == "넥슨 사이트에서 키 발급" and here[0] == "여기에 붙여 넣기"
     assert re.findall(r"^\d", outside[1], re.M) == ["1", "2", "3"]
     assert outside[1].endswith("\n\n등록할 때 적을 내용은 키 발급 방법에 있어요")
-    assert here[1] == "4. 복사한 키를 `API 키 입력`에 붙여 넣기"
+    assert here[1] == "4. 복사한 키를 `API 키 등록`에 붙여 넣기"
     assert _links(guide) == [("키 발급 방법", HOW)]
     assert guide["embed"].thumbnail.url is None
 
@@ -422,7 +430,7 @@ async def test_nothing_happens_outside_a_server_with_the_bot(server, account):
 
 async def test_joining_needs_a_key(server, account):
     click = await _press(server, start.JOIN_ID)
-    assert account.joined == [] and "API 키 입력" in labels(click.result)
+    assert account.joined == [] and "API 키 등록" in labels(click.result)
 
 
 async def test_only_known_steps_are_handled(server, account):
@@ -652,22 +660,24 @@ async def test_a_comparison_that_fails_after_joining_can_be_retried(server, acco
 
 NEXT = {"DM에서 스케줄러 열기": "mm:sch:open", "내 설정": "mm:me:home"}
 SCHEDULER = (
-    "DM의 스케줄러에서 내 모든 캐릭터의 남은 일일·주간·보스를 한 화면으로 볼 수 있어요."
-    " 알림을 켜면 매일 챙겨 드려요"
+    "스케줄러",
+    "내 모든 캐릭터의 남은 일일·주간·보스를 모아 보고, 매일 알림도 받을 수 있어요",
 )
 SETTINGS = (
-    "대표 캐릭터, 알림, 참여는 내 설정에서 바꿔요."
-    " 아무나 우클릭하고 앱에서 `메이트 설정`을 골라도 열려요"
+    "내 설정",
+    "대표 캐릭터, 알림, 참여를 바꾸는 곳이고, 아무나 우클릭한 뒤 앱의 `메이트 설정`으로도 열려요",
 )
 NO_CHANNEL = (
-    "이 서버는 아직 소식을 올릴 채널이 없어요."
-    " 서버 관리 권한이 있는 분이 고르면 소식이 올라와요"
+    "소식 채널",
+    "서버 관리 권한이 있는 분이 채널을 고르면 그때부터 소식이 올라와요",
 )
 PICK = {"메뉴": "mm:server:news", "소식 없이 쓰기": "mm:server:quiet"}
 
 
-def _said(message: dict) -> list[str]:
-    return _text(message).split("\n\n")
+def _said(message: dict) -> list[tuple[str, str]]:
+    """칸마다 (제목, 글). 칸 밖의 글은 없다."""
+    assert _text(message) == ""
+    return [(field.name, field.value) for field in message["embed"].fields]
 
 
 @pytest.mark.parametrize("friends", [0, 2, 8])

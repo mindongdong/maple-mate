@@ -16,6 +16,7 @@ from maple_mate.news.service import Current
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
+from maple_mate.onboarding import renewal_notice
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
@@ -724,9 +725,10 @@ async def test_each_server_compares_with_its_own_last_values(servers, built):
         (OSError("끊김"), [(100, 555)]),
     ],
 )
-async def test_job_removes_old_boards(store, error, left):
+async def test_job_removes_old_boards(store, monkeypatch, error, left):
     # 현황판에는 나중에 참여를 취소한 사람의 이름도 남아 있다. 일시 오류만 다음에 다시 한다.
     deleted = []
+    monkeypatch.setattr(renewal_notice, "settled", lambda: True)
 
     async def delete():
         if error:

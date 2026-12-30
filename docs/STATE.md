@@ -2,7 +2,7 @@
 
 운영 환경과 진행 중인 에픽의 기준 문서다. 규칙은 [CLAUDE.md](../CLAUDE.md), 이슈별 진행은 GitHub 이슈에 있다. 값이 바뀌면 바꾸는 PR에서 같이 고친다.
 
-마지막 확인: 2026-12-29
+마지막 확인: 2026-12-30
 
 ## 운영 환경
 
@@ -112,6 +112,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 - 이미 돌고 있던 잡은 끝까지 돈다.
 - 매일 10:00의 경험치 기록은 끄지 못한다. 빠진 날은 그래프와 `며칠 만에 바뀐 순위`에 구멍이 된다.
 - 첫날 안내는 한 번만 가는 글이라 `news`, `compare`, `start`가 모두 켜질 때까지 기다린다.
+- `news`를 끈 동안 고른 소식 채널에는 첫 글이 올라오지 않는다. 다시 켜면 첫 확인(최대 15분)에 강화, 업적, 일일 소식이 서버마다 한 메시지로 온다.
 - `note`는 100자까지이고 유저에게 보이지 않는다.
 - 꺼진 동안의 공지와 순위 변화는 다시 켠 뒤 첫 확인에서 올라온다. 썬데이와 정시 알림은 그 시각이 지나면 보내지 않는다. 주간 경험치 그래프는 수요일 10:00까지 켜지면 다음 10:00에, 그 뒤면 다음 월요일에 올라온다.
 - DB를 읽지 못하면 마지막으로 읽은 값을 쓴다. 뜬 뒤 한 번도 읽지 못했으면 모두 켜진 채로 돌고, 1분마다 다시 읽는다.
@@ -302,7 +303,7 @@ Settings → Secrets and variables → Actions → Variables에서 소유자만 
 
 리뉴얼을 `main`에 내보내는 순서와 소유자의 설정, 되돌리기는 [1.0.0 배포 순서](release-1.0.0.md)에 있다.
 
-지금은 **리뉴얼** 에픽의 "기반" 마일스톤이다.
+지금은 **리뉴얼** 에픽의 마지막 마일스톤 "배포"다. 1.0.0의 코드는 끝났다(2026-12-30). 남은 것은 [소유자의 답](release-1.0.0.md#2-정할-것)과 [설정](release-1.0.0.md#1-설정), [테스트 봇 순회](qa-checklist.md)(#151), [배포](release-1.0.0.md#5-배포)(#152)다.
 
 | 에픽 | 마일스톤 | 브랜치 | main 병합 | 버전 |
 | --- | --- | --- | --- | --- |
@@ -315,8 +316,8 @@ Settings → Secrets and variables → Actions → Variables에서 소유자만 
 ## 작업 현황
 
 ```bash
-# 지금 마일스톤("기반", 1번)의 열린 이슈
-gh api --paginate 'repos/mindongdong/maple-mate/issues?milestone=1&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+# 지금 마일스톤("배포", 8번)의 열린 이슈
+gh api --paginate 'repos/mindongdong/maple-mate/issues?milestone=8&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
 # 소유자의 답이나 승인을 기다리는 이슈
 gh api --paginate 'repos/mindongdong/maple-mate/issues?labels=blocked&per_page=100' --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
 ```

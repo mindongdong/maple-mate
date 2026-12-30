@@ -88,7 +88,8 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     if user == ctx.me and feat != _BRAG and not (behind or elsewhere or screen.retry):
         if offer := brag.button(ctx, asked.slot, heroes, loaded):
             buttons.append(offer)
-            notes.append(texts.BRAG_BEFORE)
+            # 버튼이 있으면 이 글도 꼭 있어야 한다. 빠진 친구의 이유가 두 줄이면 석 줄에 하나만 더 든다
+            notes.insert(0 if loaded.missing else 1, texts.BRAG_BEFORE)
     notes += screen.notes
     return replace(screen, private=True, notes=notes, buttons=buttons)
 

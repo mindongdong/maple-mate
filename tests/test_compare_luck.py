@@ -126,8 +126,7 @@ async def test_same_percent_shares_the_rank(server, lucky, cards):
         ("상위 1% 미만", 1, True, True),
         ("상위 99%", 3, False, False),
     ]
-    assert (cell.value, cell.rank) == ("상위 99% 초과 · 999번", 4)
-    assert cell.shorter == ("99% 초과 · 999번", "상위 99% 초과")
+    assert (cell.value, cell.shorter, cell.rank) == ("상위 99% 초과", "", 4)
 
 
 async def test_drawn_words(server, lucky, monkeypatch):
@@ -259,12 +258,13 @@ async def test_ranking(server, lucky, cards):
     [(title, count, [cell], marks)] = cards
     assert (title, count) == ("강화 운 전체 순위", 11)
     assert marks == {"challengers": False, "note": texts.LUCK_NOTE, "stale": False}
-    assert (cell.name, cell.value, cell.mine) == ("캐릭11", "상위 55% · 15번", True)
+    assert (cell.name, cell.mine) == ("캐릭11", True)
+    assert (cell.value, cell.sub, cell.shorter) == ("상위 55%", "강화 15번", "")
     assert cell.image
     assert "별명12 님은 이 기간에" in second.result["embed"].description
     assert custom_ids(second.result) == {
         texts.COMPARE_RANK_PREVIOUS: "mm:rank:luck:-:1",
-        texts.COMPARE_RANK_BACK: LUCK,
+        texts.BACK: LUCK,
     }
     cards.clear()
 
@@ -277,7 +277,7 @@ async def test_ranking(server, lucky, cards):
     ]
     assert [s.sub for s in stands] == ["강화 6번", "강화 5번", "강화 7번"]
     assert [c.rank for c in cells] == [*range(4, 11)]
-    assert cells[0].value == "상위 20% · 8번"
+    assert (cells[0].value, cells[0].sub) == ("상위 20% · 8번", "")
     assert (rest["title"], rest["note"]) == ("강화 운 전체 순위", texts.LUCK_NOTE)
     assert custom_ids(first.result)[texts.COMPARE_RANK_NEXT] == "mm:rank:luck:-:2"
 

@@ -146,7 +146,7 @@ async def _panel(deps: Deps, guild: discord.Guild) -> dict:
 
 
 def _back(custom_id: str) -> discord.ui.Button:
-    return _button(texts.ME_BACK, custom_id, primary=False)
+    return _button(texts.BACK, custom_id, primary=False)
 
 
 async def _save(deps: Deps, guild_id: int, kind: str, channel_id: int | None) -> None:

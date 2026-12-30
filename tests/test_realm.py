@@ -60,11 +60,11 @@ def test_realm_value_matches_mode_choices() -> None:
 
 
 def test_realm_prefix_and_title_label_challengers_only() -> None:
-    # 챌린저스만 🏆 프리픽스, 본서버는 무라벨(시각적 회귀 0, 결정 9).
+    # 챌린저스만 월드를 붙이고, 본서버는 무라벨(시각적 회귀 0, 결정 9).
     assert realm_prefix(Realm.MAIN) == ""
-    assert realm_prefix(Realm.CHALLENGERS) == "🏆 챌린저스 "
+    assert realm_prefix(Realm.CHALLENGERS) == "챌린저스 "
     assert realm_title("스펙 비교", Realm.MAIN) == "스펙 비교"
-    assert realm_title("스펙 비교", Realm.CHALLENGERS) == "🏆 챌린저스 스펙 비교"
+    assert realm_title("스펙 비교", Realm.CHALLENGERS) == "챌린저스 스펙 비교"
 
 
 @pytest.mark.parametrize("world", ["챌린저스", "챌린저스3"])

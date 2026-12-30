@@ -17,6 +17,7 @@ _FIELDS = ("power", "level", "luck")
 _SCREENS = ("compare", "rank", "graph", "pair", "item", "info", "gear", "brag")
 GRAPH_DAYS = (7, 30)  # 경험치 그래프의 기간
 _RETRY = "retry"
+_NEWS = "news"  # 그래프를 소식에서 열었다
 _WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
 _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
 
@@ -42,9 +43,10 @@ def rank_id(field: str, world: Realm | None, page: int) -> str:
     return f"mm:rank:{field}:{_WORLD_CODES[world]}:{page}"
 
 
-def graph_id(world: Realm | None, days: int, page: int) -> str:
-    """경험치 그래프. page 0 은 누른 사람이 있는 쪽."""
-    return f"mm:graph:{_WORLD_CODES[world]}:{days}:{page}"
+def graph_id(world: Realm | None, days: int, page: int, *, news: bool = False) -> str:
+    """경험치 그래프. page 0 은 누른 사람이 있는 쪽. news = 소식에서 열어 돌아갈 카드가 없다."""
+    made = f"mm:graph:{_WORLD_CODES[world]}:{days}:{page}"
+    return f"{made}:{_NEWS}" if news else made
 
 
 def item_id(
@@ -129,13 +131,14 @@ def read_rank(values: list[str]) -> tuple[str, Realm | None, int] | None:
     return *spot, int(values[2])
 
 
-def read_graph(values: list[str]) -> tuple[Realm | None, int, int] | None:
-    """[월드, 기간, 쪽] → 값."""
-    match values:
+def read_graph(values: list[str]) -> tuple[Realm | None, int, int, bool] | None:
+    """[월드, 기간, 쪽] 이나 [월드, 기간, 쪽, news] → 값. 마지막은 소식에서 열었는지."""
+    news = values[3:] == [_NEWS]
+    match values[:3] if news else values:
         case [world, days, page] if (
             world in _WORLDS and days in map(str, GRAPH_DAYS) and _PAGE.fullmatch(page)
         ):
-            return _WORLDS[world], int(days), int(page)
+            return _WORLDS[world], int(days), int(page), news
     return None
 
 

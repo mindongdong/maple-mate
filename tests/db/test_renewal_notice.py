@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 
 from maple_mate.bot import texts
-from maple_mate.news import service
+from maple_mate.news import broadcast, service
 from maple_mate.news.service import Place
 from maple_mate.nexon.client import KST
 from maple_mate.notification import service as notification
@@ -185,6 +185,50 @@ def test_the_row_stays_when_the_renewal_is_rolled_back(user_db):
         run = alembic(user_db, *step)
         assert run.returncode == 0, run.stderr
         assert fetch(user_db, _ROW) == [row]
+
+
+def test_old_boards_wait_an_hour_after_every_start(user_db, monkeypatch):
+    """다시 켜도, 되돌렸다 다시 배포해도 켜진 지 한 시간 뒤의 소식 확인부터 지운다 (#355)."""
+    row = {"guild_id": 1, "channel_id": 100, "news_board_message_id": 555}
+    insert(user_db, "channel_settings", [row])
+    board = "SELECT news_board_message_id FROM channel_settings"
+    clock = SimpleNamespace(at=0.0, monotonic=lambda: clock.at)
+    monkeypatch.setattr(notice, "time", clock)
+    deleted = []
+
+    class Message:
+        async def delete(self):
+            deleted.append(clock.at)
+
+    channel = SimpleNamespace(get_partial_message=lambda message_id: Message())
+    client = SimpleNamespace(
+        get_partial_messageable=lambda channel_id: channel,
+        is_ready=lambda: False,
+    )
+
+    def turn_on():
+        notice._here = notice._Process()
+        bot(user_db, lambda sf: notice.start(_deps(sf)))
+
+    def check(minutes):
+        clock.at = minutes * 60
+        bot(user_db, lambda sf: broadcast.run_news_job(client, _deps(sf)))
+        return fetch(user_db, board) == [(555,)]
+
+    turn_on()
+    assert check(45)
+    turn_on()  # 45분에 다시 켰다
+    assert check(60) and check(104)
+
+    for step in (("downgrade", BEFORE), ("upgrade", "head")):
+        run = alembic(user_db, *step)
+        assert run.returncode == 0, run.stderr
+    turn_on()  # 104분에 다시 배포했다. 처음 켜진 시각의 행은 남아 있다
+    assert fetch(user_db, _ROW) and check(105) and check(163)
+    assert not deleted
+    assert not check(164)
+    check(179)
+    assert deleted == [164 * 60]
 
 
 def test_places_in_order(user_db):

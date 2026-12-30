@@ -74,7 +74,7 @@ async def draw(
     label: Callable[[Any], str],
     gap: Callable[[Any, Any], str],
     sub: Callable[[Any], str] | None = None,
-    cell: Callable[[Any], Sequence[str]] | None = None,
+    cell: Callable[[Any], tuple[str, str]] | None = None,
     count: int = 0,
 ) -> bytes:
     """stands 를 왼쪽부터 단상에, cells 를 그 밑에 세운다. 어느 분야든 이 카드를 쓴다.
@@ -137,9 +137,12 @@ async def draw_cells(
     values: Mapping[Player, Any],
     places: Sequence[cast.Place],
     label: Callable[[Any], str],
-    cell: Callable[[Any], Sequence[str]] | None = None,
+    cell: Callable[[Any], tuple[str, str]] | None = None,
+    sub: Callable[[Any], str] | None = None,
 ) -> list[RankCell]:
-    """순위 얼굴 칸에 넣을 사람들. cell 은 칸에만 다르게 적을 글이고, 긴 것부터 준다."""
+    """순위 얼굴 칸에 넣을 사람들. cell 은 좁은 칸에만 다르게 적을 글과 그것이 넘칠 때의 짧은 글,
+    sub 는 넓은 칸의 값 아래에 적는 글이다.
+    """
     faces = await asyncio.gather(
         *(
             data.picture(
@@ -152,18 +155,19 @@ async def draw_cells(
     cells = []
     for place, face in zip(places, faces, strict=True):
         got = values[place.player]
-        words = cell(got) if cell else (label(got),)
+        value, shorter = cell(got) if cell else (label(got), "")
         cells.append(
             RankCell(
                 place.rank,
                 place.player.nickname,
                 place.player.owner,
-                words[0],
+                value,
                 face,
                 tied=place.tied,
                 accent=place.rank == 1,
                 mine=place.player.discord_user_id == ctx.me,
-                shorter=words[1:],
+                shorter=shorter,
+                sub=sub(got) if sub else "",
             )
         )
     return cells

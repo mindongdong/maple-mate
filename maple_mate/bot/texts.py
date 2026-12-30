@@ -11,12 +11,14 @@ from __future__ import annotations
 TRY_LATER = "잠시 뒤에 다시 눌러 주세요 ({left})"
 OLD_COMMAND = "없어진 명령이에요. 서버에서는 /비교, 봇 DM에서는 /스케줄러를 써 주세요"
 RETRY = "다시 시도"
+BACK = "돌아가기"  # 보던 화면으로
 BROKEN = "잠깐 문제가 생겼어요"
 PAUSED = "이 기능은 지금 잠시 쉬고 있어요"  # 운영자가 끈 기능 (#156)
 IS = ("이에요", "예요")  # 이름 뒤에 붙인다. 받침이 있을 때와 없을 때(`names.with_is`)
 
 # ── 키 등록 ─────────────────────────────────────────────────────────────────
 
+KEY_REGISTER = "API 키 등록"  # 입력창을 여는 버튼과 입력창의 제목
 KEY_PLACEHOLDER = "넥슨 Open API에서 발급한 키를 붙여 넣어 주세요"
 
 # ── 시작하기 (#106) ─────────────────────────────────────────────────────────
@@ -25,7 +27,6 @@ START = "시작하기"
 START_LOADING = "캐릭터를 불러오고 있어요"
 START_KEY_TITLE = "API 키를 한 번만 등록해 주세요"
 START_KEY_GUIDE = "캐릭터는 제가 알아서 불러오고 계속 갱신할게요"
-START_KEY_INPUT = "API 키 입력"
 START_KEY_STEPS = (  # (작은 제목, 글)
     (
         "넥슨 사이트에서 키 발급",
@@ -34,9 +35,8 @@ START_KEY_STEPS = (  # (작은 제목, 글)
         "3. 마이 페이지에서 API 키 복사\n\n"
         "등록할 때 적을 내용은 키 발급 방법에 있어요",
     ),
-    ("여기에 붙여 넣기", f"4. 복사한 키를 `{START_KEY_INPUT}`에 붙여 넣기"),
+    ("여기에 붙여 넣기", f"4. 복사한 키를 `{KEY_REGISTER}`에 붙여 넣기"),
 )
-START_KEY_MODAL = "API 키 등록"
 START_KEY_LABEL = "넥슨 개인 API 키"
 START_KEY_SAFE = "키는 암호화해서 보관하고, 채널에 남지 않아요"
 START_KEY_REJECTED = "이 키로는 조회할 수 없어요"
@@ -60,7 +60,7 @@ START_CONSENT_PARTS = (
     ),
     (
         "소식",
-        "참여 인사, 순위가 바뀐 순간, 레벨업과 새 기록, 매주의 경험치 그래프, 강화 성공과 파괴를 알려요\n"
+        "참여 인사, 순위가 바뀐 순간, 레벨업과 유니온·전투력의 새 기록, 매주의 경험치 그래프, 강화 성공과 파괴를 알려요\n"
         "강화는 대표가 아닌 캐릭터도 나오고, 레전드리는 몇 번 만에 띄웠는지도 알려요",
     ),
     (
@@ -163,24 +163,24 @@ ALERT_INVITE = "서버에 초대하기"
 
 # ── 참여 직후 첫 비교 카드 뒤에 (#281) ──────────────────────────────────────────
 
+# (작은 제목, 글). 칸마다 한 문장이고, 버튼이 하는 말은 적지 않는다 (#354)
 NEXT_NO_CHANNEL = (
-    "이 서버는 아직 소식을 올릴 채널이 없어요."
-    " 서버 관리 권한이 있는 분이 고르면 소식이 올라와요"
+    "소식 채널",
+    "서버 관리 권한이 있는 분이 채널을 고르면 그때부터 소식이 올라와요",
 )
 NEXT_SCHEDULER = (
-    "DM의 스케줄러에서 내 모든 캐릭터의 남은 일일·주간·보스를 한 화면으로 볼 수 있어요."
-    " 알림을 켜면 매일 챙겨 드려요"
+    "스케줄러",
+    "내 모든 캐릭터의 남은 일일·주간·보스를 모아 보고, 매일 알림도 받을 수 있어요",
 )
 NEXT_SETTINGS = (
-    "대표 캐릭터, 알림, 참여는 내 설정에서 바꿔요."
-    " 아무나 우클릭하고 앱에서 `메이트 설정`을 골라도 열려요"
+    "내 설정",
+    "대표 캐릭터, 알림, 참여를 바꾸는 곳이고, 아무나 우클릭한 뒤 앱의 `메이트 설정`으로도 열려요",
 )
 
 # ── 내 설정 (#111, #122) ──────────────────────────────────────────────────────────
 
 ME = "내 설정"
 ME_MENU = "메이트 설정"  # 유저 우클릭 메뉴
-ME_BACK = "뒤로"
 ME_ON = "켜짐"
 ME_OFF = "꺼짐"
 
@@ -263,7 +263,6 @@ ME_KEY_INVALID = "다시 등록 필요"
 ME_KEY_NONE = "미등록"
 ME_KEY_STATE = "상태"
 ME_KEY_REGISTERED = "등록"
-ME_KEY_REGISTER = "API 키 등록"
 ME_KEY_CHANGE = "키 바꾸기"
 ME_KEY_DELETE = "키 삭제"
 ME_KEY_DELETE_TITLE = "키를 삭제할까요?"
@@ -313,7 +312,6 @@ COMPARE_RANK = "전체 순위"
 COMPARE_RANK_TITLE = "{field} 전체 순위"
 COMPARE_RANK_PREVIOUS = "이전"
 COMPARE_RANK_NEXT = "다음"
-COMPARE_RANK_BACK = "돌아가기"
 
 # ── /비교: 강화 운 (#117) ───────────────────────────────────────────────────
 
@@ -394,8 +392,6 @@ SCHEDULER_REFRESH = "새로고침"
 SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
 SCHEDULER_MAINTENANCE = COMPARE_MAINTENANCE
 SCHEDULER_STALE = "{time} 기준 · 지금 값이 아니에요"
-SCHEDULER_MISSING = "{who} 지금 불러올 수 없어요"
-SCHEDULER_MISSING_MANY = "{name} 외 {count}개는"
 SCHEDULER_EMPTY = (
     "아직 보여 줄 것이 없어요\n"
     "게임의 메이플 스케줄러에 일일·주간·보스를 등록하면 여기에 나와요"
@@ -404,7 +400,6 @@ SCHEDULER_START_TITLE = "스케줄러를 시작해요"
 SCHEDULER_START = (
     "API 키를 한 번 등록하면 캐릭터를 자동으로 가져오고, 매일 남은 것을 챙겨 드려요"
 )
-SCHEDULER_START_KEY = "API 키 등록"
 SCHEDULER_FETCHED = "캐릭터 {count}개를 가져왔어요"
 SCHEDULER_SETTINGS = "설정"
 SCHEDULER_BACK = "스케줄러로"
@@ -425,6 +420,9 @@ MISSING_FEW_TRIES = "{who}은 10성 이상 강화가 5번보다 적어 빠졌어
 MISSING_LUCK_OFF = "{who}은 강화 운에 나오지 않아요"
 MISSING_UNAVAILABLE = "{who} 기록은 지금 불러올 수 없어요"
 MISSING_REST = "외 {count}명은 지금 비교할 수 없어요"
+# 내 캐릭터가 나오는 화면에서(스케줄러, 내 캐릭터 전투력). who = "별사탕은", "별사탕 외 2개는"
+MISSING_CHARACTER = "{who} 지금 불러올 수 없어요"
+MISSING_CHARACTERS = "{name} 외 {count}개는"
 
 # ── 소식의 제목 ─────────────────────────────────────────────────────────────
 
@@ -501,6 +499,8 @@ DAILY_POWER_BRIEF = "전투력 {who}을 역전"  # 한 줄에 두 명인 카드�
 # 카드를 못 그렸을 때와, 여러 명인 날 메이플 업적이나 전투력 역전을 이룬 사람의 한 줄 (#348)
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
+# 위 한 줄씩이 석 줄을 넘을 때의 마지막 줄 (#354)
+DAILY_ALSO = "역전이나 업적은 모두 {count}명이에요"
 
 # ── 새 친구 환영 (#175) ─────────────────────────────────────────────────────
 
