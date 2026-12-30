@@ -8,7 +8,6 @@ from datetime import datetime
 
 import discord
 
-from ..bot import texts
 from ..bot.status import Missing
 from ..dependencies import Deps
 from ..metrics.service import Item
@@ -59,17 +58,6 @@ class Context:
         challengers = not self.note and self.world is Realm.CHALLENGERS
         stale = self.stale is not None
         return {"challengers": challengers, "note": self.note, "stale": stale}
-
-    @property
-    def badge(self) -> str | None:
-        """제목 줄이 없는 카드(레벨)의 맨 아래 표시."""
-        marks = [self.world.value] if self.world is Realm.CHALLENGERS else []
-        if at := self.stale:
-            time = f"{at:%H:%M}"
-            marks.append(
-                texts.COMPARE_STALE.format(month=at.month, day=at.day, time=time)
-            )
-        return " · ".join(marks) or None
 
 
 @dataclass(frozen=True)

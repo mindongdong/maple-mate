@@ -95,7 +95,8 @@ async def test_two_participants_stand_side_by_side(server, drawn, me):
     drawn.seen.clear()
     await _press(server, me, "mm:compare:level:main", opened_by=me)
     assert drawn.names == ["캐릭2", "캐릭1"]
-    assert drawn.color("캐릭1") == {ACCENT} and drawn.color("캐릭2") == {NAME}
+    assert drawn.color("별명1") == {ACCENT} and drawn.color("별명2") == {NAME}
+    assert drawn.mine == {f"별명{me}"}
 
 
 async def test_field_buttons_are_the_same_as_with_three(server):
@@ -142,8 +143,8 @@ async def test_versus_posts_a_card_of_the_two(server, drawn):
     level = await _press(server, 7, "mm:pair:level:main:7.6", opened_by=7)
     assert level.steps == ["defer", "edit"]
     assert drawn.names == ["캐릭7", "캐릭6"]
-    assert drawn.color("캐릭6") == drawn.color("캐릭7") == {NAME}
-    assert any(word.endswith("· 6위") for word in drawn.words)
+    assert drawn.color("별명6") == drawn.color("별명7") == {NAME}
+    assert "6위" in drawn.words and drawn.mine == {"별명7"}
 
 
 @pytest.mark.parametrize(("me", "other"), [(1, 5), (5, 1)])

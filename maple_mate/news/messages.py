@@ -224,9 +224,10 @@ def day_word(days: int) -> str:
 
 def format_gap(gap: float) -> str:
     """격차 표기 — 0.1레벨보다 작으면 소수 둘째 자리까지, 그보다 작으면 말로."""
+    gap += 1e-9  # 288.95 - 288.85 는 0.0999… 다. 같은 차이는 같은 글이 된다
     if gap < 0.005:
         return "거의 동률"
-    text = f"{gap:.1f}" if gap >= 0.1 else f"{gap:.2f}"
+    text = f"{gap:.1f}" if round(gap, 2) >= 0.1 else f"{gap:.2f}"
     return f"{text.removesuffix('.0')}레벨"
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from maple_mate.bot.canvas import ACCENT, MUTED
+from maple_mate.bot.canvas import ACCENT, LINE, MUTED, TEXT
 from maple_mate.bot.solo_card import render_solo
 
 from .card_helpers import PICTURE, opened, painted, text_boxes, texts
@@ -69,3 +69,16 @@ def test_the_tries_are_written_under_the_value(monkeypatch):
     assert sub[0] == value[0] and value[1] < sub[1] < 316
     assert sub[2:] == (20, MUTED)
     assert opened(card).height / 2 == 340  # 카드 높이는 그대로다
+
+
+def test_the_level_has_an_exp_bar(monkeypatch):
+    drawn = texts(monkeypatch)
+    card = opened(render_solo("단풍이", "민지", "Lv.286", title="레벨", exp=0.75))
+    place = {value: (x, y, size, color) for value, x, y, size, color in drawn}
+    level, percent = place["Lv.286"], place["75%"]
+    assert level[2] == 56 and level[1] == percent[1] < 260
+    assert percent[2:] == (24, TEXT)
+    below = (400, 255, 756, 275)
+    assert painted(card, TEXT, below) == pytest.approx((400, 260, 625, 270), abs=1)
+    assert painted(card, LINE, below)[2] == pytest.approx(700, abs=1)
+    assert painted(card, ACCENT) is None and card.height / 2 == 340

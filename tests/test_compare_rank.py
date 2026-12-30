@@ -222,7 +222,7 @@ async def test_level_first_page(server, cards):
     [(stands, cells, _)] = cards
     assert stands[1].value == "Lv.289 65%"
     assert cells[0].value == "Lv.288 60%"
-    subs = ["1위와 0.3레벨 차", "", "1위와 0.7레벨 차"]
+    subs = ["1위와 0.4레벨 차", "", "1위와 0.7레벨 차"]
     assert [stand.sub for stand in stands] == subs
 
 

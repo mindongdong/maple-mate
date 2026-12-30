@@ -5,8 +5,8 @@ export const SHOTS = {
     alt: '핑크빈이 1위, 돌의정령이 2위, 주황버섯이 3위로 시상대에 선 전투력 비교 카드',
   },
   level: {
-    file: 'level.png', width: 1560, height: 840,
-    alt: '주황버섯, 돌의정령, 핑크빈이 레벨 순서로 선 카드',
+    file: 'level.png', width: 1560, height: 1012,
+    alt: '주황버섯, 돌의정령, 핑크빈이 레벨 순서로 서고 아래에 경험치 막대가 있는 카드',
   },
   item: {
     file: 'item.png', width: 1560, height: 560,
