@@ -567,6 +567,8 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
         text = texts.ME_JOIN_PAUSED
         dead = state is KeyState.INVALID
         items.insert(0, again_button() if dead else start_button())
+    if deps.config.game_achievements:
+        text = f"{text}\n{texts.ME_JOIN_ACHIEVEMENT}"
     for item in items:
         item.row = 1
     return _screen(make_embed(description=text), [*switches, *items])

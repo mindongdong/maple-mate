@@ -10,6 +10,7 @@ from maple_mate.bot.canvas import (
     LINE,
     MUTED,
     NAME,
+    SCALE,
     SIZE_BODY,
     SIZE_HERO,
     SIZE_NAME,
@@ -155,6 +156,32 @@ def test_what_still_does_not_fit_has_dots(monkeypatch):
     assert "피격 시 5% 확률로 …" in drawn
     [second] = [value for value in drawn if value.startswith("오래된")]
     assert second.endswith("…")
+
+
+@pytest.mark.parametrize(
+    ("line", "head", "number"),
+    [
+        ("모든 스킬의 MP 소모 -15%", "모든 스킬의 ", " -15%"),
+        ("HP 회복 아이템 및 회복 스킬 효율 30%", "HP 회복 아이", " 30%"),
+        ("알 수 없는 아주 긴 이름의 새 잠재능력 : +1,200", "알 수 없는 ", " +1,200"),
+        ("공격 시 20% 확률로 적의 방어력을 무시 +30%", "공격 시 20% 확률로", "…"),
+    ],
+)
+def test_a_long_option_keeps_its_number(monkeypatch, line, head, number):
+    """`확률로` 가 든 문장은 끝의 숫자만으로 뜻이 통하지 않아 앞부터 적는다."""
+    boxes = text_boxes(monkeypatch)
+    render_item_detail("모자", [_cell(detail=Detail((line,), (line,)))])
+    both = [(value, box) for value, box, _ in boxes if value.startswith(head)]
+    assert len(both) == 2
+    for value, (left, _, right, _) in both:
+        assert "…" in value and value.endswith(number)
+        assert right - left <= 238 * SCALE
+
+
+def test_an_option_that_fits_is_left_alone(monkeypatch):
+    lines = ("보공 40%", "방무 40%", "크뎀 8%", "9레벨당 STR 2", "쿨감 2초")
+    detail = Detail(lines[:3], lines[3:])
+    assert {*lines} <= {*_values(_words(monkeypatch, _cell(detail=detail)))}
 
 
 @pytest.mark.parametrize(

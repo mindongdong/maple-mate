@@ -18,6 +18,7 @@ from maple_mate.compare.ids import gear_key
 from maple_mate.news import broadcast, enhance, messages
 from maple_mate.news.daily import Feat
 from maple_mate.news.enhance import FeatKind, Rolls
+from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.news.messages import (
     Enhanced,
     Message,
@@ -816,7 +817,10 @@ async def test_power_overtake_with_other_records():
     assert alone.lines == ("함께 축하해 주세요!",)
     two = await _daily(_passed("s"), _person("하늘"))
     assert two.title == "친구 2명이 새 기록을 세웠어요"
-    assert two.lines == ("민지, 하늘 님을 함께 축하해 주세요!",)
+    assert two.lines == (
+        "민지, 하늘 님을 함께 축하해 주세요!",
+        "민지 님 전투력으로 서준 님을 역전",
+    )
     # 비교하기는 전투력 역전이 든 날에만 전투력 화면을 연다
     assert alone.compare == two.compare == "mm:compare:power:main"
     assert (await _daily(_person("하늘"))).compare == "mm:compare:level:main"
@@ -864,6 +868,69 @@ async def test_power_overtake_names_are_only_letters():
     assert "{who}" in message.title and "@everyone" not in message.title
     for text in (message.title, message.lines[0]):
         assert r"\*\*{name}\*\* \<@1>" in text
+
+
+# ── 여러 명인 날의 업적과 역전 (#348) ───────────────────────────────────────
+
+SLIME, FIRST = "카오스 가디언 엔젤 슬라임 1인 격파", "익스트림 최초의 대적자 1인 격파"
+
+
+def _achiever(name="민지", *feats: str, more=()) -> Person:
+    """feats = 카드에 적는 업적. more = 그 밖의 (종류, 값)."""
+    ids = {item.feat: item.id for item in ACHIEVEMENTS}
+    others = _busy(name, *more).feats
+    games = [Feat(Realm.MAIN, name, "game", id=ids[feat]) for feat in feats]
+    return replace(_busy(name), feats=[*others, *games])
+
+
+@pytest.mark.parametrize("people", [3, 6, 10])
+async def test_the_words_say_what_the_card_may_cut(people):
+    friends = {"s": ("아주아주긴별명을가진서준", "캐릭s"), "d": ("예린", "캐릭d")}
+    named = [
+        _achiever("민지", SLIME),
+        _achiever("하늘", FIRST, more=[("level", 288)]),
+        _passed("s", "d", name="지우", more=[("level", 285)], friends=friends),
+        *(_person(f"친구{i}") for i in range(people - 3)),
+    ]
+    message = await _daily(*named)
+    assert len(message.files) == 1
+    assert message.lines[0].startswith("민지, 하늘, 지우")
+    assert message.lines[1:] == (  # 레벨과 기록은 카드에만 있다
+        f"민지 님 {SLIME}",
+        f"하늘 님 {FIRST}",
+        "지우 님 전투력으로 아주아주긴별명을가진서준 님 외 1명을 역전",
+    )
+
+
+@pytest.mark.parametrize(
+    ("achieved", "rest"), [(5, ()), (6, ("외 1명",)), (20, ("외 15명",))]
+)
+async def test_at_most_five_people_are_told_in_words(achieved, rest):
+    named = [_person("먼저")] + [_achiever(f"친구{i}", SLIME) for i in range(achieved)]
+    message = await _daily(*named)
+    assert message.lines[1:] == (*(f"친구{i} 님 {SLIME}" for i in range(5)), *rest)
+
+
+async def test_records_do_not_push_an_achievement_out_of_the_words():
+    """카드에는 세 가지까지라 `외 1건` 이 된 업적도 글에는 있다."""
+    named = _achiever("민지", SLIME, more=_MANY), _person("하늘")
+    assert (await _daily(*named)).lines[1:] == (f"민지 님 {SLIME}",)
+
+
+async def test_the_words_of_a_day_with_spilled_news():
+    """상한을 넘친 소식이 든 날에는 이름 뒤를 콜론으로 가른다. 한 사람이면 카드가 한 줄 전부를 쓴다."""
+    busy = _achiever("민지", SLIME, more=[("star", 22)])
+    two = await _daily(busy, _busy("하늘", ("star", 22)))
+    assert two.lines == ("민지, 하늘 님의 소식이에요", f"민지 님: {SLIME}")
+    assert (await _daily(busy)).lines == ("모두의 모험을 응원할게요",)
+
+
+async def test_names_in_those_words_are_only_letters():
+    friends = {"s": ("**서준** <@1>", "캐릭s")}
+    rough = _passed("s", name="{feats} @everyone", friends=friends)
+    line = (await _daily(rough, _person("하늘"))).lines[1]
+    assert "@everyone" not in line and "{feats}" in line
+    assert r"\*\*서준\*\* \<@1> 님을 역전" in line
 
 
 # ── 강화 소식 (#125) ────────────────────────────────────────────────────────

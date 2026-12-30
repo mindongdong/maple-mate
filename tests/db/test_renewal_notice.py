@@ -7,13 +7,17 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 
+from maple_mate.bot import texts
 from maple_mate.news import service
 from maple_mate.news.service import Place
 from maple_mate.nexon.client import KST
+from maple_mate.notification import service as notification
 from maple_mate.onboarding import renewal_notice as notice
+from maple_mate.settings import server as settings
 
-from ..test_settings_server import Channel
+from ..test_settings_server import GUILD_ID, Channel, Pick, make_guild
 from .helpers import alembic, bot, fetch, insert
 
 pytestmark = pytest.mark.db
@@ -41,6 +45,8 @@ class Server:
         me = SimpleNamespace(joined_at=datetime(2026, 7, 1, tzinfo=KST))
         self.guild = SimpleNamespace(id=1, me=me, unavailable=False)
         self.channel.guild = self.guild
+        self.guilds = [self.guild]
+        self.is_ready = lambda: True
         self.get_guild = {1: self.guild}.get
         self.get_channel = {100: self.channel}.get
         insert(
@@ -82,6 +88,58 @@ def test_the_first_start_is_kept_through_restarts_and_the_send(user_db, noon):
     notice._here = notice._Process()  # 다시 켜도, 다시 배포해도
     bot(user_db, again)
     assert server.channel.tried == 1
+
+
+def test_a_server_without_news_gets_no_menu(user_db, noon):
+    """소식을 끈 서버의 공지 채널에는 메뉴 없이 올린다. 채널을 다시 고르면 표시가 남아도 그대로다 (#348)."""
+    server = Server(user_db)
+
+    async def go(sf):
+        await notification.set_alert_channel(sf, 1, notification.KIND_NOTICE, 100)
+        await service.disable_channel(sf, 1)
+        await notice.start(_deps(sf))
+        await notice.run(server, _deps(sf))
+
+    bot(user_db, go)
+    [message] = server.channel.sent
+    text = message["embed"].description
+    assert texts.RENEWAL_NO_NEWS not in text and texts.SERVER_PICK_AGAIN not in text
+    labels = [getattr(item, "label", None) for item in message["view"].children]
+    assert labels == ["참여하기", "내 설정", "사용법"]
+
+    async def again(sf):
+        await service.enable_channel(sf, 1, 100)
+        assert await notice._quiet_guilds(sf) == {1}
+        async with sf() as session:
+            await session.execute(
+                sa.text("DELETE FROM notice_state WHERE category = 'renewal_notice'")
+            )
+            await session.commit()
+        notice._here = notice._Process()
+        await notice.start(_deps(sf))
+        await notice.run(server, _deps(sf))
+
+    bot(user_db, again)
+    assert texts.RENEWAL_SWITCHES[True] in server.channel.sent[1]["embed"].description
+
+
+@pytest.mark.parametrize("picked", [True, False])
+def test_a_late_quiet_keeps_the_channel_picked_since(user_db, picked):
+    """남아 있던 안내의 `소식 없이 쓰기`. 그 사이 고른 채널은 켜진 채고 표시도 생기지 않는다 (#348)."""
+
+    async def go(sf):
+        if picked:
+            await service.enable_channel(sf, GUILD_ID, 100)
+        click = Pick(
+            make_guild(Channel(100)), custom_id=settings.QUIET_ID, ephemeral=True
+        )
+        click.client.deps.session_factory = sf
+        await settings.handle_component(click)
+        assert click.log
+        return await service.enabled_channels(sf), await notice._quiet_guilds(sf)
+
+    left = ([(GUILD_ID, 100)], set()) if picked else ([], {GUILD_ID})
+    assert bot(user_db, go) == left
 
 
 def test_two_bots_at_once_send_one(user_db, noon, monkeypatch):

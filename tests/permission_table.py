@@ -45,6 +45,7 @@ class Button:
     sample: str = ""  # 눌러 볼 때 id 뒤에 붙일 값
     values: tuple[str, ...] = ()  # 메뉴에서 고르거나 입력창에 넣을 값
     before: tuple[str, ...] = ()  # 바뀌는 것이 보이도록 먼저 눌러 둘 버튼
+    stopped: bool = False  # 소식이 올라가지 않는 서버(참여자만 보던 서버)에서 눌러 본다
     public: str = ""  # 모두에게 보이는 글을 올려도 되는 이유. 비면 답은 본인만 본다
     edits: str = ""  # 남이 연 메시지를 고쳐도 되는 이유. 비면 그 메시지는 그대로다
     members: bool = False  # 답에 이 서버 참여자의 이름이 나온다
@@ -131,7 +132,7 @@ BUTTONS = [
         "mm:me:alert:resume", ANYONE, BOTH, (_BLOCK,)
     ),
     Button("mm:me:join", ANYONE, SERVER),
-    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN,)),
+    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN, "news_pending")),
     Button("mm:me:join:luck:off", ANYONE, SERVER, (_JOIN,)),
     Button(
         "mm:me:join:luck:on",
@@ -183,18 +184,19 @@ BUTTONS = [
     # 서버 설정
     Button("mm:server:home", MANAGER, SERVER),
     Button(
-        "mm:server:quiet",
+        "mm:server:quiet",  # 소식이 올라가는 서버에서는 아무것도 바꾸지 않는다(#348)
         MANAGER,
         SERVER,
         (_CHANNELS, "news_state", "news_pending", "notice_state"),
+        stopped=True,
     ),
     Button(  # 소식이 꺼져 있던 서버에서 고른다. 켜진 채널을 바꾸면 채널에 올리는 글은 없다
         "mm:server:news",
         MANAGER,
         SERVER,
-        (_CHANNELS, "notice_state"),
+        (_CHANNELS, "news_state", "news_pending", "notice_state"),
         values=(f"{NEW_CHANNEL}",),
-        before=("mm:server:quiet",),
+        stopped=True,
         public="새로 켠 소식 채널에 참여자를 한 번 알린다(#286)",
         members=True,
     ),

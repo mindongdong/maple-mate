@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from enum import IntEnum
 
-from sqlalchemy import and_, case, delete, func, select, update
+from sqlalchemy import Delete, and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -42,7 +42,7 @@ from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
 from . import enhance, game_achievements, rolls
-from .daily import HOUR, JUDGED, KINDS, LISTED, Feat
+from .daily import GAME, HOUR, JUDGED, KINDS, LISTED, Feat
 from .models import (
     FIRST_PAIR_KEY,
     GRAPH_KEY,
@@ -104,6 +104,22 @@ async def get_member(
         return await session.get(NewsMember, (guild_id, user_id))
 
 
+# 소식 스위치 → 끄면 버리는 일일 소식의 줄
+_LINES_OF = {
+    "enhance_news": (enhance.FeatKind.STAR.value, enhance.FeatKind.LEGEND.value),
+    "destroy_news": (enhance.FeatKind.DESTROY.value,),
+    "achievement_news": (GAME,),
+}
+
+
+def _drop_lines(guild_id: int, user_id: int) -> Delete:
+    """이 서버의 다음 일일 소식에서 그 사람의 줄을 지운다. 뺀 캐릭터의 줄도 든다."""
+    mine = select(UserCharacter.ocid).where(UserCharacter.discord_user_id == user_id)
+    return delete(NewsPending).where(
+        NewsPending.guild_id == guild_id, NewsPending.ocid.in_(mine)
+    )
+
+
 async def set_history_news(
     session_factory: SessionFactory,
     guild_id: int,
@@ -112,7 +128,15 @@ async def set_history_news(
 ) -> None:
     """강화(`enhance_news`), 파괴(`destroy_news`), 업적(`achievement_news`) 소식과 강화 운(`luck_shown`)을
     이 서버에서 켜고 끈다. 참여하지 않았으면 그대로다.
+
+    끈 소식의 아직 올리지 않은 줄은 버린다. 10시 전에 다시 켜도 그 전에 잡힌 것은 올라오지 않는다(#348).
     """
+    off = [
+        kind
+        for key, kinds in _LINES_OF.items()
+        if values.get(key) is False
+        for kind in kinds
+    ]
     async with session_factory() as session:
         await session.execute(
             update(NewsMember)
@@ -121,6 +145,9 @@ async def set_history_news(
             )
             .values(**values)
         )
+        if off:
+            lines = _drop_lines(guild_id, user_id).where(NewsPending.kind.in_(off))
+            await session.execute(lines)
         await session.commit()
 
 
@@ -142,13 +169,14 @@ async def join(
 
 
 async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) -> None:
-    """참여 취소. 비교 기억은 다음 확인의 `prune` 이 지운다."""
+    """참여 취소. 아직 올리지 않은 일일 소식의 줄도 버린다. 비교 기억은 다음 확인의 `prune` 이 지운다."""
     async with session_factory() as session:
         await session.execute(
             delete(NewsMember).where(
                 NewsMember.guild_id == guild_id, NewsMember.discord_user_id == user_id
             )
         )
+        await session.execute(_drop_lines(guild_id, user_id))
         await session.commit()
     await _forget_if_silent(session_factory, guild_id)
 

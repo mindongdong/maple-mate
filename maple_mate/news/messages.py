@@ -704,6 +704,24 @@ async def _achievement_day(
     )
 
 
+def _long(person: Person) -> Person:
+    """카드에서 잘릴 수 있는 일만 남긴 사람 — 메이플 업적과 전투력 역전."""
+    feats = [feat for feat in person.feats if feat.kind in (GAME, POWER_OVERTAKE)]
+    return replace(person, feats=feats)
+
+
+def _told(people: Sequence[Person], *, spilled: bool) -> list[str]:
+    """한 사람에 한 줄. 넘치면 '외 N명'."""
+    form = texts.DAILY_SPILLED_LINE if spilled else texts.DAILY_LINE
+    lines = [
+        form.format(name=safe_name(person.name), feats=person.line())
+        for person in people[:_MAX_DAILY_NAMES]
+    ]
+    if (rest := len(people) - _MAX_DAILY_NAMES) > 0:
+        lines.append(texts.DAILY_REST.format(count=rest))
+    return lines
+
+
 async def build_daily(
     nexon: NexonClient,
     realm: Realm,
@@ -763,13 +781,9 @@ async def build_daily(
     card = await _daily_card(nexon, realm, people, rows=spilled, motion=motion)
     lines = [second]
     if card is None and (len(people) > 1 or spilled):
-        form = texts.DAILY_SPILLED_LINE if spilled else texts.DAILY_LINE
-        lines = [
-            form.format(name=name, feats=person.line())
-            for name, person in list(zip(names, people, strict=True))[:_MAX_DAILY_NAMES]
-        ]
-        if rest > 0:
-            lines.append(texts.DAILY_REST.format(count=rest))
+        lines = _told(people, spilled=spilled)
+    elif len(people) > 1:  # 여럿이 선 카드는 긴 글의 끝을 줄인다
+        lines += _told([p for p in map(_long, people) if p.feats], spilled=spilled)
     elif card is None and len(top.feats) > 1:
         lines.insert(0, top.line())
     elif card is None and achieved:

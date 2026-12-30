@@ -21,6 +21,7 @@ from ..bot import texts
 from ..bot.embeds import make_embed
 from ..dependencies import Deps
 from ..news import service as news
+from ..news.models import NEWS_OFF_KEY
 from ..news.service import Place, SessionFactory
 from ..nexon.client import KST
 from ..notification.models import NoticeState
@@ -106,6 +107,8 @@ async def run(bot: discord.Client, deps: Deps) -> None:
 
 
 async def _check(bot: discord.Client, deps: Deps, now: datetime) -> None:
+    if not bot.is_ready():  # 서버가 아직 안 보인다
+        return
     sf, on = deps.session_factory, deps.config.renewal_notice
     opened = await _opened(sf)
     if opened is None:
@@ -124,13 +127,18 @@ async def _check(bot: discord.Client, deps: Deps, now: datetime) -> None:
         return
     if time.monotonic() - _here.started < HOLD or now.hour not in HOURS:
         return
-    targets = await _targets(bot, deps, opened)
-    if not targets:  # 디스코드 장애로 모두 안 보일 수 있다. 닫지 않고 다시 본다
+    if hidden := sum(guild.unavailable for guild in bot.guilds):
+        # 지금 올리고 닫으면 안 보이는 서버는 받지 못한다
+        log.warning("리뉴얼 안내: 서버 %d곳이 안 보여 다음 확인으로 미룸", hidden)
         return
+    targets = await _targets(bot, deps, opened)
+    if not targets:  # 올릴 곳이 없으면 닫지 않고 다시 본다
+        return
+    quiet = await _quiet_guilds(sf)
     mine = await _close(sf, _SENT)
     _here.closed = True
     if mine:
-        await _send(bot, targets, achievements=deps.config.game_achievements)
+        await _send(bot, targets, quiet, achievements=deps.config.game_achievements)
 
 
 async def _targets(bot: discord.Client, deps: Deps, opened: datetime) -> _Targets:
@@ -146,10 +154,23 @@ async def _targets(bot: discord.Client, deps: Deps, opened: datetime) -> _Target
     return found
 
 
+async def _quiet_guilds(session_factory: SessionFactory) -> set[int]:
+    """`소식 없이 쓰기`를 고른 서버. 채널을 다시 고른 서버에도 표시가 남아 있다(#273)."""
+    async with session_factory() as session:
+        marks = await session.scalars(
+            select(NoticeState.category).where(
+                NoticeState.category.startswith(NEWS_OFF_KEY)
+            )
+        )
+        return {int(mark.removeprefix(NEWS_OFF_KEY)) for mark in marks}
+
+
 # ── 올리기 ──────────────────────────────────────────────────────────────────
 
 
-async def _send(bot: discord.Client, targets: _Targets, *, achievements: bool) -> None:
+async def _send(
+    bot: discord.Client, targets: _Targets, quiet: set[int], *, achievements: bool
+) -> None:
     """서버마다 한 곳에 한 장. 한 서버씩 쉬어 가며 올리고, 실패한 서버에 다시 올리지 않는다."""
     log.info("리뉴얼 안내: 서버 %d곳에 올리기 시작", len(targets))
     sent = 0
@@ -157,7 +178,7 @@ async def _send(bot: discord.Client, targets: _Targets, *, achievements: bool) -
         if turn:
             await asyncio.sleep(PACE)
         try:
-            if await _post(bot, places, achievements=achievements):
+            if await _post(bot, places, guild.id in quiet, achievements=achievements):
                 sent += 1
             else:
                 log.warning("리뉴얼 안내를 올릴 채널이 없음 (guild=%s)", guild.id)
@@ -167,16 +188,22 @@ async def _send(bot: discord.Client, targets: _Targets, *, achievements: bool) -
 
 
 async def _post(
-    bot: discord.Client, places: list[tuple[Place, int]], *, achievements: bool
+    bot: discord.Client,
+    places: list[tuple[Place, int]],
+    quiet: bool,
+    *,
+    achievements: bool,
 ) -> bool:
     """쓸 수 있는 첫 채널에 올린다. 채널이 없거나 권한이 없을 때만 다음으로 간다."""
-    private = any(place is Place.PRIVATE for place, _ in places)
+    kinds = {place for place, _ in places}
+    private = Place.PRIVATE in kinds
+    quiet = quiet and Place.NEWS not in kinds  # 채널을 다시 골랐으면 뜻이 없다
     for place, channel_id in places:
         try:
             channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
             if not _writable(channel):
                 continue
-            await channel.send(**_message(place, private, achievements))
+            await channel.send(**_message(place, private, achievements, quiet))
             return True
         except (discord.Forbidden, discord.NotFound) as exc:
             log.debug("리뉴얼 안내가 거절됨 (channel=%s): %s", channel_id, exc)
@@ -190,22 +217,27 @@ def _writable(channel: discord.abc.GuildChannel | discord.Thread) -> bool:
     return not missing_permissions(channel, channel.guild.me, needed)
 
 
-def _message(place: Place, private: bool, achievements: bool) -> dict:
-    """소식이 올라가는 채널이 아니면 채널 메뉴를 함께 단다."""
+def _message(
+    place: Place, private: bool, achievements: bool, quiet: bool = False
+) -> dict:
+    """소식이 올라가는 채널이 아니면 채널 메뉴를 함께 단다. 소식 없이 쓰는 서버(quiet)에는 권하지 않는다."""
     running = place is Place.NEWS
-    if running:
+    if quiet:
+        last = None
+    elif running:
         last = texts.RENEWAL_SWITCHES[achievements]
     else:
         last = texts.SERVER_PICK_AGAIN if private else texts.RENEWAL_NO_NEWS
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
-    if not running:
+    asking = not running and not quiet
+    if asking:
         view.add_item(news_select())
     view.add_item(start_button(texts.START_JOIN))
     view.add_item(settings_button())
     view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL))
     embed = make_embed(
         texts.RENEWAL_TITLE,
-        f"{texts.RENEWAL}\n{last}",
-        footer=None if running else texts.WELCOME_MANAGER_ONLY,
+        f"{texts.RENEWAL}\n{last}" if last else texts.RENEWAL,
+        footer=texts.WELCOME_MANAGER_ONLY if asking else None,
     )
     return {"embed": embed, "view": view}

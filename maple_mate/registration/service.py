@@ -54,6 +54,7 @@ from ..notification.models import (
     UserDmBlock,
     UserNotification,
 )
+from ..notification.service import lock_marks
 from ..scheduler.models import ALERTED_KEY, UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from . import legacy
@@ -488,6 +489,7 @@ async def delete_user(
         NewsMember.discord_user_id == discord_user_id
     )
     async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
         had_key = profile is not None and profile.api_key_encrypted is not None
         await _forget_history(session, cipher, discord_user_id)

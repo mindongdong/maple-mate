@@ -354,6 +354,15 @@ def _wants_alerts(discord_user_id: int) -> ColumnElement[bool]:
     )
 
 
+async def lock_marks(session: AsyncSession, discord_user_id: int) -> None:
+    """이 유저의 못 보냄 표시를 적는 일과 키 삭제를 한 번에 하나만 하게 한다. 커밋하면 풀린다 (#348).
+
+    트랜잭션에서 가장 먼저 부른다. 다른 행을 잠근 뒤에 부르면 교착이 날 수 있다.
+    """
+    user = literal(discord_user_id, BigInteger)
+    await session.execute(select(func.pg_advisory_xact_lock(user)))
+
+
 async def block_dm(session_factory: SessionFactory, discord_user_id: int) -> None:
     """정기 알림을 멈춘다. 이미 멈췄으면 처음 시각이 남는다.
 
@@ -363,6 +372,7 @@ async def block_dm(session_factory: SessionFactory, discord_user_id: int) -> Non
         _wants_alerts(discord_user_id)
     )
     async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
         await session.execute(
             pg_insert(UserDmBlock)
             .from_select(["discord_user_id"], who)
@@ -403,6 +413,7 @@ async def mark_apart(session_factory: SessionFactory, discord_user_id: int) -> N
         _wants_alerts(discord_user_id)
     )
     async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
         await session.execute(
             pg_insert(NoticeState)
             .from_select(["category"], who)

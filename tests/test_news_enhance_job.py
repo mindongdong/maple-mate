@@ -1110,6 +1110,21 @@ async def test_an_overtake_first_means_no_line_and_no_call(hats, logged):
     assert not [m for m in logged.messages if m.startswith("하나뿐")]
 
 
+@pytest.mark.parametrize("what", ["파괴", "레전드리"])
+async def test_only_a_success_is_judged(hats, logged, what):
+    """파괴와 레전드리가 맨 앞이면 하나뿐인지 묻지 않는다."""
+    hats.nexon.logs["starforce"].clear()
+    if what == "파괴":
+        hats.star(1, 21, 0, what, at=AT, item=HAT)
+    else:
+        hats.legend(1, at=AT, item=HAT)
+    await hats.run(NIGHT + QUARTER)
+    [(title, said)] = news_in(hats.sent[9][0])
+    assert what in title and "이것뿐" not in said
+    assert not hats.nexon.calls["gear", "o1"]
+    assert not [m for m in logged.messages if m.startswith("하나뿐")]
+
+
 @pytest.mark.parametrize("trouble", ["느림", "오류"])
 async def test_trouble_with_the_line_does_not_stop_the_news(
     hats, logged, monkeypatch, trouble

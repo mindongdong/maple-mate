@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import random
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maple_mate.bot.dm import Delivery
 from maple_mate.news import broadcast, daily
 from maple_mate.news import service as news
 from maple_mate.notification import dm, scheduler
 from maple_mate.notification import service as notification
+from maple_mate.registration import legacy
 from maple_mate.registration import service as registration
 from maple_mate.scheduler import service as reminders
 
@@ -446,6 +451,108 @@ def test_deleting_the_key_forgets_the_stop(user_db):
     register_key(user_db, ME, "new")
     subscribe(user_db, ME)
     assert _receivers(user_db)[2] == [ME]
+
+
+# ── 삭제와 겹친 알림 (#348) ─────────────────────────────────────────────────
+
+WAITING = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+_FAIL = (notification.mark_apart, notification.block_dm)
+
+
+async def _until_blocked(sf, *tasks: asyncio.Task) -> None:
+    """모두 끝났거나 잠금을 기다릴 때까지."""
+    async with asyncio.timeout(5), sf() as session:
+        while (left := sum(not task.done() for task in tasks)) and left > (
+            await session.scalar(sa.text(WAITING))
+        ):
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["처음", "이미 적힘"])
+def test_an_alert_that_fails_while_deleting_leaves_nothing(
+    user_db, monkeypatch, marked
+):
+    """삭제가 모두 지우고 커밋하기 직전에 알림이 실패했다."""
+    user = 1_234_567_890_123_456_789  # 디스코드 ID 의 크기
+    _alerts_on(user_db, user, FRIEND)
+    if marked:
+        for fail in _FAIL:
+            bot(user_db, lambda sf, f=fail: f(sf, user))
+    forget, late = legacy.delete_user, []
+
+    async def go(sf):
+        async def last_step(session, user_id):
+            await forget(session, user_id)
+            late.extend(asyncio.create_task(fail(sf, user)) for fail in _FAIL)
+            await _until_blocked(sf, *late)
+            assert not any(task.done() for task in late)
+            for fail in _FAIL:  # 다른 사람의 알림은 기다리지 않는다
+                await asyncio.wait_for(fail(sf, FRIEND), 5)
+
+        monkeypatch.setattr(legacy, "delete_user", last_step)
+        await registration.delete_user(sf, CIPHER, user)
+        await asyncio.gather(*late)
+        assert len(late) == 2
+        assert await registration.has_saved_data(sf, user) is False
+
+    bot(user_db, go)
+    assert _marks(user_db) == [FRIEND] and fetch(user_db, BLOCKS) == [(FRIEND,)]
+
+
+@pytest.mark.parametrize("fail", _FAIL, ids=lambda f: f.__name__)
+def test_deleting_waits_for_an_alert_being_written(user_db, fail):
+    """알림이 먼저 적고 있으면 삭제가 기다렸다가 그것까지 지운다."""
+    _alerts_on(user_db, ME)
+
+    async def go(sf):
+        written, finish = asyncio.Event(), asyncio.Event()
+
+        class Slow(AsyncSession):
+            async def commit(self):
+                written.set()
+                await finish.wait()
+                await super().commit()
+
+        slow = async_sessionmaker(sf.kw["bind"], class_=Slow)
+        marking = asyncio.create_task(fail(slow, ME))
+        await asyncio.wait_for(written.wait(), 5)
+        deleting = asyncio.create_task(registration.delete_user(sf, CIPHER, ME))
+        await _until_blocked(sf, deleting)
+        assert not deleting.done()
+        finish.set()
+        await asyncio.gather(marking, deleting)
+        assert await registration.has_saved_data(sf, ME) is False
+
+    bot(user_db, go)
+    assert _marks(user_db) == [] and fetch(user_db, BLOCKS) == []
+
+
+def test_deleting_and_alerts_at_once_never_deadlock(user_db):
+    """교착이면 Postgres 가 한쪽을 오류로 끊어 gather 가 실패한다."""
+
+    async def go(sf):
+        for _ in range(30):
+            for user in (ME, FRIEND):
+                await reminders.turn_on(sf, user)
+                for kind in ("notice", "sunday"):
+                    await notification.subscribe_dm(sf, user, kind)
+            jobs = [
+                work(sf, user)
+                for user in (ME, FRIEND)
+                for work in (
+                    *_FAIL,
+                    notification.clear_apart,
+                    lambda sf, user: registration.delete_user(sf, CIPHER, user),
+                    notification.unblock_dm,
+                    *_FAIL,
+                )
+            ]
+            random.shuffle(jobs)
+            await asyncio.wait_for(asyncio.gather(*jobs), 10)
+            for user in (ME, FRIEND):
+                assert await registration.has_saved_data(sf, user) is False
+
+    bot(user_db, go)
 
 
 def test_the_reminder_stops_and_does_not_ask_nexon(alerts):  # noqa: F811

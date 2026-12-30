@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from ..character.item_summary import Detail, Note
@@ -118,8 +119,19 @@ def _draw_options(
     color = GRADE_COLORS.get(grade, MUTED)
     c.text(x, y, grade, SIZE_TITLE, color, bold=True, anchor="lm")
     for i, line in enumerate(lines, 1):
-        shown = c.fit(line, SIZE_TITLE, False, _COLUMN_WIDTH)
+        shown = _fit_option(c, line)
         c.text(x, y + i * _STEP, shown, SIZE_TITLE, TEXT, anchor="lm")
+
+
+def _fit_option(c: Canvas, line: str) -> str:
+    """넘치면 말줄임표. 숫자로 끝나는 줄은 앞말을 줄이고 숫자를 남긴다. 확률 문장은 앞부터 읽어야 해 끝을 줄인다."""
+    line = c.printable(line)
+    words, _, number = line.rpartition(" ")
+    fits = c.width(line, SIZE_TITLE, False) <= _COLUMN_WIDTH
+    if fits or "확률로" in line or not re.search(r"\d(%|초)?$", number):
+        return c.fit(line, SIZE_TITLE, False, _COLUMN_WIDTH)
+    room = _COLUMN_WIDTH - c.width(f" {number}", SIZE_TITLE, False)
+    return f"{c.fit(words, SIZE_TITLE, False, room)} {number}"
 
 
 def _draw_note(c: Canvas, label: str, note: Note, y: float) -> None:

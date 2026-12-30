@@ -88,9 +88,10 @@ async def main() -> None:
         ("소식이 올라가는 서버, 업적 소식을 닫았을 때", Place.NEWS, False, False),
         ("참여자만 보던 서버", Place.PRIVATE, True, True),
         ("소식 채널이 없는 서버", Place.NOTICE, False, True),
+        ("소식 없이 쓰기를 고른 서버", Place.NOTICE, False, True, True),
     )
     gap, widths = 32, (620, 390)
-    sheet = Canvas(sum(widths) + gap * 3, 2000, IMG_BG)
+    sheet = Canvas(sum(widths) + gap * 3, 2400, IMG_BG)
     y = gap
     for title, *kind in kinds:
         images = [draw(_message(*kind), w) for w in widths]
