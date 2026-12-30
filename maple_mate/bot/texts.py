@@ -71,6 +71,7 @@ START_CONSENT_PARTS = (
 START_CONSENT_ACHIEVEMENT = (
     "메이플 업적",
     "내 메이플 계정에서 보스 첫 격파와 1인 격파, 해방 같은 업적을 새로 이루면 알려요\n"
+    "업적 소식을 켠 친구 중 몇 번째인지도 함께 알려요\n"
     "전에 이룬 것은 올리지 않고, 업적 소식은 내 설정에서 끌 수 있어요",
 )
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
@@ -521,3 +522,20 @@ NEWS_ADDITIONAL = "\u00a0·\u00a0에디셔널"
 NEWS_LINE_TRIES = "\u00a0·\u00a0{tries}"
 NEWS_GEAR = "내 것과 비교"
 NEWS_COMPARE = "비교하기"
+
+# ── 메이플 업적 소식 (#310). said = "하드 세렌 1인 격파에 성공했어요", feat = "하드 스우 1인 격파" ──
+
+NEWS_GAME = "{name} 님이 {said}"
+# 넥슨에 하루 이틀 늦게 들어와도 맞는 말만 쓴다
+NEWS_GAME_CHEERS = (
+    "멋지게 해냈어요. 축하해요!",
+    "기다리던 순간이 왔어요. 축하해요!",
+    "함께 축하해 주세요!",
+)
+# 카드의 칸과 글. 인원수는 적지 않는다. 채널 인원보다 적으면 누가 껐는지 짐작하게 된다
+NEWS_GAME_AMONG = "업적 소식을 켠 친구 중"
+NEWS_GAME_PLACES = ("가장 먼저", "두 번째로", "세 번째로")
+NEWS_GAME_PLACE = f"{NEWS_GAME_AMONG} {{place}} 해냈어요"
+NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
+NEWS_GAME_LABEL = "업적"  # 여러 건일 때의 굵은 이름
+DAILY_GAME = "{name} 님 {feat}!"

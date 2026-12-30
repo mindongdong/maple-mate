@@ -18,6 +18,13 @@ from itertools import batched
 import discord
 
 from ..bot import texts
+from ..bot.achievement_card import (
+    MAX_TOGETHER,
+    Winner,
+    render_achievement,
+    render_achievement_day,
+    render_achievement_together,
+)
 from ..bot.canvas import Canvas, load_character
 from ..bot.daily_card import FRIEND, MAX_STARS, Deed, Star, render_daily
 from ..bot.embeds import append_source, format_footer, make_embed
@@ -36,8 +43,9 @@ from ..compare.ids import compare_id, gear_id
 from ..nexon.client import NexonClient
 from ..registration.realm import Realm, realm_title
 from . import enhance
-from .daily import INSTANT, KINDS, POWER_OVERTAKE, Feat
+from .daily import GAME, INSTANT, KINDS, POWER_OVERTAKE, Feat
 from .enhance import FeatKind
+from .game_achievements import BY_ID, Achievement
 from .rules import Entry, Event, Kind, ranking
 from .service import Current
 
@@ -250,6 +258,54 @@ class Enhanced:
         return random.choice(_ENHANCE_CHEERS[self.feat.kind])
 
 
+@dataclass(frozen=True)
+class Achiever:
+    """메이플 업적을 이룬 한 사람. 업적은 계정의 것이라 글에는 별명만 쓴다."""
+
+    name: str  # 서버 별명
+    character: str  # 카드에 설 대표 캐릭터
+    ocid: str
+    image_url: str | None = None  # 카드에 설 때만 채운다
+
+
+@dataclass(frozen=True)
+class Achieved:
+    """한 서버에 올릴 메이플 업적 하나 (#310). 같은 확인에서 함께 이룬 친구는 people 에 모은다."""
+
+    item: Achievement
+    realm: Realm
+    people: tuple[Achiever, ...]
+    place: int = 0  # 업적 소식을 켠 친구 중 몇 번째인지. 말하지 않으면 0
+
+    @property
+    def names(self) -> str:
+        return ", ".join(safe_name(person.name) for person in self.people)
+
+    @property
+    def title(self) -> str:
+        return texts.NEWS_GAME.format(name=self.names, said=self.item.said)
+
+    @property
+    def place_word(self) -> str:
+        return texts.NEWS_GAME_PLACES[self.place - 1] if self.place else ""
+
+    @property
+    def second(self) -> str:
+        if self.place:
+            return texts.NEWS_GAME_PLACE.format(place=self.place_word)
+        return random.choice(texts.NEWS_GAME_CHEERS)
+
+    @property
+    def line(self) -> str:
+        line = texts.NEWS_ENHANCE_LINE.format(name=self.names, item=self.item.feat)
+        return f"**{texts.NEWS_GAME_LABEL}** {line}"
+
+
+def _game_name(item: Achievement) -> str:
+    """게임 안의 이름. 카드를 그리지 못했을 때만 글에 넣는다."""
+    return texts.NEWS_GAME_NAME.format(name=safe_name(item.name))
+
+
 def day_word(days: int) -> str:
     return _DAY_WORDS.get(days, f"{days}일")
 
@@ -394,6 +450,34 @@ async def _enhance_card(
     return await _render(render_success, star, feat.star, badge=badge, motion=motion)
 
 
+async def _winner(
+    nexon: NexonClient, name: str, character: str, image_url: str | None
+) -> Winner:
+    poses = (_STAND_CHEER, _WINNER_JUMP)
+    images = await asyncio.gather(
+        *(pose_image(nexon, image_url, *pose) for pose in poses)
+    )
+    return Winner(name, character, *images)
+
+
+async def _achieved_card(
+    nexon: NexonClient, top: Achieved, *, motion: bool
+) -> bytes | None:
+    winners = await asyncio.gather(
+        *(
+            _winner(nexon, person.name, person.character, person.image_url)
+            for person in top.people[:MAX_TOGETHER]
+        )
+    )
+    said = (top.item.what, top.item.how, top.item.name)
+    marks = {"badge": _badge(top.realm), "motion": motion}
+    if len(winners) > 1:
+        return await _render(render_achievement_together, winners, *said, **marks)
+    return await _render(
+        render_achievement, *winners, *said, place=top.place_word, **marks
+    )
+
+
 def _file_name(realm: Realm, card: bytes) -> str:
     """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
     kind = "gif" if card.startswith(b"GIF") else "png"
@@ -406,7 +490,7 @@ def _files(realm: Realm, card: bytes | None) -> tuple[tuple[str, bytes], ...]:
 
 async def build_message(
     nexon: NexonClient,
-    events: Sequence[Event | Enhanced],
+    events: Sequence[Event | Enhanced | Achieved],
     scene: Scene,
     *,
     overnight: bool,
@@ -417,8 +501,8 @@ async def build_message(
     escaped = {o: safe_name(n) for o, n in scene.names.items()}
     top = events[0]
 
-    def line(event: Event | Enhanced) -> str:
-        if isinstance(event, Enhanced):
+    def line(event: Event | Enhanced | Achieved) -> str:
+        if isinstance(event, Enhanced | Achieved):
             return event.line
         return f"**{_LABELS[event.kind]}** {headline(event, escaped)}"
 
@@ -431,6 +515,8 @@ async def build_message(
         if isinstance(top, Enhanced):
             title = top.title
             lines = [top.item, top.second]
+        elif isinstance(top, Achieved):
+            title, lines = top.title, [top.second]
         else:
             title = headline(top, escaped)
             lines = [_body(top, scene)]
@@ -442,6 +528,11 @@ async def build_message(
     if isinstance(top, Enhanced):
         card = await _enhance_card(nexon, top, motion=motion)
         compare = compare_id("luck", None)
+    elif isinstance(top, Achieved):
+        card = await _achieved_card(nexon, top, motion=motion)
+        compare = compare_id("power", scene.realm)
+        if card is None and title == top.title:
+            lines.insert(0, _game_name(top.item))
     else:
         card = await _event_card(nexon, top, scene, motion=motion)
         compare = compare_id("level", scene.realm)
@@ -498,6 +589,20 @@ class Person:
             done.append(texts.DAILY_FEATS_REST.format(count=rest))
         return " · ".join(done)
 
+    @property
+    def achievements(self) -> list[Achievement]:
+        return [BY_ID[feat.id] for feat in self.feats if feat.kind == GAME]
+
+    def split(self) -> tuple[list[Deed], int]:
+        """나란히 선 카드의 한 일. 칸이 좁아 업적은 `하드 스우` 와 `1인 격파` 두 줄로 나눈다."""
+        halves = {item.feat: (item.what, item.how) for item in self.achievements}
+        shown, more = self.deeds(drawn=True)
+        lines: list[Deed] = []
+        for deed in shown:
+            half = halves.get(deed.text)
+            lines += [Deed(text) for text in half] if half else [deed]
+        return lines, more
+
     def _deed(self, feat: Feat, drawn: bool) -> Deed:
         if feat.kind in _RACES:
             who = _who(feat, FRIEND)
@@ -507,6 +612,8 @@ class Person:
                 self._friend(feat, drawn),
                 brief=texts.DAILY_POWER_BRIEF.format(who=who) if passed else "",
             )
+        if feat.kind == GAME:
+            return Deed(BY_ID[feat.id].feat)
         return Deed(
             _FEATS[feat.kind](feat.value),
             reached=feat.kind in KINDS,
@@ -536,6 +643,11 @@ async def _daily_card(
     rows: bool,
     motion: bool,
 ) -> bytes | None:
+    kinds = {feat.kind for feat in people[0].feats}
+    # 전투력 역전은 상대 이름부터 줄이는 일일 소식 카드가 그린다
+    alone = len(people) == 1 and not rows
+    if alone and GAME in kinds and POWER_OVERTAKE not in kinds:
+        return await _achievement_day(nexon, realm, people[0], motion=motion)
     shown = people[:MAX_STARS]
     # 네 명부터와 얼굴 줄은 움직이지 않는다
     moves = motion and not rows and len(shown) <= 3
@@ -549,7 +661,8 @@ async def _daily_card(
     )
     stars = []
     for person, images in zip(shown, batched(pictures, len(poses)), strict=True):
-        deeds, more = person.deeds(drawn=True)
+        apart = 1 < len(shown) <= MAX_TOGETHER and not rows
+        deeds, more = person.split() if apart else person.deeds(drawn=True)
         stars.append(Star(person.name, person.nickname, deeds, *images, more=more))
     return await _render(
         render_daily,
@@ -558,6 +671,21 @@ async def _daily_card(
         badge=_badge(realm),
         rows=rows,
         motion=motion,
+    )
+
+
+async def _achievement_day(
+    nexon: NexonClient, realm: Realm, person: Person, *, motion: bool
+) -> bytes | None:
+    """한 사람뿐이고 메이플 업적이 있는 날의 카드. 게임 안의 이름도 적는다."""
+    winner = await _winner(nexon, person.name, person.nickname, person.image_url)
+    deeds, more = person.deeds(drawn=True)
+    names = {item.feat: item.name for item in person.achievements}
+    feats = [(str(deed), names.get(str(deed), "")) for deed in deeds]
+    rest = texts.DAILY_FEATS_REST.format(count=more) if more else ""
+    badge = _badge(realm)
+    return await _render(
+        render_achievement_day, winner, feats, rest=rest, badge=badge, motion=motion
     )
 
 
@@ -580,6 +708,8 @@ async def build_daily(
     spilled = not kinds.isdisjoint(INSTANT)
     # 한 사람이 전투력 역전 하나만 이룬 날 (#285)
     overtook = len(people) == 1 and kinds == {POWER_OVERTAKE}
+    # 한 사람이 메이플 업적 하나만 이룬 날 (#310)
+    achieved = top.achievements[0] if len(people) == 1 and kinds == {GAME} else None
     if spilled:
         title = texts.DAILY_SPILLED.format(count=len(people))
     elif len(people) > 1:
@@ -590,6 +720,8 @@ async def build_daily(
         title = texts.DAILY_POWER_OVERTAKE.format(
             name=names[0], who=top.who(top.feats[0])
         )
+    elif achieved:
+        title = texts.DAILY_GAME.format(name=names[0], feat=achieved.feat)
     else:
         title = texts.DAILY_ONE.format(name=names[0], feat=top.line())
 
@@ -606,6 +738,8 @@ async def build_daily(
         other, _ = top.friends[top.feats[0].others[0]]
         cheer = random.choice(texts.DAILY_POWER_CHEERS)
         second = cheer.format(other=safe_name(other))
+    elif achieved:
+        second = random.choice(texts.NEWS_GAME_CHEERS)
     else:
         second = random.choice(
             texts.DAILY_SPILLED_CHEERS if spilled else texts.DAILY_CHEERS
@@ -623,12 +757,15 @@ async def build_daily(
             lines.append(texts.DAILY_REST.format(count=rest))
     elif card is None and len(top.feats) > 1:
         lines.insert(0, top.line())
+    elif card is None and achieved:
+        lines.insert(0, _game_name(achieved))
 
+    field = "power" if POWER_OVERTAKE in kinds or kinds == {GAME} else "level"
     return Message(
         realm_title(title, realm),
         tuple(lines),
         now,
         _files(realm, card),
-        compare_id("power" if POWER_OVERTAKE in kinds else "level", realm),
+        compare_id(field, realm),
         silent=True,
     )

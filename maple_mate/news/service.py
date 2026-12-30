@@ -41,7 +41,7 @@ from ..registration.realm import Realm
 from ..registration.service import Target, fetch_each, get_my_character_targets
 from ..union.service import union_latest
 from . import enhance, game_achievements, rolls
-from .daily import HOUR, INSTANT, JUDGED, KINDS, Feat
+from .daily import HOUR, JUDGED, KINDS, LISTED, Feat
 from .models import (
     FIRST_PAIR_KEY,
     GRAPH_KEY,
@@ -476,7 +476,7 @@ async def save_daily(
     """오늘의 판정을 한 트랜잭션으로 저장한다 — 최고값, 서버마다 보낼 줄, 오늘 표시.
 
     keep 에 없는 캐릭터의 최고값은 지운다(참여 취소, 대표 변경, 키 무효). 돌아오면 첫 확인이다.
-    그제까지 보내지 못한 줄은 버린다. 넘친 소식(#128)은 일어난 다음 날의 줄이라 하루 더 둔다.
+    그제까지 보내지 못한 줄은 버린다. 넘친 소식(#128)과 메이플 업적(#310)은 일어난 다음 날의 줄이라 하루 더 둔다.
     """
     yesterday = datetime.combine(now.date() - timedelta(days=1), time(), now.tzinfo)
     best = pg_insert(NewsBest)
@@ -551,11 +551,19 @@ async def take_pending(session_factory: SessionFactory, guild_id: int) -> list[F
         ).all()
         await session.commit()
     return [
-        Feat(Realm(realm), ocid, kind, detail["value"], tuple(detail.get("others", ())))
+        Feat(
+            Realm(realm),
+            ocid,
+            kind,
+            detail["value"],
+            tuple(detail.get("others", ())),
+            detail.get("id", ""),
+        )
         for realm, ocid, kind, detail in rows
-        if kind in JUDGED + INSTANT
+        if kind in LISTED
         and isinstance(detail.get("value"), int)
         and isinstance(detail.get("others", []), list)
+        and isinstance(detail.get("id", ""), str)
     ]
 
 
@@ -584,14 +592,15 @@ async def take_card(
 async def add_overflow(
     session_factory: SessionFactory, guild_id: int, feats: Sequence[Feat], now: datetime
 ) -> None:
-    """상한을 넘친 소식을 다음 일일 소식의 줄로 남긴다. 한 사람의 같은 종류도 모두 남긴다."""
+    """상한을 넘친 소식과 메이플 업적(#310)을 다음 일일 소식의 줄로 남긴다. 한 사람의 같은 종류도 모두 남긴다."""
     rows = [
         {
             "guild_id": guild_id,
             "realm": feat.realm.value,
             "ocid": feat.ocid,
             "kind": feat.kind,
-            "detail": {"value": feat.value, "others": feat.others},
+            "detail": {"value": feat.value, "others": feat.others}
+            | ({"id": feat.id} if feat.id else {}),
             "created_at": now,
         }
         for feat in feats

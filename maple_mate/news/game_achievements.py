@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _GRADES = {"노멀", "레어", "에픽", "유니크", "레전드리"}
+# 이 말로 적힌 업적은 혼자 해낸 일이다. 같은 확인에서 이룬 친구와 한 카드에 세우지 않는다
+_ALONE = "1인 격파"
 _FIELDS = {"name", "what", "how", "said", "grade"}
 # 한 사람이 한 번의 확인에서 이만큼의 묶음을 새로 이룬 것으로 나오면 기준이 틀렸던 것으로 본다.
 # 한 메시지에 담는 소식 수(5)보다 하나 많다.
@@ -33,6 +35,15 @@ class Achievement:
     def instant(self) -> bool:
         """이룬 직후 카드로 올리는지. 아니면 일일 소식이다."""
         return self.grade == "레전드리"
+
+    @property
+    def alone(self) -> bool:
+        return self.how == _ALONE
+
+    @property
+    def feat(self) -> str:
+        """하드 세렌 1인 격파"""
+        return f"{self.what} {self.how}"
 
 
 def to_id(name: str) -> str:
@@ -123,3 +134,4 @@ def compare(saved: Saved, data: object) -> tuple[list[Achievement], Saved] | Non
 
 
 ACHIEVEMENTS = load(Path(__file__).with_name("game_achievements.toml"))
+BY_ID = {item.id: item for item in ACHIEVEMENTS}
