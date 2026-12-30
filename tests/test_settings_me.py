@@ -713,11 +713,19 @@ async def test_the_scheduler_alert_needs_a_key(mine):
 # ── 참여 ────────────────────────────────────────────────────────────────────
 
 
+# 동의 화면을 보지 않고 전부터 참여한 사람도 켜기 전에 읽는다
+TOLD = (
+    "업적 소식을 켜면 새로 이룬 메이플 업적과, 켠 친구 중 몇 번째인지가 채널에 올라와요."
+    " 몇 번째인지는 전에 이룬 것도 세요"
+)
+
+
 async def test_enhancement_and_destruction_news_are_separate(mine):
     clicked = await press(mine, me.JOIN_ID)
     assert clicked.text == (
         "이 서버의 비교와 소식에 참여하고 있어요\n"
-        "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요"
+        "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요\n"
+        f"{TOLD}"
     )
     assert clicked.buttons == {
         "강화 운 켜짐": "mm:me:join:luck:off",
@@ -760,7 +768,7 @@ async def test_closed_achievement_news_have_no_switch(mine, value):
     """`GAME_ACHIEVEMENTS=0`. 앞서 띄운 버튼을 눌러도 바뀌지 않고 지금 칸이 나온다."""
     clicked = await press(mine, f"mm:me:join:achievement:{value}", achievements=False)
     assert mine.calls == [] and "참여 취소" in clicked.buttons
-    assert not any("업적" in label for label in clicked.buttons)
+    assert not any("업적" in said for said in (*clicked.buttons, clicked.text))
 
 
 @pytest.mark.parametrize("key", [KeyInfo(KeyState.READY), NO_KEY, DEAD_KEY])
@@ -791,7 +799,7 @@ async def test_leaving_and_joining_again(mine):
 async def test_a_participant_without_a_key_is_told_why_they_are_missing(mine):
     mine.key = NO_KEY
     clicked = await press(mine, me.JOIN_ID)
-    assert clicked.text == texts.ME_JOIN_PAUSED
+    assert clicked.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}"
     assert "시작하기" in clicked.buttons and "참여 취소" in clicked.buttons
 
 
@@ -799,7 +807,7 @@ async def test_a_dead_key_leads_to_registering_it_again(mine):
     """키가 무효면 어느 칸이든 같은 글과 버튼이 나온다(#109)."""
     mine.key = DEAD_KEY
     joined = await press(mine, me.JOIN_ID)
-    assert joined.text == texts.ME_JOIN_PAUSED
+    assert joined.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}"
     assert joined.buttons["키 다시 등록"] == "mm:start:key"
     alert = await press(mine, "mm:me:alert:sch:on")
     mine.characters = []

@@ -277,6 +277,15 @@ def test_grades_alone_do_not_link(log):
     assert log.count(log.rows[-1:]) is None
 
 
+def test_two_rolls_without_words_do_not_link_by_grade(log):
+    """레전드리의 앞 기록까지는 이어지지만, 그 앞은 등급만 같고 옵션의 글이 없다."""
+    log.item().roll(up=True).rolls(3).roll(up=True)
+    for row, side in ((log.rows[2], "after"), (log.rows[3], "before")):
+        options = row[f"{side}_potential_option"]
+        row[f"{side}_potential_option"] = [{"grade": o["grade"]} for o in options]
+    assert log.count() is None
+
+
 @pytest.mark.parametrize(
     "changed", [{"item_equipment_part": "무기"}, {"item_level": 200}]
 )

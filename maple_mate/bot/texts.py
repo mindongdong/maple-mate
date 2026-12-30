@@ -242,6 +242,11 @@ ME_JOIN_PAUSED = (
     "쓸 수 있는 API 키가 없어 지금은 비교와 소식에 나오지 않아요."
     " 키를 등록하면 참여가 그대로 돌아와요"
 )
+# 업적이 적힌 동의 화면을 보지 않고 참여한 사람도 켜기 전에 읽는다. 업적 소식을 닫으면 나오지 않는다 (#348)
+ME_JOIN_ACHIEVEMENT = (
+    "업적 소식을 켜면 새로 이룬 메이플 업적과, 켠 친구 중 몇 번째인지가 채널에 올라와요."
+    " 몇 번째인지는 전에 이룬 것도 세요"
+)
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
 ME_JOIN_SWITCHES = {
     "luck": "강화 운",
@@ -492,7 +497,7 @@ DAILY_POWER_CHEERS = (
 )
 DAILY_POWER = "전투력으로 {who}을 역전"
 DAILY_POWER_BRIEF = "전투력 {who}을 역전"  # 한 줄에 두 명인 카드의 좁은 칸
-# 카드를 못 그렸을 때의 한 줄
+# 카드를 못 그렸을 때와, 여러 명인 날 메이플 업적이나 전투력 역전을 이룬 사람의 한 줄 (#348)
 DAILY_LINE = "{name} 님 {feats}"
 DAILY_REST = "외 {count}명"
 
@@ -520,7 +525,7 @@ DAILY_SPILLED_CHEERS = (
     "다음 소식도 기대할게요",
     "오늘도 신나는 하루가 될 거예요",
 )
-# 카드를 못 그렸을 때의 한 줄. 상대의 이름이 이어져 콜론으로 가른다
+# 위 `DAILY_LINE` 의 자리에 쓰는 한 줄. 상대의 이름이 이어져 콜론으로 가른다
 DAILY_SPILLED_LINE = "{name} 님: {feats}"
 DAILY_WHO = "{name} 님"
 DAILY_WHO_MORE = "{name} 님 외 {count}명"

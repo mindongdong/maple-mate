@@ -132,7 +132,7 @@ BUTTONS = [
         "mm:me:alert:resume", ANYONE, BOTH, (_BLOCK,)
     ),
     Button("mm:me:join", ANYONE, SERVER),
-    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN,)),
+    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN, "news_pending")),
     Button("mm:me:join:luck:off", ANYONE, SERVER, (_JOIN,)),
     Button(
         "mm:me:join:luck:on",

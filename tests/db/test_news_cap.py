@@ -149,6 +149,55 @@ def test_the_other_side_of_a_line_leaves_with_the_key(user_db):
     ]
 
 
+KINDS = ("star", "legend", "destroy", "overtake", "level", "game")
+
+
+@pytest.mark.parametrize(
+    ("change", "gone"),
+    [
+        ({"enhance_news": False}, {"star", "legend"}),
+        ({"destroy_news": False}, {"destroy"}),
+        ({"achievement_news": False}, {"game"}),
+        ({"luck_shown": False}, set()),
+        ({"enhance_news": True, "achievement_news": True}, set()),
+        (None, {*KINDS}),  # 참여 취소
+    ],
+)
+def test_what_i_switch_off_takes_only_my_lines_here(user_db, change, gone):
+    """대표가 아닌 캐릭터와 뺀 캐릭터의 줄도 함께 지운다 (#348)."""
+    for user, ocid in ((ME, "me"), (FRIEND, "friend")):
+        add_profile(user_db, user)
+        add_characters(user_db, user, ocid)
+        join(user_db, (GUILD, user), (OTHER_GUILD, user))
+    add_characters(user_db, ME, "alt")
+    add_characters(user_db, ME, "out", excluded=True)
+    insert(  # 채널이 없으면 취소할 때 서버의 줄을 모두 버린다
+        user_db,
+        "channel_settings",
+        [{"guild_id": GUILD, "channel_id": GUILD, "news_alert": True}],
+    )
+    ocids = ("me", "alt", "out", "friend")
+    lines = {
+        (guild, ocid, kind)
+        for guild in (GUILD, OTHER_GUILD)
+        for ocid in ocids
+        for kind in KINDS
+    }
+
+    async def work(sf):
+        for guild in (GUILD, OTHER_GUILD):
+            feats = [Feat(Realm.MAIN, o, kind) for o in ocids for kind in KINDS]
+            await service.add_overflow(sf, guild, feats, ELEVEN)
+        if change is None:
+            await service.leave(sf, GUILD, ME)
+        else:
+            await service.set_history_news(sf, GUILD, ME, **change)
+
+    bot(user_db, work)
+    left = set(fetch(user_db, "SELECT guild_id, ocid, kind FROM news_pending"))
+    assert lines - left == {(GUILD, o, kind) for o in ocids[:3] for kind in gone}
+
+
 # ── 잡 ──────────────────────────────────────────────────────────────────────
 
 
@@ -306,3 +355,28 @@ def test_nothing_goes_out_after_a_change_of_mind(town, how):
     bot(town.url, change)
     assert town.run(ELEVEN.replace(hour=10) + DAY) == []
     assert fetch(town.url, PENDING) == []
+
+
+@pytest.mark.parametrize("how", ["껐다 켰다", "취소하고 다시 참여했다"])
+def test_coming_back_before_ten_does_not_bring_back_what_was_caught(
+    town, monkeypatch, how
+):
+    """전에 이룬 것은 올리지 않는다고 동의 화면에 적혀 있다 (#348)."""
+    config = SimpleNamespace(card_motion=True, game_achievements=True)
+    monkeypatch.setitem(globals(), "CONFIG", config)
+    feats = [Feat(Realm.MAIN, f"o{user}", "game", id="꿈깨") for user in (ME, FRIEND)]
+
+    async def change(sf):
+        for user in (ME, FRIEND):
+            await service.set_history_news(sf, GUILD, user, achievement_news=True)
+        await service.add_overflow(sf, GUILD, feats, ELEVEN)
+        if how == "껐다 켰다":
+            for on in (False, True):
+                await service.set_history_news(sf, GUILD, FRIEND, achievement_news=on)
+        else:
+            await service.leave(sf, GUILD, FRIEND)
+            await service.join(sf, GUILD, FRIEND, achievements=True)
+
+    bot(town.url, change)
+    [daily] = town.run(ELEVEN.replace(hour=10) + DAY)
+    assert daily.startswith(f"별명{ME} 님 ") and f"별명{FRIEND}" not in daily
