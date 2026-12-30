@@ -65,6 +65,8 @@ class GuildWelcome(Base):
 FIRST_PAIR_KEY = "first-pair:"
 # 뒤에 서버 ID 가 붙는다. 값은 주간 경험치 그래프를 마지막으로 끝낸 주의 월요일이고, 껐으면 앞에 `off` (#269)
 GRAPH_KEY = "exp-graph:"
+# 뒤에 서버 ID 가 붙고, 행이 있으면 관리자가 소식을 껐다. 채널을 고르라고 다시 권하지 않는다(#273)
+NEWS_OFF_KEY = "news-off:"
 
 
 class NewsState(Base):

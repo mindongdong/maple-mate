@@ -49,6 +49,7 @@ class Mine:
         )
         self.saved = True
         self.stopped = False
+        self.unset = False  # 참여자가 있는데 소식 채널을 고른 적이 없는 서버
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈춘 서버
         self.dm_stopped = False  # DM 이 막혀 알림이 멈춘 사람
         self.calls: list[tuple] = []
@@ -92,6 +93,10 @@ class Mine:
         async def is_stopped(sf, guild_id):
             return self.closed
 
+        async def channel_unset(sf, guild_id):
+            return self.unset
+
+        monkeypatch.setattr(news, "channel_unset", channel_unset)
         monkeypatch.setattr(news, "needs_channel", needs_channel)
         monkeypatch.setattr(news, "is_stopped", is_stopped)
         read(notification, "dm_stopped", lambda kw: self.dm_stopped)
@@ -291,6 +296,16 @@ async def test_only_managers_see_the_server_settings(mine):
     assert manager.buttons["서버 설정"] == "mm:server:home"
     assert manager.button("서버 설정").row == 1
     assert texts.SERVER_PICK_AGAIN in manager.text
+
+
+async def test_only_managers_are_told_that_no_channel_is_picked(mine):
+    line = "소식을 올릴 채널을 아직 고르지 않았어요. 채널을 고르면 친구들의 소식이 올라와요"
+    assert line not in (await press(mine, me.HOME_ID, manager=True)).text
+    mine.unset = True
+    assert line not in (await press(mine, me.HOME_ID)).text
+    manager = await press(mine, me.HOME_ID, manager=True)
+    assert manager.text.endswith(f"\n\n{line}")
+    assert manager.buttons["서버 설정"] == "mm:server:home"
 
 
 # ── 본인만, 누른 사람 기준 ──────────────────────────────────────────────────

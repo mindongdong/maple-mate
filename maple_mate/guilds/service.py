@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..news.models import (
     FIRST_PAIR_KEY,
     GRAPH_KEY,
+    NEWS_OFF_KEY,
     GuildWelcome,
     NewsCardDay,
     NewsMember,
@@ -128,7 +129,8 @@ async def forget(
                     delete(table).where(table.guild_id == guild_id)
                 )
                 deleted += result.rowcount
-            marks = [f"{key}{guild_id}" for key in (FIRST_PAIR_KEY, GRAPH_KEY)]
+            keys = (FIRST_PAIR_KEY, GRAPH_KEY, NEWS_OFF_KEY)
+            marks = [f"{key}{guild_id}" for key in keys]
             result = await session.execute(
                 delete(NoticeState).where(NoticeState.category.in_(marks))
             )

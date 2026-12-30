@@ -196,6 +196,8 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
             text = f"{text}\n\n{texts.SERVER_PICK_AGAIN}"
         if await news.is_stopped(sf, guild_id):
             text = f"{text}\n\n{texts.NEWS_STOPPED}"
+        if await news.channel_unset(sf, guild_id):
+            text = f"{text}\n\n{texts.SERVER_NEWS_UNSET}"
         server = _grey(texts.SERVER, SERVER_ID)
         server.row = 1
         buttons.append(server)

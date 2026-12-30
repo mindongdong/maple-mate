@@ -1,8 +1,9 @@
-"""멈춘 이유를 다음에 쓸 때 관리자나 본인에게만 (#131) — `/비교` 뒤, 내 설정, 서버 설정, 봇 DM."""
+"""멈춘 이유와 아직 고르지 않은 채널을 관리자나 본인에게만 (#131, #273) — `/비교` 뒤, 내 설정, 서버 설정, 봇 DM."""
 # ruff: noqa: F811  (다른 파일의 픽스처를 쓴다)
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -18,7 +19,7 @@ from maple_mate.notification import dm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.settings import me, notices
 
-from .compare_helpers import Click, custom_ids, forget_limits
+from .compare_helpers import GUILD_ID, Click, custom_ids, forget_limits
 from .test_scheduler_home import (  # noqa: F401
     ALERT,
     REFRESH,
@@ -44,6 +45,11 @@ from .test_settings_server import (  # noqa: F401
 NEWS_STOPPED = "소식 채널에 글을 쓸 수 없어 소식을 멈췄어요"
 ALERT_STOPPED = "DM을 보낼 수 없어 알림을 멈췄어요"
 PICK = {"소식 채널 고르기": "mm:server:home"}
+UNSET = (
+    "소식을 올릴 채널을 아직 고르지 않았어요. 채널을 고르면 친구들의 소식이 올라와요"
+)
+PRIVATE = "참여자만 보던 방식이 없어져 소식이 멈췄어요. 소식을 올릴 채널을 골라 주세요"
+MENU = {"메뉴": "mm:server:news", "소식 없이 쓰기": "mm:server:quiet"}
 RESUME = {"알림 다시 켜기": "mm:me:alert:resume"}
 
 
@@ -70,8 +76,10 @@ async def _compare(server, user_id=1, *, manager=False) -> list[tuple[str, dict]
     assert click.steps[:3] == ["send", "followup", "delete"]
     after = [kwargs for _, kwargs in click.log[3:]]
     assert all(kwargs["ephemeral"] is True for kwargs in after)
-    assert all(k["embed"].color == discord.Color.red() for k in after)
-    assert all(k["embed"].thumbnail.url == Mate.STUCK.value for k in after)
+    for embed in (k["embed"] for k in after):
+        stopped = embed.description != UNSET  # 고르지 않은 것은 오류가 아니다
+        assert (embed.color == discord.Color.red()) == stopped
+        assert embed.thumbnail.url == (Mate.STUCK if stopped else Mate.HELLO).value
     return [(k["embed"].description, custom_ids(k)) for k in after]
 
 
@@ -93,6 +101,102 @@ async def test_a_manager_is_told_once_a_day(server, clock):
     assert len(notices._told) == 1  # 지난 날의 것은 남기지 않는다
     server.closed, clock.day = False, 30
     assert await _compare(server, 1, manager=True) == []
+
+
+async def test_a_manager_can_pick_a_channel_right_there(server, clock):
+    server.fill(2)
+    server.unset = True
+    assert await _compare(server, 1) == []
+    assert await _compare(server, 1, manager=True) == [(UNSET, MENU)]
+    assert await _compare(server, 1, manager=True) == []
+    assert await _compare(server, 2, manager=True) == [(UNSET, MENU)]
+    clock.day = 29
+    assert await _compare(server, 1, manager=True) == [(UNSET, MENU)]
+    server.unset, clock.day = False, 30  # 누가 채널을 고르거나 소식 없이 쓰기로 했다
+    assert await _compare(server, 1, manager=True) == []
+
+
+async def test_a_manager_without_a_key_can_pick_too(server, clock):
+    server.fill(2)
+    server.unset = True
+    forget_limits()
+    click = Click(server, 99, manager=True)
+    await commands.handle_compare(server.deps, click)
+    [guide, told] = [k for name, k in click.log if name in ("edit", "followup")]
+    assert custom_ids(guide) == {"시작하기": "mm:start:open"}
+    assert told["ephemeral"] is True and custom_ids(told) == MENU
+
+
+async def test_private_news_that_stopped_is_told_with_the_same_menu(
+    server, clock, monkeypatch
+):
+    running: list[tuple[int, int]] = []
+
+    async def enabled_channels(sf, guild_id):
+        return running
+
+    monkeypatch.setattr(notices.news, "enabled_channels", enabled_channels)
+    server.fill(2)
+    server.private = True
+    assert await _compare(server, 1) == []
+    assert await _compare(server, 1, manager=True) == [(PRIVATE, MENU)]
+    assert await _compare(server, 1, manager=True) == []
+    # 옛 설정으로 다른 채널에는 올라가고 있다. `소식 없이 쓰기` 가 그것까지 끄게 두지 않는다
+    running.append((GUILD_ID, 5))
+    assert await _compare(server, 2, manager=True) == []
+
+
+async def test_a_channel_that_breaks_the_same_day_is_still_told(server, clock):
+    """아침에 고르라는 안내를 보고 골랐는데 저녁에 그 채널이 막혔다."""
+    server.fill(2)
+    server.unset = True
+    assert await _compare(server, manager=True) == [(UNSET, MENU)]
+    server.unset, server.closed = False, True
+    assert await _compare(server, manager=True) == [(NEWS_STOPPED, PICK)]
+    assert await _compare(server, manager=True) == []
+
+
+async def test_pressing_twice_at_once_is_one_notice(server, clock):
+    server.unset = True
+    clicks = [Click(server, 1, manager=True) for _ in range(5)]
+    sent = await asyncio.gather(*(notices.show_stops(server.deps, c) for c in clicks))
+    assert sorted(sent) == [False] * 4 + [True]
+    assert sum(len(click.log) for click in clicks) == 1
+
+
+async def test_a_notice_that_did_not_arrive_is_told_next_time(server, clock):
+    async def refused(**kwargs):
+        raise RuntimeError
+
+    server.unset = True
+    click = Click(server, 1, manager=True)
+    click.followup.send = refused
+    assert await notices.show_stops(server.deps, click) is False
+    click = Click(server, 1, manager=True)
+    assert await notices.show_stops(server.deps, click) is True
+
+
+async def test_what_to_do_next_is_once_a_day_in_each_server(server, clock):
+    async def told(guild_id=GUILD_ID) -> int:
+        click = Click(server, 1)
+        click.guild_id = guild_id
+        await notices.show_next(server.deps, click)
+        return len(click.log)
+
+    assert [await told(), await told(), await told(2)] == [1, 0, 1]
+    clock.day = 29
+    assert [await told(), await told()] == [1, 0]
+
+
+async def test_trouble_with_the_next_steps_is_only_logged(
+    server, clock, monkeypatch, caplog
+):
+    async def broken(*args):
+        raise RuntimeError("비밀")
+
+    monkeypatch.setattr(notices.scheduler, "get_subscription", broken)
+    await notices.show_next(server.deps, Click(server, 1))
+    assert "RuntimeError" in caplog.text and "비밀" not in caplog.text
 
 
 async def test_only_the_person_is_told_about_their_dm(server, clock):

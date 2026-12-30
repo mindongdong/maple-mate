@@ -59,6 +59,7 @@ class NoticeState(Base):
     # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, 없는 것을 확인했으면 앞에 `-`, #149)
     # "first-pair:<서버 ID>"(첫 비교 카드를 올린 서버, #175)
     # "exp-graph:<서버 ID>"(주간 경험치 그래프를 끝낸 주의 월요일 — `2027-01-11`, 껐으면 `off 2027-01-11`, #269)
+    # "news-off:<서버 ID>"(서버 관리 권한자가 소식을 끈 서버. 채널을 다시 고르면 뜻이 없다, #273)
     # "scheduler:<유저 ID>"(오늘 정시 스케줄러 알림을 보냈다 — 다음 날 지운다, #183)
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_identifier: Mapped[str | None] = mapped_column(String(128), nullable=True)

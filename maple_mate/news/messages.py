@@ -148,7 +148,9 @@ class Message:
     # 채널마다 새 File 이 필요해 바이트로 들고 있는다
     files: tuple[tuple[str, bytes], ...] = ()
     compare: str | None = None  # `비교하기` 가 여는 화면의 custom_id
-    bundled: bool = False  # 소식이 두 건 이상
+    bundled: bool = (
+        False  # 임베드로 보낸다 — 소식이 두 건 이상이거나 소식이 아닌 안내(#286)
+    )
     silent: bool = False  # 알림 소리 없이
     item: str | None = None  # `내 것과 비교` 의 custom_id. 맨 앞 소식의 아이템이다
     graph: str | None = None  # 주간 경험치 그래프의 `30일 보기` 의 custom_id

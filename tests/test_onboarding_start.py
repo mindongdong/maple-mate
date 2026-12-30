@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
+from maple_mate.bot.embeds import Mate
 from maple_mate.database.core import make_engine, make_session_factory
 from maple_mate.nexon.client import NexonClient
 from maple_mate.onboarding import start
@@ -58,6 +59,20 @@ class Start(Click):
             await record(**kwargs)
 
         return call
+
+    @property
+    def result(self) -> dict:
+        """마지막 화면. 그 뒤에 따로 온 안내는 `after` 다."""
+        filled = {"send", "change", "edit"}
+        shown = [kwargs for name, kwargs in self.log if name in filled]
+        return shown[-1] if shown else super().result
+
+    @property
+    def after(self) -> list[dict]:
+        """화면 뒤에 본인에게만 온 안내."""
+        told = [kwargs for name, kwargs in self.log if name == "followup"]
+        assert all(kwargs["ephemeral"] is True for kwargs in told)
+        return told
 
     async def _modal(self, modal):
         assert not self.log and not self.modals
@@ -262,7 +277,7 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
 
     joined = await _press(server, start.JOIN_ID)
     assert account.joined == [(GUILD_ID, ME)]
-    assert joined.steps == ["change", "edit"]
+    assert joined.steps == ["change", "edit", "followup"]
     assert [f.filename for f in files(joined.result)][0].startswith("compare.")
     assert custom_ids(joined.result)["전투력"] == "mm:compare:power:main"
 
@@ -361,7 +376,9 @@ async def test_a_public_message_is_never_changed(server, account, step, has_key)
         server.has_key.add(ME)
     click = await _press(server, f"mm:start:{step}", ephemeral=False)
     assert click.steps[0] == "send" and click.log[0][1]["ephemeral"] is True
-    assert set(click.steps[1:]) <= {"edit"}  # 방금 보낸 본인만 보는 메시지
+    # 방금 보낸 본인만 보는 메시지. 참여한 뒤의 안내도 본인만 본다
+    assert set(click.steps[1:]) <= {"edit", "followup"}
+    assert len(click.after) <= 1
 
 
 async def test_old_messages_in_the_flow_lose_their_picture(server, account):
@@ -625,9 +642,85 @@ async def test_a_comparison_that_fails_after_joining_can_be_retried(server, acco
     server.nexon.fail[f"o{ME}"] = "OPENAPI00001"
     joined = await _press(server, start.JOIN_ID)
     assert account.joined and custom_ids(joined.result) == {"다시 시도": start.JOIN_ID}
+    assert [custom_ids(told) for told in joined.after] == [NEXT]  # 안내는 그대로 온다
     # 입력창 제출에서 이어졌으면 누른 버튼이 없다. 비교의 첫 화면을 다시 연다.
     submitted = await _submit(server)
     assert custom_ids(submitted.result) == {"다시 시도": "mm:retry:compare:power:-"}
+
+
+# ── 참여한 뒤의 안내 (#273, #281) ───────────────────────────────────────────
+
+NEXT = {"DM에서 스케줄러 열기": "mm:sch:open", "내 설정": "mm:me:home"}
+SCHEDULER = (
+    "DM의 스케줄러에서 내 모든 캐릭터의 남은 일일·주간·보스를 한 화면으로 볼 수 있어요."
+    " 알림을 켜면 매일 챙겨 드려요"
+)
+SETTINGS = (
+    "대표 캐릭터, 알림, 참여는 내 설정에서 바꿔요."
+    " 아무나 우클릭하고 앱에서 `메이트 설정`을 골라도 열려요"
+)
+NO_CHANNEL = (
+    "이 서버는 아직 소식을 올릴 채널이 없어요."
+    " 서버 관리 권한이 있는 분이 고르면 소식이 올라와요"
+)
+PICK = {"메뉴": "mm:server:news", "소식 없이 쓰기": "mm:server:quiet"}
+
+
+def _said(message: dict) -> list[str]:
+    return _text(message).split("\n\n")
+
+
+@pytest.mark.parametrize("friends", [0, 2, 8])
+async def test_joining_ends_with_what_to_do_next(server, account, friends):
+    server.fill(friends)
+    server.has_key.add(ME)
+    joined = await _press(server, start.JOIN_ID)
+    [told] = joined.after
+    assert _said(told) == [SCHEDULER, SETTINGS] and custom_ids(told) == NEXT
+    assert told["embed"].thumbnail.url == Mate.CHEER.value
+    styles = [button.style for button in told["view"].children]
+    blue, grey = discord.ButtonStyle.primary, discord.ButtonStyle.secondary
+    assert styles == [blue, grey]
+    assert files(joined.result) and "내 설정" not in labels(joined.result)
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_who_has_the_alert_on_only_hears_about_settings(server, account, on):
+    server.has_key.add(ME)
+    server.alerts[ME] = on
+    [told] = (await _press(server, start.JOIN_ID)).after
+    assert _said(told) == ([SETTINGS] if on else [SCHEDULER, SETTINGS])
+    assert custom_ids(told) == ({"내 설정": "mm:me:home"} if on else NEXT)
+
+
+async def test_without_a_news_channel_a_member_and_a_manager_hear_different_things(
+    server, account
+):
+    server.unset = True
+    server.has_key |= {ME, 30}
+    [told] = (await _press(server, start.JOIN_ID)).after
+    assert _said(told) == [NO_CHANNEL, SCHEDULER, SETTINGS]
+    assert custom_ids(told) == NEXT
+    [told] = (await _press(server, start.JOIN_ID, user_id=30, manager=True)).after
+    assert _text(told) == texts.SERVER_NEWS_UNSET
+    assert custom_ids(told) == PICK  # 안내는 한 장뿐이다
+
+
+async def test_a_member_who_presses_again_hears_nothing(server, account):
+    server.fill(1)
+    server.unset = True
+    server.join(ME, 1)
+    for step in (start.JOIN_ID, start.OPEN_ID):
+        assert (await _press(server, step, manager=True)).after == []
+
+
+async def test_who_closed_the_card_hears_nothing_more(server, account, monkeypatch):
+    async def closed(deps, interaction):
+        raise discord.NotFound(SimpleNamespace(status=404, reason=""), "")
+
+    server.has_key.add(ME)
+    monkeypatch.setattr(start, "after_join", closed)
+    assert (await _press(server, start.JOIN_ID)).after == []
 
 
 # ── 비교에서 오는 길 ────────────────────────────────────────────────────────

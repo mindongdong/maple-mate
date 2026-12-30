@@ -27,6 +27,7 @@ from maple_mate.notification import service as notification
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
+from maple_mate.scheduler import service as reminders
 from maple_mate.security.crypto import KeyCipher
 from maple_mate.settings import notices
 
@@ -193,7 +194,10 @@ class Server:
         self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
         self.counted: Counter[str] = Counter()  # 사용 지표(#133)
         self.closed = False  # 소식 채널에 글을 쓸 수 없어 멈췄는지
+        self.private = False  # 참여자만 보던 소식이라 멈췄는지
+        self.unset = False  # 참여자가 있는데 소식 채널을 고른 적이 없는지
         self.dm_stopped: set[int] = set()  # DM 이 막혀 알림이 멈춘 유저
+        self.alerts: dict[int, bool] = {}  # 스케줄러 알림을 저장한 유저 → 켰는지
         self.weekly: float | None = None  # 7일 전 진행도
         # (유저, ocid) → 매일 10시 잡이 적어 둔 진행도
         self.records: dict[tuple[int, str], dict[date, float]] = {}
@@ -364,6 +368,16 @@ async def server(monkeypatch):
     async def is_stopped(session_factory, guild_id):
         return server.closed and guild_id == GUILD_ID
 
+    async def needs_channel(session_factory, guild_id):
+        return server.private and guild_id == GUILD_ID
+
+    async def channel_unset(session_factory, guild_id):
+        return server.unset and guild_id == GUILD_ID
+
+    async def get_subscription(session_factory, user_id):
+        on = server.alerts.get(user_id)
+        return None if on is None else SimpleNamespace(enabled=on)
+
     async def dm_stopped(session_factory, user_id):
         return user_id in server.dm_stopped
 
@@ -387,6 +401,9 @@ async def server(monkeypatch):
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(metrics, "count", count)
     monkeypatch.setattr(news, "is_stopped", is_stopped)
+    monkeypatch.setattr(news, "needs_channel", needs_channel)
+    monkeypatch.setattr(news, "channel_unset", channel_unset)
+    monkeypatch.setattr(reminders, "get_subscription", get_subscription)
     monkeypatch.setattr(notification, "dm_stopped", dm_stopped)
     monkeypatch.setattr(people, "my_character", my_character)
     monkeypatch.setattr(people, "progress_on", progress_on)

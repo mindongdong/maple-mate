@@ -29,7 +29,7 @@ FORGOTTEN = {
     "news_pending",
     "news_card_day",
 }
-MARKS = ("first-pair", "exp-graph")  # `notice_state` 의 이름에 서버가 든 행
+MARKS = ("first-pair", "exp-graph", "news-off")  # `notice_state` 의 이름에 서버가 든 행
 
 
 def seed(url: str) -> None:

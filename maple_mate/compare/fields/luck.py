@@ -27,7 +27,8 @@ class Off(data.Nothing):
 
     @property
     def notice(self) -> Notice:
-        me = [p for p in self.ctx.hidden if p.discord_user_id == self.ctx.me]
+        ctx = self.ctx
+        me = [p for p in ctx.hidden if p.discord_user_id == ctx.me and ctx.shows(p)]
         button = settings_button()
         button.style, button.row = discord.ButtonStyle.primary, 1
         embed = status.empty(texts.LUCK_OFF, mate=Mate.HELLO)

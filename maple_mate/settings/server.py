@@ -1,5 +1,5 @@
 """서버 설정 `mm:server:*` — 소식, 공지, 썬데이를 올릴 채널 고르기와 주간 경험치 그래프 켜고 끄기
-(ADR-0034 결정 14·15, #110, #111, #269).
+(ADR-0034 결정 14·15, #110, #111, #269). 채널을 고르라는 안내(`notices.py`)의 메뉴와 버튼도 받는다(#273).
 
 소식 채널 메뉴는 채널에 공개된 환영 메시지에도 있어 누구나 누를 수 있다. 그래서 누를 때마다 서버 관리 권한과
 채널을 확인하고, 답은 누른 사람만 본다.
@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 PREFIX = "mm:server:"
 HOME_ID = "mm:server:home"
 NEWS_ID = "mm:server:news"
+QUIET_ID = "mm:server:quiet"
 _GRAPH_ID = "mm:server:graph:"
 _GRAPH = {f"{_GRAPH_ID}on": True, f"{_GRAPH_ID}off": False}
 
@@ -84,6 +85,11 @@ def news_select() -> discord.ui.ChannelSelect:
         placeholder=texts.SERVER_NEWS_PICK,
         channel_types=_CHANNEL_TYPES,
     )
+
+
+def quiet_button() -> discord.ui.Button:
+    """소식을 쓰지 않는 서버로 정하는 버튼. 채널을 고르라는 안내가 더 나오지 않는다."""
+    return _button(texts.SERVER_QUIET, QUIET_ID, primary=False)
 
 
 def _channel(guild: discord.Guild, value: int) -> discord.abc.GuildChannel | None:
@@ -183,13 +189,16 @@ async def _pick(
 
 async def handle_component(interaction: discord.Interaction) -> None:
     """서버 설정의 버튼과 메뉴면 처리한다(그 외 컴포넌트는 무시). 권한은 누를 때마다 본다."""
+    from ..news import newcomer  # 비교의 안내도 이 파일을 쓴다
+
     custom_id = (interaction.data or {}).get("custom_id") or ""
-    if custom_id not in (HOME_ID, *_GRAPH, *_COOLDOWNS):
+    if custom_id not in (HOME_ID, QUIET_ID, *_GRAPH, *_COOLDOWNS):
         return
     if interaction.guild is None or in_uninvited_guild(interaction):
         return
     in_panel = interaction.message.flags.ephemeral
     deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
+    opening = False  # 소식이 올라가지 않던 서버에서 소식 채널을 골랐는지
     try:
         if not interaction.permissions.manage_guild:
             embed = status.empty(texts.SERVER_MANAGER_ONLY)
@@ -201,7 +210,14 @@ async def handle_component(interaction: discord.Interaction) -> None:
             guild = interaction.guild
             await news.set_graph(deps.session_factory, guild.id, _GRAPH[custom_id])
             screen = await _panel(deps, guild)
+        elif custom_id == QUIET_ID:
+            await news.disable_channel(deps.session_factory, interaction.guild.id)
+            to_panel = _button(texts.SERVER, HOME_ID, primary=False)
+            screen = _screen(status.empty(texts.SERVER_QUIET_DONE), [to_panel])
         else:
+            opening = custom_id == NEWS_ID and not await news.enabled_channels(
+                deps.session_factory, interaction.guild.id
+            )
             screen = await _pick(
                 deps, interaction, custom_id.removeprefix(PREFIX), in_panel=in_panel
             )
@@ -211,3 +227,5 @@ async def handle_component(interaction: discord.Interaction) -> None:
         screen = _screen(status.error(texts.BROKEN), [again])
     with suppress(discord.NotFound):  # 그 사이 본인이 메시지를 닫았다
         await _show(interaction, screen)
+    if opening:
+        await newcomer.open_channel(deps, interaction)
