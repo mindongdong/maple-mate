@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from maple_mate.bot.canvas import ACCENT, DARK, NAME, TEXT, TILE, WIDTH, Canvas
+from maple_mate.bot.canvas import (
+    ACCENT,
+    DARK,
+    NAME,
+    SIZE_BODY,
+    TEXT,
+    TILE,
+    WIDTH,
+    Canvas,
+)
 from maple_mate.bot.rank_card import RankCell, draw_rank_cells, render_rank_page
 from maple_mate.compare.data import Luck
 from maple_mate.compare.fields import luck
@@ -108,7 +117,6 @@ def test_picture_is_optional_and_marks_keep_the_height():
     assert painted(marked, TILE, near=3) == painted(plain, TILE, near=3)
 
 
-@pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize(
     ("people", "shown"),
     [
@@ -121,20 +129,60 @@ def test_picture_is_optional_and_marks_keep_the_height():
         ([(0, 999), (42, 128)], ["상위 1% 미만", "42% · 128번"]),
     ],
 )
-def test_luck_is_written_one_way_on_a_card(monkeypatch, wide, people, shown):
+def test_luck_is_written_one_way_on_a_card(monkeypatch, people, shown):
     """강화 운의 값은 꼴과 글자 크기가 칸마다 같고, 넘치면 말줄임표 대신 짧은 글을 쓴다(#354)."""
     drawn = texts(monkeypatch)
     cells = []
     for rank, (top, tries) in enumerate(people, 4):
         value, shorter = luck.cell(Luck(100 - top, tries))
         cells.append(RankCell(rank, "캐릭", "별명", value, shorter=shorter))
-    if wide:
-        render_rank_page("순위", 20, cells)
-    else:
-        spots = [(i * _NARROW, 0) for i in range(len(cells))]
-        draw_rank_cells(Canvas(500, 80), cells, spots, _NARROW)
+    spots = [(i * _NARROW, 0) for i in range(len(cells))]
+    draw_rank_cells(Canvas(500, 80), cells, spots, _NARROW)
     words = {value: size for value, _, _, size, _ in drawn if "%" in value}
     assert list(words) == shown and len(set(words.values())) == 1
+
+
+def _listed(top: int, tries: int, owner: str = "별명", **kwargs) -> RankCell:
+    """목록의 강화 운 한 칸."""
+    got = Luck(100 - top, tries)
+    return RankCell(48, "캐릭", owner, luck.label(got), sub=luck.sub(got), **kwargs)
+
+
+_EVERY = [(0, 1000), (8, 5), (48, 23), (99, 128), (100, 1000)]
+
+
+def test_the_list_writes_luck_in_two_lines(monkeypatch):
+    """`48% · 23번` 은 23번 중 48% 성공으로 읽힌다. 양 끝의 값에도 횟수가 있다(#357)."""
+    boxes = text_boxes(monkeypatch)
+    drawn = texts(monkeypatch)
+    render_rank_page("순위", 20, [_listed(top, tries) for top, tries in _EVERY])
+    values = ["상위 1% 미만", "상위 8%", "상위 48%", "상위 99%", "상위 99% 초과"]
+    counts = ["강화 999번+", "강화 5번", "강화 23번", "강화 128번", "강화 999번+"]
+    assert [value for value, *_ in drawn if "%" in value] == values
+    assert [value for value, *_ in drawn if "강화" in value] == counts
+    size = {value: size for value, _, _, size, _ in drawn}
+    assert len({size[value] for value in values}) == 1
+    assert {size[count] for count in counts} == {size["캐릭"]}
+    assert size["캐릭"] < size["상위 8%"]
+    fill = {value: fill for value, *_, fill in drawn}
+    assert (fill["상위 8%"], fill["강화 5번"]) == (NAME, fill["캐릭"])
+    at = [(value, box) for value, box, _ in boxes if "%" in value or "강화" in value]
+    for (_, above), (_, below) in zip(at[::2], at[1::2], strict=True):
+        assert above[3] < below[1]  # 위아래로 겹치지 않는다
+
+
+@pytest.mark.parametrize(("top", "tries"), _EVERY)
+def test_two_lines_leave_the_name_as_much_room(monkeypatch, top, tries):
+    """한 줄로 쓰던 `48% · 5번` 보다 별명의 자리가 줄지 않는다."""
+    drawn = texts(monkeypatch)
+    c = Canvas(400, 80)
+    value, shorter = luck.cell(Luck(100 - top, tries))
+    before = c.width(shorter or value, SIZE_BODY, True)
+    owner = "가"
+    while c.width(owner + "가", SIZE_BODY, True) <= 362 - 12 - 102 - 12 - before:
+        owner += "가"
+    draw_rank_cells(c, [_listed(top, tries, owner)], [(0, 0)], 362, wide=True)
+    assert owner in [name for name, *_ in drawn]
 
 
 @pytest.mark.parametrize("wide", [False, True])

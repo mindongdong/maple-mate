@@ -69,7 +69,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
             render_rank_page,
             title,
             len(places),
-            await power.draw_cells(ctx, loaded.values, shown, kind.label, cell),
+            await power.draw_cells(ctx, loaded.values, shown, kind.label, sub=sub),
             **ctx.marks,
         )
     return Screen(

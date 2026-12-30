@@ -138,8 +138,11 @@ async def draw_cells(
     places: Sequence[cast.Place],
     label: Callable[[Any], str],
     cell: Callable[[Any], tuple[str, str]] | None = None,
+    sub: Callable[[Any], str] | None = None,
 ) -> list[RankCell]:
-    """순위 얼굴 칸에 넣을 사람들. cell 은 칸에만 다르게 적을 글과 그것이 넘칠 때의 짧은 글이다."""
+    """순위 얼굴 칸에 넣을 사람들. cell 은 좁은 칸에만 다르게 적을 글과 그것이 넘칠 때의 짧은 글,
+    sub 는 넓은 칸의 값 아래에 적는 글이다.
+    """
     faces = await asyncio.gather(
         *(
             data.picture(
@@ -164,6 +167,7 @@ async def draw_cells(
                 accent=place.rank == 1,
                 mine=place.player.discord_user_id == ctx.me,
                 shorter=shorter,
+                sub=sub(got) if sub else "",
             )
         )
     return cells

@@ -47,6 +47,7 @@ class RankCell:
     accent: bool = False  # 순위 숫자를 주황으로 (1위)
     mine: bool = False
     shorter: str = ""  # 한 칸이라도 value 가 넘치는 카드에서 대신 쓰는 글
+    sub: str = ""  # 넓은 칸의 값 아래에 적는 작은 글 (강화 횟수)
 
 
 def draw_rank_cells(
@@ -63,6 +64,8 @@ def draw_rank_cells(
     """
     room = _VALUE if wide else width - _LEFT - _GAP
     sizes = (SIZE_TITLE, SIZE_BODY) if wide else (SIZE_BODY, SIZE_SMALL)
+    if wide and any(cell.sub for cell in cells):  # 별명의 자리를 줄이지 않는다
+        sizes = (SIZE_BODY,)
     values = [cell.value for cell in cells]
     if any(
         cell.shorter and c.width(cell.value, sizes[-1], wide) > room for cell in cells
@@ -84,7 +87,10 @@ def _draw_cell(
     *,
     wide: bool,
 ) -> None:
-    """좁은 칸은 별명 아래에 값, 넓은 칸(wide)은 별명 아래에 캐릭터 이름이고 값은 오른쪽 끝이다."""
+    """좁은 칸은 별명 아래에 값, 넓은 칸(wide)은 별명 아래에 캐릭터 이름이고 값은 오른쪽 끝이다.
+
+    넓은 칸에 sub 가 있으면 값과 두 줄로 쓴다. 줄의 높이는 별명, 캐릭터 이름과 같다(#357).
+    """
     c.box(x, y, x + width, y + CELL_HEIGHT, PX["radius-md"], TILE)
     color, center = ACCENT if cell.accent else TEXT, x + 21
     size = SIZE_TITLE if cell.rank < 100 else SIZE_SMALL
@@ -104,8 +110,14 @@ def _draw_cell(
         c.text(left, y + 58, value, value_size, TEXT, anchor="ls")
         return
     right -= 4
-    c.text(right, y + CELL_HEIGHT / 2, value, value_size, NAME, bold=True, anchor="rm")
-    room = right - c.width(value, value_size, True) - 12 - left
+    if cell.sub:
+        c.text(right, y + 32, value, value_size, NAME, bold=True, anchor="rs")
+        c.text(right, y + 57, cell.sub, SIZE_SMALL, MUTED, anchor="rs")
+    else:
+        middle = y + CELL_HEIGHT / 2
+        c.text(right, middle, value, value_size, NAME, bold=True, anchor="rm")
+    taken = max(c.width(value, value_size, True), c.width(cell.sub, SIZE_SMALL, False))
+    room = right - taken - 12 - left
     if name == owner:  # 두 이름이 같거나 별명을 그릴 수 없다
         _draw_owner(c, owner, cell.mine, left, y + 44, room)
         return
