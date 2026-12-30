@@ -32,6 +32,8 @@ _COMPARE_WARM_KEY = "COMPARE_WARM"
 _CARD_MOTION_KEY = "CARD_MOTION"
 # 메이플 업적 소식. 0 이면 조회, 저장, 소식, 동의 화면의 업적이 모두 없다(#309).
 _GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
+# 기존 서버에 한 번 올리는 개편 안내. 소유자가 글을 본 뒤 1 로 켠다(#275).
+_RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
 
 
 class ConfigError(RuntimeError):
@@ -64,6 +66,7 @@ class Config:
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
     card_motion: bool  # 한 번 움직이는 카드를 GIF 로 보내는지. 기본은 켬
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
+    renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -111,10 +114,15 @@ class Config:
             except ValueError:
                 invalid.append(_NEXON_THROTTLE_KEY)
 
-        # 선택 스위치: 비어 있으면 켠다. 0 과 1 만 받는다.
+        # 선택 스위치: 비어 있으면 기본값. 0 과 1 만 받는다.
         switches: dict[str, bool] = {}
-        for key in (_COMPARE_WARM_KEY, _CARD_MOTION_KEY, _GAME_ACHIEVEMENTS_KEY):
-            raw = (env.get(key) or "").strip() or "1"
+        for key, default in (
+            (_COMPARE_WARM_KEY, "1"),
+            (_CARD_MOTION_KEY, "1"),
+            (_GAME_ACHIEVEMENTS_KEY, "1"),
+            (_RENEWAL_NOTICE_KEY, "0"),
+        ):
+            raw = (env.get(key) or "").strip() or default
             if raw not in ("0", "1"):
                 invalid.append(key)
             switches[key] = raw == "1"
@@ -134,6 +142,7 @@ class Config:
             compare_warm=switches[_COMPARE_WARM_KEY],
             card_motion=switches[_CARD_MOTION_KEY],
             game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
+            renewal_notice=switches[_RENEWAL_NOTICE_KEY],
         )
 
 

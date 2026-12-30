@@ -1,0 +1,211 @@
+"""리뉴얼 전부터 메이트를 쓰던 서버에 바뀐 점과 `참여하기` 를 한 번 알린다 (#275).
+
+`RENEWAL_NOTICE=1` 일 때만 올린다. 표시는 `notice_state` 의 한 줄이다. 봇이 처음 켜질 때 넣고, 올리기 직전에
+닫는다. 그래서 다시 켜거나 두 봇이 함께 떠도 두 번 가지 않는다. 올리는 도중 꺼지면 남은 서버에는 가지 않는다.
+1.0.0 에만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+import discord
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from ..bot import texts
+from ..bot.embeds import make_embed
+from ..dependencies import Deps
+from ..news import service as news
+from ..news.service import Place, SessionFactory
+from ..nexon.client import KST
+from ..notification.models import NoticeState
+from ..settings.server import missing_permissions, news_select
+from .start import settings_button, start_button
+from .welcome import TUTORIAL_URL
+
+log = logging.getLogger(__name__)
+
+_KEY = "renewal_notice"  # notice_state 의 행. updated_at = 처음 켜진 시각
+_SENT, _CLOSED = "sent", "closed"
+HOLD = 3600.0  # 켜진 뒤 기다리는 초. 되돌릴지 정하고 `/비교` 가 명령 목록에 퍼지는 시간이다
+HOURS = range(10, 22)
+KEEP = timedelta(days=14)  # 되돌릴 수 있는 기한과 같다
+PACE = 1.0  # 서버 사이에 쉬는 초
+_NEEDED = ("view_channel", "send_messages", "embed_links")
+_VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
+
+_Targets = list[tuple[discord.Guild, list[tuple[Place, int]]]]
+
+
+@dataclass
+class _Process:
+    """이번에 켜진 봇이 기억하는 것."""
+
+    started: float | None = None
+    counted: bool = False  # 올릴 서버 수를 로그에 남겼는지
+    closed: bool = False  # 행이 닫혔다. DB 도 읽지 않는다
+
+
+_here = _Process()
+
+
+# ── 표시 ────────────────────────────────────────────────────────────────────
+
+
+async def _opened(session_factory: SessionFactory) -> datetime | None:
+    """1.0.0 이 처음 켜진 시각. 행이 없으면 지금 넣는다. 이미 닫혔으면 None."""
+    async with session_factory() as session:
+        await session.execute(
+            pg_insert(NoticeState).values(category=_KEY).on_conflict_do_nothing()
+        )
+        await session.commit()
+        return await session.scalar(
+            select(NoticeState.updated_at).where(
+                NoticeState.category == _KEY, NoticeState.last_identifier.is_(None)
+            )
+        )
+
+
+async def _close(session_factory: SessionFactory, mark: str) -> bool:
+    """행을 닫는다. 이번에 닫았으면 True. 함께 불러도 한 번만 True 다. 처음 켜진 시각은 그대로 둔다."""
+    async with session_factory() as session:
+        closed = await session.execute(
+            update(NoticeState)
+            .where(NoticeState.category == _KEY, NoticeState.last_identifier.is_(None))
+            .values(last_identifier=mark, updated_at=NoticeState.updated_at)
+        )
+        await session.commit()
+    return closed.rowcount == 1
+
+
+# ── 언제, 어느 서버 ─────────────────────────────────────────────────────────
+
+
+async def start(deps: Deps) -> None:
+    """봇이 켜질 때 한 번. 처음 켜진 시각을 적는다. 못 적으면 다음 확인이 적는다."""
+    _here.started = time.monotonic()
+    try:
+        await _opened(deps.session_factory)
+    except Exception:
+        log.exception("리뉴얼 안내의 표시를 넣지 못함")
+
+
+async def run(bot: discord.Client, deps: Deps) -> None:
+    """소식 확인(15분마다)이 부른다. 여기서 난 오류는 소식을 막지 않는다."""
+    if _here.started is None or _here.closed:
+        return
+    try:
+        await _check(bot, deps, datetime.now(KST))
+    except Exception:
+        log.exception("리뉴얼 안내 확인 실패")
+
+
+async def _check(bot: discord.Client, deps: Deps, now: datetime) -> None:
+    sf, on = deps.session_factory, deps.config.renewal_notice
+    opened = await _opened(sf)
+    if opened is None:
+        _here.closed = True
+        return
+    if not _here.counted:
+        count = len(await _targets(bot, deps, opened))
+        log.info("리뉴얼 안내: 올릴 서버 %d곳 (%s)", count, "켜짐" if on else "꺼짐")
+        _here.counted = True
+    if not on:
+        return
+    if now - opened >= KEEP:
+        await _close(sf, _CLOSED)
+        _here.closed = True
+        log.warning("리뉴얼 안내: 기한이 지나 올리지 않고 닫음")
+        return
+    if time.monotonic() - _here.started < HOLD or now.hour not in HOURS:
+        return
+    targets = await _targets(bot, deps, opened)
+    if not targets:  # 디스코드 장애로 모두 안 보일 수 있다. 닫지 않고 다시 본다
+        return
+    mine = await _close(sf, _SENT)
+    _here.closed = True
+    if mine:
+        await _send(bot, targets, achievements=deps.config.game_achievements)
+
+
+async def _targets(bot: discord.Client, deps: Deps, opened: datetime) -> _Targets:
+    """처음 켜지기 전부터 봇이 있던 서버와, 올려 볼 채널. 안 보이거나 들어온 때를 모르면 뺀다."""
+    found = []
+    for guild_id, places in (await news.notice_places(deps.session_factory)).items():
+        guild = bot.get_guild(guild_id)
+        if guild is None or guild.unavailable or guild.me is None:
+            continue
+        joined = guild.me.joined_at
+        if joined is not None and joined < opened:
+            found.append((guild, places))
+    return found
+
+
+# ── 올리기 ──────────────────────────────────────────────────────────────────
+
+
+async def _send(bot: discord.Client, targets: _Targets, *, achievements: bool) -> None:
+    """서버마다 한 곳에 한 장. 한 서버씩 쉬어 가며 올리고, 실패한 서버에 다시 올리지 않는다."""
+    log.info("리뉴얼 안내: 서버 %d곳에 올리기 시작", len(targets))
+    sent = 0
+    for turn, (guild, places) in enumerate(targets):
+        if turn:
+            await asyncio.sleep(PACE)
+        try:
+            if await _post(bot, places, achievements=achievements):
+                sent += 1
+            else:
+                log.warning("리뉴얼 안내를 올릴 채널이 없음 (guild=%s)", guild.id)
+        except Exception as exc:  # 이미 올라갔을 수 있어 다른 채널에 올리지 않는다
+            log.warning("리뉴얼 안내 실패 (guild=%s): %s", guild.id, type(exc).__name__)
+    log.info("리뉴얼 안내: 서버 %d곳 중 %d곳", len(targets), sent)
+
+
+async def _post(
+    bot: discord.Client, places: list[tuple[Place, int]], *, achievements: bool
+) -> bool:
+    """쓸 수 있는 첫 채널에 올린다. 채널이 없거나 권한이 없을 때만 다음으로 간다."""
+    private = any(place is Place.PRIVATE for place, _ in places)
+    for place, channel_id in places:
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            if not _writable(channel):
+                continue
+            await channel.send(**_message(place, private, achievements))
+            return True
+        except (discord.Forbidden, discord.NotFound) as exc:
+            log.debug("리뉴얼 안내가 거절됨 (channel=%s): %s", channel_id, exc)
+    return False
+
+
+def _writable(channel: discord.abc.GuildChannel | discord.Thread) -> bool:
+    needed = set(_NEEDED)
+    if isinstance(channel, discord.Thread):  # 스레드는 다른 권한으로 쓴다
+        needed.discard("send_messages")
+    return not missing_permissions(channel, channel.guild.me, needed)
+
+
+def _message(place: Place, private: bool, achievements: bool) -> dict:
+    """소식이 올라가는 채널이 아니면 채널 메뉴를 함께 단다."""
+    running = place is Place.NEWS
+    if running:
+        last = texts.RENEWAL_SWITCHES[achievements]
+    else:
+        last = texts.SERVER_PICK_AGAIN if private else texts.RENEWAL_NO_NEWS
+    view = discord.ui.View(timeout=_VIEW_TIMEOUT)
+    if not running:
+        view.add_item(news_select())
+    view.add_item(start_button(texts.START_JOIN))
+    view.add_item(settings_button())
+    view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL))
+    embed = make_embed(
+        texts.RENEWAL_TITLE,
+        f"{texts.RENEWAL}\n{last}",
+        footer=None if running else texts.WELCOME_MANAGER_ONLY,
+    )
+    return {"embed": embed, "view": view}

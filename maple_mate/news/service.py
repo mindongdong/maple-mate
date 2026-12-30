@@ -17,8 +17,9 @@ from collections.abc import (
 )
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
+from enum import IntEnum
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -202,6 +203,42 @@ async def enabled_channels(
     async with session_factory() as session:
         rows = (await session.execute(stmt)).all()
     return [(row.guild_id, row.channel_id) for row in rows]
+
+
+class Place(IntEnum):
+    """개편 안내(#275)를 올려 볼 채널의 종류. 작은 것부터 올려 본다."""
+
+    NEWS = 1  # 소식이 올라가는 채널
+    PRIVATE = 2  # 참여자만 보던 소식의 채널. 소식은 멈춰 있다
+    EXP = 3  # 매일 경험치 순위를 올리던 채널
+    NOTICE = 4
+    SUNDAY = 5
+
+
+async def notice_places(
+    session_factory: SessionFactory,
+) -> dict[int, list[tuple[Place, int]]]:
+    """서버 → 개편 안내를 올려 볼 (종류, 채널). 켜 둔 채널이 없는 서버는 빠진다."""
+    kind = case(
+        (and_(*_RUNNING), Place.NEWS.value),
+        (
+            ChannelSettings.news_alert & ChannelSettings.news_private,
+            Place.PRIVATE.value,
+        ),
+        (ChannelSettings.exp_alert, Place.EXP.value),
+        (ChannelSettings.notice_alert, Place.NOTICE.value),
+        (ChannelSettings.sunday_alert, Place.SUNDAY.value),
+    )
+    stmt = (
+        select(ChannelSettings.guild_id, kind, ChannelSettings.channel_id)
+        .where(kind.is_not(None))
+        .order_by(ChannelSettings.guild_id, kind, ChannelSettings.channel_id)
+    )
+    places: dict[int, list[tuple[Place, int]]] = {}
+    async with session_factory() as session:
+        for guild_id, place, channel_id in await session.execute(stmt):
+            places.setdefault(guild_id, []).append((Place(place), channel_id))
+    return places
 
 
 async def needs_channel(session_factory: SessionFactory, guild_id: int) -> bool:
