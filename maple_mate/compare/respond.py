@@ -1,7 +1,7 @@
 """디스코드에 답하는 순서 (ADR-0034).
 
 - 명령: 불러오는 중을 본인에게만 띄우고, 되면 결과를 채널에 새로 올린 뒤 지운다.
-- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다.
+- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다. `자세히` 는 늘 본인에게만 새로 답한다.
 - 실패와 내 값이 없는 것은 본인에게만 알린다. 채널의 카드는 그대로 둔다.
 - 채널에 너무 자주 올리면 거절하지 않고 그 카드를 본인에게만 보여 준다(#142).
 """
@@ -64,14 +64,18 @@ async def fill(interaction: discord.Interaction, draw: Draw) -> None:
     await interaction.edit_original_response(**_message(interaction, result))
 
 
-async def click(interaction: discord.Interaction, draw: Draw) -> None:
-    """버튼의 답."""
-    with limits.alone(interaction) as free:
+async def click(
+    interaction: discord.Interaction, draw: Draw, *, apart: bool = False
+) -> None:
+    """버튼의 답. apart = 누가 연 메시지든 그대로 두고, 본인만 보는 새 메시지로 답한다."""
+    # 새 메시지로 답하는 버튼은 보던 화면을 덮지 않는다.
+    button = interaction.data["custom_id"] if apart else ""
+    with limits.alone(interaction, button) as free:
         if not free:
             await interaction.response.defer()
             return
         private = interaction.message.flags.ephemeral
-        opened = private or _opened_by_me(interaction)
+        opened = not apart and (private or _opened_by_me(interaction))
         if opened:
             await interaction.response.defer()
         else:

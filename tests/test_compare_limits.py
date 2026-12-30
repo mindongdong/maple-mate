@@ -111,6 +111,7 @@ async def test_the_eleventh_press_in_twenty_seconds_waits(server, cheap):
     [
         "mm:rank:power:main:0",
         "mm:pair:level:main:1.2",
+        "mm:info:compare:power:main:1.2:hat:0",
         "mm:invite",
     ],
 )
@@ -121,6 +122,20 @@ async def test_every_button_waits_and_retries_itself(server, cheap, custom_id):
     held = await _press(server, 1, custom_id)
     assert _held(held)
     assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(custom_id)}
+
+
+async def test_the_wait_of_the_detail_is_a_new_message(server, cheap):
+    """보던 줄 화면을 안내로 덮지 않는다. `다시 시도` 는 그 안내를 카드로 바꾼다."""
+    server.fill(3)
+    for _ in range(10):
+        await _press(server, 1)
+    detail = "mm:info:compare:power:main:2.1.3:hat"
+    for opened in ({"opened_by": 1}, {"opened_by": 2}, {"ephemeral": True}):
+        held = await _press(server, 1, detail, **opened)
+        assert held.steps == ["send", "edit"] and _held(held)
+        assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(detail)}
+    click = await _press(server, 1, ids.retry_id(detail), ephemeral=True, at=21)
+    assert click.steps == ["defer", "edit"] and files(click.result)
 
 
 async def test_a_walk_through_every_slot_does_not_wait(server):

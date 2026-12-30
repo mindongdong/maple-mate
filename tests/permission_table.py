@@ -202,6 +202,9 @@ BUTTONS = [
         members=True,
     ),
     Button(
+        "mm:info:", MEMBER, SERVER, sample="pair:power:main:2t.2u:hat", members=True
+    ),
+    Button(
         "mm:invite",
         MEMBER,
         SERVER,

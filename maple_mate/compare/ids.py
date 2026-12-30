@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from ..registration.realm import Realm
 
 _FIELDS = ("power", "level", "luck")
-_SCREENS = ("compare", "rank", "pair", "item")
+_SCREENS = ("compare", "rank", "pair", "item", "info")
 _RETRY = "retry"
 _WORLDS = {"main": Realm.MAIN, "chal": Realm.CHALLENGERS, "-": None}
 _WORLD_CODES = {world: code for code, world in _WORLDS.items()}
@@ -47,12 +47,32 @@ def item_id(
     return f"mm:item:{screen}:{field}:{_WORLD_CODES[world]}:{users}:{slot}"
 
 
+def info_id(
+    screen: str,
+    field: str,
+    world: Realm | None,
+    user_ids: Iterable[int],
+    slot: str,
+    turn: int | None = None,
+) -> str:
+    """`자세히`. turn 은 누른 사람을 뺀 유저들에서 몇 번째 친구인지(0부터). 없으면 처음 친구다."""
+    users = pack_users(user_ids)
+    made = f"mm:info:{screen}:{field}:{_WORLD_CODES[world]}:{users}:{slot}"
+    return made if turn is None else f"{made}:{turn}"
+
+
 def retry_id(custom_id: str) -> str:
     """`다시 시도`. 여는 화면은 같고 id 만 달라, 같은 화면의 버튼과 한 메시지에 함께 놓인다."""
     screen, values = split(custom_id) or ("", [])
     if screen not in _SCREENS:
         return custom_id
+    if screen == "info":
+        values = values[:5]  # 처음 친구부터 다시 연다. 차례까지 담으면 100자가 빠듯하다
     return ":".join(["mm", _RETRY, screen, *values])
+
+
+def is_retry(custom_id: str) -> bool:
+    return custom_id.split(":")[:2] == ["mm", _RETRY]
 
 
 def split(custom_id: str) -> tuple[str, list[str]] | None:
