@@ -903,16 +903,16 @@ async def test_the_words_say_what_the_card_may_cut(people):
 
 
 @pytest.mark.parametrize(
-    ("achieved", "told", "rest"),
-    [(3, 3, ()), (4, 2, (2,)), (6, 2, (4,)), (20, 2, (18,))],
+    ("achieved", "told", "total"),
+    [(3, 3, ()), (4, 2, (4,)), (6, 2, (6,)), (20, 2, (20,))],
 )
-async def test_what_they_did_is_told_in_three_lines(achieved, told, rest):
-    """세 명까지 한 줄씩, 넘치면 두 명과 나머지의 수(#354)."""
+async def test_what_they_did_is_told_in_three_lines(achieved, told, total):
+    """세 명까지 한 줄씩, 넘치면 두 명과 그런 사람 모두의 수(#354, #357)."""
     named = [_person("먼저")] + [_achiever(f"친구{i}", SLIME) for i in range(achieved)]
     message = await _daily(*named)
     assert message.lines[1:] == (
         *(f"친구{i} 님 {SLIME}" for i in range(told)),
-        *(f"그 밖에 {count}명도 역전이나 업적이 있어요" for count in rest),
+        *(f"역전이나 업적은 모두 {count}명이에요" for count in total),
     )
 
 
@@ -926,7 +926,7 @@ async def test_a_day_of_seven_counts_the_others_once():
         "예린, 민지, 지우, 하늘, 도윤 님 외 2명을 함께 축하해 주세요!",
         "민지 님 전투력으로 서준 님을 역전",
         "지우 님 전투력으로 서준 님을 역전",
-        "그 밖에 4명도 역전이나 업적이 있어요",
+        "역전이나 업적은 모두 6명이에요",
     ]
     assert as_of == AS_OF
 
