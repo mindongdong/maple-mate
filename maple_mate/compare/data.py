@@ -181,7 +181,7 @@ async def load(
 
     볼 값이 없으면 Unavailable(넥슨 장애)이나 Nothing 을 올린다.
     """
-    ages = {p: _age_since(kind, at) for p, at in (since or {}).items()}
+    ages = {p: age_since(kind, at) for p, at in (since or {}).items()}
     players = [*ctx.players, guest] if guest else ctx.players
     known = {p: _known(kind, p, ages.get(p)) for p in players}
     stale = [p for p, got in known.items() if got is None]
@@ -215,7 +215,7 @@ async def load(
     )
 
 
-def _age_since(kind: str, at: datetime) -> timedelta:
+def age_since(kind: str, at: datetime) -> timedelta:
     """at 뒤에 받은 값만 남는 나이. 1초보다 작으면 방금 받은 값도 못 쓴다."""
     age = min(_FRESH.get(kind, FRESH), datetime.now(KST) - at)
     return max(age, timedelta(seconds=1))

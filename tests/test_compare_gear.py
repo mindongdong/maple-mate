@@ -257,6 +257,19 @@ async def test_more_stars_than_the_news_are_just_shown(town, cards):
     assert cards[0][1][0].gear.star == 23 and len(_said(click)) == 1
 
 
+async def test_the_words_about_the_star_are_not_cut_off(town, cards):
+    """장애 안내와 빠진 사람의 이유가 겹쳐 석 줄이 차도, 별을 소식의 값으로 고쳤다는 말은 남는다."""
+    _wear(town, 2, _worn("모자", HAT, 21))
+    await _press(town, 1, _id())
+    _later(60)
+    town.nexon.fail |= {"o2": "OPENAPI00010", "o3": "OPENAPI00010"}
+    click = await _press(town, 3, _id())
+    assert cards[-1][1][0].gear.star == 22
+    outage, missing, soon = _said(click)
+    assert outage in (texts.COMPARE_UNAVAILABLE, texts.COMPARE_MAINTENANCE)
+    assert "별명3" in missing and soon == texts.GEAR_SOON
+
+
 async def test_the_value_from_the_waiting_hour_is_not_the_record_now(town, cards):
     """소식 뒤 20분에 받은 21성을 61분에 `지금 기록된 값` 이라고 하지 않는다."""
     _wear(town, 2, _worn("모자", HAT, 21))

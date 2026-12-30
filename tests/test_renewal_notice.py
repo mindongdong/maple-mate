@@ -444,7 +444,7 @@ async def test_the_news_job_calls_it_and_goes_on(monkeypatch):
     monkeypatch.setattr(notice, "_check", lambda *a: note("안내"))
     monkeypatch.setattr(broadcast, "_remove_boards", lambda *a: note("현황판"))
     monkeypatch.setattr(broadcast, "collect", lambda *a: note("소식", []))
-    monkeypatch.setattr(broadcast, "find_enhanced", lambda *a: note("강화", {}))
+    monkeypatch.setattr(broadcast, "find_enhanced", lambda *a: note("강화", ({}, {})))
     monkeypatch.setattr(broadcast, "find_achieved", lambda *a: note("업적", {}))
     monkeypatch.setattr(service, "fetch_current", lambda *a: note("조회", {}))
     monkeypatch.setattr(service, "last_daily", last_daily)

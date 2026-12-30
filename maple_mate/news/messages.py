@@ -201,6 +201,7 @@ class Enhanced:
     image_url: str | None = None  # 카드에 설 때만 채운다
     user_id: int = 0  # 보내기 직전에 아직 참여 중인지 본다
     compared: bool = False  # 이 월드의 `/비교` 에 서는 캐릭터이고 견줄 친구가 있는지
+    only: str = ""  # 친구들이 낀 것 중 하나뿐이라는 한 줄(#294). 말할 수 없으면 비운다
 
     @property
     def tail(self) -> str:
@@ -249,7 +250,9 @@ class Enhanced:
 
     @property
     def second(self) -> str:
-        """아이템 아래의 말. 몇 번 만인지 셀 수 있으면 그것, 아니면 응원."""
+        """아이템 아래의 말. 하나뿐이거나 몇 번 만인지 셀 수 있으면 그것, 아니면 응원."""
+        if self.only:
+            return self.only
         rolls = self.feat.rolls
         if self.tries:
             return texts.NEWS_LEGEND_ROLLS.format(tries=self.tries)

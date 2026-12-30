@@ -6,9 +6,20 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
+from maple_mate.character.item import Worn, choose_worn
 from maple_mate.history.potential_service import parse_cube_records, parse_reset_records
 from maple_mate.history.service import parse_attempts
-from maple_mate.news.enhance import Feat, FeatKind, Records, dates, order, pick
+from maple_mate.news.enhance import (
+    Feat,
+    FeatKind,
+    Records,
+    Success,
+    dates,
+    order,
+    pick,
+    successes,
+)
+from maple_mate.news.only_one import Friend, blocked, find_mine, slot_of
 from maple_mate.nexon.client import KST
 
 NOW = datetime(2027, 1, 8, 21, 0, tzinfo=KST)
@@ -202,3 +213,120 @@ def test_higher_stars_first_and_destroy_last():
         feat(DESTROY, 25),
     ]
     assert [feats.index(f) for f in sorted(feats, key=order)] == [4, 2, 3, 1, 5, 0]
+
+
+# ── 하나뿐인지 (#294) ───────────────────────────────────────────────────────
+
+
+def test_every_success_from_twenty_is_kept():
+    """소식으로 나간 것도, 이름이 빈 것도 든다. 뒤에 파괴됐어도 성공한 기록이다."""
+    rows = [
+        _star(18, 19),
+        _star(19, 20),
+        _star(21, 22, who="", minute=10),
+        _star(22, 22, "실패(유지)"),
+        _star(22, 0, "파괴"),
+        _star(24, 25, item=""),
+    ]
+    assert successes(parse_attempts(rows)) == [
+        ("단풍이", CAPE, 20),
+        ("", CAPE, 22),
+        ("단풍이", "", 25),
+    ]
+
+
+HAT = "앱솔랩스 헬름"
+
+
+def _worn(*now, boss=()) -> Worn:
+    """now, boss = (칸, 이름, 별, 종류)"""
+
+    def made(items):
+        keys = "item_equipment_slot", "item_name", "starforce", "item_equipment_part"
+        return [dict(zip(keys, item, strict=False)) for item in items]
+
+    worn = choose_worn(
+        {
+            "preset_no": 1,
+            "item_equipment": made(now),
+            "item_equipment_preset_2": made(boss),
+        }
+    )
+    assert worn is not None
+    return worn
+
+
+def _feat(item=HAT, star=22) -> Feat:
+    return Feat(STAR, "단풍이", item, NOW, star=star)
+
+
+def _blocked(mine: Worn, *others: Friend, feat=None, stars=()) -> int:
+    feat = feat or _feat()
+    gear = find_mine(mine, "o1", feat)
+    assert gear is not None
+    return blocked(feat, gear, Friend("단풍이", "o1", mine, stars), others)
+
+
+def _friend(*worn, boss=(), stars=()) -> Friend:
+    return Friend("새싹이", "o2", _worn(*worn, boss=boss), stars)
+
+
+@pytest.mark.parametrize(
+    ("worn", "found"),
+    [
+        (_worn(("모자", HAT, "22")), True),
+        (_worn(("모자", HAT, "23")), True),
+        (_worn(("모자", HAT, "17"), boss=[("모자", HAT, "22")]), True),
+        (_worn(("모자", HAT, "21")), False),
+        (_worn(("모자", "다른 모자", "22")), False),
+        *((_worn((slot, HAT, "22")), False) for slot in ("반지1", "반지4", "펜던트2")),
+    ],
+)
+def test_my_item_has_to_show_the_star(worn, found):
+    assert (find_mine(worn, "o1", _feat()) is not None) is found
+
+
+@pytest.mark.parametrize(
+    ("friend", "why"),
+    [
+        (_friend(("모자", HAT, "21")), 0),
+        (_friend(("망토", CAPE, "25")), 0),  # 모자를 끼지 않았다
+        (_friend(("모자", "다른 모자", "22")), 5),
+        (_friend(("모자", HAT, "23")), 5),
+        (_friend(("모자", HAT, "17"), boss=[("모자", HAT, "22")]), 5),
+        (_friend(("모자", HAT, "21"), stars=[Success("새싹이", HAT, 21)]), 0),
+        (_friend(("모자", HAT, "21"), stars=[Success("부캐", HAT, 22)]), 0),
+        (_friend(("망토", CAPE, "22"), stars=[Success("새싹이", CAPE, 22)]), 0),
+        (_friend(("모자", HAT, "21"), stars=[Success("새싹이", HAT, 22)]), 6),
+        (_friend(("모자", HAT, "21"), stars=[Success("", HAT, 22)]), 6),
+        (_friend(("모자", HAT, "21"), stars=[Success("새싹이", "", 22)]), 6),
+        (_friend(("모자", HAT, "21"), stars=[Success("새싹이", CAPE, 22)]), 6),
+        (_friend(("모자", HAT, "21"), stars=None), 6),
+    ],
+)
+def test_one_friend_can_block_it(friend, why):
+    fine = _friend(("모자", HAT, "20"))
+    mine = _worn(("모자", HAT, "22"))
+    assert _blocked(mine, fine, friend) == _blocked(mine, friend, fine) == why
+
+
+def test_my_own_other_hat_blocks_it_too():
+    fine, mine = _friend(("모자", HAT, "20")), _worn(("모자", HAT, "22"))
+    both = _worn(("모자", HAT, "22"), boss=[("모자", "다른 모자", "22")])
+    assert _blocked(both, fine) == 5
+    # 두 모자가 오늘 함께 올랐는데 하나는 아직 21성으로 보인다
+    late = _worn(("모자", HAT, "22"), boss=[("모자", "다른 모자", "21")])
+    now = Success("단풍이", HAT, 22), Success("단풍이", "다른 모자", 22)
+    assert _blocked(late, fine, stars=now) == 6
+    assert _blocked(mine, fine, stars=now[:1]) == 0
+    assert _blocked(mine, fine, stars=None) == 6
+
+
+def test_a_zero_sword_is_a_weapon():
+    """대검은 `보조무기` 칸에 온다. 태도의 값이 늦어도 대검의 기록을 놓치지 않는다."""
+    swords = ("무기", "태도", "21", "태도"), ("보조무기", "대검", "21", "대검")
+    zero = _friend(*swords, stars=[Success("새싹이", "대검", 22)])
+    mine = _worn(("무기", WAND, "22"))
+    assert _blocked(mine, zero, feat=_feat(WAND)) == 6
+    sword = find_mine(_worn(("보조무기", "대검", "22", "대검")), "o1", _feat("대검"))
+    assert sword is not None and slot_of(sword) == "무기"

@@ -861,14 +861,19 @@ async def _ask_all[T](
 
 async def fetch_feats(
     deps: Deps, users: Mapping[int, bool], now: datetime
-) -> dict[int, list[tuple[Target, enhance.Feat]]]:
-    """유저 → 지난 확인 뒤의 (캐릭터, 강화 소식). users = 유저 → 큐브와 재설정도 볼지.
+) -> tuple[
+    dict[int, list[tuple[Target, enhance.Feat]]],
+    dict[int, list[enhance.Success] | None],
+]:
+    """유저 → 지난 확인 뒤의 (캐릭터, 강화 소식), 유저 → 어제와 오늘의 20성 이상 성공. users = 유저 → 큐브와 재설정도 볼지.
+
+    성공 기록은 하나뿐 문장(#294)만 쓰고 저장하지 않는다. 이력을 받지 못한 유저는 None 이다.
 
     서버와 상관없이 유저마다 한 번만 조회한다. 못 받은 유저는 표시가 그대로라 다음 확인에서 잡힌다.
     발송이 실패해도 같은 강화를 되풀이하지 않도록 표시를 먼저 저장한다.
     """
     if not users:
-        return {}
+        return {}, {}
     sf = deps.session_factory
     marks = await load_marks(sf, users)
 
@@ -878,10 +883,12 @@ async def fetch_feats(
 
     found: dict[int, list[enhance.Feat]] = {}
     seen: dict[int, dict[str, datetime]] = {}
+    stars: dict[int, list[enhance.Success] | None] = dict.fromkeys(users)
     asked = await _ask_each(deps, users, "강화 이력", look)
     for target, records in asked:
         uid = target.discord_user_id
         found[uid], seen[uid] = enhance.pick(records, marks.get(uid, {}), now)
+        stars[uid] = enhance.successes(records[enhance.STAR_SOURCE])
     await save_marks(sf, seen)
 
     result: dict[int, list[tuple[Target, enhance.Feat]]] = {}
@@ -892,7 +899,7 @@ async def fetch_feats(
         mine = {t.nickname: t for t in await get_my_character_targets(sf, uid)}
         result[uid] = [(mine[f.character], f) for f in feats if f.character in mine]
     await _count_rolls(deps, asked, result, now)
-    return result
+    return result, stars
 
 
 async def _count_rolls(

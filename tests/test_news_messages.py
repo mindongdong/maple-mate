@@ -9,6 +9,7 @@ from datetime import datetime
 import pytest
 from PIL import Image
 
+from maple_mate.bot import texts
 from maple_mate.bot.canvas import Canvas
 from maple_mate.bot.daily_card import Deed
 from maple_mate.bot.names import safe_name
@@ -1000,6 +1001,16 @@ async def test_how_many_rolls_it_took(monkeypatch, rolls, second, tries):
     assert (await _enhance(_enhanced(), news)).lines[-1] == line
     assert (await _enhance(news, _enhanced(), overnight=True)).lines[0] == line
     assert drawn == [tries, tries]  # 카드가 되는 것은 맨 앞 소식이다
+
+
+async def test_the_only_one_takes_the_place_of_the_cheer():
+    """하나뿐이라는 말(#294). 묶음에서는 어느 소식의 것인지 몰라 나오지 않는다."""
+    only = texts.NEWS_ONLY_ONE.format(count=5, part="모자", star=22)
+    assert only == "참여한 친구 5명이 낀 모자 중 22성 이상은 이것뿐이에요"
+    news = replace(_enhanced(), only=only)
+    assert (await _enhance(news)).lines == (CAPE, only)
+    bundle = await _enhance(news, DESTROYED, overnight=True)
+    assert only not in bundle.lines
 
 
 def test_three_cheers_take_turns_for_each_enhance_kind():
