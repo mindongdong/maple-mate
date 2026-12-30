@@ -86,6 +86,31 @@ async def test_material_responses_are_dropped(server):
     assert not {"o1", "o2", "o3"} & server.client._spec_cache.keys()
 
 
+async def test_worn_items_are_summarized_for_the_job():
+    def weapon(part: str, slot: str, base: int) -> dict:
+        return {
+            "item_name": part,
+            "item_equipment_part": part,
+            "item_equipment_slot": slot,
+            "item_base_option": {
+                "attack_power": str(base),
+                "base_equipment_level": 250,
+            },
+            "item_add_option": {"attack_power": "270"},
+        }
+
+    async def equipment(ocid):
+        items = [weapon("태도", "무기", 370), weapon("대검", "보조무기", 375)]
+        return {"character_class": "제로", "item_equipment": items}
+
+    nexon = SimpleNamespace(
+        forget=lambda ocid: None, character_item_equipment=equipment
+    )
+    worn = await data._worn(SimpleNamespace(nexon=nexon), "zero")
+    # 태도의 추옵은 대검의 기본 공격력으로 계산한다
+    assert [worn[slot].summary.flame for slot in ("무기", "보조무기")] == ["1추"] * 2
+
+
 async def test_one_strange_answer_does_not_break_the_card(server, monkeypatch):
     server.fill(3)
     body = server.nexon._body
