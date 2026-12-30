@@ -55,6 +55,8 @@ class GuildWelcome(Base):
 
 # `notice_state` 의 이름. 뒤에 서버 ID 가 붙고, 행이 있으면 첫 비교 카드를 올린 서버다(#175)
 FIRST_PAIR_KEY = "first-pair:"
+# 뒤에 서버 ID 가 붙는다. 값은 주간 경험치 그래프를 마지막으로 끝낸 주의 월요일이고, 껐으면 앞에 `off` (#269)
+GRAPH_KEY = "exp-graph:"
 
 
 class NewsState(Base):

@@ -197,7 +197,10 @@ async def test_a_click_in_a_dm_is_ignored(saved):
     assert not clicked.log and not saved
 
 
-@pytest.mark.parametrize("custom_id", ["mm:server", "mm:server:news:1", "mm:me"])
+@pytest.mark.parametrize(
+    "custom_id",
+    ["mm:server", "mm:server:news:1", "mm:server:graph", "mm:server:graph:x", "mm:me"],
+)
 async def test_other_buttons_are_left_alone(saved, custom_id):
     clicked = await _pick(make_guild(Channel(100)), "100", custom_id=custom_id)
     assert not clicked.log and not saved
@@ -267,12 +270,13 @@ async def test_the_bot_routes_the_menu_here(saved):
 # ── 서버 설정 칸 (#111) ─────────────────────────────────────────────────────
 
 HOME, NOTICE, SUNDAY = "mm:server:home", "mm:server:notice", "mm:server:sunday"
+GRAPH = "mm:server:graph"
 
 
 @pytest.fixture
 def places(monkeypatch) -> dict[str, list[int]]:
     """종류 → 켜진 채널. `stopped` 가 있으면 참여자만 보던 방식으로, `closed` 가 있으면
-    글을 쓸 수 없어 멈춘 서버다."""
+    글을 쓸 수 없어 멈춘 서버다. `quiet` 가 있으면 주간 경험치 그래프를 껐다."""
     places: dict[str, list[int]] = {"news": [100], "notice": [], "sunday": []}
 
     async def enabled_channels(sf, guild_id):
@@ -300,8 +304,20 @@ def places(monkeypatch) -> dict[str, list[int]]:
         assert guild_id == GUILD_ID
         places[kind] = [channel_id] if channel_id else []
 
+    async def graph_state(sf, guild_id):
+        assert guild_id == GUILD_ID
+        return "quiet" not in places, None
+
+    async def set_graph(sf, guild_id, on):
+        assert guild_id == GUILD_ID
+        places.pop("quiet", None)
+        if not on:
+            places["quiet"] = []
+
     for fake in (
         enabled_channels,
+        graph_state,
+        set_graph,
         needs_channel,
         is_stopped,
         enable_channel,
@@ -327,7 +343,10 @@ async def test_the_panel_shows_each_kind_and_its_channel(places):
     guild = make_guild(Channel(100), Channel(200))
     clicked = await _pick(guild, custom_id=HOME, ephemeral=True)
     how, text, ids = clicked.answer
-    assert how == "change" and ids == [NEWS, NOTICE, SUNDAY, "mm:me:home"]
+    assert how == "change" and ids == [
+        *(NEWS, NOTICE, SUNDAY),
+        *(f"{GRAPH}:off", "mm:me:home"),
+    ]
     assert clicked.log[0][1]["embed"].title == "채널에 올릴 소식"
     assert text == (
         "채널을 비우면 보내지 않아요\n\n"
@@ -341,6 +360,26 @@ async def test_the_panel_shows_each_kind_and_its_channel(places):
         "썬데이 채널",
     ]
     assert {(m.min_values, m.max_values) for m in menus} == {(0, 1)}
+
+
+def _graph(clicked: Pick) -> tuple[str, str, discord.ButtonStyle]:
+    """주간 경험치 그래프 버튼의 (글, custom_id, 색)."""
+    ((_, message),) = clicked.log
+    [button] = [i for i in message["view"].children if i.custom_id.startswith(GRAPH)]
+    return button.label, button.custom_id, button.style
+
+
+async def test_the_weekly_graph_is_on_until_a_manager_turns_it_off(places):
+    guild = make_guild(Channel(100))
+    on = ("주간 경험치 그래프 켜짐", f"{GRAPH}:off", discord.ButtonStyle.success)
+    off = ("주간 경험치 그래프 꺼짐", f"{GRAPH}:on", discord.ButtonStyle.secondary)
+    opened = await _pick(guild, custom_id=HOME, ephemeral=True)
+    assert _graph(opened) == on
+    # 적힌 값이 된다. 두 번 눌러도 같다
+    for button, shown in ((on[1], off), (on[1], off), (off[1], on)):
+        clicked = await _pick(guild, custom_id=button, ephemeral=True)
+        assert clicked.answer[0] == "change" and _graph(clicked) == shown
+    assert places["news"] == [100]
 
 
 async def test_every_old_channel_is_shown_and_none_is_preselected(places):
@@ -367,7 +406,9 @@ async def test_a_manager_changes_one_kind_and_stays_in_the_panel(places, kind):
     assert places == before | {kind: []}
 
 
-@pytest.mark.parametrize("custom_id", [HOME, NEWS, NOTICE, SUNDAY])
+@pytest.mark.parametrize(
+    "custom_id", [HOME, NEWS, NOTICE, SUNDAY, f"{GRAPH}:on", f"{GRAPH}:off"]
+)
 @pytest.mark.parametrize("values", [("200",), ()], ids=["고름", "비움"])
 async def test_the_panel_is_for_managers_only(places, custom_id, values):
     before = dict(places)

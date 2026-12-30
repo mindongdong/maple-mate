@@ -400,6 +400,8 @@ def _only_mine(press: Press, button: Button) -> None:
         for row in rows:
             if button.who is Who.MANAGER:
                 assert _owners(row) == set(), (table, row)
+                if table == "notice_state":  # 이름의 끝이 서버다
+                    assert row["category"] == f"exp-graph:{GUILD}", row
             else:
                 assert _owners(row) == {press.user.id}, (table, row)
             if "guild_id" in row and not button.everywhere:

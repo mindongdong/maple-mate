@@ -62,6 +62,15 @@ def _button(label: str, custom_id: str, *, primary: bool = True) -> discord.ui.B
     return discord.ui.Button(label=label, custom_id=custom_id, style=style)
 
 
+def _switch(label: str, custom_id: str, on: bool) -> discord.ui.Button:
+    """켜져 있으면 초록이고 누르면 꺼진다."""
+    return discord.ui.Button(
+        label=f"{label} {texts.ME_ON if on else texts.ME_OFF}",
+        custom_id=f"{custom_id}:{'off' if on else 'on'}",
+        style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
+    )
+
+
 def start_button(label: str = texts.START) -> discord.ui.Button:
     """시작하기를 여는 버튼. 어느 메시지에 붙여도 된다."""
     return _button(label, OPEN_ID)

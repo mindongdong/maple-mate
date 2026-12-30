@@ -106,6 +106,11 @@ class Graph:
         self.lines = [self._line(i) for i in range(count)]
         self._level_ups = [self._crossings(i) for i in range(count)]
 
+    @property
+    def rose(self) -> bool:
+        """한 사람이라도 오른 것으로 적히는지."""
+        return any(_shown(gain) for gain in self._gains)
+
     # ── 자리 ────────────────────────────────────────────────────────────────
 
     def corner(self, i: int) -> tuple[float, float]:

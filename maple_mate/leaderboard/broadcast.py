@@ -1,8 +1,8 @@
-"""내 캐릭터 레벨 그래프 + 매일 기록 잡 (작업지시서 빌드 단위 #5).
+"""내 캐릭터 레벨 그래프 + 매일 기록 잡 + 주간 경험치 그래프 (작업지시서 빌드 단위 #5, #269).
 
 `build_targets_payload` 는 기간(기본 30일) 경험치 그래프 PNG 를 만든다.
-`run_exp_snapshot_job` 은 매일 10시에 캐릭터별 멱등 백필 → D-1 적재만 한다. 정기 발송은 없다
-(ADR-0034, #129). prune 는 09:00 운영 잡에 편승.
+`run_exp_snapshot_job` 은 매일 10시에 캐릭터별 멱등 백필 → D-1 적재를 하고, 이번 주의 그래프를 아직 끝내지
+않은 서버가 있으면 소식 채널에 올린다(보통 월요일, ADR-0034 결정 14). prune 는 09:00 운영 잡에 편승.
 """
 
 from __future__ import annotations
@@ -10,20 +10,24 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 import discord
 
-from ..bot import leaderboard_image
+from ..bot import leaderboard_image, texts
 from ..bot.canvas import NEUTRAL
 from ..bot.embeds import append_source, format_footer, make_embed
 from ..character.motion import pose_image
+from ..compare.ids import compare_id
 from ..dependencies import Deps
+from ..news import broadcast as news
+from ..news.messages import Message
+from ..news.service import end_graph_week, graph_state, graph_week
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
-from ..registration.realm import is_challengers
+from ..registration.realm import Realm, is_challengers, realm_title
 from ..registration.service import Target, get_all_character_targets
 from . import service
 
@@ -67,7 +71,7 @@ def _build_embed(footer: str) -> discord.Embed:
 
 
 async def _face(
-    deps: Deps, row: service.LeaderRow, live: dict[str, tuple[int, float | None]]
+    deps: Deps, row: service.LeaderRow, live: Mapping[str, tuple[int, float | None]]
 ) -> bytes | None:
     """얼굴로 쓸 캐릭터 그림. 라이브 레벨 조회가 이미 받은 basic 을 캐시에서 다시 읽는다."""
     if row.ocid not in live:  # 방금 실패한 조회를 되풀이하지 않는다
@@ -78,6 +82,44 @@ async def _face(
         return None
     pose = _FIRST_POSE if row.rank == 1 else _POSE
     return await pose_image(deps.nexon, basic.get("character_image"), *pose)
+
+
+async def _entries(
+    deps: Deps,
+    rows: Sequence[service.LeaderRow],
+    live: Mapping[str, tuple[int, float | None]],
+    dates: Sequence[date],
+    today: date,
+    challengers: Collection[str] = (),
+) -> list[leaderboard_image.ExpEntry]:
+    """순위를 매긴 모두(rows) → 그래프에 나오는 상위 _TOP_N 의 줄. challengers = `챌` 을 붙일 캐릭터.
+
+    기간 이력(스냅샷)에 오늘 라이브 점을 붙여 끝점이 적힌 레벨과 같은 '현재'다. 오른 순위는 10위 밖까지
+    모두를 세야 맞아서 이력은 전원의 것을 읽는다. 표시 이름은 겹칠 수 있어 캐릭터(ocid)를 키로 쓴다.
+    """
+    keys = {row.ocid: row.ocid for row in rows}
+    series = await service.history_progress(deps.session_factory, keys, dates)
+    series = service.append_live_point(series, keys, live, today)
+    blank = [(d, None) for d in [*dates, today]]
+    points = [series.get(row.ocid, blank) for row in rows]
+    ranks = [row.rank for row in rows]
+    climbed = service.climbs(points, ranks)
+    top_rows = rows[:_TOP_N]
+    faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
+    return [
+        leaderboard_image.ExpEntry(
+            name=row.nickname,
+            level=row.level,
+            percent=None if row.exp_rate is None else min(round(row.exp_rate), 99),
+            rank=row.rank,
+            points=points[i],
+            face=face,
+            tied=ranks.count(row.rank) > 1,
+            climbed=climbed[i],
+            challengers=row.ocid in challengers,
+        )
+        for i, (row, face) in enumerate(zip(top_rows, faces, strict=True))
+    ]
 
 
 async def build_targets_payload(
@@ -142,32 +184,8 @@ async def build_targets_payload(
         deps, [t for t in targets if t.ocid in top_ocids], dates=dates
     )
 
-    # 그래프: 기간 샘플 이력(스냅샷) + 오늘 라이브 점 → 끝점이 적힌 레벨과 같은 '현재'.
-    # 오른 순위는 10위 밖까지 모두를 세야 맞아서 이력은 전원의 것을 읽는다.
-    # 표시 이름은 겹칠 수 있어 캐릭터(ocid)를 키로 쓴다.
-    keys = {row.ocid: row.ocid for row in display_rows}
-    series = await service.history_progress(deps.session_factory, keys, dates)
-    series = service.append_live_point(series, keys, live, today)
-    blank = [(d, None) for d in [*dates, today]]
-    points = [series.get(row.ocid, blank) for row in display_rows]
-    ranks = [row.rank for row in display_rows]
-    climbed = service.climbs(points, ranks)
-    faces = await asyncio.gather(*(_face(deps, row, live) for row in top_rows))
     challengers = {t.ocid for t in targets if is_challengers(t.world)}
-    entries = [
-        leaderboard_image.ExpEntry(
-            name=row.nickname,
-            level=row.level,
-            percent=None if row.exp_rate is None else min(round(row.exp_rate), 99),
-            rank=row.rank,
-            points=points[i],
-            face=face,
-            tied=ranks.count(row.rank) > 1,
-            climbed=climbed[i],
-            challengers=row.ocid in challengers,
-        )
-        for i, (row, face) in enumerate(zip(top_rows, faces, strict=True))
-    ]
+    entries = await _entries(deps, display_rows, live, dates, today, challengers)
     stale = any(row.ocid not in live for row in top_rows)
     graph_png = await asyncio.to_thread(
         leaderboard_image.render_progress_graph,
@@ -198,7 +216,7 @@ async def refresh(deps: Deps, targets: Sequence[Target], ref_date: date) -> int:
 
 
 async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
-    """매일 10시 잡: 저장된 캐릭터 전부의 경험치를 기록한다. 발송은 없다.
+    """매일 10시 잡: 저장된 캐릭터 전부의 경험치를 기록하고, 이어서 주간 경험치 그래프를 올린다.
 
     여러 서버에 참여한 유저도 한 번만 조회한다. 기록은 `내 캐릭터 레벨` 그래프와 소식의 `며칠 만에 바뀐 순위`
     (news.service.days_led)가 읽는다. 수집 = realm 무관 전 캐릭터(ADR-0018 결정 5).
@@ -213,3 +231,120 @@ async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
             continue
         collected += 1
     log.info("경험치 기록: 캐릭터 %d (미준비 %d)", collected, missed)
+    await send_weekly(bot, deps)
+
+
+# ── 주간 경험치 그래프 (#269) ───────────────────────────────────────────────
+
+_WEEK = 7
+
+
+async def send_weekly(bot: discord.Client, deps: Deps) -> None:
+    """이번 주를 아직 끝내지 않은 서버마다 지난 7일의 그래프를 소식 채널에 올린다.
+
+    월요일에 끝내고, 그날 잡이 돌지 않았거나 어제 기록이 아무도 없으면 다음 날 잡이 다시 본다.
+    """
+    now = datetime.now(KST)
+    sent = 0
+    for guild_id, channels in (await news._channels(deps)).items():
+        try:
+            sent += await _send_week(bot, deps, guild_id, channels, now)
+        except Exception:  # 한 서버의 오류가 다른 서버의 발송을 막지 않는다
+            log.exception("주간 경험치 그래프 실패 (guild=%s)", guild_id)
+    log.info("주간 경험치 그래프: 발송 %d", sent)
+
+
+async def _send_week(
+    bot: discord.Client,
+    deps: Deps,
+    guild_id: int,
+    channels: Sequence[tuple[int, int]],
+    now: datetime,
+) -> int:
+    """한 서버의 이번 주를 끝낸다. 보낸 수."""
+    week = graph_week(now)
+    on, done = await graph_state(deps.session_factory, guild_id)
+    if done == week:
+        return 0
+    messages: list[Message] = []
+    if on:
+        guild = bot.get_guild(guild_id)
+        if guild is None or not await news._members_ready(guild):
+            return 0  # 누가 있는지 모른다. 다음 날 다시 본다
+        found = await _weekly_messages(deps, guild, now)
+        if found is None:
+            log.info("주간 경험치 그래프 미룸: 어제 기록이 없음 (guild=%s)", guild_id)
+            return 0
+        messages = found
+    # 보내기 전에 적는다. 보내다 실패하거나 봇이 다시 떠도 같은 주에 두 번 올리지 않는다.
+    if not await end_graph_week(deps.session_factory, guild_id, week):
+        return 0  # 그리는 사이에 껐다
+    # 그림 둘을 한 메시지에 붙이면 나란히 놓여 작아진다
+    return sum([await news._send(bot, deps, channels, [m]) for m in messages])
+
+
+async def _weekly_messages(
+    deps: Deps, guild: discord.Guild, now: datetime
+) -> list[Message] | None:
+    """월드마다 하나. 쉬는 주면 비어 있고, 어제 기록이 아무도 없으면 None."""
+    comparable = recorded = False
+    messages = []
+    for realm in Realm:
+        targets, names = await news.member_targets(deps, guild, realm)
+        if len(names) < news.MIN_MEMBERS:
+            continue
+        comparable = True
+        yesterday = service.yesterday_kst(now)
+        if not await service.snapshots_on(deps.session_factory, [*names], yesterday):
+            continue
+        recorded = True
+        live = await service.live_levels(deps, targets)
+        # 넥슨을 기다리는 사이 참여를 취소했거나 서버를 떠난 사람은 그리지 않는다
+        _, names = await news.member_targets(deps, guild, realm)
+        message = await _weekly_message(deps, realm, names, live, now)
+        if message is not None:
+            messages.append(message)
+    return messages if recorded or not comparable else None
+
+
+async def _weekly_message(
+    deps: Deps,
+    realm: Realm,
+    names: dict[str, str],
+    live: Mapping[str, tuple[int, float | None]],
+    now: datetime,
+) -> Message | None:
+    """한 월드의 그래프. 둘이 안 되거나 그림에 나오는 사람이 아무도 오르지 않았으면 None."""
+    yesterday, today = service.yesterday_kst(now), now.date()
+    snaps = await service.snapshots_on(deps.session_factory, [*names], yesterday)
+    closed = {snap.ocid: snap for snap in snaps}  # 두 사람이 같은 캐릭터일 수 있다
+    rows, _ = service.build_rows([*closed.values()], labels=names)
+    rows += [  # 어제 기록만 빠진 사람도 지금 레벨로 선다
+        service.LeaderRow(ocid, 0, name, *live[ocid])
+        for ocid, name in names.items()
+        if ocid in live and ocid not in closed
+    ]
+    rows = service.with_live_levels(rows, live)
+    if len(rows) < news.MIN_MEMBERS:
+        return None
+    dates = service.sample_dates(yesterday, _WEEK)
+    stale = any(row.ocid not in live for row in rows[:_TOP_N])
+    graph = leaderboard_image.Graph(
+        await _entries(deps, rows, live, dates, today),
+        period=_WEEK,
+        challengers=realm is Realm.CHALLENGERS,
+        stale=stale,
+    )
+    if not graph.rose:
+        return None
+    picture = await asyncio.to_thread(lambda: graph.render().png())
+    crowded = len(rows) > _TOP_N
+    return Message(
+        realm_title(texts.GRAPH_WEEKLY, realm),
+        (texts.GRAPH_WEEKLY_TOP.format(count=_TOP_N),) if crowded else (),
+        # 받지 못한 사람이 있으면 어제 마감 값이 섞인다
+        datetime.combine(today, time(), KST) if stale else now,
+        ((_GRAPH_FILE, picture),),
+        compare_id("level", realm),
+        silent=True,
+    )

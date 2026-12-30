@@ -51,6 +51,7 @@ from ..onboarding.start import (
     _safely,
     _screen,
     _show,
+    _switch,
     _too_soon,
     start_button,
 )
@@ -114,15 +115,6 @@ _grey = partial(_button, primary=False)
 def _red(label: str, custom_id: str) -> discord.ui.Button:
     style = discord.ButtonStyle.danger
     return discord.ui.Button(label=label, custom_id=custom_id, style=style)
-
-
-def _switch(label: str, custom_id: str, on: bool) -> discord.ui.Button:
-    """켜져 있으면 초록이고 누르면 꺼진다."""
-    return discord.ui.Button(
-        label=f"{label} {texts.ME_ON if on else texts.ME_OFF}",
-        custom_id=f"{custom_id}:{'off' if on else 'on'}",
-        style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
-    )
 
 
 def _back(custom_id: str = HOME_ID) -> discord.ui.Button:
