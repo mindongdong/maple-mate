@@ -510,7 +510,7 @@ async def test_the_news_job_calls_it_and_goes_on(monkeypatch):
     async def last_daily(sf):
         return None
 
-    monkeypatch.setattr(notice, "_here", notice._Process(started=0.0))
+    monkeypatch.setattr(notice, "_here", notice._Process(started=-86400.0))
     monkeypatch.setattr(notice, "_check", lambda *a: note("안내"))
     monkeypatch.setattr(broadcast, "_remove_boards", lambda *a: note("현황판"))
     monkeypatch.setattr(broadcast, "collect", lambda *a: note("소식", []))
@@ -521,6 +521,30 @@ async def test_the_news_job_calls_it_and_goes_on(monkeypatch):
     monkeypatch.setattr(broadcast.daily, "due", lambda now, last: False)
     await broadcast.run_news_job(None, SimpleNamespace(session_factory="DB"))
     assert done == ["현황판", "안내", "소식", "조회", "강화", "업적"]
+
+
+@pytest.mark.parametrize(
+    ("up", "removed"), [(None, 0), (0, 0), (3599, 0), (3600, 1), (90000, 1)]
+)
+async def test_old_boards_stay_for_the_first_hour(monkeypatch, up, removed):
+    """배포한 지 한 시간 안에 되돌리면 옛 참여 현황판이 남아 있다 (#355)."""
+    calls = []
+
+    async def remove(*args):
+        calls.append(args)
+        raise asyncio.CancelledError  # 뒤의 일은 보지 않는다
+
+    async def stop(*args):
+        raise asyncio.CancelledError
+
+    if up is not None:
+        monkeypatch.setattr(notice, "time", SimpleNamespace(monotonic=lambda: up))
+        notice._here.started = 0.0
+    monkeypatch.setattr(broadcast, "_remove_boards", remove)
+    monkeypatch.setattr(notice, "run", stop)
+    with pytest.raises(asyncio.CancelledError):
+        await broadcast.run_news_job(None, None)
+    assert len(calls) == removed
 
 
 async def test_the_news_goes_on_when_the_notice_breaks(monkeypatch, caplog):
