@@ -257,9 +257,9 @@ async def test_my_button_changes_that_message(server, monkeypatch):
     click = await _press(server, 3, "mm:compare:level:main", opened_by=3)
     assert click.steps == ["defer", "edit"]
     assert [f.filename for f in files(click.result)] == ["compare.png"]
-    assert {"캐릭2", "캐릭3", "캐릭4"} <= words.all()
-    assert not {"캐릭1", "캐릭5"} & words.all()
-    assert "Lv.288 (95%) · 3위" in words
+    assert {"별명2", "별명3", "별명4"} <= words.all()
+    assert not {"별명1", "별명5"} & words.all()
+    assert {"3위", "Lv.288", "  95%"} <= words.all()
 
 
 @pytest.mark.parametrize("opened_by", [1, None])
@@ -362,8 +362,23 @@ async def test_level_card_accents(server, monkeypatch):
     server.fill(5)
     words = _written(monkeypatch)
     await _press(server, 2, "mm:compare:level:main", opened_by=2)
-    assert words.color("캐릭1") == {ACCENT}
-    assert words.color("캐릭2") == words.color("캐릭3") == {NAME}
+    assert words.color("별명1") == {ACCENT}
+    assert words.color("별명2") == words.color("별명3") == {NAME}
+    assert {"1위", "2위", "3위", " · 캐릭1", " · 캐릭2", " (나)"} <= words.all()
+
+
+async def test_only_the_one_who_pressed_is_me(server, monkeypatch):
+    """`(나)` 는 카드를 부른 사람 한 명이다."""
+    server.fill(5)
+    seen = drawn_texts(monkeypatch)
+    await _press(server, 2, "mm:compare:level:main", opened_by=2)
+    [(x, y)] = [(x, y) for value, x, y, *_ in seen if value == " (나)"]
+    [(name, _)] = [
+        (value, left)
+        for value, left, top, *_ in seen
+        if top == y and left < x and x - left < 124
+    ]
+    assert name == "별명2"
 
 
 async def test_level_tie_is_said_plainly(server, monkeypatch):
@@ -371,7 +386,7 @@ async def test_level_tie_is_said_plainly(server, monkeypatch):
     server.join(2, 1, 280.5)
     words = _written(monkeypatch)
     await _press(server, 1, "mm:compare:level:main", opened_by=1)
-    assert "동률" in words and "Lv.280 (50%) · 공동 1위" in words
+    assert {"동률", "공동 1위", "Lv.280", "50%"} <= {w.strip() for w in words.all()}
 
 
 async def test_level_card_tells_my_week(server, monkeypatch):
@@ -379,7 +394,7 @@ async def test_level_card_tells_my_week(server, monkeypatch):
     server.weekly = server.nexon.level["o1"] - 0.4
     words = _written(monkeypatch)
     await _press(server, 1, "mm:compare:level:main", opened_by=1)
-    assert "지난 7일 동안 0.4레벨 올랐어요" in words
+    assert "별명1 님은 7일 동안 0.4레벨 올랐어요" in words
 
 
 @pytest.mark.parametrize("weekly", [None, 289.65])
@@ -398,8 +413,8 @@ async def test_level_without_me_shows_the_top_three(server, monkeypatch):
     server.weekly = 270.0
     words = _written(monkeypatch)
     await _press(server, 9, "mm:compare:level:chal", opened_by=9)
-    assert {"캐릭5", "캐릭4", "캐릭3"} <= words.all()
-    assert not {"캐릭2", "캐릭1"} & words.all()
+    assert {"별명5", "별명4", "별명3"} <= words.all()
+    assert not {"별명2", "별명1", " (나)"} & words.all()
     assert not any("7일" in word for word in words.all())
 
 
@@ -423,7 +438,7 @@ async def test_a_missing_friend_is_left_out_with_a_reason(
     click = await _press(server, 3, f"mm:compare:{field}:main", opened_by=3)
     assert click.steps == ["defer", "edit"]
     assert click.result["embed"].description == line
-    assert "캐릭2" not in words
+    assert "별명2" not in words
     assert any(word.endswith("2위") for word in words.all())  # 순위는 있는 사람끼리
 
 
@@ -449,6 +464,7 @@ async def test_only_one_person_left_gets_the_solo_card(server, monkeypatch):
         assert files(click.result)[0].filename == "compare.png"
         assert "별명1" in words
         assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
+    assert {"Lv.289", "65%"} <= words.all()  # 레벨은 값과 막대로 나뉜다
 
 
 async def test_nothing_is_posted_when_everyone_fails(server):

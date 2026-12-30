@@ -283,6 +283,12 @@ def test_formats():
     assert messages.format_gap(0.79) == "0.8레벨"
     assert messages.format_gap(1.0) == "1레벨"
     assert messages.format_gap(0.0046) == "거의 동률"
+    assert messages.format_gap(288.95 - 288.85) == "0.1레벨"  # 0.0999…
+    assert messages.format_gap(288.54 - 288.19) == "0.4레벨"
+    assert messages.format_gap(288.19 - 287.84) == "0.4레벨"  # 0.3499…
+    assert messages.format_gap(0.096) == "0.1레벨"
+    assert messages.format_gap(0.094) == "0.09레벨"
+    assert messages.format_gap(0.446) == "0.4레벨"  # 두 번 반올림하지 않는다
     assert messages.gap_label(0.0046) == "거의 동률"
     assert messages.gap_label(0.79) == "0.8레벨 차"
     assert messages.day_word(3) == "사흘" and messages.day_word(10) == "10일"

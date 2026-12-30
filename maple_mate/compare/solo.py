@@ -34,10 +34,11 @@ async def draw(
     title: str,
     detail: str = "",
     sub: str = "",
+    exp: float | None = None,
 ) -> bytes:
     """참여자가 한 명이거나, 한 명만 값이 있거나, 참여하기 전일 때의 카드.
 
-    detail 은 캐릭터 이름 앞에, sub 는 값 아래에 적는 말이다.
+    detail 은 캐릭터 이름 앞에, sub 는 값 아래에 적는 말, exp 는 레벨의 경험치 막대다.
     """
     caption = texts.SOLO_CAPTION if alone(ctx) else ""
     if not ctx.joined:
@@ -53,6 +54,7 @@ async def draw(
         title=title,
         detail=detail,
         sub=sub,
+        exp=exp,
         caption=caption,
         image=image,
         **ctx.marks,

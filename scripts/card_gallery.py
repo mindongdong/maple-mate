@@ -47,6 +47,7 @@ from maple_mate.bot.daily_card import (
 from maple_mate.bot.embeds import Mate
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 from maple_mate.bot.leaderboard_image import ExpEntry, render_progress_graph
+from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.news_card import Gap, RaceCard, Runner, render_race_card
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, render_rank_page
@@ -58,7 +59,7 @@ from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.bot.tokens import COLOR
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
-from maple_mate.compare.fields import luck
+from maple_mate.compare.fields import level, luck
 from maple_mate.onboarding.key_notice import dead_key
 from maple_mate.scheduler.category_filter import ALL_BUCKETS
 from maple_mate.scheduler.service import HomeRow
@@ -74,7 +75,6 @@ UPDATE = "의도한 변경이면 `PYTHONPATH=. uv run python scripts/card_galler
 LONG, BIG = "WWMMWWMMWWMM", "1234억 5678만"  # 가장 넓은 영문 12자, 가장 긴 전투력
 MARKS = {"challengers": True, "stale": True}  # 제목 줄의 표시 둘
 CHALLENGERS = "챌린저스"
-STALE = "12월 28일 09:40 기준 · 지금 값이 아니에요"
 
 # 순위 순서대로 (캐릭터, 별명, 전투력, 억 단위 값, 그림, 걷는 표정)
 _FRIENDS = [
@@ -150,16 +150,21 @@ def _hardest_spec(count: int) -> bytes:
     return render_spec_card(climbers, frame_ms=FRAME_MS)
 
 
-def _level(*places: int, me: int = 0, caption="", badge=None) -> bytes:
-    """뒤 → 앞. 나(me 위)와 바로 위 친구 사이만 주황, 이름과 점은 1위만 주황."""
-    runners = []
-    for place in places:
-        name, *_, look, _ = _FRIENDS[place - 1]
-        value, first = 288.9 - place * 0.35, place == 1
-        detail = f"Lv.{int(value)} ({int(value % 1 * 100)}%) · {place}위"
-        runners.append(Runner(name, detail, value, _picture(look), "", first, first))
-    gaps = [Gap("0.35레벨 차", back == me) for back in places[:-1]]
-    return render_race_card(RaceCard(runners, gaps, caption, badge))
+def _racer(place: int, value: float = 0, **kwargs) -> Racer:
+    name, owner, *_, look, _ = _FRIENDS[place - 1]
+    value = value or 288.89 - place * 0.35
+    given = {"rank": f"{place}위", "accent": place == 1} | kwargs
+    return Racer(name, owner, int(value), value % 1, image=_picture(look), **given)
+
+
+def _level(*racers: Racer, **kwargs) -> bytes:
+    """뒤 → 앞. 나와 바로 위 친구 사이만 주황이다."""
+    values = [racer.level + racer.ratio for racer in racers]
+    gaps = [
+        (level.gap(ahead, behind), racer.mine)
+        for racer, behind, ahead in zip(racers, values, values[1:], strict=False)
+    ]
+    return render_level(racers, gaps, **kwargs)
 
 
 def _solo(
@@ -298,13 +303,16 @@ def _long_cell(rank: int, value=BIG, **kwargs) -> RankCell:
     return RankCell(rank, LONG, LONG * 2, value, **given)
 
 
-def _hardest_level() -> bytes:
-    runners = [Runner(LONG, "Lv.299 (99%) · 19위", 299 + i / 3, None) for i in range(3)]
-    gaps = [Gap("거의 동률"), Gap("100.5레벨 차", True)]
-    badge = f"{CHALLENGERS} · {STALE}"
-    return render_race_card(
-        RaceCard(runners, gaps, "지난 7일 동안 0.4레벨 올랐어요", badge)
-    )
+def _hardest_level(count: int) -> bytes:
+    racers = [
+        Racer(LONG, LONG * 2, lv, ratio, f"공동 {rank}위", mine=rank == 118)
+        for rank, lv, ratio in (
+            (119, 199, 0.9951),
+            (118, 199, 0.9999),
+            (117, 300, 0.5),
+        )
+    ]
+    return _level(*racers[-count:], week="0.4레벨", **MARKS)
 
 
 def _hardest_news() -> bytes:
@@ -685,7 +693,7 @@ def _hardest_graph(count: int, **kwargs) -> bytes:
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "한 명": lambda: _solo(caption=texts.SOLO_CAPTION),
     "한 명, 마지막 값": lambda: _solo(stale=True),
-    "한 명, 레벨": lambda: _solo(value="Lv.286 79%", title="레벨", detail=""),
+    "한 명, 레벨": lambda: _solo(value="Lv.286", title="레벨", detail="", exp=0.79),
     "한 명, 긴 이름과 그림 없음": lambda: _solo(
         LONG, LONG * 2, BIG, None, detail="Lv.299 99%", **MARKS
     ),
@@ -697,7 +705,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         texts.COMPARE_TIED,
     ),
     "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1, gap=f"{BIG} 차"),
-    "두 명, 레벨": lambda: _level(2, 1, me=2, badge=STALE),
+    "두 명, 레벨": lambda: _level(_racer(2, mine=True), _racer(1), stale=True),
     "시상대, 내가 2위": lambda: _top(2),
     # 누가 불러도 9명까지는 4위부터 모두가 나온다(#277)
     "시상대, 다섯 명": lambda: _top(1, cells=[_cell(4), _cell(5)]),
@@ -780,11 +788,23 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "내 캐릭터 전투력, 네 명 긴 이름과 그림 없음": lambda: _hardest_spec(4),
     "내 캐릭터 전투력, 다섯 명 긴 이름과 그림 없음": lambda: _hardest_spec(5),
     "레벨, 1위 있음": lambda: _level(
-        3, 2, 1, me=2, caption="지난 7일 동안 0.4레벨 올랐어요"
+        _racer(3), _racer(2, mine=True), _racer(1), week="0.4레벨"
     ),
-    "레벨, 1위 없음": lambda: _level(7, 6, 5, me=6),
-    "레벨, 나 없음": lambda: _level(3, 2, 1, badge=CHALLENGERS),
-    "레벨, 긴 이름과 그림 없음": _hardest_level,
+    "레벨, 1위 없음": lambda: _level(_racer(7), _racer(6, mine=True), _racer(5)),
+    "레벨, 나 없음": lambda: _level(_racer(3), _racer(2), _racer(1), challengers=True),
+    "레벨, 동률": lambda: _level(
+        _racer(3),
+        _racer(2, 288.54, rank="공동 1위", accent=True, mine=True),
+        _racer(1, 288.54, rank="공동 1위"),
+    ),
+    # % 가 같으면 둘째 자리까지 적는다. 세 사람의 레벨이 크게 다르다
+    "레벨, 같은 퍼센트": lambda: _level(
+        _racer(3, 270),
+        _racer(2, 288.5409, mine=True),
+        _racer(1, 288.5482),
+    ),
+    "레벨, 긴 이름과 그림 없음": lambda: _hardest_level(3),
+    "레벨, 두 명 긴 이름과 그림 없음": lambda: _hardest_level(2),
     "전체 순위, 첫 쪽": lambda: _top(
         title="전투력 전체 순위",
         cells=[_cell(i, mine=i == 6) for i in range(4, 11)],

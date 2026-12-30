@@ -157,6 +157,13 @@ def exp_bar(
         c.box(x1, y, end, y + _BAR, _BAR / 2, fill)
 
 
+def exp_text(ratio: float, digits: int = 0) -> str:
+    """막대 옆에 적는 %. 버림이라 다음 레벨이 되기 전에는 `100%` 가 나오지 않는다."""
+    unit = 10**digits
+    value = min(int(ratio * 100 * unit + 1e-6), 100 * unit - 1)
+    return f"{value / unit:.{digits}f}%"
+
+
 # ── 한 번 움직이고 멈추는 그림 ──────────────────────────────────────────────
 
 _HOLD_MS = (
