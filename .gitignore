@@ -24,3 +24,6 @@ __pycache__/
 
 # 카드 갤러리가 뽑은 그림 (scripts/card_gallery.py)
 .cards/
+
+# 전투력 계산 확인(scripts/check_combat_ratio.py)에 넣는 실제 캐릭터 이름
+names.txt
