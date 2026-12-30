@@ -171,7 +171,7 @@ def test_the_list_writes_luck_in_two_lines(monkeypatch):
         assert above[3] < below[1]  # 위아래로 겹치지 않는다
 
 
-@pytest.mark.parametrize(("top", "tries"), _EVERY)
+@pytest.mark.parametrize(("top", "tries"), [*_EVERY, (48, 5)])
 def test_two_lines_leave_the_name_as_much_room(monkeypatch, top, tries):
     """한 줄로 쓰던 `48% · 5번` 보다 별명의 자리가 줄지 않는다."""
     drawn = texts(monkeypatch)
