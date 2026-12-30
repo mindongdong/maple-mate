@@ -446,7 +446,7 @@ async def test_closing_my_screen_does_not_cancel_the_welcome(server, news, monke
 
 # ── 뒤늦게 고른 채널의 첫 글 (#286) ─────────────────────────────────────────
 
-NEWS, QUIET = settings.NEWS_ID, "mm:server:quiet"
+NEWS = settings.NEWS_ID
 OPENED = "이제 이 채널에 소식을 올려요"
 
 
@@ -483,7 +483,7 @@ async def test_nobody_here_is_quiet(server, late):
     await late.press(NEWS, CHANNEL_ID)
     assert late.channels and late.sent == []
     await late.join()  # 하루 한 번은 올린 것만 센다
-    await late.press(QUIET, at=5)
+    late.channels = []  # 소식을 껐다
     await late.press(NEWS, CHANNEL_ID, at=10)
     assert [title for title, *_ in late.lines] == ["민지 님이 참여했어요", OPENED]
 
@@ -522,10 +522,10 @@ async def test_the_first_post_is_once_a_day(server, late):
     await late.press(NEWS, CHANNEL_ID)
     await late.press(NEWS, CHANNEL_ID, at=5)  # 이미 켜진 채널
     for at in (10, 20):  # 껐다 켜기를 되풀이한다
-        await late.press(QUIET, at=at)
+        late.channels = []
         await late.press(NEWS, CHANNEL_ID, at=at + 5)
     assert len(late.sent) == 1
-    await late.press(QUIET, at=90_000)
+    late.channels = []
     await late.press(NEWS, CHANNEL_ID, at=90_005)
     assert len(late.sent) == 2
 
@@ -560,7 +560,7 @@ async def test_a_post_that_fails_leaves_the_channel_picked(
     clicked = await late.press(NEWS, CHANNEL_ID)
     assert late.channels == [(GUILD_ID, CHANNEL_ID)] and late.sent == []
     assert clicked.steps == ["send"] and "소식을 올려요" in _text(clicked.result)
-    await late.press(QUIET, at=5)
+    late.channels = []
     monkeypatch.setattr(newcomer.data, "participants", None)
     clicked = await late.press(NEWS, CHANNEL_ID, at=10)
     assert late.channels and clicked.steps == ["send"]

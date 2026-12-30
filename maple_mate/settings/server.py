@@ -210,6 +210,10 @@ async def handle_component(interaction: discord.Interaction) -> None:
             guild = interaction.guild
             await news.set_graph(deps.session_factory, guild.id, _GRAPH[custom_id])
             screen = await _panel(deps, guild)
+        elif custom_id == QUIET_ID and await news.enabled_channels(
+            deps.session_factory, interaction.guild.id
+        ):  # 안내를 받은 뒤 다른 관리자가 채널을 골랐다. 끄지 않는다
+            screen = await _panel(deps, interaction.guild)
         elif custom_id == QUIET_ID:
             await news.disable_channel(deps.session_factory, interaction.guild.id)
             to_panel = _button(texts.SERVER, HOME_ID, primary=False)

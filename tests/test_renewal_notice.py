@@ -33,8 +33,10 @@ class World:
     """봇이 있는 서버들과 `notice_state` 의 한 줄."""
 
     def __init__(self) -> None:
-        self.guilds: dict[int, SimpleNamespace] = {}
+        self.known: dict[int, SimpleNamespace] = {}
         self.places: dict[int, list[tuple[Place, int]]] = {}
+        self.quiet: set[int] = set()  # `소식 없이 쓰기`를 고른 서버
+        self.ready = True
         self.mark: str | None = None
         self.opened = OPENED
         self.now = NOON
@@ -54,7 +56,7 @@ class World:
             channel.permissions_for = lambda m, c=channel: Channel.permissions_for(
                 c, "메이트"
             )
-        guild = self.guilds[guild_id] = SimpleNamespace(
+        guild = self.known[guild_id] = SimpleNamespace(
             id=guild_id,
             me=more.get("me", me),
             unavailable=more.get("unavailable", False),
@@ -65,11 +67,18 @@ class World:
         return [c for _, c in channels]
 
     # 봇
+    def is_ready(self):
+        return self.ready
+
     def get_guild(self, guild_id):
-        return self.guilds.get(guild_id)
+        return self.known.get(guild_id)
+
+    @property
+    def guilds(self):
+        return list(self.known.values())
 
     def get_channel(self, channel_id):
-        for guild in self.guilds.values():
+        for guild in self.known.values():
             if channel_id in guild.channels:
                 return guild.channels[channel_id]
         return None
@@ -102,6 +111,9 @@ def world(monkeypatch) -> World:
     async def notice_places(sf):
         return world.places
 
+    async def quiet_guilds(sf):
+        return world.quiet
+
     async def nap(seconds):
         world.naps.append(seconds)
 
@@ -112,6 +124,7 @@ def world(monkeypatch) -> World:
 
     monkeypatch.setattr(notice, "_opened", opened)
     monkeypatch.setattr(notice, "_close", close)
+    monkeypatch.setattr(notice, "_quiet_guilds", quiet_guilds)
     monkeypatch.setattr(service, "notice_places", notice_places)
     monkeypatch.setattr(notice, "datetime", Clock)
     monkeypatch.setattr(notice.asyncio, "sleep", nap)
@@ -176,6 +189,34 @@ async def test_a_server_without_news_also_gets_the_channel_menu(world, places, l
     assert menu.custom_id == "mm:server:news"
     assert footer == "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
     assert [b.label for b in buttons] == ["참여하기", "내 설정", "사용법"]
+
+
+@pytest.mark.parametrize(
+    "place", [Place.PRIVATE, Place.EXP, Place.NOTICE, Place.SUNDAY]
+)
+async def test_a_server_that_chose_no_news_is_not_asked_again(world, place):
+    """`소식 없이 쓰기`를 고른 서버의 글에는 소식 이야기도 채널 메뉴도 없다 (#348)."""
+    world.quiet = {1}
+    [quiet] = world.add(1, (place, Channel(100)))
+    [other] = world.add(2, (Place.NOTICE, Channel(200)))
+    await world.check()
+    lines, footer, buttons = _message(quiet)
+    assert lines == [FIRST, SECOND] and footer is None
+    assert [b.label for b in buttons] == ["참여하기", "내 설정", "사용법"]
+    assert _message(other)[0][2] == NO_NEWS  # 다른 서버는 그대로다
+
+
+async def test_a_server_that_picked_a_channel_again_is_like_the_others(world):
+    """채널을 다시 골라도 표시는 남아 있다. 그 채널에 쓸 수 없어 다른 채널에 올려도 같다."""
+    world.quiet = {1, 2}
+    [news] = world.add(1, (Place.NEWS, Channel(100)))
+    _, other = world.add(
+        2, (Place.NEWS, Channel(200, "send_messages")), (Place.NOTICE, Channel(201))
+    )
+    await world.check()
+    assert _message(news)[0] == [FIRST, SECOND, SWITCHES]
+    lines, _, (menu, *_) = _message(other)
+    assert lines[2] == NO_NEWS and menu.custom_id == "mm:server:news"
 
 
 # ── 때 ──────────────────────────────────────────────────────────────────────
@@ -289,12 +330,41 @@ async def test_a_broken_db_is_tried_at_the_next_check(world, caplog):
     assert len(channel.sent) == 1
 
 
+@pytest.mark.parametrize("later", [timedelta(), timedelta(days=14)])
+async def test_a_bot_that_is_not_ready_does_not_look(world, caplog, later):
+    """준비되기 전에는 서버가 안 보인다. 0곳이라고 적지도, 기한이 지났다고 닫지도 않는다 (#348)."""
+    caplog.set_level(logging.INFO)
+    [channel] = world.add(1, (Place.NEWS, Channel(100)))
+    world.now, world.ready = NOON + later, False
+    await world.check()
+    assert not caplog.records and world.mark is None and not notice._here.counted
+    world.now, world.ready = NOON, True
+    await world.check()
+    assert "올릴 서버 1곳" in caplog.text and len(channel.sent) == 1
+
+
+async def test_a_server_out_of_sight_holds_everyone(world, caplog):
+    """한 서버라도 안 보이면 다음 확인으로 미룬다. 모두 보이면 한 번 올린다 (#348)."""
+    channels = [Channel(100), Channel(200)]
+    for guild_id, channel in enumerate(channels, start=1):
+        world.add(guild_id, (Place.NEWS, channel))
+    world.known[2].unavailable = True
+    await world.check()
+    assert not any(c.tried for c in channels) and world.mark is None
+    [warning] = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "1곳이 안 보여" in warning.getMessage()
+    world.known[2].unavailable = False
+    for _ in range(2):
+        await world.check()
+    assert [c.tried for c in channels] == [1, 1] and world.mark == "sent"
+
+
 async def test_no_server_in_sight_does_not_use_up_the_chance(world):
     """디스코드 장애로 모두 안 보이면 다음 확인에서 다시 본다."""
     [channel] = world.add(1, (Place.NEWS, Channel(100)), unavailable=True)
     await world.check()
     assert world.mark is None
-    world.guilds[1].unavailable = False
+    world.known[1].unavailable = False
     await world.check()
     assert len(channel.sent) == 1
 

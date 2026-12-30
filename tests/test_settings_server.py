@@ -296,7 +296,7 @@ def places(monkeypatch) -> dict[str, list[int]]:
     places: dict[str, list[int]] = {"news": [100], "notice": [], "sunday": []}
 
     async def enabled_channels(sf, guild_id):
-        return [(guild_id, channel) for channel in places["news"]]
+        return [(guild_id, channel) for channel in places["news"] or ()]
 
     async def needs_channel(sf, guild_id):
         return "stopped" in places
@@ -459,7 +459,12 @@ async def test_a_refused_channel_can_be_picked_again(places, custom_id, value, r
 QUIET = "mm:server:quiet"
 
 
-async def test_a_manager_can_go_without_the_news(places, opened):
+@pytest.mark.parametrize("before", [None, "stopped", "closed"])
+async def test_a_manager_can_go_without_the_news(places, opened, before):
+    """채널을 고르지 않은 서버, 참여자만 보던 서버, 글을 쓸 수 없어 멈춘 서버."""
+    places["news"] = None  # 끄면 빈 목록이 된다
+    if before:
+        places[before] = []
     clicked = await _pick(make_guild(), custom_id=QUIET, ephemeral=True)
     assert clicked.answer == (
         "change",
@@ -469,6 +474,15 @@ async def test_a_manager_can_go_without_the_news(places, opened):
     [button] = clicked.log[0][1]["view"].children
     assert button.label == "서버 설정"
     assert places["news"] == [] and opened == []
+
+
+async def test_a_late_quiet_does_not_turn_off_a_channel_picked_since(places, opened):
+    """안내를 받은 뒤 다른 관리자가 채널을 골랐다. 끄지 않고 지금 설정을 보여 준다 (#348)."""
+    guild = make_guild(Channel(100))
+    clicked = await _pick(guild, custom_id=QUIET, ephemeral=True)
+    assert places["news"] == [100] and opened == []
+    shown = await _pick(guild, custom_id=HOME, ephemeral=True)
+    assert clicked.answer == shown.answer and _chosen(clicked)[NEWS] == [100]
 
 
 @pytest.mark.parametrize("ephemeral", [True, False], ids=["안내", "환영 메시지"])

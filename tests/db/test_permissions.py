@@ -394,6 +394,8 @@ def _act(url: str, press: Press, command=None) -> Press:
 
 def _press(url: str, button: Button, user: int, place: Place, **kwargs) -> Press:
     kwargs = {"values": button.values, "manager": user == FRIEND} | kwargs
+    if button.stopped:
+        _run(url, "UPDATE channel_settings SET news_private = news_alert")
     for custom_id in button.before:
         first = find(custom_id)
         may = {"values": first.values, "manager": kwargs["manager"]}

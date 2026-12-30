@@ -398,6 +398,16 @@ def test_armor_flame(job, add, card, detail):
         ("비숍", "모자", _scrolled(8, atk=40, mag=40), "마5작", None),
         ("시티즌", "모자", _scrolled(8, atk=40, mag=40), "공5작", None),
         ("히어로", "모자", _scrolled(8, atk=24, mag=40), "마5작", None),
+        # 체력 주흔은 방어구에만 있다
+        ("데몬어벤져", "벨트", _scrolled(8, hp=5360), "8작", None),
+        # 혼돈의 주문서로 내려간 주스탯은 카드에 적지 않는다
+        (
+            "히어로",
+            "모자",
+            _scrolled(8, atk=40, str=-8),
+            "공5작",
+            Note("8작", "공 40 · STR -8"),
+        ),
     ],
 )
 def test_scroll(job, slot, raw, card, detail):
@@ -536,6 +546,16 @@ def test_all_stat_spell_trace_table(slot, level, gains):
         # 세지 않는 줄뿐이면 빈칸이다
         ("히어로", ["몬스터 방어율 무시 +40%", "최대 HP +12%", "STR +12"], [], ()),
         ("히어로", ["공격 시 5% 확률로 데미지 +20%", "STR +3%"], [], ("STR 3%",)),
+        # 늘 붙는 값이 아니다. 이름에 아는 말이 들어 있어도 세지 않는다
+        (
+            "히어로",
+            ["공격 시 5% 확률로 크리티컬 데미지 +20%", "STR +3%"],
+            [],
+            ("STR 3%",),
+        ),
+        # 자기 직업이 쓰는 쪽만 센다
+        ("히어로", ["마력 +12%", "공격력 +9%"], ["마력 +9%"], ("공9%",)),
+        ("비숍", ["공격력 +12%", "마력 +9%"], ["공격력 +9%"], ("마9%",)),
     ],
 )
 def test_potential_sum(job, options, additional, card):
