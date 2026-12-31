@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import logging
 from types import SimpleNamespace
 
@@ -23,9 +24,9 @@ async def _app(scope, receive, send):
 
 
 @contextlib.asynccontextmanager
-async def _serving():
+async def _serving(app=_app):
     """실제 포트에 띄운다. 포트는 운영체제가 고른다."""
-    server = main.make_server(_app, port=0)
+    server = main.make_server(app, port=0)
     task = asyncio.create_task(server.serve())
     try:
         while not server.started:
@@ -68,17 +69,79 @@ async def test_connection_without_a_request_is_closed(monkeypatch):
         assert await _send(port, GET) == b""  # 머리글이 끝나지 않았다
 
 
-async def test_busy_server_says_so(monkeypatch):
-    monkeypatch.setattr(main, "MAX_CONNECTIONS", 3)
-    close = GET + b"Connection: close\r\n\r\n"
+async def test_connection_that_stops_in_the_next_request_is_closed(monkeypatch):
+    monkeypatch.setattr(main, "REQUEST_WAIT_S", 0.3)
     async with _serving() as port:
-        waiting = [await asyncio.open_connection("127.0.0.1", port) for _ in range(2)]
-        await asyncio.sleep(0.05)
-        assert (await _send(port, close)).startswith(b"HTTP/1.1 503")
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        for _ in range(4):  # 이어서 요청하는 동안에는 끊지 않는다
+            writer.write(GET + b"\r\n")
+            answer = await asyncio.wait_for(reader.readuntil(b"0\r\n\r\n"), 5)
+            assert answer.startswith(b"HTTP/1.1 200")
+            await asyncio.sleep(0.15)
+        writer.write(GET)  # 머리글이 끝나지 않았다
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+        writer.close()
+
+
+async def test_slow_answer_is_not_cut(monkeypatch):
+    monkeypatch.setattr(main, "REQUEST_WAIT_S", 0.1)
+
+    async def slow(scope, receive, send):
+        if scope["type"] == "http":
+            await asyncio.sleep(0.3)
+        await _app(scope, receive, send)
+
+    async with _serving(slow) as port:
+        answer = await _send(port, GET + b"Connection: close\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.1 200")
+
+
+UPGRADE = b"Connection: Upgrade\r\nUpgrade: websocket\r\n"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"", GET, GET + b"\r\n", GET + UPGRADE + b"\r\n"],
+    ids=["nothing", "half", "answered", "upgrade"],
+)
+async def test_closed_connection_is_released_at_once(data):
+    def kept():
+        gc.collect()
+        return sum(type(o) is main._Http for o in gc.get_objects())
+
+    async with _serving() as port:
+        for _ in range(3):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(data)
+            if data.endswith(b"\r\n\r\n"):
+                await asyncio.wait_for(reader.read(1), 5)
+            await asyncio.sleep(0.05)
+            writer.close()
+        await asyncio.sleep(0.2)
+        assert kept() == 0
+
+
+async def test_many_open_connections_do_not_stop_answers():
+    async with _serving() as port:
+        waiting = [await asyncio.open_connection("127.0.0.1", port) for _ in range(600)]
+        answer = await _send(port, GET + b"Connection: close\r\n\r\n")
         for _, writer in waiting:
             writer.close()
-        await asyncio.sleep(0.05)
-        assert (await _send(port, close)).startswith(b"HTTP/1.1 200")
+    assert answer.startswith(b"HTTP/1.1 200")
+
+
+async def test_client_address_is_the_connection():
+    seen = []
+
+    async def app(scope, receive, send):
+        if scope["type"] == "http":
+            seen.append(scope["client"][0])
+        await _app(scope, receive, send)
+
+    async with _serving(app) as port:
+        extra = b"X-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n"
+        await _send(port, GET + extra)
+    assert seen == ["127.0.0.1"]
 
 
 async def test_outgoing_requests_are_not_logged(caplog):
@@ -95,3 +158,13 @@ def test_short_operator_token_is_warned_without_its_value(caplog, length, warned
     main.warn_short_token(SimpleNamespace(operator_token=token))
     assert ("OPERATOR_TOKEN" in caplog.text) is warned
     assert token not in caplog.text
+
+
+async def test_start_checks_the_operator_token(monkeypatch, caplog):
+    def stop(_config):
+        raise RuntimeError("여기까지만")
+
+    monkeypatch.setattr(main, "build_deps", stop)
+    with pytest.raises(RuntimeError):
+        await main.serve(SimpleNamespace(operator_token="short"))
+    assert "OPERATOR_TOKEN" in caplog.text

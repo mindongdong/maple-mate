@@ -60,6 +60,14 @@ def test_base_images_are_pinned(path):
         assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", base), base
 
 
+def test_uv_image_names_its_version():
+    # 버전이 없는 태그는 어느 날부터 올라오지 않아도 알 수 없다
+    text = (GITHUB.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(
+        r"^FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+-python3\.12-", text, re.M
+    )
+
+
 def test_secrets_run_on_every_event_and_deps_only_on_pull_requests():
     assert "if" not in CI["jobs"]["secrets"]
     assert CI["jobs"]["secrets"]["steps"][0]["with"]["fetch-depth"] == 0

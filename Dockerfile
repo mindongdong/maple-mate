@@ -1,5 +1,5 @@
-# 공식 uv 이미지(Python 3.12, slim) — uv.lock 고정으로 재현 가능한 빌드. 새 다이제스트는 Dependabot 이 알린다.
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
+# 공식 uv 이미지(Python 3.12, slim) — uv.lock 고정으로 재현 가능한 빌드. 새 uv 버전은 Dependabot 이 알린다.
+FROM ghcr.io/astral-sh/uv:0.11.32-python3.12-trixie-slim@sha256:519357e414a4240af8b3ac657466c20f9d6041b5a3ce999d96fa9d576ef7fd29
 
 WORKDIR /app
 

@@ -35,10 +35,9 @@ HTTP_HOST = "0.0.0.0"
 HTTP_PORT = int(os.environ.get("PORT", "8080"))
 
 # 평소의 요청은 헬스 체크와 운영자 호출뿐이다. Railway 입구도 머리글을 32KB까지만 받는다.
-MAX_CONNECTIONS = 500
 MAX_HEADER_BYTES = 32 * 1024
 KEEP_ALIVE_S = 5  # 답한 뒤 다음 요청을 기다리는 시간
-REQUEST_WAIT_S = 30  # 연결한 뒤 첫 요청의 머리글을 기다리는 시간
+REQUEST_WAIT_S = 30  # 연결하거나 답한 뒤 다음 요청의 머리글이 끝나기를 기다리는 시간
 MIN_TOKEN_LENGTH = 32
 
 
@@ -55,14 +54,37 @@ def build_deps(config: Config) -> tuple[Deps, object]:
 
 
 class _Http(H11Protocol):
-    """요청이 오지 않는 연결을 끊는다. uvicorn 의 시간 제한은 첫 답을 보낸 뒤부터만 센다."""
+    """머리글을 끝내지 않는 연결을 끊는다. uvicorn 은 답한 뒤 아무 글자도 오지 않을 때만 끊는다."""
+
+    _request_wait: asyncio.TimerHandle | None = None
 
     def connection_made(self, transport: asyncio.Transport) -> None:
         super().connection_made(transport)
-        self.loop.call_later(REQUEST_WAIT_S, self._close_if_no_request)
+        self._wait_for_request()
+
+    def on_response_complete(self) -> None:
+        super().on_response_complete()
+        self._wait_for_request()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        super().connection_lost(exc)
+        # 남겨 두면 타이머가 끊긴 연결의 메모리를 붙든다
+        self._stop_waiting()
+
+    def _wait_for_request(self) -> None:
+        self._stop_waiting()
+        if not self.transport.is_closing():
+            self._request_wait = self.loop.call_later(
+                REQUEST_WAIT_S, self._close_if_no_request
+            )
+
+    def _stop_waiting(self) -> None:
+        if self._request_wait is not None:
+            self._request_wait.cancel()
+            self._request_wait = None
 
     def _close_if_no_request(self) -> None:
-        if self.cycle is None:
+        if self.cycle is None or self.cycle.response_complete:
             self.transport.close()
 
 
@@ -75,7 +97,8 @@ def make_server(app, port: int) -> uvicorn.Server:
             log_level="info",
             loop="asyncio",
             http=_Http,
-            limit_concurrency=MAX_CONNECTIONS,
+            ws="none",  # 웹소켓 경로가 없다. 켜 두면 위의 기다리는 시간을 지나친다
+            proxy_headers=False,  # 접속 주소를 머리글로 바꾸지 않는다 (security/auth.py)
             h11_max_incomplete_event_size=MAX_HEADER_BYTES,
             timeout_keep_alive=KEEP_ALIVE_S,
             server_header=False,
