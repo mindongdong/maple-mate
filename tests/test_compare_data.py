@@ -509,7 +509,7 @@ async def test_only_a_person_can_make_the_character_be_looked_up_again(
     """닉네임으로 다시 찾으면 저장된 캐릭터가 바뀐다. 아무도 부르지 않은 미리 받기는 하지 않는다."""
     looked_up = []
 
-    async def refresh_ocid(session_factory, nexon, target):
+    async def refresh_ocid(session_factory, nexon, cipher, target):
         looked_up.append(target.ocid)
 
     monkeypatch.setattr(registration, "refresh_ocid", refresh_ocid)

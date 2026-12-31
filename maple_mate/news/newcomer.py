@@ -13,7 +13,7 @@ from datetime import datetime
 
 import discord
 
-from ..bot import cooldowns, texts
+from ..bot import cooldowns, drawing, texts
 from ..bot.canvas import load_character
 from ..bot.names import safe_name
 from ..bot.newcomer_card import render_newcomer
@@ -43,7 +43,8 @@ _NAMES = 3  # 첫 글에 이름을 모두 적는 인원
 async def greet(deps: Deps, interaction: discord.Interaction) -> None:
     """방금 참여한 사람을 환영한다. 실패해도 그 사람의 화면은 그대로다."""
     try:
-        await _greet(deps, interaction)
+        with drawing.patient():
+            await _greet(deps, interaction)
     except Exception:
         log.exception("새 친구 환영 실패 (guild=%s)", interaction.guild_id)
 
@@ -90,7 +91,8 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
 async def open_channel(deps: Deps, interaction: discord.Interaction) -> None:
     """소식이 올라가지 않던 서버에서 방금 고른 채널의 첫 글(#286). 실패해도 고른 채널은 그대로다."""
     try:
-        await _open_channel(deps, interaction)
+        with drawing.patient():
+            await _open_channel(deps, interaction)
     except Exception:
         log.exception("소식 채널의 첫 글 실패 (guild=%s)", interaction.guild_id)
 
@@ -167,7 +169,7 @@ async def _own_card(
     )
     if load_character(image) is None:
         return None
-    card = await asyncio.to_thread(
+    card = await drawing.draw(
         render_newcomer,
         me.display_name,
         player.nickname,

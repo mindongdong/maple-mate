@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 
-from ...bot import texts
+from ...bot import drawing, texts
 from ...bot.cooldowns import SPEC_PER
 from ...bot.level_card import Racer, render_level
 from ...character.motion import pose_image
@@ -103,7 +103,7 @@ async def draw(
         (gap(ahead.value, behind.value), i == mine)
         for i, (behind, ahead) in enumerate(pairwise(line))
     ]
-    return await asyncio.to_thread(render_level, racers, gaps, week=week, **ctx.marks)
+    return await drawing.draw(render_level, racers, gaps, week=week, **ctx.marks)
 
 
 def _ratio(got: data.Level) -> float:

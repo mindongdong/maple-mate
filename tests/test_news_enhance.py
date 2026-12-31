@@ -330,3 +330,15 @@ def test_a_zero_sword_is_a_weapon():
     assert _blocked(mine, zero, feat=_feat(WAND)) == 6
     sword = find_mine(_worn(("보조무기", "대검", "22", "대검")), "o1", _feat("대검"))
     assert sword is not None and slot_of(sword) == "무기"
+
+
+def test_a_record_from_the_future_waits_for_its_time():
+    """앞선 시각 하나 때문에 그 사이의 강화를 놓치지 않는다. 그때가 되면 한 번 나온다."""
+    ahead = _star(21, 22, date_create=(NOW + timedelta(days=30)).isoformat())
+    records = _records([ahead, _star(20, 21, minute=50, item=WAND)])
+    found, seen = pick(records, SEEN, NOW)
+    assert [feat.item for feat in found] == [WAND]
+    assert seen["starforce"] == NOW.replace(hour=20, minute=50)
+    found, seen = pick(records, seen, NOW + timedelta(days=30))
+    assert [feat.item for feat in found] == [CAPE]
+    assert pick(records, seen, NOW + timedelta(days=31)) == ([], seen)

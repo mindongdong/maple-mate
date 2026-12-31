@@ -165,7 +165,7 @@ async def _load_history_targets(
     guild_id: int | None = None,
 ) -> list[HistoryTarget]:
     from ..registration.models import UserCharacter, UserProfile
-    from ..registration.service import pick_representative
+    from ..registration.service import OTHER_ACCOUNT, pick_representative
 
     async with session_factory() as session:
         profiles = (
@@ -183,6 +183,7 @@ async def _load_history_targets(
                     select(UserCharacter).where(
                         UserCharacter.discord_user_id.in_(users),
                         UserCharacter.excluded.is_(False),
+                        UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT),
                     )
                 )
             )

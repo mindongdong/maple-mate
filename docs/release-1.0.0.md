@@ -32,7 +32,7 @@ flowchart LR
 
 ### 베타 전에 꼭
 
-하지 않으면 배포가 막히거나, 유저 데이터가 위험하거나, 처리방침과 초대 링크가 틀린 채 나가는 것만 있다. 약 1시간이고 그중 7번이 30분쯤이다(재 보지 않은 어림이다). 1번에서 앱을 새로 등록하면 더 걸린다.
+하지 않으면 배포가 막히거나, 유저 데이터가 위험하거나, 처리방침과 초대 링크가 틀린 채 나가는 것만 있다. 약 1시간 10분이고 그중 7번이 30분쯤이다(재 보지 않은 어림이다). 1번에서 앱을 새로 등록하면 더 걸린다.
 
 | 번호 | 화면 | 할 것과 값 | 끝난 모습 |
 | --- | --- | --- | --- |
@@ -45,6 +45,8 @@ flowchart LR
 | 7. 배포 직전 백업 준비 (#159) | 맥미니 | 5번 뒤에 도커를 켜고 [미리 한 번](db-backup.md#미리-한-번)을 한다. `db-backup`을 손으로 한 번 돌리고, 파일을 받아 견주고, 복구 연습을 하고, `db-backup`이 실패할 때 쓸 예비 방법으로도 한 번 떠 본다. 봇은 켜 둔다. 운영 DB는 읽기만 한다 | SHA-256이 로그와 같고, 복구 연습이 끝까지 가고, 예비 방법의 종료 코드가 0이다 |
 | 8. 사이트 (#134, #146) | Vercel → 프로젝트 → `Environment Variables` | `NEXT_PUBLIC_INVITE_URL`이 `https://discord.com/oauth2/authorize?client_id=<봇 ID>&scope=bot%20applications.commands&permissions=52224`, `NEXT_PUBLIC_SITE_URL`이 `https://maplemate.site`. 고쳐도 베타 배포 때 새로 빌드되므로 따로 다시 배포하지 않는다 | `client_id`와 `permissions=52224`가 있다 |
 | 9. 사이트의 운영 브랜치 (#134) | Vercel → `Project Settings` → `Environments` → `Production` → `Branch Tracking` / `Domains` | 브랜치 `main`, 도메인 `maplemate.site` | 왼쪽과 같다 |
+| 13. GitHub Actions (#147, #251) | GitHub 레포 → `Settings` → `Actions` → `General` | `Workflow permissions`에서 읽기 전용(`Read repository contents and packages permissions`)을 고르고 `Allow GitHub Actions to create and approve pull requests`는 끈다. 포크 PR의 승인(`Approval for running fork pull request workflows from contributors`)은 `Require approval for all external contributors`를 고른다. 칸마다 `Save` | 읽기 전용, 외부 기여자 모두 승인 |
+| 17. 2단계 인증 (#251) | GitHub, Railway, 디스코드, 넥슨, Vercel의 계정 보안 설정 | 다섯 계정 모두 2단계 인증이 켜져 있는지 본다. 꺼져 있으면 켜고 복구 코드를 안전한 곳에 둔다 | 다섯 모두 켜짐 |
 
 ### 1.0.0 전에
 
@@ -55,8 +57,8 @@ flowchart LR
 | 10. 운영 비밀 (#144, #145) | Railway → 봇 → `Variables` | `OPERATOR_TOKEN`은 무작위 32자 이상이다. 예전 배포처 Render와 개인 컴퓨터의 `.env`에 운영 비밀이 남아 있으면 지운다. DB에 공개 주소가 없는 것은 12월 31일에 확인했다 | 왼쪽과 같다 |
 | 11. 봇 권한 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Installation` | `Installation Contexts`의 `User Install`과 `Guild Install`이 모두 켜짐. `Default Install Settings`의 `Guild Install`은 범위 `applications.commands`, `bot`과 권한 4개 `View Channels`, `Send Messages`, `Embed Links`, `Attach Files`. `User Install`은 범위 `applications.commands`만 | 왼쪽과 같다 |
 | 12. 취약점 알림 (#147) | GitHub 레포 → `Settings` → `Security and quality` 아래 `Advanced Security` | `Dependency graph`, `Dependabot alerts`, `Dependabot security updates`를 이 순서로 켠다 | 셋 다 켜짐 |
-| 13. CI 토큰 (#147) | GitHub 레포 → `Settings` → `Actions` → `General` → `Workflow permissions` | 읽기 전용(`Read repository contents and packages permissions`)을 고르고 `Save`. `Allow GitHub Actions to create and approve pull requests`는 끈다 | 읽기 전용 |
 | 14. Railway 커넥터 (#136) | claude.ai → `Customize` → `Connectors` → `Railway` | `Disconnect` 뒤 다시 연결하고, Railway 동의 화면에서 maple-mate 프로젝트만 고른다. `Tool permissions`에서 전부 `Blocked`로 두고 [부르는 도구](STATE.md#부르는-도구) 표의 13개만 `Always allow`로 바꾼다 | 13개만 허용 |
+| 18. `main` 보호 규칙 (#251) | GitHub 레포 → `Settings` → `Rules` → `Rulesets` → `New branch ruleset` | 대상은 `main`, `Enforcement status`는 `Active`. `Restrict deletions`, `Block force pushes`, `Require a pull request before merging`(필요한 승인 0), `Require status checks to pass`(`lint`, `test`, `migrations`, `secrets`)를 켠다. `migration-gate`는 마이그레이션이 든 PR에서 늘 빨가니 넣지 않는다. 자동 복구(#157)는 `main`에 바로 올리므로, 켜려면 이 규칙과 함께 정한다 | 규칙이 `Active` |
 
 | 번호 | 할 것 | 쓰는 곳 |
 | --- | --- | --- |
@@ -69,7 +71,8 @@ flowchart LR
 
 | 할 것 | 값 |
 | --- | --- |
-| 계약 테스트의 넥슨 키 (#165) | 개발 단계 앱을 **따로** 등록해 받은 키를 GitHub 레포 → `Settings` → `Secrets and variables` → `Actions`에 `NEXON_CONTRACT_KEY`로 넣는다. 운영 키를 쓰지 않는다 |
+| 운영 비밀의 자리 (#251) | GitHub 레포 → `Settings` → `Environments`에서 환경 `ops`를 만들고 `Deployment branches and tags`를 `main` 하나로 좁힌다. `OPS_`로 시작하는 비밀과 아래 `NEXON_CONTRACT_KEY`는 저장소 비밀이 아니라 이 환경의 비밀로 넣는다. 워크플로가 이 환경을 읽게 된 뒤에 옮기고, 무인 운영을 켜기 전에 끝낸다 |
+| 계약 테스트의 넥슨 키 (#165) | 개발 단계 앱을 **따로** 등록해 받은 키를 위 환경 `ops`에 `NEXON_CONTRACT_KEY`로 넣는다. 운영 키를 쓰지 않는다 |
 | 문의용 레포 (#148) | 비공개(Private) 레포 `maple-mate-cs`. 협업자는 넣지 않는다. 배포 전에 문의가 오면 먼저 만든다 |
 | 운영 디스코드 서버 (#160) | 이슈의 소유자 순서표: 채널 `문의`, `공지`(읽기만), `장애`(비공개). 만들면 초대 링크를 처리방침의 `문의`에 넣는다. 1.0.0 전에 만들면 1.0.0에 함께 넣는다 |
 

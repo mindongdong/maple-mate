@@ -46,6 +46,10 @@ START_KEY_UNCHECKED = (
 START_KEY_AGAIN = "다시 입력"
 START_NO_LIST = "키는 저장했어요. 지금은 넥슨에서 기록을 불러올 수 없어요"
 START_NO_CHARACTER = "이 키의 계정에는 아직 메이플 캐릭터가 없어요"
+START_OTHER_ACCOUNT = (
+    "다른 계정의 키로 바꿔서 직접 고른 대표 캐릭터를 자동으로 돌려놨어요."
+    " 서버의 내 설정에서 다시 고를 수 있어요"
+)
 START_RELOAD = "다시 불러오기"
 START_OTHER_KEY = "다른 키 입력"
 START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"

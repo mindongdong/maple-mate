@@ -76,6 +76,7 @@ _GRADES = {"레어", "에픽", "유니크", "레전드리"}
 # 끝에 `$` 를 붙이지 않는다 — 예전 쿨감 줄은 뒤에 괄호 설명이 붙었다. 콜론도 예전 문장에만 있다.
 _OPTION = re.compile(r"^(.+?)\s*:?\s*([+-])\s*(\d+(?:\.\d+)?)\s*(%|초)?")
 _PER_LEVEL = re.compile(r"(\d+)레벨 ?당 (STR|DEX|INT|LUK|공격력|마력)")
+_OPTION_MAX = 200  # 읽는 글자 수. 가장 긴 옵션도 50자 안쪽이다
 _CAP = "(최대 300레벨)"  # 레벨당 오르는 줄의 뒤에 붙는다. 300 이 가장 높은 레벨이라 빼도 뜻이 같다
 
 
@@ -389,6 +390,7 @@ class _Option:
 
 
 def _read(text: str) -> _Option | None:
+    text = " ".join(text.split())[:_OPTION_MAX]
     found = _OPTION.match(text)
     if found is None:
         return None

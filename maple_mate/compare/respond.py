@@ -1,7 +1,7 @@
 """디스코드에 답하는 순서 (ADR-0034).
 
 - 명령: 불러오는 중을 본인에게만 띄우고, 되면 결과를 채널에 새로 올린 뒤 지운다.
-- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭은 본인에게만 답한다. `자세히` 와 채널에 글을 올리는 버튼은 늘 본인에게만
+- 연 사람의 클릭은 그 메시지를 바꾸고, 남의 클릭과 이제 글을 쓸 수 없는 사람의 클릭은 본인에게만 답한다. `자세히` 와 채널에 글을 올리는 버튼은 늘 본인에게만
   새로 답한다.
 - 실패와 내 값이 없는 것은 본인에게만 알린다. 채널의 카드는 그대로 둔다.
 - 채널에 너무 자주 올리거나 누른 사람이 글을 쓸 수 없는 채널이면 거절하지 않고 그 카드를 본인에게만 보여 준다(#142, #150).
@@ -79,7 +79,9 @@ async def click(
             await interaction.response.defer()
             return
         private = interaction.message.flags.ephemeral
-        opened = not apart and (private or _opened_by_me(interaction))
+        # 연 뒤에 글을 쓸 수 없게 된 사람은 채널의 카드를 바꾸지 못한다
+        mine = _opened_by_me(interaction) and limits.can_write(interaction)
+        opened = not apart and (private or mine)
         if opened:
             await interaction.response.defer()
         else:

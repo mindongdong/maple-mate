@@ -116,6 +116,31 @@ async def test_lock_expires_and_count_restarts(clock):
     assert await _status(GOOD) == 429
 
 
+@pytest.mark.parametrize(
+    "value", ["", "someone", "203.0.113.1, 10.0.0.9", "1" * 5000, "fe80::1%eth0"]
+)
+async def test_real_ip_that_is_not_an_address_is_ignored(value):
+    await _lock(real_ip=value)
+    assert set(auth._failures) == {"10.0.0.1"}  # 접속 주소로 센다
+
+
+async def test_same_ipv6_address_is_counted_once():
+    for value in ("2001:db8::1", "2001:DB8:0:0::1"):
+        await _status(BAD, real_ip=value)
+    assert auth._failures == {"2001:db8::1": (1000.0, 2)}
+
+
+async def test_records_have_a_limit(clock, monkeypatch):
+    monkeypatch.setattr(auth, "MAX_RECORDS", 3)
+    for last in range(1, 6):
+        await _status(BAD, real_ip=f"203.0.113.{last}")
+        clock.value += 1
+    # 오래된 것부터 버린다
+    assert set(auth._failures) == {f"203.0.113.{last}" for last in (3, 4, 5)}
+    await _status(BAD, real_ip="203.0.113.3")  # 이미 있는 주소는 아무도 밀어내지 않는다
+    assert len(auth._failures) == 3
+
+
 async def test_expired_records_removed_on_next_failure(clock):
     await _status(BAD, real_ip="203.0.113.1")
     clock.value += 300

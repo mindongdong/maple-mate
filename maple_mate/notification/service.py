@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+import httpx
 from sqlalchemy import (
     BigInteger,
     ColumnElement,
@@ -48,7 +49,8 @@ KIND_NOTICE = "notice"
 KIND_SUNDAY = "sunday"
 
 # 상세 본문(contents) HTML 에서 첫 <img src> 추출 — 단·쌍따옴표 모두 허용.
-_IMG_SRC_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
+# 태그 밖(`<`)으로 넘어가지 않게 해 긴 본문에서도 한 번만 훑는다.
+_IMG_SRC_RE = re.compile(r'<img[^<>]+src=["\']([^"\'<>]+)["\']', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,7 @@ def match_sunday(title: str | None) -> bool:
     notice-event 는 진행 중 항목만 반환하므로 기간 필터는 두지 않는다. "썬데이 메이플"·
     "썬데이메이플" 등 공백 변형을 모두 흡수하기 위해 공백 제거 후 부분일치한다.
     """
-    if not title:
+    if not title or not isinstance(title, str):
         return False
     return "썬데이메이플" in title.replace(" ", "")
 
@@ -96,7 +98,7 @@ def _parse_kst(value: str | None) -> datetime | None:
         return None
     try:
         dt = datetime.fromisoformat(value)
-    except ValueError:
+    except (TypeError, ValueError):
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=KST)
@@ -116,9 +118,22 @@ def format_period(start_iso: str | None, end_iso: str | None) -> str:
     return f"{start:%Y-%m-%d %H:%M} ~ {end:%Y-%m-%d %H:%M}"
 
 
+def nexon_url(url: object) -> str | None:
+    """넥슨(`nexon.com` 과 그 아래)의 주소면 그대로, 아니면 None. 알림의 링크와 그림에 쓴다."""
+    # 보통의 넥슨 주소에 없는 글자가 든 것은 쓰지 않는다
+    if not isinstance(url, str) or re.search(r"[\\@\s\x00-\x1f\x7f]", url):
+        return None
+    try:
+        parsed = httpx.URL(url)
+        ours = f".{parsed.host}".endswith(".nexon.com")
+    except (httpx.InvalidURL, ValueError):  # 호스트를 읽다가 나는 오류는 ValueError 다
+        return None
+    return url if ours and parsed.scheme in ("http", "https") else None
+
+
 def extract_content_image(contents: str | None) -> str | None:
     """상세 본문 HTML 에서 첫 절대(http/https) 이미지 URL. 없으면 None. 순수 — 단위테스트 대상."""
-    if not contents:
+    if not contents or not isinstance(contents, str):
         return None
     for match in _IMG_SRC_RE.finditer(contents):
         url = match.group(1).strip()

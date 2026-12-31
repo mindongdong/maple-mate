@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.leaderboard_image import ExpEntry, Graph
 from ..character.motion import pose_image
@@ -55,7 +55,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
     graph = Graph(entries, period=period, **marks)
     motion = ctx.deps.config.card_motion
     return Screen(
-        await asyncio.to_thread(graph.picture, motion=motion),
+        await drawing.draw(graph.picture, motion=motion),
         cast=(),
         missing=loaded.missing,
         as_of=loaded.as_of,

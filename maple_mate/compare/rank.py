@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.rank_card import render_rank_page
 from ..registration.realm import Realm
@@ -64,7 +63,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
             count=len(places),
         )
     else:
-        picture = await asyncio.to_thread(
+        picture = await drawing.draw(
             render_rank_page,
             title,
             len(places),

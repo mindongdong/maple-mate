@@ -40,7 +40,12 @@ from ..registration.key_state import watch
 from ..registration.models import UserCharacter, UserProfile
 from ..registration.participants import participants
 from ..registration.realm import Realm
-from ..registration.service import Target, fetch_each, get_my_character_targets
+from ..registration.service import (
+    NOT_LEFT,
+    Target,
+    fetch_each,
+    get_my_character_targets,
+)
 from ..union.service import union_latest
 from . import enhance, game_achievements, rolls
 from .daily import GAME, HOUR, JUDGED, KINDS, LISTED, Feat
@@ -794,6 +799,7 @@ async def owners(
                 UserCharacter.discord_user_id.in_(list(user_ids)),
                 UserCharacter.ocid.in_(list(ocids)),
                 UserCharacter.excluded.is_(False),
+                NOT_LEFT,
             )
         )
         return {ocid: uid for ocid, uid in rows}
@@ -1166,6 +1172,7 @@ async def fetch_current(deps: Deps, targets: Sequence[Target]) -> dict[str, Curr
             [outcome] = await fetch_each(
                 targets=[target],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="소식알림",
                 fetch=fetch,
@@ -1200,6 +1207,7 @@ async def fetch_unions(deps: Deps, targets: Sequence[Target]) -> dict[str, int]:
             [outcome] = await fetch_each(
                 targets=[target],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="일일소식",
                 fetch=fetch,
