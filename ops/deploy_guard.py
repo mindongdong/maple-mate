@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .watch import HEADERS, NAMES, TIMEOUT, bot_error, load, look, send
@@ -35,6 +35,8 @@ from .watch import HEADERS, NAMES, TIMEOUT, bot_error, load, look, send
 LOOKS, WAIT, BAD_IN_A_ROW = 20, 30.0, 3  # 30초마다 10분
 # 봇은 준비되기 전에만 503으로 답한다(api/health.py). DB나 디스코드에 붙지 못한 것이라 배포 탓으로 보지 않는다
 NOT_READY = "응답 코드 503"
+# 이보다 오래된 실패 기록은 지금의 고장으로 보지 않는다. `Watch` 의 세 번째 실행이 밀려도 들어온다
+FRESH = timedelta(hours=1)
 UP_FOR = timedelta(hours=1)  # 직전 배포가 이만큼은 떠 있었어야 `Watch` 의 기록을 믿는다
 ENDS = ("success", "failure", "error")
 # CI의 migration-gate(ops/migration_gate.sh)와 같은 경로
@@ -57,7 +59,7 @@ class Deployment:
     sha: str
     first: datetime  # 배포가 처음 끝난 때. 실패도 센다
     last: datetime  # 마지막으로 뜬 때
-    failed: bool  # 뜬 뒤에 실패로 끝났다
+    failed: datetime | None  # 마지막으로 뜬 그 배포가 그 뒤에 실패로 끝난 때
 
 
 def git(*args: str, stdin: str | None = None) -> str:
@@ -74,6 +76,7 @@ def watch(url: str, failed: Callable[[], bool] = lambda: False) -> tuple[str, bo
     """(이어서 제대로 답하지 않은 이유, 배포 탓으로 볼 수 있는지). 그러지 않았으면 빈 글.
 
     봇이 이어서 오류로 답하거나, 답이 없는 동안 failed면 배포 탓이다. 답만 없으면 끝까지 지켜본다.
+    그사이 봇이 돌아왔으면 이유에 그렇게 덧붙인다.
     봇이 답하면 DB, 디스코드, 오류 급증이 나빠도 배포 탓으로 보지 않는다. 그것은 봇과 `Watch` 가 알린다.
     """
     bad, errors, seen = 0, 0, ""
@@ -87,7 +90,7 @@ def watch(url: str, failed: Callable[[], bool] = lambda: False) -> tuple[str, bo
                 return seen, True
         if left:
             time.sleep(WAIT)
-    return seen, False
+    return f"{seen} (지금은 답해요)" if seen and not problem else seen, False
 
 
 # ── 되돌릴 수 있는지 ────────────────────────────────────────────────
@@ -106,25 +109,30 @@ def deployments(env: Mapping[str, str], **only: str) -> list[Deployment]:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as got:
             return json.load(got)
 
-    ends: dict[str, list[tuple[datetime, str]]] = {}
+    ends: dict[str, list[tuple[datetime, str, int]]] = {}
     for item in get("deployments", **asked):
         for status in get(f"deployments/{item['id']}/statuses", per_page=100):
             if status["state"] in ENDS:
                 at = datetime.fromisoformat(status["created_at"])
-                ends.setdefault(item["sha"], []).append((at, status["state"]))
+                ends.setdefault(item["sha"], []).append(
+                    (at, status["state"], item["id"])
+                )
     found = []
     for sha, seen in ends.items():
-        if ups := [at for at, state in seen if state == "success"]:
-            last = max(ups)
-            failed = max(at for at, _ in seen) > last
+        if ups := [(at, item) for at, state, item in seen if state == "success"]:
+            last, up = max(ups)
+            after = [at for at, _, item in seen if item == up and at > last]
+            failed = max(after, default=None)
             found.append(Deployment(sha, min(seen)[0], last, failed))
     return found
 
 
 def gave_up(env: Mapping[str, str], sha: str) -> bool:
-    """Railway가 이 배포를 뜬 뒤에 실패로 남겼는지. 읽지 못하면 아니라고 본다."""
+    """Railway가 이 배포를 뜬 뒤에, 최근에 실패로 남겼는지. 읽지 못하면 아니라고 본다."""
+    since = datetime.now(UTC) - FRESH
     try:
-        return any(d.failed for d in deployments(env, sha=sha) if d.sha == sha)
+        found = [d.failed for d in deployments(env, sha=sha) if d.sha == sha]
+        return any(at and at > since for at in found)
     except Exception:  # 오류 글에 주소가 있을 수 있다
         return False
 

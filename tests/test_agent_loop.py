@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -835,6 +836,62 @@ def test_guarded_changes_are_not_uploaded(guarded, change, base):
     with pytest.raises(loop.Held):
         loop.push_branch(guarded, loop.Task(1, "t", "dev", base, "auto", ""))
     assert real_git(guarded, "ls-remote", "origin", "issue-1", "hotfix/1") == ""
+
+
+def same_name(kind: str) -> Callable[[Path], None]:
+    """머지할 브랜치의 짧은 이름과 같은 이름의 태그나 로컬 브랜치."""
+    return lambda work: real_git(work, kind, "origin/renewal", "HEAD")
+
+
+def shown_as_another(work: Path) -> None:
+    """클론에서는 CI를 바꾸지 않은 커밋으로 보인다."""
+    tree = real_git(work, "rev-parse", "HEAD~:")
+    other = real_git(work, "commit-tree", tree, "-p", "HEAD~", "-m", "일")
+    real_git(work, "replace", "HEAD", other)
+
+
+def tracking_the_work(work: Path) -> None:
+    """클론에는 작업 브랜치가 이미 올라간 것으로 적혀 있다."""
+    real_git(work, "symbolic-ref", "refs/remotes/origin/issue-1", "HEAD")
+
+
+def tracking_not_updated(work: Path) -> None:
+    """클론에 적힌 renewal이 원격과 다르고 fetch가 고치지 않는다."""
+    other = "+refs/heads/renewal:refs/remotes/origin/other"
+    real_git(work, "config", "remote.origin.fetch", other)
+    real_git(work, "update-ref", "refs/remotes/origin/renewal", "HEAD")
+
+
+CLONE_ONLY = {
+    "같은 이름의 태그": same_name("tag"),
+    "같은 이름의 로컬 브랜치": same_name("branch"),
+    "다르게 보이는 커밋": shown_as_another,
+    "작업 브랜치의 기록": tracking_the_work,
+    "머지할 브랜치의 기록": tracking_not_updated,
+}
+
+
+@pytest.mark.parametrize("local", CLONE_ONLY.values(), ids=CLONE_ONLY.keys())
+def test_the_remote_decides_what_is_already_uploaded(guarded, local):
+    """클론에 적힌 이름과 기록이 원격과 달라도 원격의 커밋과 견준다."""
+    write(guarded, CI, "2")
+    commit(guarded)
+    local(guarded)
+    if local is not shown_as_another:  # 그 위에 보통 커밋이 하나 더 있다
+        write(guarded, "maple_mate/a.py", "2")
+        commit(guarded)
+    with pytest.raises(loop.Held, match=CI):
+        loop.push_branch(guarded, loop.Task(1, "t", "dev", "renewal", "auto", ""))
+    assert real_git(guarded, "ls-remote", "origin", "issue-1") == ""
+
+
+def test_only_the_exact_remote_branch_is_read(guarded):
+    base = real_git(guarded, "rev-parse", "HEAD")
+    commit(guarded)
+    longer = "HEAD:refs/heads/refs/heads/renewal"
+    real_git(guarded, "push", "-q", "origin", longer)
+    assert loop.remote_sha(guarded, "renewal") == base
+    assert loop.remote_sha(guarded, "none") == ""
 
 
 def test_the_middle_commit_is_named(guarded):

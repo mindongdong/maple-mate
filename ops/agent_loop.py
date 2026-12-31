@@ -173,7 +173,8 @@ def switched_on(job: str) -> bool:
 
 
 def git(cwd: Path, *args: str) -> str:
-    return call(["git", "-C", str(cwd), *args]).strip()
+    # 커밋은 바꿔 보이는 것(git replace) 없이 그대로 읽는다. push가 보내는 것과 같다
+    return call(["git", "--no-replace-objects", "-C", str(cwd), *args]).strip()
 
 
 # ── 이슈 읽기 ──
@@ -794,10 +795,17 @@ def set_stage(number: int, stage: str | None, blocked: bool = False) -> None:
     print(f"#{number} → {', '.join(labels) or '라벨 없음'}")
 
 
+def remote_sha(cwd: Path, branch: str) -> str:
+    """원격에 지금 있는 브랜치의 커밋. 없으면 빈 문자열. 클론에 적힌 기록은 쓰지 않는다."""
+    ref = f"refs/heads/{branch}"
+    lines = git(cwd, "ls-remote", "origin", ref).splitlines()
+    # 끝이 같은 다른 이름도 함께 온다
+    return next((x.split("\t")[0] for x in lines if x.split("\t")[1] == ref), "")
+
+
 def remote_branch(cwd: Path, task: Task) -> str:
     """원격 작업 브랜치의 커밋. 없으면 빈 문자열."""
-    ref = f"refs/remotes/origin/{branch_of(task.number, task.base)}"
-    return git(cwd, "for-each-ref", "--format=%(objectname)", ref)
+    return remote_sha(cwd, branch_of(task.number, task.base))
 
 
 LINKS = ("120000", "160000")  # 심볼릭 링크와 서브모듈. 이 레포에는 없다
@@ -814,19 +822,17 @@ def guarded_files(cwd: Path, commit: str) -> dict[str, str]:
     }
 
 
-def held_file(cwd: Path, task: Task, head: str) -> str | None:
+def held_file(cwd: Path, head: str, uploaded: list[str]) -> str | None:
     """새로 올라갈 커밋이 소유자가 먼저 볼 파일을 바꿨으면 그 파일. 중간 커밋도 모두 본다.
 
-    바뀐 줄이 아니라 커밋마다의 내용을, 갈라져 나온 곳(머지할 브랜치와 이미 올라간 작업 브랜치)의
-    것과 견준다. 그래서 지우기, 이름 바꾸기, 합치기 커밋에서 넣은 것도 다르게 보인다.
+    바뀐 줄이 아니라 커밋마다의 내용을, 갈라져 나온 곳(uploaded: 원격의 머지할 브랜치와 작업
+    브랜치)의 것과 견준다. 그래서 지우기, 이름 바꾸기, 합치기 커밋에서 넣은 것도 다르게 보인다.
     """
-    uploaded = [f"origin/{task.base}", remote_branch(cwd, task)]
-    uploaded = [ref for ref in uploaded if ref]
     for commit in git(cwd, "rev-list", head, "--not", *uploaded).split():
         now, before = guarded_files(cwd, commit), []
-        for ref in uploaded:
+        for sha in uploaded:
             try:
-                shared = git(cwd, "merge-base", ref, commit)
+                shared = git(cwd, "merge-base", sha, commit)
             except subprocess.CalledProcessError as error:
                 if error.returncode != 1:  # 1은 함께 가진 커밋이 없는 것이다
                     raise
@@ -843,14 +849,15 @@ def push_branch(cwd: Path, task: Task) -> str | None:
 
     소유자가 먼저 볼 파일이 바뀌었으면 Held. 세션의 커밋이 GitHub에 가는 길은 여기뿐이다.
     """
+    # 커밋 번호를 먼저 묻고 받아야 그 커밋이 클론에 있다
+    base, remote = remote_sha(cwd, task.base), remote_branch(cwd, task)
     git(cwd, "fetch", "--prune", "origin")
-    if git(cwd, "rev-list", "--count", f"origin/{task.base}..HEAD") == "0":
-        return "커밋이 없다"
-    remote = remote_branch(cwd, task)
-    if remote and git(cwd, "rev-list", "--count", f"HEAD..{remote}") != "0":
-        return "원격 작업 브랜치의 커밋을 담고 있지 않다"
     head = git(cwd, "rev-parse", "HEAD")
-    if name := held_file(cwd, task, head):
+    if git(cwd, "rev-list", "--count", f"{base}..{head}") == "0":
+        return "커밋이 없다"
+    if remote and git(cwd, "rev-list", "--count", f"{head}..{remote}") != "0":
+        return "원격 작업 브랜치의 커밋을 담고 있지 않다"
+    if name := held_file(cwd, head, [sha for sha in (base, remote) if sha]):
         raise Held(name)
     branch = branch_of(task.number, task.base)
     git(cwd, "push", "origin", f"{head}:refs/heads/{branch}")

@@ -524,9 +524,12 @@ def test_bot_that_answers_again_is_told_but_not_restored(world):
     """Railway의 기록이 실패여도 봇이 답하면 되돌리지 않는다."""
     bad = _code_only(world)
     world.health = [*[CRASHED] * 3, (200, OK)]
-    assert "되돌리지 않음: 답이 없는 것만으로는" in world.run("check", OPS_SHA=bad)
+    text = world.run("check", OPS_SHA=bad)
+    assert "되돌리지 않음: 답이 없는 것만으로는" in text
+    assert "봇: 응답 코드 502 (지금은 답해요)" in text
     world.health = [*[CRASHED] * 18, BROKEN, BROKEN]  # 오류는 두 번뿐이다
-    assert "되돌리지 않음: 답이 없는 것만으로는" in world.run("check", OPS_SHA=bad)
+    text = world.run("check", OPS_SHA=bad)
+    assert "되돌리지 않음: 답이 없는 것만으로는" in text and "지금은" not in text
     world.gave_up()
     world.health = [(200, OK)]
     assert world.run("check", OPS_SHA=bad) == ""
@@ -588,6 +591,21 @@ def test_bot_railway_gave_up_on_gets_an_empty_commit_once_a_day(world):
     # 다시 켠 배포가 나빠도 코드를 되돌리지 않는다
     assert "되돌리지 않음: 자동으로" in world.fail(first)
     assert world.head == first
+
+
+def test_old_failure_or_one_of_another_deploy_does_not_restart(world):
+    """같은 버전이라도 지금 떠 있는 배포가 방금 남긴 실패만 근거다."""
+    world.records[-1][1].append(("failure", NOW - timedelta(hours=20)))
+    assert "답이 없는 것만으로는" in world.run("restart")
+    world.records[-1][1].append(("failure", NOW - timedelta(minutes=20)))
+    world.deployed(world.good, 1)  # 그 뒤에 같은 버전을 다시 배포했다
+    world.records[0][1].append(("failure", NOW - timedelta(minutes=10)))
+    assert "답이 없는 것만으로는" in world.run("restart")
+    world.deployed(world.good, 0.1, state="failure")  # 뜨지 못한 배포
+    assert "답이 없는 것만으로는" in world.run("restart")
+    assert world.head == world.good
+    world.records[1][1].append(("failure", NOW - timedelta(minutes=20)))
+    assert world.run("restart").endswith("다시 켜는 중")
 
 
 def test_version_that_never_came_up_is_not_deployed_again(world):
