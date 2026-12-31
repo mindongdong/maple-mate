@@ -10,7 +10,7 @@ import discord
 import pytest
 
 from maple_mate.bot import texts
-from maple_mate.bot.embeds import Mate
+from maple_mate.bot.embeds import Mate, format_footer
 from maple_mate.compare import commands, data, ids, people
 from maple_mate.compare.people import my_character
 from maple_mate.history.luck import Summary
@@ -235,7 +235,8 @@ async def test_an_outage_shows_the_last_values(server, words, custom_id, code, l
     assert click.steps == ["defer", "edit"] and files(click.result)
     assert any(word.endswith(texts.CARD_STALE) for word in words())
     # 받은 시각은 카드 밑의 기준 시각으로 읽는다.
-    assert f"{at:%H:%M} 기준" in click.result["embed"].footer.text
+    # 자정을 넘긴 새벽에는 어제의 값이라 시각 대신 날짜로 읽는다.
+    assert format_footer(at, datetime.now(KST)) in click.result["embed"].footer.text
     # 강화 운은 앱 키를 쓰지 않아 점검인지는 모른다.
     want = texts.COMPARE_UNAVAILABLE if "luck" in custom_id else line
     assert click.result["embed"].description == want
