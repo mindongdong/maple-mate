@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy.dialects import postgresql
 
 from maple_mate.nexon.client import KST
@@ -99,3 +101,46 @@ async def test_characters_are_refreshed_every_morning_apart_from_other_jobs():
             assert trigger.get_next_fire_time(None, due) != due, job_id
     finally:
         scheduler.shutdown(started)
+
+
+async def test_no_job_starts_while_the_bot_is_stopping(monkeypatch):
+    """도는 잡을 기다리는 사이에 예정된 잡은 시작하지 않는다 (#365)."""
+    ran: list = []
+
+    async def due() -> None:
+        ran.append("sunday")
+
+    monkeypatch.setattr(scheduler, "_running", {"news"})
+    monkeypatch.setattr(scheduler, "STOP_WAIT", 0.6)
+    started = AsyncIOScheduler()
+    started.add_job(
+        due, "date", run_date=datetime.now(KST) + timedelta(milliseconds=200)
+    )
+    started.start()
+    try:
+        await scheduler.finish_jobs(started)
+        assert ran == []
+    finally:
+        scheduler.shutdown(started)
+
+
+async def test_stopping_waits_until_the_run_is_recorded():
+    """잡이 끝나도 기록을 남기기 전에 끊으면 다음 봇이 같은 잡을 다시 돌린다 (#365)."""
+    events: list = []
+    deps = _deps(True, events)
+
+    async def slow_commit(self) -> None:
+        await asyncio.sleep(0.3)
+        events.append("commit")
+
+    deps.session_factory.commit = slow_commit
+
+    async def job(bot, deps) -> None:
+        events.append("job")
+
+    run = asyncio.create_task(scheduler._run_once("news", job, object(), deps))
+    while "job" not in events:
+        await asyncio.sleep(0)
+    await scheduler.finish_jobs(SimpleNamespace(pause=lambda: None))
+    assert "commit" in events
+    await run

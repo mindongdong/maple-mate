@@ -132,6 +132,11 @@ class World:
         self.posts: list[Post] = []
         self.asked: dict[str, Asked] = {}
         self.nexon_calls: list[tuple[str, int]] = []  # (키, 응답 코드)
+        self.nexon_answers = asyncio.Event()  # 내리면 넥슨이 답하지 않고 기다린다
+        self.nexon_answers.set()
+        self.closed: list[
+            int | None
+        ] = []  # 봇이 디스코드 연결을 닫은 코드. 끊긴 것은 1006
         self._ids = itertools.count(10_000)
         self._sockets: set[web.WebSocketResponse] = set()
         self._loop = asyncio.new_event_loop()
@@ -177,6 +182,7 @@ class World:
     # ── 넥슨 ────────────────────────────────────────────────────────
 
     async def _nexon(self, request: web.Request) -> web.Response:
+        await self.nexon_answers.wait()
         key = request.headers.get("x-nxopen-api-key", "")
         code = "OPENAPI00005" if key == WRONG_KEY else self.app_key_error
         if code and key in (APP_KEY, WRONG_KEY):
@@ -293,6 +299,7 @@ class World:
                         await self._members(ws, asked["d"])
         finally:
             self._sockets.discard(ws)
+            self.closed.append(ws.close_code)
         return ws
 
     async def _dispatch(self, ws, event: str, data: dict) -> None:

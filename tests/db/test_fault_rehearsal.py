@@ -128,6 +128,18 @@ class Rehearsal:
         os.kill(self.pid(), signal.SIGKILL)
         self.note("봇 강제 종료")
 
+    def kill_all(self) -> None:
+        """Railway 가 답 없는 봇을 끈 것처럼 컨테이너의 프로세스를 모두 끝낸다. 흉내 내는 셸만 남긴다."""
+        for line in _ps("pid=,pgid="):
+            pid, group = map(int, line.split())
+            if group == self.shell.pid != pid:
+                os.kill(pid, signal.SIGKILL)
+
+    def stop(self) -> None:
+        """배포로 이전 봇을 끄는 신호. 컨테이너의 첫 프로세스만 받는다."""
+        self.shell.terminate()
+        self.note("끄라는 신호")
+
     def restarts(self) -> int:
         """Railway 흉내가 다시 켠 횟수."""
         return self.bot_said("Railway 흉내: 다시 켬")
@@ -419,12 +431,49 @@ def test_railway_restarts_the_bot(stage):
     used = stage.restarts()
     assert used == (3 if REAL_TIME else 2)  # 5분을 넘길 때마다 한 번 더 쓴다
 
+    # Railway 가 답 없는 봇을 1분마다 다시 켜면서 두 시간이 지난다 (#365)
+    while stage.restarts() < used + 120:
+        assert stage.shell.poll() is None, "재시작 횟수를 다 썼다"
+        stage.kill_all()
+        time.sleep(0.03)
+    before = stage.bot_said(waiting)
+    stage.until(lambda: stage.bot_said(waiting) > before, "120번 더 켜져 또 기다림")
+    used = stage.restarts()
+
     stage.world.call(stage.world.db.start)
     stage.note("DB 가 다시 켜짐")
     stage.sees("ok")
     assert stage.restarts() == used
     assert [stage.watch(), stage.watch()] == ["", "**복구됨**\n- 봇"]
     assert stage.compare().public
+
+
+def test_told_to_stop_during_a_job(stage):
+    """배포로 끄는 신호를 받으면 도는 잡을 기다렸다가 연결을 닫고 끝난다 (#365)."""
+    nexon, call = stage.world.nexon_answers, stage.world.call
+    run_sql(stage.url, "UPDATE notice_state SET updated_at = now() - interval '1 day'")
+
+    def stop_during_the_job(times: int) -> None:
+        call(nexon.clear)
+        stage.up()
+        told = "놓친 잡을 다시 돌림: exp_snapshot"
+        stage.until(lambda: stage.bot_said(told) == times, "경험치 기록이 도는 중")
+        time.sleep(0.5)
+        stage.stop()
+
+    # 오래 걸리는 잡은 끊는다. 0으로 끝나면 Railway 가 다른 까닭으로 끈 봇을 다시 켜지 않는다
+    stop_during_the_job(1)
+    assert stage.exit_code() == 143
+    call(nexon.set)
+    assert not ran_lately(stage.url, "exp_snapshot")
+
+    # 다음 봇이 다시 돌린다. 이번에는 기다리는 사이에 끝난다
+    stop_during_the_job(2)
+    time.sleep(0.5)
+    call(nexon.set)
+    assert stage.exit_code() == 143
+    assert ran_lately(stage.url, "exp_snapshot")
+    assert stage.world.closed == [1000, 1000]
 
 
 def run_sql(url: str, sql: str) -> None:

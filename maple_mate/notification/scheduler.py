@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -96,6 +98,7 @@ CATCH_UP_TRIES = 3  # 같은 예정 시각을 다시 돌리는 횟수
 CATCH_UP_KEY = "catch_up:"
 _JUST_DUE = timedelta(minutes=1)  # 방금 시작했을 잡은 스케줄러에 맡긴다
 _running: set[str] = set()  # 이 봇에서 도는 중인 잡
+STOP_WAIT = 10.0  # 봇을 끌 때 도는 잡을 기다리는 초(#365)
 
 # 봇 밖에서 도는 잡. 끝나면 같은 자리에 시각을 남긴다(ops/backup/backup.sh, #159). 시각을 바꾸면
 # Railway 예약 서비스의 Cron Schedule 도 바꾼다.
@@ -538,10 +541,10 @@ async def _run_once(
         _running.add(job_id)
         try:
             await job(bot, deps)
+            await mark_run(session, job_id, started)
+            await session.commit()
         finally:
             _running.discard(job_id)
-        await mark_run(session, job_id, started)
-        await session.commit()
 
 
 async def mark_run(session: AsyncSession, job_id: str, at: datetime) -> None:
@@ -786,6 +789,17 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         SCHEDULER_REMINDER_MINUTE,
     )
     return scheduler
+
+
+async def finish_jobs(scheduler: AsyncIOScheduler) -> None:
+    """새 잡을 시작하지 않고 도는 잡을 기다린다. 넘기면 봇이 닫힐 때 끊기고 다음 봇이 놓친 잡으로 본다.
+
+    보내기 전에 표시하는 잡이 많아, 바로 끊으면 표시만 남고 나가지 않는 소식이 생긴다.
+    """
+    scheduler.pause()
+    end = time.monotonic() + STOP_WAIT
+    while _running and time.monotonic() < end:
+        await asyncio.sleep(0.1)
 
 
 def shutdown(scheduler: AsyncIOScheduler) -> None:
