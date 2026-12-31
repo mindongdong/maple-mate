@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
 from ..news.models import NewsMember
-from ..registration.key_state import watch
+from ..registration.key_state import hold_key, watch
 from .cache import is_cache_fresh
 from .equipment_level import EXCLUDED_ITEMS, MIN_AGGREGATE_LEVEL
 from .expected_cost import (
@@ -315,9 +315,14 @@ async def _store_records(
     query_date: date,
     records: list[dict],
     now: datetime,
+    target: HistoryTarget,
 ) -> None:
-    """history_cache upsert(원본 payload 래퍼, fetched_at 갱신)."""
+    """history_cache upsert(원본 payload 래퍼, fetched_at 갱신). 받는 사이 키를 바꾸거나 지웠으면 적지 않는다."""
     async with session_factory() as session:
+        if not await hold_key(
+            session, target.discord_user_id, target.api_key_encrypted
+        ):
+            return
         stmt = (
             pg_insert(HistoryCache)
             .values(
@@ -366,7 +371,9 @@ async def fetch_starforce_records(
             deps.session_factory, target.discord_user_id, target.api_key_encrypted
         ):
             page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
-        await _store_records(deps.session_factory, account_key, query_date, page, now)
+        await _store_records(
+            deps.session_factory, account_key, query_date, page, now, target
+        )
         records.extend(page)
 
     return parse_attempts(records)  # 계정 전체(닉 필터 없음)
