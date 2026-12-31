@@ -392,9 +392,12 @@ def test_the_site_has_no_cookies_or_analytics():
 
 
 def test_blanks_for_the_owner_do_not_show():
-    """소유자가 정할 것(연락처, Railway 의 지역과 로그 보관 기간, 만 14세 미만)은 정해질 때까지 쓰지 않는다.
+    """채우지 않은 자리와 메일 주소가 없다. 문의는 디스코드로 받는다(2026-12-31 소유자 결정).
 
-    Nextra 는 `{/* */}` 주석까지 페이지 소스에 넣으므로 메모도 두지 않는다. 연락처가 정해지면 `문의` 를 뺀다.
+    Nextra 는 `{/* */}` 주석까지 페이지 소스에 넣으므로 메모도 두지 않는다.
     """
-    for word in ("소유자", "채울", "TODO", "미정", "문의", "{/*", "<!--"):
+    for word in ("소유자", "채울", "TODO", "미정", "{/*", "<!--"):
         assert word not in _PAGE, word
+    assert not re.search(r"<[^>]*[가-힣][^>]*>", _PAGE)  # `<베타 배포일>` 같은 빈칸
+    assert not re.search(r"[\w.+-]+@[\w-]+\.\w", _PAGE)
+    assert "디스코드로 받아요" in _section("contact")
