@@ -2,7 +2,10 @@
 
   python3 -m ops.deploy_guard check     새 배포를 10분 지켜보고, 나쁘면 되돌릴 수 있는지 정해 알린다
   python3 -m ops.deploy_guard restore   check가 고른 배포의 내용으로 되돌리는 커밋을 main에 올린다
-  python3 -m ops.deploy_guard restart   봇이 오래 답하지 않으면 빈 커밋을 main에 올려 다시 켠다
+  python3 -m ops.deploy_guard restart   오래 멈춘 봇을 빈 커밋을 main에 올려 다시 켠다
+
+되돌리기와 다시 켜기는 Railway가 이 배포의 실패를 GitHub에 남겼거나 봇이 스스로 오류(5xx)로 답할 때만 한다.
+답이 없는 것만으로는 까닭이 이 배포인지 알 수 없어 알리기만 한다.
 
 앞의 둘은 `.github/workflows/deploy-watch.yml`, 마지막은 `watch.yml` 이 돌린다. 패키지를 설치하지 않으므로
 표준 라이브러리만 쓴다. main이 바뀌면 Railway가 배포하므로 Railway의 토큰은 쓰지 않는다.
@@ -22,12 +25,12 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .watch import HEADERS, NAMES, TIMEOUT, load, look, send
+from .watch import HEADERS, NAMES, TIMEOUT, bot_error, load, look, send
 
 LOOKS, WAIT, BAD_IN_A_ROW = 20, 30.0, 3  # 30초마다 10분
 # 봇은 준비되기 전에만 503으로 답한다(api/health.py). DB나 디스코드에 붙지 못한 것이라 배포 탓으로 보지 않는다
@@ -42,6 +45,7 @@ TRAILER = "Deploy-Guard"
 AUTHOR = "github-actions[bot]"
 EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 DB_FIRST = "DB를 먼저 내리고 그다음 코드를 되돌려야 해요"
+NO_PROOF = "답이 없는 것만으로는 배포 탓인지 알 수 없어요"
 
 
 class Refused(Exception):
@@ -53,6 +57,7 @@ class Deployment:
     sha: str
     first: datetime  # 배포가 처음 끝난 때. 실패도 센다
     last: datetime  # 마지막으로 뜬 때
+    failed: bool  # 뜬 뒤에 실패로 끝났다
 
 
 def git(*args: str, stdin: str | None = None) -> str:
@@ -65,27 +70,32 @@ def git(*args: str, stdin: str | None = None) -> str:
 # ── 지켜보기 ────────────────────────────────────────────────────────
 
 
-def watch(url: str) -> str:
-    """이어서 답이 없으면 그 이유. 끝까지 그러지 않으면 빈 글.
+def watch(url: str, failed: Callable[[], bool] = lambda: False) -> tuple[str, bool]:
+    """(이어서 제대로 답하지 않은 이유, 배포 탓으로 볼 수 있는지). 그러지 않았으면 빈 글.
 
+    봇이 이어서 오류로 답하거나, 답이 없는 동안 failed면 배포 탓이다. 답만 없으면 끝까지 지켜본다.
     봇이 답하면 DB, 디스코드, 오류 급증이 나빠도 배포 탓으로 보지 않는다. 그것은 봇과 `Watch` 가 알린다.
     """
-    bad = 0
+    bad, errors, seen = 0, 0, ""
     for left in reversed(range(LOOKS)):
         problem = look(url)["response"]
         bad = bad + 1 if problem not in ("", NOT_READY) else 0
-        if bad == BAD_IN_A_ROW:
-            return f"{NAMES['response']}: {problem}"
+        errors = errors + 1 if bot_error(problem) else 0
+        if bad >= BAD_IN_A_ROW:
+            seen = f"{NAMES['response']}: {problem}"
+            if errors >= BAD_IN_A_ROW or failed():
+                return seen, True
         if left:
             time.sleep(WAIT)
-    return ""
+    return seen, False
 
 
 # ── 되돌릴 수 있는지 ────────────────────────────────────────────────
 
 
-def deployments(env: Mapping[str, str]) -> list[Deployment]:
+def deployments(env: Mapping[str, str], **only: str) -> list[Deployment]:
     """뜬 적이 있는 최근의 운영 배포를 커밋마다 하나로. Railway가 GitHub에 남긴 기록이다."""
+    asked = {"environment": env["OPS_ENVIRONMENT"], "per_page": 20} | only
 
     def get(path: str, **query: str | int):
         request = urllib.request.Request(
@@ -97,7 +107,7 @@ def deployments(env: Mapping[str, str]) -> list[Deployment]:
             return json.load(got)
 
     ends: dict[str, list[tuple[datetime, str]]] = {}
-    for item in get("deployments", environment=env["OPS_ENVIRONMENT"], per_page=20):
+    for item in get("deployments", **asked):
         for status in get(f"deployments/{item['id']}/statuses", per_page=100):
             if status["state"] in ENDS:
                 at = datetime.fromisoformat(status["created_at"])
@@ -105,8 +115,18 @@ def deployments(env: Mapping[str, str]) -> list[Deployment]:
     found = []
     for sha, seen in ends.items():
         if ups := [at for at, state in seen if state == "success"]:
-            found.append(Deployment(sha, min(seen)[0], max(ups)))
+            last = max(ups)
+            failed = max(at for at, _ in seen) > last
+            found.append(Deployment(sha, min(seen)[0], last, failed))
     return found
+
+
+def gave_up(env: Mapping[str, str], sha: str) -> bool:
+    """Railway가 이 배포를 뜬 뒤에 실패로 남겼는지. 읽지 못하면 아니라고 본다."""
+    try:
+        return any(d.failed for d in deployments(env, sha=sha) if d.sha == sha)
+    except Exception:  # 오류 글에 주소가 있을 수 있다
+        return False
 
 
 def was_healthy(state: Mapping) -> bool:
@@ -191,7 +211,13 @@ def check(env: Mapping[str, str]) -> tuple[bool, str]:
     """(성공 여부, 장애 채널에 올릴 글)."""
     test = env.get("OPS_TEST") == "true"
     sha = main_head() if test else env["OPS_SHA"]
-    problem = "시험" if test else watch(env["OPS_HEALTH_URL"].strip())
+
+    def failed() -> bool:
+        return gave_up(env, sha)
+
+    problem, proven = "시험", True
+    if not test:
+        problem, proven = watch(env["OPS_HEALTH_URL"].strip(), failed)
     short = f"`{sha[:7]}`"
     if not problem:
         print("정상")
@@ -202,6 +228,8 @@ def check(env: Mapping[str, str]) -> tuple[bool, str]:
     title = "배포 시험" if test else "배포 뒤 문제 발생"
     text = f"**{title}**\n- {short} {problem}\n- "
     try:
+        if not proven:
+            raise Refused(NO_PROOF)
         healthy = was_healthy(load(Path(env["OPS_WATCH_STATE"])))
         previous = pick(sha, deployments(env), healthy)
     except Refused as why:
@@ -226,7 +254,7 @@ def restore(env: Mapping[str, str]) -> tuple[bool, str]:
 
 
 def restart(env: Mapping[str, str]) -> tuple[bool, str]:
-    """Railway가 다시 켜도 돌아오지 않거나 재시작 횟수를 다 써 멈춘 봇을 다시 배포한다."""
+    """재시작 횟수를 다 써 멈췄거나 오류로만 답하는 봇을 다시 배포한다."""
     text = "**봇이 15분째 답하지 않음**\n- "
     try:
         sha = main_head()
@@ -236,6 +264,8 @@ def restart(env: Mapping[str, str]) -> tuple[bool, str]:
         # 뜨지 못한 배포나, Railway에서 손으로 되돌린 배포를 다시 내보내지 않는다
         if not ups or max(ups, key=lambda d: d.last).sha != sha:
             raise Refused("main과 마지막에 뜬 버전이 달라요")
+        if env.get("OPS_BOT_ERROR") != "true" and not gave_up(env, sha):
+            raise Refused("답이 없는 것만으로는 다시 켜지 않아요")
         if env.get("OPS_AUTO_RESTORE") != "on":
             raise Refused("자동 복구가 꺼져 있어요")
         push(sha, f"{sha}^{{tree}}", "chore: 멈춘 봇 다시 켜기", "restart")
