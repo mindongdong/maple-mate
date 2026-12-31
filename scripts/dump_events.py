@@ -45,6 +45,7 @@ async def main() -> None:
                 banner = extract_content_image(detail.get("contents"))
             print(f"  - {event.get('title')}")
             print(f"    링크   : {event.get('url')}")
+            print(f"    등록   : {event.get('date')}")
             print(f"    기간   : {period}")
             print(f"    썸네일 : {event.get('thumbnail_url')}")
             print(f"    배너   : {banner or '(상세 본문에 이미지 없음)'}")

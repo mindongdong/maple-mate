@@ -94,7 +94,7 @@ def test_valid_body_is_broadcast(monkeypatch):
 
     async def fake_broadcast(bot, deps, event):
         seen.append(event)
-        return 1, 2
+        return 1, 2, 3
 
     monkeypatch.setattr(views, "manual_broadcast_sunday", fake_broadcast)
     resp = _client().post(
@@ -102,7 +102,8 @@ def test_valid_body_is_broadcast(monkeypatch):
         json={"title": "썬데이", "period": "6/9 ~ 6/15"},
         headers={"Authorization": f"Bearer {TOKEN}"},
     )
-    assert (resp.status_code, resp.json()) == (200, {"sent": 1, "total": 2})
+    assert resp.status_code == 200
+    assert resp.json() == {"sent": 1, "total": 2, "dm_sent": 3}
     assert (seen[0].title, seen[0].period_text) == ("썬데이", "6/9 ~ 6/15")
 
 

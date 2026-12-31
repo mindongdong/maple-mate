@@ -23,6 +23,12 @@ from maple_mate.notification.service import (
 
 from .time_limit import within
 
+THURSDAY = datetime(2026, 12, 24, 10, 10, tzinfo=KST)
+THIS_WEEK = {
+    "date_event_start": "2026-12-27T00:00+09:00",
+    "date_event_end": "2026-12-27T23:59+09:00",
+}
+
 # ── match_sunday: 공백 무시 부분일치(미실측 양성 매칭 완화의 핵심) ──────────────
 
 
@@ -144,6 +150,9 @@ class _FakeNexon:
         return self._details.get(notice_id, {})
 
 
+_SUNDAY = {"title": "썬데이 메이플", "url": "https://x/1"} | THIS_WEEK
+
+
 async def test_select_filters_to_sunday_and_builds_event():
     nexon = _FakeNexon(
         [
@@ -151,71 +160,112 @@ async def test_select_filters_to_sunday_and_builds_event():
                 "title": "썬데이 메이플 이벤트",
                 "url": "https://x/1",
                 "thumbnail_url": "https://x/thumb.jpg",
-                "date_event_start": "2026-05-14T10:00+09:00",
-                "date_event_end": "2026-05-17T23:59+09:00",
-            },
+            }
+            | THIS_WEEK,
             {"title": "메이플 용사 진", "url": "https://x/2"},  # 비매칭 제외
         ]
     )
-    events = await select_sunday_events(nexon)
+    events = await select_sunday_events(nexon, THURSDAY)
     assert len(events) == 1
     ev = events[0]
     assert ev.title == "썬데이 메이플 이벤트"
     assert ev.url == "https://x/1"
     assert ev.thumbnail_url == "https://x/thumb.jpg"
-    assert ev.period_text == "2026-05-14 10:00 ~ 2026-05-17 23:59"
+    assert ev.period_text == "2026-12-27 00:00 ~ 2026-12-27 23:59"
 
 
 async def test_select_passes_through_missing_thumbnail_and_multi_match():
     nexon = _FakeNexon(
         [
-            {"title": "썬데이 메이플 1", "url": "https://x/1"},  # thumbnail 없음
+            {"title": "썬데이 메이플 1", "url": "https://x/1"}
+            | THIS_WEEK,  # thumbnail 없음
             {
-                "title": "[썬데이 메이플] 2",
+                "title": "스페셜 썬데이 메이플",
                 "url": "https://x/2",
                 "thumbnail_url": "https://x/t.jpg",
+                "date_event_start": "2026-12-27T00:00+09:00",
             },
         ]
     )
-    events = await select_sunday_events(nexon)
+    events = await select_sunday_events(nexon, THURSDAY)
     assert len(events) == 2
     assert events[0].thumbnail_url is None
-    assert events[0].period_text == "기간 미정"  # 기간 키 없음 → 우아한 폴백
+    assert events[1].period_text == "2026-12-27 00:00 ~"  # 끝나는 때 없음 → 우아한 폴백
     assert events[1].thumbnail_url == "https://x/t.jpg"
 
 
 async def test_select_returns_empty_when_no_match():
     nexon = _FakeNexon([{"title": "리버스 차원의 탑"}, {"title": "VIP 사우나"}])
-    assert await select_sunday_events(nexon) == []
+    assert await select_sunday_events(nexon, THURSDAY) == []
 
 
 async def test_select_fills_detail_banner_from_contents():
     nexon = _FakeNexon(
-        events=[{"title": "썬데이 메이플", "url": "https://x/1", "notice_id": 1329}],
+        events=[_SUNDAY | {"notice_id": 1329}],
         details={1329: {"contents": '<img src="https://lwi/banner.png">'}},
     )
-    [event] = await select_sunday_events(nexon)
+    [event] = await select_sunday_events(nexon, THURSDAY)
     assert event.detail_image_url == "https://lwi/banner.png"
 
 
 async def test_select_banner_none_when_detail_fetch_fails():
     # 상세 페치 실패는 비치명 — 이벤트는 발송하되 배너만 생략(목록 페치 실패와 구분).
     nexon = _FakeNexon(
-        events=[{"title": "썬데이 메이플", "url": "https://x/1", "notice_id": 1329}],
+        events=[_SUNDAY | {"notice_id": 1329}],
         detail_error=NexonAPIError(
             "OPENAPI00001", "boom", error_class=ErrorClass.NEXON_API
         ),
     )
-    [event] = await select_sunday_events(nexon)
+    [event] = await select_sunday_events(nexon, THURSDAY)
     assert event.detail_image_url is None
     assert event.title == "썬데이 메이플"  # 이벤트 자체는 살아 있음
 
 
 async def test_select_skips_detail_call_when_no_notice_id():
     # notice_id 없으면 상세 호출 자체를 하지 않음(배너 None).
-    nexon = _FakeNexon(events=[{"title": "썬데이 메이플", "url": "https://x/1"}])
-    [event] = await select_sunday_events(nexon)
+    nexon = _FakeNexon(events=[_SUNDAY])
+    [event] = await select_sunday_events(nexon, THURSDAY)
     assert event.detail_image_url is None
+
+
+def _starts(value: object) -> dict:
+    return _SUNDAY | {"date_event_start": value, "notice_id": 1}
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "2026-12-20T00:00+09:00",  # 지난주
+        "2026-12-20T14:59:00.000Z",  # KST 로 지난주 일요일 23:59
+        "2027-01-03T00:00+09:00",  # 다음 주
+        "2026-12-10T10:00+09:00",  # 여러 주 전에 시작한 긴 이벤트
+        None,
+        "",
+        "이번 주 일요일",
+        20261227,
+        "9999-12-31T23:59Z",
+        "0001-01-01T00:00+23:00",
+    ],
+)
+async def test_select_skips_other_weeks_and_unreadable_dates(start):
+    # 고르지 않은 것은 상세도 부르지 않는다.
+    nexon = _FakeNexon([_starts(start)], detail_error=AssertionError())
+    assert await select_sunday_events(nexon, THURSDAY) == []
+
+
+@pytest.mark.parametrize(
+    ("now", "start"),
+    [
+        (datetime(2026, 12, 21, 10, 10, tzinfo=KST), "2026-12-26T15:00:00.000Z"),
+        (datetime(2026, 12, 27, 21, 10, tzinfo=KST), "2026-12-27T00:00+09:00"),
+        (datetime(2026, 12, 31, 10, 10, tzinfo=KST), "2027-01-03T00:00+09:00"),
+        (datetime(2027, 1, 1, 10, 10, tzinfo=KST), "2027-01-03T00:00+09:00"),
+        (datetime(2026, 12, 31, 1, 10, tzinfo=timezone.utc), "2027-01-03T00:00+09:00"),
+    ],
+)
+async def test_select_picks_the_sunday_of_this_week(now, start):
+    [event] = await select_sunday_events(_FakeNexon([_starts(start)]), now)
+    assert event.title == "썬데이 메이플"
 
 
 @pytest.mark.parametrize(

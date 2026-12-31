@@ -66,7 +66,7 @@ async def _read_body(request: Request) -> SundayBroadcastBody:
 @router.post("/sunday/broadcast", dependencies=[Depends(verify_operator_token)])
 async def manual_sunday(request: Request) -> dict[str, int]:
     body = await _read_body(request)
-    sent, total = await manual_broadcast_sunday(
+    sent, total, dm_sent = await manual_broadcast_sunday(
         request.app.state.bot, request.app.state.deps, _to_event(body)
     )
-    return {"sent": sent, "total": total}
+    return {"sent": sent, "total": total, "dm_sent": dm_sent}

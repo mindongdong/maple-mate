@@ -1,6 +1,6 @@
-"""manual_broadcast_sunday 오케스트레이션 단위테스트 — 마킹 게이트(sent>0)·0채널·전채널실패.
+"""manual_broadcast_sunday 오케스트레이션 단위테스트 — DM 함께 보내기·마킹 게이트·모두 실패.
 
-핸드오프 #2(override·dedup 체크 안 함)·#3(0채널 미마킹)·#7(sent>0 게이트). 모든 I/O
+핸드오프 #2(override·dedup 체크 안 함), 채널과 DM 중 한 곳이라도 갔을 때만 마킹(#380). 모든 I/O
 (DB·디스코드)를 페이크로 막고 제어흐름만 검증(test_sunday_job 과 동일 방침).
 """
 
@@ -23,17 +23,23 @@ def _deps():
 
 @pytest.fixture
 def patched(monkeypatch):
-    """enabled_sunday_channels·broadcast_sunday·mark_week_sent 를 페이크로 교체하고 호출 기록."""
+    """채널·구독자·발송·마킹을 페이크로 교체하고 호출 기록."""
     calls: list[str] = []
-    state = {"channels": [(1, 100)], "sent": 1}
+    state = {"channels": [(1, 100)], "sent": 1, "people": [], "dm_fails": ()}
 
     async def enabled_sunday_channels(sf):
-        calls.append("channels")
         return state["channels"]
 
+    async def dm_subscriber_users(sf, kind):
+        assert kind == "sunday"
+        return state["people"]
+
     async def broadcast_sunday(bot, channels, events):
-        calls.append("broadcast")
-        return state["sent"]
+        return state["sent"] if channels else 0
+
+    async def send_alert(bot, sf, user_id, *, embeds, **kwargs):
+        calls.append(f"dm:{user_id}:{embeds[0].title}")
+        return user_id not in state["dm_fails"]
 
     async def mark_week_sent(sf, week_id):
         calls.append("mark")
@@ -41,32 +47,47 @@ def patched(monkeypatch):
     monkeypatch.setattr(
         scheduler.service, "enabled_sunday_channels", enabled_sunday_channels
     )
+    monkeypatch.setattr(scheduler.service, "dm_subscriber_users", dm_subscriber_users)
     monkeypatch.setattr(scheduler, "broadcast_sunday", broadcast_sunday)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
     monkeypatch.setattr(scheduler.service, "mark_week_sent", mark_week_sent)
     return calls, state
 
 
-async def test_sent_positive_marks_week(patched):
+async def _send():
+    return await scheduler.manual_broadcast_sunday(object(), _deps(), _EVENT)
+
+
+async def test_channels_and_people_get_it_and_the_week_is_marked(patched):
     calls, state = patched
     state["channels"] = [(1, 100), (1, 200)]
     state["sent"] = 2
-    result = await scheduler.manual_broadcast_sunday(object(), _deps(), _EVENT)
-    assert result == (2, 2)
-    assert calls == ["channels", "broadcast", "mark"]  # sent>0 → 마킹(#7)
+    state["people"], state["dm_fails"] = [10, 20, 30], (20,)
+    assert await _send() == (2, 2, 2)
+    title = "🎉 썬데이 메이플"
+    assert calls == [f"dm:10:{title}", f"dm:20:{title}", f"dm:30:{title}", "mark"]
 
 
-async def test_no_channels_returns_zero_and_skips_mark(patched):
+@pytest.mark.parametrize("channels", [[], [(1, 100)]], ids=["채널 없음", "채널 실패"])
+async def test_people_alone_are_enough_to_mark(patched, channels):
     calls, state = patched
-    state["channels"] = []
-    result = await scheduler.manual_broadcast_sunday(object(), _deps(), _EVENT)
-    assert result == (0, 0)
-    assert calls == ["channels"]  # 발송·마킹 없음(#3)
+    state["channels"], state["sent"], state["people"] = channels, 0, [10]
+    assert await _send() == (0, len(channels), 1)
+    assert calls[-1] == "mark"
 
 
-async def test_all_channels_fail_does_not_mark(patched):
+async def test_channels_alone_are_enough_to_mark(patched):
     calls, state = patched
-    state["channels"] = [(1, 100)]
-    state["sent"] = 0  # 전 채널 발송 실패
-    result = await scheduler.manual_broadcast_sunday(object(), _deps(), _EVENT)
-    assert result == (0, 1)
-    assert calls == ["channels", "broadcast"]  # sent=0 → 마킹 안 함(#7)
+    state["people"], state["dm_fails"] = [10], (10,)
+    assert await _send() == (1, 1, 0)
+    assert calls[-1] == "mark"
+
+
+@pytest.mark.parametrize("channels", [[], [(1, 100)]], ids=["채널 없음", "채널 실패"])
+@pytest.mark.parametrize("people", [[], [10]], ids=["사람 없음", "DM 실패"])
+async def test_nothing_delivered_does_not_mark(patched, channels, people):
+    calls, state = patched
+    state["channels"], state["sent"] = channels, 0
+    state["people"], state["dm_fails"] = people, (10,)
+    assert await _send() == (0, len(channels), 0)
+    assert "mark" not in calls

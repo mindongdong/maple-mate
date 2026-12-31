@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 
+from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
 from maple_mate.notification.service import SundayEvent
@@ -22,6 +25,12 @@ def _deps():
     return type("Deps", (), {"session_factory": object(), "nexon": _Nexon()})()
 
 
+def _event() -> SundayEvent:
+    return SundayEvent(
+        title="썬데이 메이플", url="u", thumbnail_url=None, period_text="기간"
+    )
+
+
 @pytest.fixture
 def patched(monkeypatch):
     """service/broadcast/error_log/DM 을 페이크로 교체하고 호출 순서를 기록한다."""
@@ -29,14 +38,20 @@ def patched(monkeypatch):
     state = {
         "already_sent": False,
         "channels": [(1, 100)],
-        "events": [
-            "evt"
-        ],  # 비어있지 않으면 발송 대상(DM 미사용 테스트는 문자열로 충분)
+        "events": [_event()],
         "dm_users": [],
         "dmed": [],
         "dms": [],
         "raise": None,
+        "now": datetime(2026, 12, 22, 10, 10, tzinfo=KST),  # 화요일
     }
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return state["now"]
+
+    monkeypatch.setattr(scheduler, "datetime", Clock)
 
     async def already_sent_this_week(sf, week_id):
         calls.append("already_sent")
@@ -49,7 +64,7 @@ def patched(monkeypatch):
     async def dm_subscriber_users(sf, kind):
         return state["dm_users"]
 
-    async def select_sunday_events(nexon):
+    async def select_sunday_events(nexon, now):
         calls.append("fetch")
         if state["raise"] is not None:
             raise state["raise"]
@@ -130,16 +145,9 @@ async def test_nexon_failure_records_error_and_does_not_mark(patched):
 # ── 개인 DM 팬아웃(ADR-0017): user distinct · 채널 0개라도 발송 · 마킹 게이트 ────
 
 
-def _event() -> SundayEvent:
-    return SundayEvent(
-        title="썬데이 메이플", url="u", thumbnail_url=None, period_text="기간"
-    )
-
-
 async def test_dm_fanout_to_subscriber_users(patched):
     calls, state = patched
     state["channels"] = []  # 채널 0개라도 구독자가 있으면 페치·DM
-    state["events"] = [_event()]
     state["dm_users"] = [10, 20]
     await scheduler.run_sunday_job(bot=object(), deps=_deps())
     assert state["dmed"] == [10, 20]  # distinct user 각 1건
@@ -157,3 +165,199 @@ async def test_no_channels_no_subs_skips_nexon(patched):
     state["dm_users"] = []
     await scheduler.run_sunday_job(bot=object(), deps=_deps())
     assert calls == ["already_sent", "channels"]  # 채널·구독자 0 → 넥슨 호출 안 함
+
+
+# ── 한 주를 예약된 시각마다 돌려 보기 (#380) ────────────────────────────────
+
+
+BOOM = NexonAPIError("OPENAPI00001", "boom", error_class=ErrorClass.NEXON_API)
+
+
+def _at(month: int, day: int, hour: int = 10, minute: int = 10) -> datetime:
+    return datetime(2027 if month == 1 else 2026, month, day, hour, minute, tzinfo=KST)
+
+
+def _sunday(day: datetime, title: str = "썬데이 메이플") -> dict:
+    return {
+        "title": title,
+        "url": "https://maplestory.nexon.com/News/Event/1",
+        "date_event_start": f"{day:%Y-%m-%d}T00:00+09:00",
+        "date_event_end": f"{day:%Y-%m-%d}T23:59+09:00",
+    }
+
+
+class _World:
+    """시계, 넥슨의 목록, 채널과 DM, 보낸 주의 표시. 예약된 시각마다 잡을 돌린다."""
+
+    def __init__(self):
+        self.now = _at(12, 21, 0, 0)
+        self.posted: list[tuple[datetime, dict]] = []  # (올라온 때, 이벤트)
+        self.down: list[tuple[datetime, datetime]] = []  # 넥슨이 멈춘 동안
+        self.channels, self.people = [(1, 100)], [10]
+        self.channel_ok = self.dm_ok = True
+        self.week: str | None = None
+        self.calls: list[datetime] = []
+        self.sent: list[tuple[datetime, str]] = []
+        self.errors: list[tuple[datetime, str]] = []
+
+    async def notice_event(self):
+        self.calls.append(self.now)
+        if any(start <= self.now < end for start, end in self.down):
+            raise BOOM
+        return [event for at, event in self.posted if at <= self.now]
+
+    def get_channel(self, channel_id):
+        return self
+
+    async def send(self, *, embeds):
+        if not self.channel_ok:
+            raise TimeoutError
+        self.sent.append((self.now, "채널"))
+
+    async def dm(self, bot, sf, user_id, **kwargs):
+        if self.dm_ok:
+            self.sent.append((self.now, "DM"))
+        return self.dm_ok
+
+    async def run(self, until: datetime) -> None:
+        """until 까지 예약된 회차를 모두 돌린다. 지금이 봇이 뜬 때다."""
+        started = scheduler.start_scheduler(object(), object())
+        trigger = started.get_job("sunday").trigger
+        scheduler.shutdown(started)
+        deps = type("Deps", (), {"session_factory": object(), "nexon": self})()
+        while (due := trigger.get_next_fire_time(None, self.now)) <= until:
+            self.now = due.astimezone(KST)
+            await scheduler.run_sunday_job(self, deps)
+            self.now += timedelta(seconds=1)
+        self.now = until
+
+
+@pytest.fixture
+def world(monkeypatch):
+    world = _World()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return world.now
+
+    async def already_sent(sf, week_id):
+        return world.week == week_id
+
+    async def mark(sf, week_id):
+        world.week = week_id
+
+    async def channels(sf):
+        return world.channels
+
+    async def people(sf, kind):
+        return world.people
+
+    async def record(sf, **kwargs):
+        world.errors.append((world.now, kwargs["error_type"]))
+
+    monkeypatch.setattr(scheduler, "datetime", Clock)
+    monkeypatch.setattr(scheduler, "send_alert", world.dm)
+    monkeypatch.setattr(scheduler.error_log, "record", record)
+    monkeypatch.setattr(scheduler.service, "already_sent_this_week", already_sent)
+    monkeypatch.setattr(scheduler.service, "mark_week_sent", mark)
+    monkeypatch.setattr(scheduler.service, "enabled_sunday_channels", channels)
+    monkeypatch.setattr(scheduler.service, "dm_subscriber_users", people)
+    return world
+
+
+@pytest.mark.parametrize(
+    ("posted", "sunday"),
+    [
+        (_at(12, 18, 10, 0), _at(12, 20)),  # 보통 주는 금요일
+        (_at(12, 24, 10, 0), _at(12, 27)),  # 금요일이 휴일
+        (_at(9, 23, 10, 0), _at(9, 27)),  # 목·금이 휴일
+        (_at(12, 31, 10, 0), _at(1, 3)),  # 연도가 바뀌는 주
+    ],
+    ids=["금요일", "목요일", "수요일", "연말"],
+)
+async def test_the_week_is_sent_once_on_the_day_it_is_posted(world, posted, sunday):
+    monday = sunday - timedelta(days=6, hours=10)
+    last_week = sunday - timedelta(days=7)
+    world.posted = [(monday, _sunday(last_week)), (posted, _sunday(sunday))]
+    world.now = monday
+    await world.run(sunday.replace(hour=23, minute=59))
+    due = posted.replace(minute=10)
+    assert world.sent == [(due, "채널"), (due, "DM")]
+    assert world.calls[-1] == due  # 보낸 뒤에는 넥슨을 부르지 않는다
+    assert world.errors == []
+
+
+async def test_looks_every_hour_from_ten_to_twenty_one(world):
+    world.now = _at(12, 21, 0, 0)
+    await world.run(_at(12, 21, 23, 59))
+    assert world.calls == [_at(12, 21, hour) for hour in range(10, 22)]
+
+
+async def test_a_failed_look_is_tried_again_an_hour_later(world):
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.down = [(_at(12, 18, 10, 0), _at(12, 18, 10, 30))]
+    world.now = _at(12, 18, 0, 0)
+    await world.run(_at(12, 18, 23, 59))
+    assert world.errors == [(_at(12, 18), "nexon_api")]
+    assert [at for at, _ in world.sent] == [_at(12, 18, 11)] * 2
+
+
+async def test_a_bot_started_just_after_the_time_sends_an_hour_later(world):
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.now = _at(12, 18, 10, 12)
+    await world.run(_at(12, 18, 23, 59))
+    assert [at for at, _ in world.sent] == [_at(12, 18, 11)] * 2
+
+
+async def test_a_new_bot_does_not_repeat_the_week_the_old_bot_sent(world):
+    """옛 봇은 금요일 10:10에 보내고 같은 표시를 남긴다."""
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.week, world.now = "2026-W51", _at(12, 18, 10, 12)
+    await world.run(_at(12, 20, 23, 59))
+    assert world.sent == [] and world.calls == [] and world.errors == []
+
+
+@pytest.mark.parametrize(
+    ("channel_ok", "dm_ok"), [(False, False), (True, False), (False, True)]
+)
+async def test_the_week_is_marked_only_when_someone_got_it(world, channel_ok, dm_ok):
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.now = _at(12, 18, 0, 0)
+    world.channel_ok, world.dm_ok = channel_ok, dm_ok
+    await world.run(_at(12, 18, 10, 30))
+    got = channel_ok or dm_ok
+    assert (world.week, len(world.sent)) == ("2026-W51" if got else None, int(got))
+
+    world.channel_ok = world.dm_ok = True
+    await world.run(_at(12, 18, 23, 59))
+    later = [] if got else [(_at(12, 18, 11), "채널"), (_at(12, 18, 11), "DM")]
+    assert [s for s in world.sent if s[0] > _at(12, 18)] == later
+
+
+@pytest.mark.parametrize("why", ["못 찾음", "조회 실패", "보내기 실패"])
+async def test_an_unsent_week_is_reported_once_on_friday_night(world, why):
+    if why == "조회 실패":
+        world.down = [(_at(12, 14), _at(12, 21))]
+    if why == "보내기 실패":
+        world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+        world.channel_ok = world.dm_ok = False
+    world.now = _at(12, 14, 0, 0)
+    await world.run(_at(12, 20, 23, 59))
+    missing = [at for at, kind in world.errors if kind == "sunday_missing"]
+    assert missing == [_at(12, 18, 21)]
+    assert world.calls[-1] == _at(12, 20, 21)  # 일요일까지 계속 본다
+
+
+async def test_a_late_start_on_friday_night_is_still_reported(world):
+    world.now = _at(12, 18, 21, 40)  # 회차가 밀려도 50분까지는 돈다
+    deps = type("Deps", (), {"session_factory": object(), "nexon": world})()
+    await scheduler.run_sunday_job(world, deps)
+    assert world.errors == [(world.now, "sunday_missing")]
+
+
+async def test_nothing_is_reported_when_nobody_asked_for_the_alert(world):
+    world.channels, world.people = [], []
+    world.now = _at(12, 18, 0, 0)
+    await world.run(_at(12, 20, 23, 59))
+    assert world.calls == [] and world.errors == []
