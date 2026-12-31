@@ -8,15 +8,15 @@
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 봇 배포 | Railway. main에 병합하면 바로 운영에 배포된다 | #178 |
+| 봇 배포 | Railway, 싱가포르 지역. main에 병합하면 바로 운영에 배포된다. CI를 기다리는 `Wait for CI`는 꺼져 있고 소유자가 베타 전에 켠다([설정 3번](release-1.0.0.md#베타-전에-꼭)). 지금 떠 있는 커밋은 `635a03f` | #178, #136, #137 (2026-12-31 총괄이 Railway에서 확인) |
 | 빌드 | `Dockerfile`. 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
 | 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다. 정시 스케줄러 알림만은 사람마다 그날 보냈다는 표시를 남겨 다시 돌아도 한 번만 간다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
 | 마이그레이션 | 컨테이너가 뜰 때 DB에 붙은 뒤 `alembic upgrade head`가 자동으로 돈다. SQL 시간 상한(10초)은 봇의 연결에만 있어 긴 마이그레이션을 끊지 않는다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행을 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
 | 재시작 | 실패로 끝나면 10회까지 자동으로 다시 시작한다. 뜰 때 DB에 붙지 못하면 1초부터 30초까지 간격을 늘리며 5분 기다린 뒤 코드 1로 끝나므로, 재시작 10번이면 55분쯤 버틴다. 틀린 비밀번호와 마이그레이션 오류는 바로 실패한다. **기다리는 동안에는 `/health`에 답이 없다.** 새 배포라면 300초 안에 뜨지 못할 때 실패로 끝나고 이전 배포가 남는다. 떠 있던 배포가 기다릴 때는 Railway가 답 없음을 보고 먼저 다시 켜 55분보다 빨리 다 쓸 수 있다. 간격은 모른다(#164) | [railway.json](../railway.json), [database/wait.py](../maple_mate/database/wait.py), #266 |
 | 롤백 | 수동. 이미지와 변수만 되돌아가고 DB 변경은 되돌아가지 않는다. 마이그레이션이 나간 뒤 이미지만 되돌리면 봇이 뜨지 않으므로 [DB를 먼저 내린다](account-model-migration-plan.md#되돌리기) | #138, #157 |
-| DB | Railway 서비스 `maple-mate-db`. Postgres 18(`postgres-ssl:18`), 볼륨 500MB, 공개 주소 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-29 확인) |
-| DB 백업 | **레포는 준비됐고 Railway에서 아직 켜지 않았다.** 그때까지 백업은 1개뿐이고 2027-01-12에 만료된다. 켜면 매일 04:40(KST)에 예약 서비스가 `pg_dump`로 떠서 저장소에 올리고 최근 7개를 남긴다. 다음 예정 시각에서 1시간이 지나도 없으면 `/health`의 `jobs.db_backup`이 `late`다 | [DB 백업과 복구](db-backup.md), #159 |
+| DB | Railway 서비스 `maple-mate-db`, 싱가포르 지역. Postgres 18(`postgres-ssl:18`), 볼륨 500MB 가운데 146MB 사용, 공개 주소(TCP Proxy)와 도메인 없음. CI도 18이다. 로컬(`docker-compose.yml`)은 16으로 둔다. 올리면 이미 만든 로컬 볼륨이 뜨지 않는다 | #159 (2026-12-31 총괄이 Railway에서 확인) |
+| DB 백업 | **켜져 있다**(2026-12-31 19:35 소유자가 켬). 예약 서비스 `db-backup`이 매일 04:40(KST)에 `pg_dump`로 떠서 저장소 `backup-bucket`(싱가포르)에 올리고 최근 7개를 남긴다. 첫 백업은 19:39에 성공했다. `db-backup`은 미국 서부에서 돌고 있어 소유자가 싱가포르로 바꾼다([지역 바꾸기](db-backup.md#지역-바꾸기)). 0.2.0 베타까지는 읽기 전용이라 성공 시각을 DB에 적지 않는다. 그 뒤로는 다음 예정 시각에서 1시간이 지나도 없으면 `/health`의 `jobs.db_backup`이 `late`다. 앞서 뜬 Railway 자체 백업 하나는 2027-01-12에 만료된다 | [DB 백업과 복구](db-backup.md), #159 |
 | Railway 접근 | 에이전트는 1.0.0까지 읽기만 한다. 재배포와 되돌리기도 하지 않는다. 도구와 범위는 [Railway 접근](#railway-접근)에 있다 | #136 (2026-12-29 소유자 결정) |
 | 환경 변수 | 이름과 설명은 `.env.example`에 있다. 값은 문서에 적지 않는다. 샜을 때는 [비밀 교체 절차](secret-rotation.md)를 따른다 | [.env.example](../.env.example) |
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
@@ -32,9 +32,8 @@
 
 | 항목 | 참고 | 이슈 |
 | --- | --- | --- |
-| 지금 운영에 배포된 커밋 | | #136 |
-| `NEXON_THROTTLE` 운영 값 | 넥슨 서비스 단계 앱 키라면 0.02여야 한다. 코드 기본값은 0.25다 (`PRODUCT.md`의 성능 예산, `.env.example`) | #152 |
-| Railway가 CI 통과를 기다리는지 | | #137 |
+| `NEXON_THROTTLE` 운영 값 | 변수가 있는 것은 확인했다(2026-12-31). 값은 읽지 않았다. 넥슨 서비스 단계 앱 키라면 0.02여야 한다. 코드 기본값은 0.25다 (`PRODUCT.md`의 성능 예산, `.env.example`) | #152 |
+| 매일 백업이 예약대로 도는지 | 첫 실행은 봤고 04:40의 실행은 아직 못 봤다. 2027-01-01 04:40 뒤 `db-backup`의 실행 기록을 본다 | #159 |
 | Vercel의 운영 브랜치와 도메인 | | #134 |
 | 문의용 비공개 레포를 만들었는지 | 이름 제안은 `maple-mate-cs`. 소유자가 만든다 | #148 |
 | Railway 커넥터의 범위가 maple-mate 프로젝트뿐인지 | 소유자가 커넥터를 다시 연결한 뒤 `list-workspaces`와 `list-projects`로 본다 | #136 |
