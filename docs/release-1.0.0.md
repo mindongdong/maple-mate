@@ -19,7 +19,7 @@ flowchart LR
 
 | 항목 | 0.2.0 베타 | 1.0.0 |
 | --- | --- | --- |
-| 때 | 보안 점검(#150, 12월 31일 18시 뒤)과 동의를 마친 뒤. 이르면 1월 1~2일 | 2027-01-10 |
+| 때 | [답](#2-정할-것), [설정](#베타-전에-꼭), [동의](#4-동의)를 마친 뒤. 이르면 1월 1~2일. 보안 점검(#150)은 끝났고 막을 문제가 없었다 | 2027-01-10 |
 | 나가는 것 | 봇, 사이트, 처리방침, 마이그레이션 여덟 개 전부 | 버전, 릴리즈 글, 베타에서 고친 것. **DB는 바뀌지 않는다** |
 | 소유자의 동의 | [둘](#4-동의) | 없다. 배포 뒤 [첫날 안내](#기존-서버에-첫날-안내를-한-번-올린다)를 켤지만 정한다 |
 | 봇이 멈추는 시간 | 백업을 받아 견주는 시간 + `main`의 CI + 빌드. 그동안 명령과 버튼에 답이 없다 | 멈추지 않는다 |
@@ -32,17 +32,17 @@ flowchart LR
 
 ### 베타 전에 꼭
 
-하지 않으면 배포가 막히거나, 유저 데이터가 위험하거나, 처리방침과 초대 링크가 틀린 채 나가는 것만 있다. 약 40분이고, 1번에서 앱을 새로 등록하면 더 걸린다.
+하지 않으면 배포가 막히거나, 유저 데이터가 위험하거나, 처리방침과 초대 링크가 틀린 채 나가는 것만 있다. 약 1시간이고 그중 7번이 30분쯤이다(재 보지 않은 어림이다). 1번에서 앱을 새로 등록하면 더 걸린다.
 
 | 번호 | 화면 | 할 것과 값 | 끝난 모습 |
 | --- | --- | --- | --- |
 | 1. 넥슨 앱 키 (#112) | 넥슨 Open API → `My Applications` → `Application List` → 메이트 앱 → `Application Details` | 단계를 본다. **서비스 단계**(초당 500회)면 2번으로 간다. **개발 단계**(초당 5회)면 `Register Application`에서 서비스 단계 앱을 새로 등록한다. 서비스 이름, 개발 환경, URL(`https://maplemate.site`), 소개, 대표 이미지를 넣는다. **새 키가 나온다.** 시간이 걸릴 수 있어 가장 먼저 한다 | 쓰는 키가 서비스 단계 앱의 키다 |
-| 2. 호출 간격 (#152) | Railway → 봇 서비스 → `Variables` | 변수를 만지기 전에 `FERNET_MASTER_KEY`를 Railway 밖의 안전한 곳에도 하나 둔다. 잃으면 저장된 키를 모두 쓸 수 없다. 그다음 `NEXON_THROTTLE`이 `0.02`인지 본다. 없으면 `New Variable`로 넣는다. 1번에서 키가 새로 나왔으면 `NEXON_APP_KEY`도 함께 바꾼다. 서비스 단계가 아니면 `0.02`를 넣지 않는다 | `0.02`. 아니면 6명 이상 서버의 첫 `/비교`가 안내만 나온다 |
-| 3. 봇 서비스 (#137) | Railway → 봇 서비스 → `Settings` | `Wait for CI`를 켠다. 스위치가 보이지 않으면 Railway GitHub 앱의 새 권한을 먼저 수락한다. 같은 화면에서 `Healthcheck Path`가 `/health`, 재시작 정책이 `On Failure` 10번, 레플리카 1개, Serverless 꺼짐, 빌드 `Dockerfile`인지 보고 다르면 고친다. 1월 1일부터 `railway.json`이 읽히지 않을 수 있다. 잠겨 있는 칸은 `railway.json`이 넣은 값이니 그대로 둔다 | `Wait for CI` 켜짐 |
-| 4. 변경 적용 | Railway 프로젝트 화면의 대기 중인 변경 | 변경 목록에 2·3번만 있는지 보고 `Deploy`. 봇이 한 번 다시 켜진다. 매일 백업용으로 넣어 둔 `db-backup`과 `backup-bucket`이 함께 있으면, `db-backup`의 변수에 `PGOPTIONS`가 있을 때만 함께 누른다. 새로 생기는 것뿐이라 봇과 DB는 그대로고, 04:40마다 읽기 전용으로 백업한다. 누른 뒤 총괄에게 알리고 [켜기](db-backup.md#켜기) 6번부터 잇는다. `PGOPTIONS`가 없으면 이 둘만 목록에서 지우고 누른다. 나중에 켜기 1번부터 하면 된다. **그 밖의 변경이 보이면 누르지 않고 총괄에게 알린다** | 봇이 온라인 |
-| 5. 인텐트 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Bot` → `Privileged Gateway Intents` | `Server Members Intent`만 켠다. **끄면 봇이 뜨지 않는다.** 나머지 둘은 끈다 | 하나만 켜짐 |
-| 6. DB 빈 공간 (#152) | Railway → `maple-mate-db` → `Metrics` → `Volume Usage` | 이관하는 동안 지금 DB 크기의 약 60%가 더 든다([이관 시험](#이관-시험)) | 500MB 가운데 300MB 아래. 넘으면 총괄에게 알리고 배포하지 않는다 |
-| 7. 배포 직전 백업 준비 (#159) | 맥미니 | 도커를 켜고 [미리 한 번](db-backup.md#미리-한-번)을 한다. Railway CLI와 이미지를 준비하고, **봇이 켜진 채 한 번 떠서 견줘 본다.** 운영 DB는 읽기만 한다. `db-backup` 서비스를 켜 두었으면 그것으로 [받아 본다](db-backup.md#맥미니에-받아-두기) | `같다`. 봇이 켜져 있어 테이블 한둘만 다른 것도 된다 |
+| 2. 호출 간격 (#152) | Railway → 봇 서비스 → `Variables` | 변수를 만지기 전에 `FERNET_MASTER_KEY`를 Railway 밖의 안전한 곳에도 하나 둔다. 잃으면 저장된 키를 모두 쓸 수 없다. 그다음 `NEXON_THROTTLE`이 `0.02`인지 본다. 변수가 있는 것은 12월 31일에 확인했고 값은 읽지 않았다. 1번에서 키가 새로 나왔으면 `NEXON_APP_KEY`도 함께 바꾼다. 서비스 단계가 아니면 `0.02`를 넣지 않는다 | `0.02`. 아니면 6명 이상 서버의 첫 `/비교`가 안내만 나온다 |
+| 3. 봇 서비스 (#137) | Railway → 봇 서비스 → `Settings` | `Wait for CI`를 켠다. 12월 31일에는 꺼져 있었다. 스위치가 보이지 않으면 Railway GitHub 앱의 새 권한을 먼저 수락한다. 같은 화면에서 `Healthcheck Path`가 `/health`, 재시작 정책이 `On Failure` 10번, 레플리카 1개, Serverless 꺼짐, 빌드 `Dockerfile`인지 보고 다르면 고친다. `/health`와 레플리카 1개는 12월 31일에 맞았지만, 1월 1일부터 `railway.json`이 읽히지 않을 수 있어 한 번 더 본다. 잠겨 있는 칸은 `railway.json`이 넣은 값이니 그대로 둔다 | `Wait for CI` 켜짐 |
+| 4. 백업 서비스의 지역 (#159, #135) | Railway → `db-backup` → `Settings`의 지역 | 싱가포르로 바꾼다. 봇, DB, 저장소는 싱가포르인데 `db-backup`만 미국 서부에서 돌아, 백업하는 몇 초 동안 DB의 사본이 미국을 거친다 | 싱가포르 |
+| 5. 변경 적용 | Railway 프로젝트 화면의 대기 중인 변경 | 변경 목록에 2~4번만 있는지 보고 `Deploy`. 봇이 한 번 다시 켜진다. **그 밖의 변경이 보이면 누르지 않고 총괄에게 알린다** | 봇이 온라인 |
+| 6. 인텐트 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Bot` → `Privileged Gateway Intents` | `Server Members Intent`만 켠다. **끄면 봇이 뜨지 않는다.** 나머지 둘은 끈다 | 하나만 켜짐 |
+| 7. 배포 직전 백업 준비 (#159) | 맥미니 | 5번 뒤에 도커를 켜고 [미리 한 번](db-backup.md#미리-한-번)을 한다. `db-backup`을 손으로 한 번 돌리고, 파일을 받아 견주고, 복구 연습을 하고, `db-backup`이 실패할 때 쓸 예비 방법으로도 한 번 떠 본다. 봇은 켜 둔다. 운영 DB는 읽기만 한다 | SHA-256이 로그와 같고, 복구 연습이 끝까지 가고, 예비 방법의 종료 코드가 0이다 |
 | 8. 사이트 (#134, #146) | Vercel → 프로젝트 → `Environment Variables` | `NEXT_PUBLIC_INVITE_URL`이 `https://discord.com/oauth2/authorize?client_id=<봇 ID>&scope=bot%20applications.commands&permissions=52224`, `NEXT_PUBLIC_SITE_URL`이 `https://maplemate.site`. 고쳐도 베타 배포 때 새로 빌드되므로 따로 다시 배포하지 않는다 | `client_id`와 `permissions=52224`가 있다 |
 | 9. 사이트의 운영 브랜치 (#134) | Vercel → `Project Settings` → `Environments` → `Production` → `Branch Tracking` / `Domains` | 브랜치 `main`, 도메인 `maplemate.site` | 왼쪽과 같다 |
 
@@ -52,7 +52,7 @@ flowchart LR
 
 | 번호 | 화면 | 할 것과 값 | 끝난 모습 |
 | --- | --- | --- | --- |
-| 10. DB 공개 주소와 비밀 (#144, #145) | Railway → `maple-mate-db` → `Settings` / 봇 → `Variables` | DB에 공개 주소(TCP Proxy)가 없다. `OPERATOR_TOKEN`은 무작위 32자 이상이다. 예전 배포처 Render와 개인 컴퓨터의 `.env`에 운영 비밀이 남아 있으면 지운다 | 왼쪽과 같다 |
+| 10. 운영 비밀 (#144, #145) | Railway → 봇 → `Variables` | `OPERATOR_TOKEN`은 무작위 32자 이상이다. 예전 배포처 Render와 개인 컴퓨터의 `.env`에 운영 비밀이 남아 있으면 지운다. DB에 공개 주소가 없는 것은 12월 31일에 확인했다 | 왼쪽과 같다 |
 | 11. 봇 권한 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Installation` | `Installation Contexts`의 `User Install`과 `Guild Install`이 모두 켜짐. `Default Install Settings`의 `Guild Install`은 범위 `applications.commands`, `bot`과 권한 4개 `View Channels`, `Send Messages`, `Embed Links`, `Attach Files`. `User Install`은 범위 `applications.commands`만 | 왼쪽과 같다 |
 | 12. 취약점 알림 (#147) | GitHub 레포 → `Settings` → `Security and quality` 아래 `Advanced Security` | `Dependency graph`, `Dependabot alerts`, `Dependabot security updates`를 이 순서로 켠다 | 셋 다 켜짐 |
 | 13. CI 토큰 (#147) | GitHub 레포 → `Settings` → `Actions` → `General` → `Workflow permissions` | 읽기 전용(`Read repository contents and packages permissions`)을 고르고 `Save`. `Allow GitHub Actions to create and approve pull requests`는 끈다 | 읽기 전용 |
@@ -65,14 +65,13 @@ flowchart LR
 
 ### 1.0.0 뒤에 해도 되는 것
 
-배포를 막지 않는다. 앞의 셋은 무인 운영(1월 13일)에 필요하다.
+배포를 막지 않는다. 무인 운영(1월 13일)에 필요하다.
 
 | 할 것 | 값 |
 | --- | --- |
 | 계약 테스트의 넥슨 키 (#165) | 개발 단계 앱을 **따로** 등록해 받은 키를 GitHub 레포 → `Settings` → `Secrets and variables` → `Actions`에 `NEXON_CONTRACT_KEY`로 넣는다. 운영 키를 쓰지 않는다 |
 | 문의용 레포 (#148) | 비공개(Private) 레포 `maple-mate-cs`. 협업자는 넣지 않는다. 배포 전에 문의가 오면 먼저 만든다 |
 | 운영 디스코드 서버 (#160) | 이슈의 소유자 순서표: 채널 `문의`, `공지`(읽기만), `장애`(비공개) |
-| 매일 백업 (#159) | [켜기](db-backup.md#켜기)를 따라 한다. 켤 때 [처리방침의 세 곳](db-backup.md#함께-바꿀-처리방침)도 되돌린다 |
 
 ## 2. 정할 것
 
@@ -80,15 +79,63 @@ flowchart LR
 | --- | --- | --- |
 | **베타 전** | | |
 | 처리방침: 문의와 삭제 요청을 받을 연락처 (#135) | 메일 주소 하나. 운영 디스코드 서버는 1.0.0 뒤에 생긴다. [베타 릴리즈 글](release-notes-0.2.0.md)의 문의도 이 연락처로 온다 | 배포하지 않는다 |
-| 처리방침: Railway의 지역과 로그 보관 기간 (#135) | 지역은 봇과 DB 서비스의 `Settings`에서 본다. 네 곳 모두 국외(미국 둘, 네덜란드, 싱가포르)라 국외 이전을 적는다. 로그는 Hobby 플랜이면 7일이다 | 배포하지 않는다 |
+| 처리방침: 문의한 메일과 글을 지우는 때 (#135, #148) | 답을 마친 날에서 90일 뒤. 오류 기록과 같은 기간이다. 소유자가 메일과 비공개 레포의 이슈를 손으로 지운다([규칙](cs-privacy.md#저장-위치)) | 배포하지 않는다 |
+| 처리방침: 국외 이전과 로그 7일 (#135) | [아래 글](#처리방침에-넣을-글) 그대로. 봇, DB, 저장소가 싱가포르인 것은 12월 31일에 확인했다. 남은 것은 [설정 4번](#베타-전에-꼭)뿐이다 | 배포하지 않는다 |
 | 처리방침: 만 14세 미만 (#135) | "만 14세 미만은 쓸 수 없어요" 한 줄 | 배포하지 않는다 |
 | 처리방침: 바뀐 날 | 0.2.0 베타를 배포하는 날 | 총괄이 병합하기 전에 넣는다 |
-| 매일 백업을 켜지 않고 배포할 때 (#159) | 처리방침에서 매일 백업한다는 말을 뺀다 | 총괄이 병합하기 전에 [세 곳](db-backup.md#함께-바꿀-처리방침)을 바꾼다 |
 | [베타 릴리즈 글](release-notes-0.2.0.md) | 그대로 | 그대로 낸다 |
 | **1.0.0 전** | | |
 | [1.0.0 릴리즈 글](release-notes-1.0.0.md) | 그대로 | 1.0.0을 내지 않는다 |
 | 기존 서버에 [첫날 안내](#기존-서버에-첫날-안내를-한-번-올린다)를 올릴지 (#275) | 글을 보고 올린다. 1.0.0을 확인한 뒤 `RENEWAL_NOTICE=1` | 꺼진 채로 둔다. 안내는 나가지 않는다 |
 | 권하는 답으로 만든 것들 | 그대로 두고 바꿀 것은 베타의 고침이나 다음 에픽으로 | 그대로 배포한다 |
+
+### 처리방침에 넣을 글
+
+답이 오면 총괄이 `site/content/privacy.mdx`에 그대로 붙인다. `<…>`에는 소유자가 정한 메일 주소와 베타 배포일을 넣는다.
+
+| 넣을 곳 | 글 |
+| --- | --- |
+| 맨 위 목록의 끝 | `- 만 14세 미만은 쓸 수 없어요.` |
+| 잠깐 두는 것의 마지막 문장 뒤 | `로그는 7일 뒤 지워져요.` |
+| 밖으로 나가는 것의 표 끝 | `\| GitHub(미국) \| 메일로 문의하면 메일 주소와 문의 글을 운영자만 보는 비공개 저장소에 둬요 \|` |
+| 보관 기간의 표 끝 | `\| 문의한 메일 주소와 글 \| 답을 마친 날에서 90일 뒤 \|` |
+| 잠깐 두는 것의 제목 앞, 밖으로 나가는 것의 끝, 페이지의 끝 | 아래 세 덩이 |
+
+```markdown
+### 문의할 때 [#store-contact]
+
+메일로 문의하면 메일 주소와 문의 글을 저장해요. 답하는 데만 쓰고 운영자만 볼 수 있어요.
+```
+
+```markdown
+### 국외 이전 [#abroad]
+
+메이트의 서버와 데이터베이스가 싱가포르에 있어 저장하는 것이 국외로 옮겨져요.
+
+| 항목 | 내용 |
+| --- | --- |
+| 받는 곳 | 호스팅 서비스 Railway(Railway Corp., 미국 회사). 연락처는 privacy@railway.com이에요. [Railway의 개인정보 처리방침](https://railway.com/legal/privacy) |
+| 나라 | 싱가포르와 미국. 메이트의 서버, 데이터베이스, 백업은 싱가포르에 있고, 실행 로그는 미국에 있을 수 있어요 |
+| 옮기는 것 | [문의한 메일과 글](#store-contact)을 뺀 [저장하는 것](#store) 전부와 그 백업, 실행 로그 |
+| 때와 방법 | 메이트를 쓸 때와 메이트가 매일 값을 갱신할 때 인터넷으로 보내요 |
+| 목적과 기간 | 메이트를 돌리고 데이터를 저장하는 데만 써요. [보관 기간](#period)까지 두고, 실행 로그는 7일이에요 |
+| 원하지 않으면 | API 키를 등록하지 않거나 [키를 삭제하거나 내 정보를 삭제](#delete)해 주세요. 그러면 비교, 소식, 스케줄러를 쓸 수 없어요 |
+```
+
+```markdown
+## 문의 [#contact]
+
+개인정보에 대한 문의와 삭제 요청은 <메일 주소>로 보내 주세요.
+
+이 처리방침은 <베타 배포일>에 바뀌었어요.
+```
+
+| 함께 볼 것 | |
+| --- | --- |
+| 설정 4번을 하지 않았으면 | `나라` 줄 끝에 `백업하는 몇 초 동안은 미국도 거쳐요`를 더한다 |
+| 총괄이 확인할 것 | Railway의 법인 이름과 연락처는 12월 31일에 링크한 쪽에서 확인했다. Railway가 실행 로그를 두는 나라는 확인하지 못했다. Railway의 처리방침이 서비스를 주로 미국에서 운영한다고 적어 `나라` 줄에 미국을 함께 적었다 |
+| 테스트 | `tests/test_privacy_page.py`의 `test_blanks_for_the_owner_do_not_show`에서 `문의`를 뺀다 |
+| 근거 | [개인정보 보호법](https://www.law.go.kr/법령/개인정보보호법) 제28조의8 제1항 제3호 가목과 제2항(국외 이전의 다섯 항목), 제30조 제1항 제6호(연락처)와 제8호, 제30조 제2항(바뀐 내용의 공개), 제22조의2(만 14세 미만) |
 
 ## 3. 이관 미리 보기
 
@@ -224,14 +271,14 @@ flowchart LR
 
 | 차례 | 누가 | 하는 일 | 다음으로 가는 조건 |
 | --- | --- | --- | --- |
-| 1 | 총괄 | 준비 확인: 병합할 커밋의 CI가 초록(`migration-gate`만 빨강), 보안 점검을 한 커밋과 `maple_mate/`가 같음, 처리방침에 [2번](#2-정할-것)의 답과 바뀐 날이 있음 | 같다 |
-| 2 | 소유자 | **지금 운영에 떠 있는 커밋을 적어 둔다.** Railway → 봇 서비스 → `Deployments`의 활성 배포. 되돌릴 때 쓴다 | 적었다 |
+| 1 | 총괄 | 준비 확인: 병합할 커밋의 CI가 초록(`migration-gate`만 빨강), 보안 점검 뒤에 `maple_mate/`가 바뀐 줄은 새 세션이 보안까지 다시 봤음, 처리방침에 [2번](#2-정할-것)의 답과 바뀐 날이 있음, `maple-mate-db`의 볼륨이 500MB 가운데 300MB 아래(12월 31일 146MB) | 같다. 볼륨이 넘으면 배포하지 않는다 |
+| 2 | 소유자 | **지금 운영에 떠 있는 커밋을 적어 둔다.** Railway → 봇 서비스 → `Deployments`의 활성 배포. 되돌릴 때 쓴다. 12월 31일에는 `635a03f`였다 | 적었다 |
 | 3 | 소유자 | **봇을 멈춘다.** 같은 화면에서 활성 배포의 `⋮` → `Remove`. 멈추지 않으면 이관하는 동안의 등록이 새 표에서 빠진다. 멈춘 시각도 적는다 | 디스코드에서 메이트가 오프라인 |
-| 4 | 소유자 | 멈춘 **뒤** 백업을 뜬다. `db-backup`을 켜지 않았으면 [맥미니에서 바로 떠](db-backup.md#매일-백업-없이-뜨기) 복구 연습으로 견준다. 켰으면 그것으로 뜨고 [받아](db-backup.md#맥미니에-받아-두기) SHA-256을 견준다 | 같다 |
+| 4 | 소유자 | 멈춘 **뒤** `railway cron run --service db-backup`으로 백업을 뜨고 [맥미니에 받아](db-backup.md#맥미니에-받아-두기) SHA-256을 견준다. 실패하면 [맥미니에서 바로 뜬다](db-backup.md#매일-백업-없이-뜨기) | 같다 |
 | 5 | 총괄 | `renewal`에서 `main`으로 가는 PR을 **머지 커밋**으로 병합한다 | `main`의 CI가 초록 |
 | 6 | Railway | CI를 기다렸다가(`WAITING`) 빌드하고 띄운다. 켜질 때 이관한다. 하나라도 틀리면 전부 취소되고 봇이 뜨지 않는다 | 배포가 `Active` |
 | 7 | 총괄 | 아래 명령으로 사전 릴리즈를 만든다 | `v0.2.0` 태그 |
-| 8 | 소유자 | `db-backup`을 켰을 때만: `Settings`의 Branch를 `main`으로, `Variables`에서 `PGOPTIONS`를 지운다. 변경 목록을 보고 `Deploy` | 다음 날 `jobs.db_backup`이 `ok` |
+| 8 | 소유자 | **꼭 한다.** `db-backup`의 `Settings`에서 Branch를 `main`으로 바꾸고 `Variables`에서 `PGOPTIONS`를 지운다. 변경 목록에 `db-backup`만 있는지 보고 `Deploy`. 하지 않으면 백업은 되지만 멈춰도 `/health`가 알리지 못한다 | 다음 날 `jobs.db_backup`이 `ok` |
 
 ```bash
 gh release create v0.2.0 --target <머지 커밋의 전체 SHA> --title "v0.2.0 베타" --prerelease --generate-notes --notes-file docs/release-notes-0.2.0.md
@@ -267,13 +314,14 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 | 첫 소식 확인 뒤 (08:00~00:45, 15분마다) | 로그의 `리뉴얼 안내: 올릴 서버 N곳` | 베타에서는 끝에 `(꺼짐)`이 있다 |
 | 1시간 안 | 사이트의 명령 쪽과 처리방침 | 새 글이고, 처리방침의 바뀐 날이 베타 배포일이다. 아니면 [1번의 9](#1-설정)를 먼저 본다 |
 | 봇이 켜진 지 1시간이 지난 첫 소식 확인 뒤 (08:00~00:45, 15분마다) | 옛 참여 현황판이 있던 채널과 로그의 `옛 현황판 삭제 실패` | 1시간 안에는 남아 있던 현황판이 사라졌다. 로그에 그 줄이 있으면 15분 뒤의 확인에서 다시 지우는지 본다. 권한이 없어 지우지 못한 것은 그 서버에서 손으로 지운다 |
-| 다음 날 08:20 뒤 | `/health`의 `jobs` | `late`가 없다. `db_backup`은 매일 백업을 켰으면 `ok`, 아니면 `waiting` |
+| 다음 날 08:20 뒤 | `/health`의 `jobs` | `late`가 없고 `db_backup`이 `ok`다. `waiting`이면 04:40 백업의 로그와 `PGOPTIONS`를 지웠는지([5번의 8](#020-베타)) 본다 |
 | 배포 뒤 첫 10:00 뒤 | 로그의 `주간 경험치 그래프: 발송 0`(월요일이 아닐 때) | 참여자의 대표 캐릭터마다 30일 치를 처음 채워 한 사람에 7~8번 더 부른다. 다음 날부터는 새로 참여한 사람만이다 |
 | 다음 월요일 10:00 뒤 | 로그의 `주간 경험치 그래프: 발송 N` | 소식 채널이 있고 참여자가 두 명 이상인 서버에 월드마다 한 장. 월요일 10:00 전에 배포하면 그날이다 |
 | 배포 뒤 7일 안 | 로그의 `하나뿐 문장:` | 모은다. `=` 앞이 조건 번호(ADR-0031 결정 13), 0이 나온 수다. 나온 문장이 모두 맞다. 거의 나오지 않고 3이 대부분이면 장비 값이 늦는 것이라 조건을 다시 정한다(#294). Railway Hobby는 로그를 7일만 남긴다 |
 | 1.0.0에서 `RENEWAL_NOTICE=1`을 넣고 1시간 뒤 (10~22시) | 소유자 서버의 채널과 로그의 `리뉴얼 안내: 서버 N곳 중 M곳` | 첫날 안내가 한 채널에 한 장. `올릴 서버 N곳`과 `서버 N곳 중 M곳`의 N이 같은지 본다. `올리기 시작`만 있고 이 줄이 없으면 도중에 꺼진 것이다. 나간 것을 확인하면 소유자가 `RENEWAL_NOTICE`를 지운다. 다시 보내지 않는다 |
 | 다음 날 | GitHub의 Dependabot | 첫 주간 실행이 보인다 |
 | 배포마다 | [STATE.md](STATE.md)의 에픽, 확인 필요 표 | 총괄이 고친다 |
+| 2027-01-12 뒤 | 처리방침의 `보관 기간` | 만료된 Railway 백업의 문장(`더 앞서 뜬`으로 시작)을 뺀다 |
 | 2027-01-24 | 맥미니의 백업 파일 | 지운다. 원래 표를 지우는 리비전은 따로 동의를 받는다 |
 
 ## 7. 되돌리기
@@ -332,7 +380,7 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
    ```
 
    마지막 줄에 아무것도 나오지 않아야 한다. 고쳐서 다시 내보낼 때는 이 커밋부터 되돌린다.
-6. `db-backup`을 켰으면 Branch를 `renewal`로 되돌리고 `PGOPTIONS`를 다시 넣는다.
+6. 소유자가 `db-backup`의 Branch를 `renewal`로 되돌리고 `PGOPTIONS`를 다시 넣는다([값](db-backup.md#켜기)). [5번의 8](#020-베타)을 하기 전이면 그대로 둔다.
 
 첫날 안내(#275)가 이미 나갔으면 글은 채널에 남고, 이전 봇에서는 그 버튼이 답하지 않는다. 다시 배포해도 또 올라가지 않는다. 나가기 전에 되돌렸으면 `RENEWAL_NOTICE`를 지운다. 백업에서 DB를 되살릴 때도 먼저 지운다. 남아 있으면 안내가 한 번 더 나간다.
 
@@ -351,7 +399,7 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 | 새 표의 값 | 모두 맞음 | 모두 맞음 |
 | 내린 뒤의 원래 표 13개 | 내용과 구조가 배포 전과 같음 | 같음 |
 
-더 드는 공간은 지금 크기의 36%였다. 2026-12-29에 다른 데이터(198MB)로 잰 값은 59%라 [1. 설정](#1-설정)의 6번은 60%로 잡는다.
+더 드는 공간은 지금 크기의 36%였다. 2026-12-29에 다른 데이터(198MB)로 잰 값은 59%라 60%로 잡는다. 볼륨 500MB에서 [5번의 1](#020-베타)의 상한이 300MB인 까닭이다.
 
 | 본 것 | 결과 |
 | --- | --- |
@@ -383,10 +431,9 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 | `Remove`, `Rollback` | [Railway: Deployment Actions](https://docs.railway.com/deployments/deployment-actions) |
 | 이미지 보관 72시간(Hobby) | [Railway: Plans](https://docs.railway.com/pricing/plans) |
 | 로그 보관 7일(Hobby) | [Railway: Logs](https://docs.railway.com/observability/logs) |
-| 지역 네 곳 | [Railway: Regions](https://docs.railway.com/reference/deployment-regions) |
+| 서비스의 지역 | [Railway: Regions](https://docs.railway.com/reference/deployment-regions) |
 | `railway.json`의 기한 2027-01-01 | [Railway: Config as Code](https://docs.railway.com/config-as-code) |
 | 변수와 대기 중인 변경 | [Railway: Variables](https://docs.railway.com/variables) |
-| `Volume Usage` | [Railway: Metrics](https://docs.railway.com/observability/metrics) |
 | `--tunnel-only` | [Railway: railway connect](https://docs.railway.com/cli/connect) |
 | 개발 단계와 서비스 단계의 한도, 새 앱 등록 | [넥슨 Open API: 사전 준비](https://openapi.nexon.com/guide/prepare-in-advance) |
 | `Installation`의 설정 | [Discord: Getting Started](https://docs.discord.com/developers/quick-start/getting-started) |
