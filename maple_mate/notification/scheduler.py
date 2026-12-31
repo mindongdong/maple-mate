@@ -2,8 +2,7 @@
 
 전달-무관 service 위에 Discord 발송과 스케줄을 얹는 얇은 어댑터. 봇이 스케줄러를 소유한다
 (`start_scheduler`/`shutdown`). 잡 본체(`run_sunday_job`)는 주차 dedup·채널 0개·매칭 0개를
-순서대로 가지치기한 뒤 발송→마킹한다. `broadcast_sunday`/`build_event_embeds` 는 미래의
-수동 썬데이 HTTP 엔드포인트(설계 §4, 현재 보류)가 재사용할 수 있도록 채널 목록을 받는다.
+순서대로 가지치기한 뒤 발송→마킹한다. 수동 발송(`manual_broadcast_sunday`)도 같은 발송을 쓴다.
 """
 
 from __future__ import annotations
@@ -44,13 +43,12 @@ from .service import SundayEvent
 log = logging.getLogger(__name__)
 
 KST_ZONE = ZoneInfo("Asia/Seoul")
-# 금요일 10:10 KST 정기 발송.
-SUNDAY_DOW = "fri"
-SUNDAY_HOUR = 10
-SUNDAY_MINUTE = 10
-# 봇이 10:10에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(Q4②). 10:10~자정 ≈ 13h50m.
-# coalesce=True 와 함께 한 번만 따라잡고, 주차 마커가 중복 발송을 차단한다.
-MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 50 * 60
+# 썬데이: 매일 10:10~21:10 KST 매시. 넥슨은 그 주의 마지막 영업일 10시에 올린다. 휴일을 계산하지 않고
+# 올라온 것을 보면 보낸다(#380). 보낸 주에는 넥슨을 부르지 않는다. 놓친 회차는 다음 시각에 다시 본다.
+SUNDAY_FIRST_HOUR, SUNDAY_LAST_HOUR, SUNDAY_MINUTE = 10, 21, 10
+SUNDAY_MISFIRE_GRACE = 50 * 60
+# 이 요일의 마지막 회차까지 보내지 못했으면 운영 요약에 알린다. 그 뒤로도 일요일까지 계속 본다.
+SUNDAY_DEADLINE_WEEKDAY = 4  # 금요일
 
 # /공지알림 폴링: 24시간 매 30분(정각·30분) KST. 심야 버그픽스 공지도 아침에 몰아보내지 않고
 # 게시 후 ~30분 내 개별 발송한다(design §3.6 개정). 발송 대상은 공지+업데이트(이벤트 제외).
@@ -66,7 +64,7 @@ ACCOUNT_SYNC_MISFIRE_GRACE = 3600
 
 # 경험치 기록: 매일 10:00 KST(작업지시서 #7). 이번 주의 경험치 그래프를 아직 올리지 않은 서버면 이어서 올린다(#269). 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
-# 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
+# 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기. 10:00~자정 ≈ 13h59m.
 EXP_MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 59 * 60
 # 한 메시지 임베드 상한(디스코드). 신규 다건이 이를 넘으면 여러 메시지로 쪼개 보낸다.
 EMBEDS_PER_MESSAGE = 10
@@ -197,36 +195,84 @@ async def broadcast_sunday(
     return sent
 
 
+async def _mark_sunday(deps: Deps, week_id: str) -> None:
+    """그 주를 보낸 것으로 적는다. 적지 못하면 프로세스가 기억해 다음 회차에 표시만 다시 적는다."""
+    deps.unmarked_sundays.add(week_id)
+    try:
+        await service.mark_week_sent(deps.session_factory, week_id)
+    except Exception as exc:  # 여기서 멈추면 회차마다 다시 보낸다
+        kind = type(exc).__name__
+        log.warning("썬데이 표시 실패 (%s): %s", week_id, kind)
+        await error_log.record(
+            deps.session_factory,
+            error_type="internal",
+            command="썬데이",
+            detail=texts.SUNDAY_UNMARKED.format(kind=kind),
+        )
+    else:
+        deps.unmarked_sundays.discard(week_id)
+
+
+async def _send_sunday(
+    bot: discord.Client,
+    deps: Deps,
+    channels: Sequence[tuple[int, int]],
+    dm_users: Sequence[int],
+    events: Sequence[SundayEvent],
+    week_id: str,
+) -> tuple[int, int]:
+    """채널과 개인 DM 에 보내고 그 주를 마킹한다. (보낸 채널 수, 보낸 사람 수) 반환.
+
+    공지와 같은 규칙으로 한 곳이라도 받았을 때만 보낸 것으로 친다. 아무도 못 받았으면 다음 시각에
+    다시 보낸다. 일부만 실패한 곳에는 다시 보내지 않는다.
+    """
+    sent = await broadcast_sunday(bot, channels, events)
+    dm_sent = await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
+    if sent or dm_sent:
+        await _mark_sunday(deps, week_id)
+    log.info(
+        "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
+        len(events),
+        sent,
+        len(channels),
+        dm_sent,
+        len(dm_users),
+    )
+    return sent, dm_sent
+
+
 async def manual_broadcast_sunday(
     bot: discord.Client, deps: Deps, event: SundayEvent
-) -> tuple[int, int]:
-    """운영자 수동 발송: 채널 조회 → 즉시 발송 → sent>0 이면 주차 마킹. (sent, total) 반환.
+) -> tuple[int, int, int]:
+    """운영자 수동 발송: 채널과 개인 DM 에 즉시 발송. (보낸 채널, 전체 채널, 보낸 사람) 반환.
 
     자동 run_sunday_job 과 달리 already_sent_this_week 체크 없음(운영자 override, #2).
-    마킹 게이트도 자동잡(channels>0)과 달리 **sent>0** — 실제 전달 0이면 그 주는
-    미처리로 남겨 금요일 자동발송을 살린다(#3·#7). 봇 의존이라 전달-무관 service 가 아닌 여기.
     """
     channels = await service.enabled_sunday_channels(deps.session_factory)
-    total = len(channels)
-    if total == 0:
-        return (0, 0)  # 0채널 → 마킹 안 함(#3)
-    sent = await broadcast_sunday(bot, channels, [event])
-    if sent > 0:  # sent>0 일 때만 마킹(#7)
-        week_id = service.current_week_id(datetime.now(KST))
-        await service.mark_week_sent(deps.session_factory, week_id)
-    return (sent, total)
+    dm_users = await service.dm_subscriber_users(
+        deps.session_factory, service.KIND_SUNDAY
+    )
+    week_id = service.current_week_id(datetime.now(KST))
+    sent, dm_sent = await _send_sunday(bot, deps, channels, dm_users, [event], week_id)
+    return sent, len(channels), dm_sent
 
 
 async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
-    """정기 잡: 주차 체크→스킵 / 채널·구독자 0→스킵 / 매칭 0→스킵 / 채널 발송 + 개인 DM → 마킹.
+    """정기 잡: 주차 체크→스킵 / 채널·구독자 0→스킵 / 이번 주 것 0→스킵 / 채널 발송 + 개인 DM → 마킹.
 
     채널 발송과 병행해 개인 DM 구독자(kind=sunday)에게도 같은 이벤트를 DM 한다(ADR-0017).
-    공지·썬데이는 글로벌 콘텐츠라 user distinct(dm_subscriber_users) 로 다중 길드 중복을 막고,
-    주차 dedup 마커는 채널 기준 유지(DM 도 같은 주차에 1회 — 마킹이 전체를 게이트).
+    공지·썬데이는 글로벌 콘텐츠라 user distinct(dm_subscriber_users) 로 다중 길드 중복을 막는다.
+    주차 마커는 채널과 DM 이 함께 쓴다. 보내지 못한 회차는 다음 시각에 처음부터 다시 한다(#380).
+    보냈는데 마커를 적지 못했으면 다음 시각에 마커만 다시 적는다.
     """
     session_factory = deps.session_factory
-    week_id = service.current_week_id(datetime.now(KST))
+    now = datetime.now(KST)
+    week_id = service.current_week_id(now)
 
+    if week_id in deps.unmarked_sundays:
+        log.info("썬데이 잡 스킵: %s 이미 발송됨. 표시만 다시 적음", week_id)
+        await _mark_sunday(deps, week_id)
+        return
     if await service.already_sent_this_week(session_factory, week_id):
         log.info("썬데이 잡 스킵: %s 이미 발송됨", week_id)
         return
@@ -237,8 +283,9 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
         log.info("썬데이 잡 스킵: 알림 켠 채널·구독자 없음(넥슨 호출 안 함)")
         return
 
+    events: list[SundayEvent] = []
     try:
-        events = await service.select_sunday_events(deps.nexon)
+        events = await service.select_sunday_events(deps.nexon, now)
     except NexonAPIError as exc:
         log.warning("썬데이 이벤트 페치 실패: %s", exc)
         await error_log.record(
@@ -247,28 +294,19 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
             command="썬데이",
             detail=f"{exc.code}: {exc.message}"[:500],
         )
-        return  # 최종 실패 → 이번 주 포기(마킹 안 함, Q4①)
 
-    if not events:
-        log.info("썬데이 잡 스킵: 매칭 이벤트 0건(마킹 안 함)")
+    if events and any(
+        await _send_sunday(bot, deps, channels, dm_users, events, week_id)
+    ):
         return
-
-    sent = await broadcast_sunday(bot, channels, events)
-    dm_sent = (
-        await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
-        if dm_users
-        else 0
-    )
-    log.info(
-        "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
-        len(events),
-        sent,
-        len(channels),
-        dm_sent,
-        len(dm_users),
-    )
-    # 채널 부분 실패와 무관하게 마킹 강행(Q3③) — 같은 주 재시도 폭주 방지.
-    await service.mark_week_sent(session_factory, week_id)
+    log.info("썬데이 잡: %s 아직 보내지 못함(이벤트 %d건)", week_id, len(events))
+    if now.weekday() == SUNDAY_DEADLINE_WEEKDAY and now.hour >= SUNDAY_LAST_HOUR:
+        await error_log.record(
+            session_factory,
+            error_type="sunday_missing",
+            command="썬데이",
+            detail=texts.SUNDAY_MISSING,
+        )
 
 
 async def _fetch_admin_channel(
@@ -582,15 +620,14 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     scheduler.add_job(
         _run_once,
         trigger=CronTrigger(
-            day_of_week=SUNDAY_DOW,
-            hour=SUNDAY_HOUR,
+            hour=f"{SUNDAY_FIRST_HOUR}-{SUNDAY_LAST_HOUR}",
             minute=SUNDAY_MINUTE,
             timezone=KST_ZONE,
         ),
         args=["sunday", run_sunday_job, bot, deps],
         id="sunday",
         name="썬데이 알림",
-        misfire_grace_time=MISFIRE_GRACE_SAME_DAY,
+        misfire_grace_time=SUNDAY_MISFIRE_GRACE,
         coalesce=True,
     )
     scheduler.add_job(
@@ -681,8 +718,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     )
     scheduler.start()
     log.info(
-        "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
-        SUNDAY_HOUR,
+        "스케줄러 시작: 썬데이(매일 %02d~%02d시 매시 :%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
+        SUNDAY_FIRST_HOUR,
+        SUNDAY_LAST_HOUR,
         SUNDAY_MINUTE,
         ACCOUNT_SYNC_HOUR,
         ACCOUNT_SYNC_MINUTE,

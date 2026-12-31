@@ -610,3 +610,8 @@ NEWS_GAME_PLACE = f"{NEWS_GAME_AMONG} {{place}} 해냈어요"
 NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
 NEWS_GAME_LABEL = "업적"  # 여러 건일 때의 굵은 이름
 DAILY_GAME = "{name} 님 {feat}!"
+
+# 운영 요약에 나오는 글. 금요일 마지막 회차까지 보내지 못한 주에 한 번 (#380)
+SUNDAY_MISSING = "이번 주 썬데이를 아직 보내지 못했어요"
+# 다시 보내지는 않는다. kind 는 오류의 종류
+SUNDAY_UNMARKED = "썬데이를 보냈다는 표시를 적지 못했어요 ({kind})"
