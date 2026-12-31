@@ -22,3 +22,18 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # 같은 태그의 새 다이제스트만 알린다. 파이썬과 Postgres 의 버전은 운영과 맞춰 손으로 올린다
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker
+    directory: /ops/backup
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
