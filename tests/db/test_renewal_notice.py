@@ -22,7 +22,7 @@ from .helpers import alembic, bot, fetch, insert
 
 pytestmark = pytest.mark.db
 
-BEFORE = "a3f8c6d1e520"  # 1.0.0 앞의 리비전
+BEFORE = "a3f8c6d1e520"  # 리뉴얼 앞의 리비전
 _ROW = (
     "SELECT last_identifier, updated_at FROM notice_state"
     " WHERE category = 'renewal_notice'"
@@ -162,7 +162,7 @@ def test_two_bots_at_once_send_one(user_db, noon, monkeypatch):
     assert server.channel.tried == 1
 
 
-def test_off_keeps_it_open_and_two_weeks_close_it(user_db, noon):
+def test_off_keeps_it_open_and_thirty_days_close_it(user_db, noon):
     server = Server(user_db)
 
     async def go(sf, on):
@@ -171,10 +171,33 @@ def test_off_keeps_it_open_and_two_weeks_close_it(user_db, noon):
 
     bot(user_db, lambda sf: go(sf, False))
     assert fetch(user_db, _ROW)[0][0] is None
-    noon.later = timedelta(days=15)
+    noon.later = timedelta(days=31)
     bot(user_db, lambda sf: go(sf, True))
     assert fetch(user_db, _ROW)[0][0] == "closed"
     assert not server.channel.tried
+
+
+def test_a_beta_with_it_off_does_not_use_up_the_notice(user_db, noon):
+    """0.2.0 베타를 꺼진 채로 여러 번 켠 뒤, 1.0.0 에서 켜면 한 번 나간다 (#364)."""
+    server = Server(user_db)
+
+    async def go(sf, on):
+        await notice.start(_deps(sf, on))
+        await notice.run(server, _deps(sf, on))
+
+    for day in (0, 3, 6):
+        noon.later = timedelta(days=day)
+        notice._here = notice._Process()
+        bot(user_db, lambda sf: go(sf, False))
+    [(mark, first)] = fetch(user_db, _ROW)
+    assert mark is None and not server.channel.tried
+
+    noon.later = timedelta(days=20)  # 1.0.0 이 며칠 밀려도 나간다
+    for _ in range(2):
+        notice._here = notice._Process()
+        bot(user_db, lambda sf: go(sf, True))
+    assert fetch(user_db, _ROW) == [("sent", first)]
+    assert server.channel.tried == 1
 
 
 def test_the_row_stays_when_the_renewal_is_rolled_back(user_db):
