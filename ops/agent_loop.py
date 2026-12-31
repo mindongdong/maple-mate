@@ -80,6 +80,10 @@ class Task(NamedTuple):
     due: str
 
 
+class Held(Exception):
+    """소유자가 먼저 볼 파일이 바뀌어 올리지 않는다. 글은 그 파일이다."""
+
+
 class Stopped(SystemExit):
     """이슈가 바뀌어 이 결과를 쓸 수 없다. 결과를 버리고 새 세션으로 다시 한다."""
 
@@ -137,6 +141,14 @@ def dispatch(workflow: str, ref: str, inputs: dict | None = None) -> None:
     call(["gh", "api", path, "--method", "POST", "--input", "-"], body)
 
 
+def our_run(run: dict) -> bool:
+    """이 레포에서 예약이나 손으로 돈 실행인가. 포크 PR의 실행도 같은 목록에 온다."""
+    return (
+        run["event"] in ("schedule", "workflow_dispatch")
+        and (run["head_repository"] or {}).get("full_name") == REPO
+    )
+
+
 def switched_on(job: str) -> bool:
     """소유자가 저장소 변수로 켰는가. 읽지 못하면 꺼진 것이다.
 
@@ -151,9 +163,7 @@ def switched_on(job: str) -> bool:
         ours = [
             run
             for run in found["workflow_runs"]
-            if run["event"] in ("schedule", "workflow_dispatch")
-            and (run["head_repository"] or {}).get("full_name") == REPO
-            and run["conclusion"] != "cancelled"
+            if our_run(run) and run["conclusion"] != "cancelled"
         ]
         last = max(ours, key=lambda run: run["created_at"])
         jobs = gh(f"actions/runs/{last['id']}/jobs?per_page=100")["jobs"]
@@ -196,7 +206,8 @@ def branch_of(number: int, base: str) -> str:
 
 def approval(issue: dict) -> str:
     """auto | approve | owner. 줄이 없거나 모르는 말이면 승인이 필요하다."""
-    lines = re.findall(r"^- 사람 승인:[ ]*(.*?)[ ]*$", body_of(issue), re.M)
+    lines = re.findall(r"^- 사람 승인:(.*)$", body_of(issue), re.M)
+    lines = [line.strip(" ") for line in lines]
     if lines == ["필요 없다"]:
         return "auto"
     if len(lines) == 1 and lines[0].startswith("소유자가 직접 한다"):
@@ -431,13 +442,18 @@ SENSITIVE = re.compile(
     # default_permissions는 명령을 쓸 수 있는 사람을 좁힌다. 지우거나 바꾸거나
     # 모두에게 열 때만 본다
     r"^[+-].*(intents|(?<!default_)permissions="
-    r"|KeyCipher|FERNET|ENCRYPTION|crypt\w*\(|account_key\()"
+    r"|KeyCipher|FERNET|ENCRYPTION|crypt(?:(?!crypt)\w)*\(|account_key\()"
     r"|^-.*default_permissions|^\+.*default_permissions\W*None",
     re.M | re.I,
 )
-# 규칙, 시작 명령, 빌드, 의존성. 어느 폴더에 있든 본다 (#150)
+# CI, 에이전트 규칙, 운영 도구. 올리기 전(held_file)과 머지할 때(owner_reason) 함께 본다
+GUARDED = re.compile(
+    r"^(\.github|ops)(/|$)|(^|/)(\.claude|CLAUDE(\.local)?\.md|\.mcp\.json"
+    r"|\.gitleaksignore|\.gitattributes)(/|$)",
+    re.I,
+)
+# 시작 명령, 빌드, 의존성. 어느 폴더에 있든 본다 (#150)
 OWNER_FILES = {
-    "CLAUDE.md",
     "Dockerfile",
     "railway.json",
     "render.yaml",
@@ -448,8 +464,8 @@ OWNER_FILES = {
     ".dockerignore",
     ".gitignore",
 }
-# 레포에 없지만 생기면 규칙이나 배포 설정으로 읽힌다
-OWNER_IF_ADDED = {"CLAUDE.local.md", "railway.toml"}
+# 레포에 없지만 생기면 배포 설정으로 읽힌다
+OWNER_IF_ADDED = {"railway.toml"}
 OWNER_FILE = re.compile(
     rf"(^|[ /])({'|'.join(map(re.escape, sorted(OWNER_FILES | OWNER_IF_ADDED)))})( |$)",
     re.I,
@@ -466,12 +482,12 @@ def owner_reason(pr: dict, files: list[dict]) -> str | None:
             return f"DB 마이그레이션: {file['filename']}"
         if "security/" in names:
             return f"키·암호화: {file['filename']}"
-        if re.search(r"(^| )(\.github|\.claude|ops)/", names, re.I):
-            return f"CI나 에이전트 루프: {file['filename']}"
-        if re.search(r"(^|[ /])\.git(leaksignore|attributes)( |$)", names, re.I):
-            return f"비밀 스캔의 범위: {file['filename']}"
+        if any(
+            map(GUARDED.search, (file["filename"], file.get("previous_filename") or ""))
+        ):
+            return f"CI, 에이전트 규칙, 운영 도구: {file['filename']}"
         if OWNER_FILE.search(names):
-            return f"규칙, 빌드, 의존성: {file['filename']}"
+            return f"빌드, 의존성: {file['filename']}"
         if not CODE.search(file["filename"]):
             continue
         if "patch" not in file:
@@ -585,7 +601,7 @@ def last_contract(sha: str) -> dict | None:
     ours = [
         run
         for run in gh(path)["workflow_runs"]
-        if run["head_sha"] == sha and run["conclusion"] != "cancelled"
+        if our_run(run) and run["head_sha"] == sha and run["conclusion"] != "cancelled"
     ]
     return max(ours, key=lambda run: run["created_at"], default=None)
 
@@ -618,7 +634,9 @@ def contract_passed(sha: str, names: Collection[str] = ()) -> bool:
     try:
         runs = gh(f"actions/workflows/{CONTRACT}/runs?head_sha={sha}&status=success")
         for run in runs["workflow_runs"]:
-            if run["head_sha"] == sha and contract_result(run, names) == "passed":
+            if not our_run(run) or run["head_sha"] != sha:
+                continue
+            if contract_result(run, names) == "passed":
                 return True
     except subprocess.CalledProcessError as error:
         if outage(error):
@@ -782,16 +800,60 @@ def remote_branch(cwd: Path, task: Task) -> str:
     return git(cwd, "for-each-ref", "--format=%(objectname)", ref)
 
 
+LINKS = ("120000", "160000")  # 심볼릭 링크와 서브모듈. 이 레포에는 없다
+
+
+def guarded_files(cwd: Path, commit: str) -> dict[str, str]:
+    """그 커밋에 있는 GUARDED 파일과 링크의 모드와 내용."""
+    lines = git(cwd, "ls-tree", "-r", "-z", "--full-tree", commit).split("\0")
+    entries = [line.split("\t", 1) for line in lines if line]
+    return {
+        name: entry
+        for entry, name in entries
+        if GUARDED.search(name) or entry.startswith(LINKS)
+    }
+
+
+def held_file(cwd: Path, task: Task, head: str) -> str | None:
+    """새로 올라갈 커밋이 소유자가 먼저 볼 파일을 바꿨으면 그 파일. 중간 커밋도 모두 본다.
+
+    바뀐 줄이 아니라 커밋마다의 내용을, 갈라져 나온 곳(머지할 브랜치와 이미 올라간 작업 브랜치)의
+    것과 견준다. 그래서 지우기, 이름 바꾸기, 합치기 커밋에서 넣은 것도 다르게 보인다.
+    """
+    uploaded = [f"origin/{task.base}", remote_branch(cwd, task)]
+    uploaded = [ref for ref in uploaded if ref]
+    for commit in git(cwd, "rev-list", head, "--not", *uploaded).split():
+        now, before = guarded_files(cwd, commit), []
+        for ref in uploaded:
+            try:
+                shared = git(cwd, "merge-base", ref, commit)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1:  # 1은 함께 가진 커밋이 없는 것이다
+                    raise
+                continue
+            before.append(guarded_files(cwd, shared))
+        for name in sorted(now.keys() | {name for old in before for name in old}):
+            if now.get(name) not in [old.get(name) for old in before]:
+                return f"`{name}` ({commit[:7]})"
+    return None
+
+
 def push_branch(cwd: Path, task: Task) -> str | None:
-    """HEAD를 작업 브랜치에 올린다. 덮어쓰지 않는다. 올릴 수 없으면 이유를 돌려준다."""
+    """HEAD를 작업 브랜치에 올린다. 덮어쓰지 않는다. 올릴 수 없으면 이유를 돌려준다.
+
+    소유자가 먼저 볼 파일이 바뀌었으면 Held. 세션의 커밋이 GitHub에 가는 길은 여기뿐이다.
+    """
     git(cwd, "fetch", "--prune", "origin")
     if git(cwd, "rev-list", "--count", f"origin/{task.base}..HEAD") == "0":
         return "커밋이 없다"
     remote = remote_branch(cwd, task)
     if remote and git(cwd, "rev-list", "--count", f"HEAD..{remote}") != "0":
         return "원격 작업 브랜치의 커밋을 담고 있지 않다"
+    head = git(cwd, "rev-parse", "HEAD")
+    if name := held_file(cwd, task, head):
+        raise Held(name)
     branch = branch_of(task.number, task.base)
-    git(cwd, "push", "origin", f"HEAD:refs/heads/{branch}")
+    git(cwd, "push", "origin", f"{head}:refs/heads/{branch}")
     return None
 
 
@@ -901,6 +963,31 @@ def finish(number: int, stage: str, path: Path) -> None:
         say(number, kind, stage, run, text)
         set_stage(number, stage, blocked=True)
 
+    def upload() -> bool:
+        """작업 브랜치를 올린다. 올리지 못했으면 이슈에 남기고 False."""
+        try:
+            problem = push_branch(cwd, task)
+        except Held as held:
+            # 작업 폴더는 곧 지운다. 소유자가 볼 수 있게 이 클론에 남긴다
+            kept, branch = f"held/{number}", branch_of(number, task.base)
+            git(cwd, "update-ref", f"refs/heads/{kept}", "HEAD")
+            how = (
+                "소유자가 직접 올린"
+                if task.base == "main"
+                else "직접 올리거나 총괄이 올린"
+            )
+            wait_for_owner(
+                "question",
+                f"{text}\n\n**올리지 않음** CI, 에이전트 규칙, 운영 도구나 링크가 바뀌었다: "
+                f"{held}\n\n루프를 돌리는 클론의 브랜치 `{kept}`에 있다. 보고 괜찮으면 "
+                f"`git push origin {kept}:{branch}`로 {how} 뒤 `blocked`를 떼 주세요. "
+                "아니면 무엇을 뺄지 적고 떼 주세요.",
+            )
+            return False
+        if problem:
+            fail(number, stage, run, problem)
+        return not problem
+
     if any(map(is_loop_file, git(cwd, "ls-tree", "--name-only", "HEAD").split("\n"))):
         return fail(number, stage, run, "`.loop/`가 커밋돼 있다. 지운다", maker)
     if problem:
@@ -925,15 +1012,15 @@ def finish(number: int, stage: str, path: Path) -> None:
         return set_stage(number, data["next"])
 
     if stage == "design":
-        if problem := push_branch(cwd, task):
-            return fail(number, stage, run, problem)
+        if not upload():
+            return
         branch = branch_of(number, task.base)
         say(number, "done", stage, run, f"{text}\n\n브랜치: `{branch}`")
         return set_stage(number, "dev")
 
     if stage == "dev":
-        if problem := push_branch(cwd, task):
-            return fail(number, stage, run, problem)
+        if not upload():
+            return
         pr = find_pr(number, task.base)
         content = {
             "title": data["pr"]["title"],

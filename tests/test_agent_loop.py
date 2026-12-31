@@ -203,6 +203,15 @@ def test_approval_line(body, expected):
     assert loop.approval({"body": body}) == expected
 
 
+def test_long_lines_are_read_quickly():
+    long = "- 사람 승인: 필요 없다" + " " * 100_000 + "."
+    begun = time.process_time()
+    assert loop.approval({"body": long}) == "approve"
+    assert not loop.SENSITIVE.search("+" + "crypt" * 20_000)
+    assert loop.SENSITIVE.search("+" + "crypt" * 20_000 + "ed(")
+    assert time.process_time() - begun < 1
+
+
 def test_add_prereqs():
     items = {8: "버튼 — 설명", 9: "화면"}
     new = loop.add_prereqs(issue(1)["body"], items)
@@ -378,6 +387,8 @@ def test_every_file_the_owner_must_see_exists():
         path.name for path in (*loop.ROOT.iterdir(), *(loop.ROOT / "site").iterdir())
     }
     assert loop.OWNER_FILES <= names
+    guarded = {name for name in names if loop.GUARDED.search(name)}
+    assert guarded >= {".github", ".claude", "ops", "CLAUDE.md"}
 
 
 def test_dependency_scan_is_required_only_when_a_lock_file_changes():
@@ -448,6 +459,9 @@ def test_waits_for_the_owner():
         {"filename": ".dockerignore", "patch": "-1"},
         {"filename": "site/.gitignore", "patch": "-1"},
         {"filename": "docs/old.md", "previous_filename": "CLAUDE.md", "patch": ""},
+        {"filename": "site/.claude/settings.json", "patch": "+1"},
+        {"filename": ".mcp.json", "patch": "+1"},
+        {"filename": "ops", "patch": "+scripts"},  # 폴더 대신 링크
     ],
 )
 def test_sensitive_files_need_the_owner(file):
@@ -471,6 +485,7 @@ def test_ordinary_files_do_not_need_the_owner():
         {"filename": "tests/test_a.py", "patch": "+KeyCipher(key)"},
         {"filename": "docs/about-CLAUDE.md", "patch": "+1"},
         {"filename": "site/data/package.json.ts", "patch": "+1"},
+        {"filename": "docs/ops/a.md", "patch": "+1"},
         # 명령을 쓸 수 있는 사람을 새로 좁히는 것은 봇 권한이 아니다 (#129)
         {
             "filename": "maple_mate/sunday/commands.py",
@@ -478,7 +493,7 @@ def test_ordinary_files_do_not_need_the_owner():
             "+    default_permissions=discord.Permissions(manage_guild=True),",
         },
     ]
-    assert verdict(pull(changed_files=8), files) == "merge"
+    assert verdict(pull(changed_files=9), files) == "merge"
 
 
 @pytest.mark.parametrize("name", [".loop/result.json", ".LOOP/result.json", ".loop"])
@@ -645,7 +660,9 @@ def finish(monkeypatch, tmp_path):
 
     def git(cwd, *args):
         calls.append(args)
-        answers = {"rev-parse": SHA, "rev-list": "1", "ls-tree": run.tree}
+        answers = {"rev-parse": SHA, "ls-tree": run.tree}
+        if args[:2] == ("rev-list", "--count"):
+            return "1"
         return answers.get(args[0], "")
 
     monkeypatch.setattr(loop, "git", git)
@@ -704,6 +721,184 @@ def test_push_branch_with_real_git(clone):
     assert real_git(remote, "rev-parse", "issue-1") == pushed
 
 
+# ── 올리기 전의 확인 ──
+
+CI = ".github/workflows/ci.yml"
+
+
+@pytest.fixture
+def guarded(clone):
+    """CI, 규칙, 운영 도구가 있는 renewal에서 딴 작업 폴더."""
+    for name in (CI, ".claude/skills/a.md", "ops/a.py", "CLAUDE.md", "maple_mate/a.py"):
+        write(clone, name)
+    commit(clone)
+    real_git(clone, "push", "-q", "origin", "HEAD:refs/heads/renewal")
+    return clone
+
+
+def write(work: Path, name: str, text: str = "1") -> None:
+    path = work / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def commit(work: Path) -> str:
+    real_git(work, "add", "-A")
+    real_git(work, "commit", "-q", "--allow-empty", "-m", "일")
+    return real_git(work, "rev-parse", "HEAD")
+
+
+def renewal_moves(work: Path, name: str) -> None:
+    """그사이 renewal에 다른 일이 머지된다."""
+    here = real_git(work, "rev-parse", "HEAD")
+    real_git(work, "checkout", "-q", "--detach", "origin/renewal")
+    write(work, name, "renewal")
+    commit(work)
+    real_git(work, "push", "-q", "origin", "HEAD:refs/heads/renewal")
+    real_git(work, "checkout", "-q", "--detach", here)
+
+
+def submodule(work: Path) -> None:
+    sha = real_git(work, "rev-parse", "HEAD")
+    entry = f"160000,{sha},site/lib"
+    real_git(work, "update-index", "--add", "--cacheinfo", entry)
+    real_git(work, "commit", "-q", "-m", "서브모듈")
+
+
+def link(work: Path, name: str) -> None:
+    (work / name).symlink_to("maple_mate")
+
+
+def back_out(work: Path) -> None:
+    """앞 커밋에서 바꾸고 뒤 커밋에서 되돌린다."""
+    write(work, CI, "2")
+    commit(work)
+    write(work, CI)
+
+
+def in_a_merge(work: Path) -> None:
+    """부모 둘에는 없는 것을 합치기 커밋에서 넣는다."""
+    write(work, "maple_mate/a.py", "2")
+    commit(work)
+    renewal_moves(work, "docs/a.md")
+    real_git(work, "merge", "-q", "--no-commit", "origin/renewal")
+    write(work, ".github/workflows/new.yml")
+
+
+def keep_old_in_a_merge(work: Path) -> None:
+    """합치면서 renewal의 새 CI를 버린다."""
+    write(work, "maple_mate/a.py", "2")
+    commit(work)
+    renewal_moves(work, CI)
+    real_git(work, "merge", "-q", "-s", "ours", "--no-edit", "origin/renewal")
+
+
+def unrelated(work: Path) -> None:
+    """함께 가진 커밋이 없는 가지를 합친다."""
+    tree = real_git(work, "write-tree")
+    other = real_git(work, "commit-tree", tree, "-m", "따로")
+    real_git(work, "merge", "-q", "--allow-unrelated-histories", "--no-edit", other)
+
+
+HELD = {
+    "고치기": lambda w: write(w, CI, "2"),
+    "새 워크플로": lambda w: write(w, ".github/workflows/new.yml"),
+    "지우기": lambda w: (w / CI).unlink(),
+    "밖으로 옮기기": lambda w: (w / "ops/a.py").rename(w / "a.py"),
+    "안으로 옮기기": lambda w: (w / "maple_mate/a.py").rename(w / "ops/b.py"),
+    "실행 권한": lambda w: (w / "ops/a.py").chmod(0o755),
+    "규칙": lambda w: write(w, "CLAUDE.md", "2"),
+    "스킬": lambda w: write(w, ".claude/skills/a.md", "2"),
+    "다른 폴더의 규칙": lambda w: write(w, "site/claude.md"),
+    "한글과 빈칸": lambda w: write(w, "ops/새 도구.py"),
+    "폴더 대신 링크": lambda w: (shutil.rmtree(w / "ops"), link(w, "ops")),
+    "다른 곳의 링크": lambda w: link(w, "docs"),
+    "서브모듈": submodule,
+    "넣었다가 뺌": back_out,
+    "합치기 커밋에서 넣음": in_a_merge,
+    "합치면서 버림": keep_old_in_a_merge,
+    "따로 자란 가지": unrelated,
+}
+
+
+@pytest.mark.parametrize("change", HELD.values(), ids=HELD.keys())
+@pytest.mark.parametrize("base", ["renewal", "main"])
+def test_guarded_changes_are_not_uploaded(guarded, change, base):
+    """긴급 수정도 같은 곳을 지난다."""
+    if base == "main":
+        real_git(guarded, "push", "-q", "origin", "HEAD:refs/heads/main")
+    change(guarded)
+    if base == "main":  # 그사이 바뀐 renewal은 main에도 있다
+        real_git(guarded, "push", "-q", "origin", "origin/renewal:refs/heads/main")
+    if real_git(guarded, "status", "--porcelain"):
+        commit(guarded)
+    with pytest.raises(loop.Held):
+        loop.push_branch(guarded, loop.Task(1, "t", "dev", base, "auto", ""))
+    assert real_git(guarded, "ls-remote", "origin", "issue-1", "hotfix/1") == ""
+
+
+def test_the_middle_commit_is_named(guarded):
+    write(guarded, CI, "2")
+    middle = commit(guarded)
+    write(guarded, CI)
+    commit(guarded)
+    task = loop.Task(1, "t", "dev", "renewal", "auto", "")
+    with pytest.raises(loop.Held, match=f"`{CI}` \\({middle[:7]}\\)"):
+        loop.push_branch(guarded, task)
+
+
+def test_ordinary_work_and_a_merged_base_are_uploaded(guarded):
+    """renewal에 이미 들어간 CI의 변경을 합쳐 오는 것은 이 이슈의 변경이 아니다."""
+    task = loop.Task(1, "t", "dev", "renewal", "auto", "")
+    write(guarded, "maple_mate/a.py", "2")
+    write(guarded, "pyproject.toml")  # 머지할 때만 본다
+    write(guarded, "maple_mate/alembic/versions/x.py")
+    commit(guarded)
+    renewal_moves(guarded, CI)
+    assert loop.push_branch(guarded, task) is None  # 뒤처진 것도 올린다
+    real_git(guarded, "merge", "-q", "--no-edit", "origin/renewal")
+    assert loop.push_branch(guarded, task) is None
+    write(guarded, "maple_mate/a.py", "3")
+    last = commit(guarded)
+    assert loop.push_branch(guarded, task) is None
+    assert real_git(guarded, "ls-remote", "origin", "issue-1").split()[0] == last
+
+
+def test_work_goes_on_after_the_owner_uploaded_it(guarded):
+    task = loop.Task(1, "t", "dev", "renewal", "auto", "")
+    write(guarded, CI, "2")
+    commit(guarded)
+    real_git(guarded, "push", "-q", "origin", "HEAD:refs/heads/issue-1")
+    write(guarded, "maple_mate/a.py", "2")
+    commit(guarded)
+    renewal_moves(guarded, "ops/a.py")
+    real_git(guarded, "fetch", "-q", "origin")
+    real_git(guarded, "merge", "-q", "--no-edit", "origin/renewal")
+    assert loop.push_branch(guarded, task) is None
+    write(guarded, CI, "3")  # 새로 바꾼 것은 다시 묻는다
+    commit(guarded)
+    with pytest.raises(loop.Held):
+        loop.push_branch(guarded, task)
+
+
+@pytest.mark.parametrize("stage", ["design", "dev"])
+def test_held_work_becomes_a_question_and_is_kept(monkeypatch, guarded, stage):
+    write(guarded, CI, "2")
+    last = commit(guarded)
+    github = FakeGitHub(issue(1, f"stage:{stage}"))
+    monkeypatch.setattr(loop, "gh", github)
+    write(guarded, ".loop/result.json", json.dumps(PASS[stage]))
+    loop.finish(1, stage, guarded / ".loop" / "result.json")
+    (said,) = [c["body"] for c in github.comments[1]]
+    assert said.startswith(f"<!-- loop:question:{stage}:") and CI in said
+    assert github.labels() == {f"stage:{stage}", "blocked"}
+    assert ("POST", "pulls") not in github.writes
+    assert loop.failures(github.comments[1], []) == 0
+    assert real_git(guarded, "ls-remote", "origin", "issue-1") == ""
+    # 작업 폴더를 지워도 소유자가 볼 수 있다
+    assert real_git(guarded, "rev-parse", "held/1") == last
+
+
 def test_plan_moves_to_the_next_stage(finish):
     github = FakeGitHub(issue(1, "stage:plan", "enhancement"))
     finish(github, "plan", PASS["plan"])
@@ -736,14 +931,14 @@ def test_plan_with_a_wrong_prerequisite_fails(finish, bad):
 def test_design_pushes_the_branch(finish):
     github = FakeGitHub(issue(1, "stage:design"))
     finish(github, "design", PASS["design"])
-    assert ("push", "origin", "HEAD:refs/heads/issue-1") in finish.git
+    assert ("push", "origin", f"{SHA}:refs/heads/issue-1") in finish.git
     assert github.labels() == {"stage:dev"}
 
 
 def test_dev_opens_a_pull_request_and_waits_for_ci(finish):
     github = FakeGitHub(issue(1, "stage:dev"))
     finish(github, "dev", PASS["dev"])
-    assert ("push", "origin", "HEAD:refs/heads/issue-1") in finish.git
+    assert ("push", "origin", f"{SHA}:refs/heads/issue-1") in finish.git
     assert ("POST", "pulls") in github.writes
     assert github.labels() == {"stage:review"}
 
@@ -1073,6 +1268,12 @@ def incident_run(number: int, hour: int, **over) -> dict:
     }
 
 
+def contract_run(**over) -> dict:
+    """작업 브랜치에서 손으로 부른 계약 테스트."""
+    ours = {"event": "workflow_dispatch", "head_repository": {"full_name": loop.REPO}}
+    return {"id": 5, "head_sha": SHA} | ours | over
+
+
 def switch_jobs(merge: str) -> dict:
     report = {"name": "report", "conclusion": "success"}
     return {"jobs": [report, {"name": "hotfix-merge", "conclusion": merge}]}
@@ -1100,7 +1301,7 @@ def ready_hotfix(monkeypatch):
         f"contents/pyproject.toml?ref={SHA}": version_file("1.0.1"),
         f"contents/pyproject.toml?ref={'m' * 40}": version_file("1.0.1"),
         f"compare/main...{SHA}": {"behind_by": 0},
-        ready.contract: {"workflow_runs": [{"id": 5, "head_sha": SHA}]},
+        ready.contract: {"workflow_runs": [contract_run()]},
         "actions/runs/5/jobs": {"jobs": [{"id": 6}]},
         "releases": {},
         "actions/runs/7/jobs?per_page=100": switch_jobs("success"),
@@ -1190,7 +1391,13 @@ def with_answer(path: str, answer: dict):
         with_answer(f"compare/main...{SHA}", {"behind_by": 1}),
         lambda g: g.more.update({g.contract: {"workflow_runs": []}}),
         lambda g: g.more.update(
-            {g.contract: {"workflow_runs": [{"id": 5, "head_sha": "b" * 40}]}}
+            {g.contract: {"workflow_runs": [contract_run(head_sha="b" * 40)]}}
+        ),
+        lambda g: g.more.update(
+            {g.contract: {"workflow_runs": [contract_run(event="pull_request")]}}
+        ),
+        lambda g: g.more.update(
+            {g.contract: {"workflow_runs": [contract_run(head_repository=None)]}}
         ),
         lambda g: setattr(g, "log", "통과 0 · 깨짐 0 · 확인 못 함 24"),
         lambda g: setattr(g, "log", "통과 23 · 깨짐 1 · 확인 못 함 0"),
@@ -1306,7 +1513,7 @@ def test_hotfix_dev_calls_the_contract_test_on_its_branch(finish, ready_hotfix):
     ready_hotfix.issues[1]["labels"] = [{"name": "hotfix"}, {"name": "stage:dev"}]
     ready_hotfix.pr = None
     finish(ready_hotfix, "dev", PASS["dev"])
-    assert ("push", "origin", "HEAD:refs/heads/hotfix/1") in finish.git
+    assert ("push", "origin", f"{SHA}:refs/heads/hotfix/1") in finish.git
     assert ready_hotfix.dispatched == [("nexon-contract.yml", "hotfix/1")]
     assert ready_hotfix.labels() == {"hotfix", "stage:review"}
 
@@ -1339,7 +1546,7 @@ def ready_contract(ready_hotfix):
     ready_hotfix.log = (
         UNSEEN_ROW.format("id") + f"통과 {TOTAL - 1} · 깨짐 0 · 확인 못 함 1\n"
     )
-    run = {"id": 5, "head_sha": SHA, "created_at": ago(1.5)}
+    run = contract_run(created_at=ago(1.5))
     ready_hotfix.run = run | {"status": "completed", "conclusion": "success"}
     ready_hotfix.more[LATEST] = {"workflow_runs": [ready_hotfix.run]}
     skipped = {"id": 4, "conclusion": "skipped"}  # 이슈를 쓰는 잡. 로그가 없다
@@ -1480,6 +1687,17 @@ def test_contract_fix_waits_for_the_owner_when_unsure(finish, ready_contract, ch
     finish(ready_contract, "review", PASS["review"])
     assert ("PUT", "pulls/50/merge") not in ready_contract.writes
     assert ready_contract.labels() == {"hotfix", "stage:review", "blocked"}
+
+
+@pytest.mark.parametrize("foreign", [{"event": "pull_request"}, FORK])
+def test_foreign_contract_runs_do_not_count(monkeypatch, ready_contract, foreign):
+    """남의 실행이 더 최근이어도 우리 실행의 결과를 본다."""
+    monkeypatch.setattr(loop, "gh", ready_contract)
+    other = ready_contract.run | {"id": 9, "created_at": ago(0.1)} | foreign
+    ready_contract.more[LATEST]["workflow_runs"].append(other)
+    assert loop.last_contract(SHA)["id"] == 5
+    ready_contract.more[LATEST] = {"workflow_runs": [other]}
+    assert loop.last_contract(SHA) is None
 
 
 def test_contract_mark_counts_only_on_a_hotfix(finish):
