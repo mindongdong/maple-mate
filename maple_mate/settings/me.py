@@ -22,6 +22,7 @@ from ..bot import cooldowns, status, texts
 from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
+from ..compare import data as compare_data
 from ..compare import limits
 from ..dependencies import Deps
 from ..mychar.commands import handle_my_exp, handle_my_spec
@@ -655,6 +656,7 @@ async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
     me = interaction.user.id
     await service.delete_user(deps.session_factory, deps.cipher, me)
     fetch.forget(me)
+    compare_data.forget(me)
     _looks.pop(me, None)
     screen = _screen(status.empty(texts.ME_DELETED), [start_button()])
     if in_bot_dm(interaction):  # 스케줄러의 시작 화면으로 돌아간다

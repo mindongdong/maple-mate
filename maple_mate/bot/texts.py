@@ -286,6 +286,7 @@ COMPARE_MY_WEEK = "{name} 님은 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
 COMPARE_BEHIND = "1위와 {gap}"
 COMPARE_ONLY_ME = "방금 올린 카드가 있어 이번에는 나만 볼 수 있게 열었어요"
+COMPARE_CLOSED = "이 채널에는 글을 쓸 수 없어서 나만 볼 수 있게 열었어요"
 
 # ── /비교: 한 명과 친구 초대 (#113) ─────────────────────────────────────────
 

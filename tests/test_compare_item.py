@@ -529,6 +529,17 @@ async def test_the_detail_is_always_a_new_message(server, cards, details, opened
     assert people[0][0].gear.star == 17 and people[0][0].gear.icon
 
 
+@pytest.mark.parametrize("retry", [False, True])
+async def test_the_detail_never_changes_a_public_card(server, details, retry):
+    """자세히는 본인만 본다. 채널의 카드 자리에는 열리지 않는다."""
+    server.fill(3)
+    _dress(server)
+    pressed = _info(2, 1, 3, turn=0)
+    click = await _press(server, 1, ids.retry_id(pressed) if retry else pressed)
+    assert click.steps == ["send", "edit"]
+    assert click.log[0][1]["ephemeral"] is True
+
+
 async def test_the_detail_has_every_line(server, details):
     server.fill(2)
     hat = _worn(

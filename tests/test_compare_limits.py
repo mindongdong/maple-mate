@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 from maple_mate.bot import texts
@@ -16,7 +17,7 @@ from maple_mate.compare.context import Context, Screen
 from maple_mate.compare.item import SLOTS
 from maple_mate.registration.realm import Realm
 
-from .compare_helpers import CHANNEL_ID, Click, custom_ids, files, labels
+from .compare_helpers import CHANNEL_ID, WRITERS, Click, custom_ids, files, labels
 
 POWER, LEVEL = "mm:compare:power:main", "mm:compare:level:main"
 WAIT = "잠시 뒤에 다시 눌러 주세요"
@@ -85,11 +86,11 @@ def _posted(click: Click) -> bool:
     return click.steps == ["send", "followup", "delete"]
 
 
-def _only_me(click: Click) -> bool:
+def _only_me(click: Click, note: str = texts.COMPARE_ONLY_ME) -> bool:
     """올리는 대신 불러오는 중 자리에 카드를 보여 줬는지."""
     lines = (click.result["embed"].description or "").split("\n")
     shown = click.steps == ["send", "edit"] and len(files(click.result)) == 1
-    return shown and lines[0] == texts.COMPARE_ONLY_ME
+    return shown and lines[0] == note
 
 
 # ── 화면을 그리는 모든 행동 ─────────────────────────────────────────────────
@@ -202,6 +203,24 @@ async def test_one_person_can_not_use_up_the_server(server, cheap):
     assert held > 100
 
 
+def test_two_people_can_not_use_up_the_items_of_the_server(server):
+    """둘이 5분 내내 0.5초마다 부위를 넘겨도, 5초마다 넘기는 친구는 한 번도 기다리지 않는다."""
+
+    def waits(uid: int, at: float) -> bool:
+        try:
+            limits.act(Click(server, uid, "mm:item:compare:power:main:1.2:hat", at=at))
+        except limits.TooSoon:
+            return True
+        return False
+
+    held = 0
+    for tick in range(600):
+        held += waits(1, tick / 2) + waits(2, tick / 2)
+        if tick % 10 == 0:
+            assert not waits(3, tick / 2)
+    assert held > 100
+
+
 async def test_twenty_friends_after_one_news_are_not_held(server, cheap):
     """소식 하나에 20명이 몰려 1분 안에 저마다 열고 분야를 두 번 바꾼다."""
     server.fill(20)
@@ -249,6 +268,32 @@ async def test_one_person_can_not_fill_the_channel(server, cheap):
         if second % 60 == 30:
             assert _posted(await _run(server, 2, at=second))
     assert posted <= 30
+
+
+@pytest.mark.parametrize(
+    ("thread", "given", "may"), WRITERS.values(), ids=WRITERS.keys()
+)
+async def test_a_card_is_posted_only_where_i_can_write(
+    server, cheap, thread, given, may
+):
+    """쓸 수 없는 채널에서는 나만 본다. 올린 것이 아니라 분당 세 장에 세지 않는다."""
+    server.fill(3)
+    friend = SimpleNamespace(id=2, bot=False, display_name="별명2")
+    for at, run in enumerate(
+        (
+            lambda click: commands.handle_compare(server.deps, click),
+            lambda click: commands.handle_versus(server.deps, click, friend),
+        )
+    ):
+        click = Click(server, 1, at=at)
+        click.channel, click.permissions = thread, discord.Permissions(**given)
+        await run(click)
+        assert _posted(click) is may
+        if not may:
+            assert _only_me(click, texts.COMPARE_CLOSED)
+    assert server.counted["compare_card"] == 2 * may
+    for at in range(3 - 2 * may):
+        assert _posted(await _run(server, 1, at=10 + at))
 
 
 async def test_what_is_not_posted_is_not_counted(server, cheap, monkeypatch):

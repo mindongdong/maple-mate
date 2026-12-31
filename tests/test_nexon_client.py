@@ -175,6 +175,31 @@ async def test_errors_never_carry_the_key(personal):
         assert key not in "".join(traceback.format_exception(exc.value))
 
 
+@pytest.mark.parametrize(
+    "name", ["bad fake_personal_key", "openapi 5", "", None, 5, ["OPENAPI00005"]]
+)
+async def test_only_a_nexon_code_is_kept_as_the_name(name):
+    def refused(request: httpx.Request) -> httpx.Response:
+        return _error_response(400, name, "x")
+
+    async with _client(refused, max_retry=0) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client._request("maplestory/v1/id", api_key="fake_personal_key")
+    assert exc.value.code is None and str(exc.value) == "[400] None: x"
+    assert exc.value.error_class is ErrorClass.UNKNOWN
+
+
+async def test_a_nexon_code_is_read_with_spaces_and_small_letters():
+    def refused(request: httpx.Request) -> httpx.Response:
+        return _error_response(400, " openapi00005 ", "x")
+
+    async with _client(refused, max_retry=0) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.get_ocid("a")
+    assert exc.value.code == "OPENAPI00005"
+    assert exc.value.error_class is ErrorClass.AUTH_INVALID
+
+
 def _image(fmt: str = "PNG", size: tuple[int, int] = (1, 1)) -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size).save(out, fmt)
@@ -206,7 +231,7 @@ async def test_kept_icons_do_not_pile_up(monkeypatch):
 
     async with _client(handler) as client:
         for name in "abcbca":  # c 가 오면 가장 먼저 받은 a 를 버린다
-            await client.fetch_image(f"https://x/{name}")
+            await client.fetch_image(f"https://x.nexon.com/{name}")
     assert asked == ["/a", "/b", "/c", "/a"]
 
 
@@ -216,7 +241,7 @@ async def test_fetch_image_failure_raises_timeout_class():
 
     async with _client(handler, max_retry=1) as client:
         with pytest.raises(NexonAPIError) as exc:
-            await client.fetch_image("https://x/icon")
+            await client.fetch_image("https://x.nexon.com/icon")
     assert exc.value.error_class is ErrorClass.TIMEOUT
 
 
@@ -228,7 +253,7 @@ async def test_fetch_image_accepts_supported_formats(fmt):
         return httpx.Response(200, content=data, headers={"content-type": "image/x"})
 
     async with _client(handler) as client:
-        assert await client.fetch_image("https://x/icon") == data
+        assert await client.fetch_image("https://x.nexon.com/icon") == data
 
 
 async def test_fetch_image_uses_its_own_connection():
@@ -273,10 +298,33 @@ async def test_fetch_image_rejects_unsafe_image_without_retry_or_cache(
     async with _client(handler) as client:
         for _ in range(2):
             with pytest.raises(NexonAPIError) as exc:
-                await client.fetch_image("https://x/icon", cache=cache)
+                await client.fetch_image("https://x.nexon.com/icon", cache=cache)
             assert exc.value.code == "IMAGE_FETCH"
             assert exc.value.error_class is ErrorClass.TIMEOUT
     assert calls["n"] == 2  # 부를 때마다 한 번씩 — 재시도도 캐시도 없다
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://open.api.nexon.com/a",
+        "https://img.example/a",
+        "https://nexon.com.example/a",
+        "https://notnexon.com/a",
+        "https://open.api.nexon.com@img.example/a",
+        "https://127.0.0.1/a",
+        "https://[",
+        "",
+    ],
+)
+async def test_pictures_come_only_from_nexon(url):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("열지 않는다")
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.fetch_image(url)
+    assert exc.value.code == "IMAGE_FETCH"
 
 
 async def test_fetch_image_stops_reading_an_endless_body():
@@ -294,7 +342,7 @@ async def test_fetch_image_stops_reading_an_endless_body():
 
     async with _client(handler) as client:
         with pytest.raises(NexonAPIError):
-            await client.fetch_image("https://x/icon")
+            await client.fetch_image("https://x.nexon.com/icon")
     assert sent["bytes"] <= client_mod.IMAGE_MAX_BYTES + 65536
 
 
@@ -567,9 +615,11 @@ async def test_fetch_image_rejects_non_image_body_and_does_not_cache():
 
     async with _client(handler) as client:
         with pytest.raises(NexonAPIError):
-            await client.fetch_image("https://x/icon")  # 비이미지 → 실패
+            await client.fetch_image("https://x.nexon.com/icon")  # 비이미지 → 실패
         with pytest.raises(NexonAPIError):
-            await client.fetch_image("https://x/icon")  # 캐시 오염 없음 → 다시 네트워크
+            await client.fetch_image(
+                "https://x.nexon.com/icon"
+            )  # 캐시 오염 없음 → 다시 네트워크
     assert calls["n"] == 2
 
 

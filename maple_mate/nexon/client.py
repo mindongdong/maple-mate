@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -46,6 +47,8 @@ IMAGE_MAX_SIDE = 1000  # 한 변(px)
 IMAGE_FORMATS = ("PNG", "GIF", "JPEG", "WEBP")
 IMAGE_CACHE_MAX = 500  # 기억하는 아이콘 수. 넘으면 먼저 받은 것부터 버린다
 
+# 넥슨 오류의 이름
+_CODE = re.compile(r"OPENAPI[0-9]{5}")
 
 # 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
 # 답한 오류는 ok, 그 밖은 unavailable.
@@ -78,7 +81,10 @@ class _ThrottleBucket:
 
 
 def _extract_error(response: httpx.Response) -> tuple[str | None, str | None]:
-    """넥슨 표준 에러 바디 { "error": { name, message } } 에서 (code, message) 추출."""
+    """넥슨 표준 에러 바디 { "error": { name, message } } 에서 (code, message) 추출.
+
+    code 는 로그와 error_log 에 그대로 남으므로 `OPENAPI00005` 꼴이 아니면 None 으로 버린다.
+    """
     try:
         body = response.json()
     except ValueError:  # JSON 아님(점검 HTML 등) → 원문 텍스트로 폴백
@@ -89,7 +95,8 @@ def _extract_error(response: httpx.Response) -> tuple[str | None, str | None]:
     if isinstance(body, dict):
         err = body.get("error")
         if isinstance(err, dict):
-            return err.get("name"), err.get("message")
+            code = str(err.get("name")).strip().upper()
+            return code if _CODE.fullmatch(code) else None, err.get("message")
     return None, str(body)
 
 
@@ -98,6 +105,16 @@ def _bad_image(reason: str) -> NexonAPIError:
     return NexonAPIError(
         "IMAGE_FETCH", reason, http_status=200, error_class=ErrorClass.TIMEOUT
     )
+
+
+def _check_image_url(url: str) -> None:
+    """넥슨의 주소인지. 그림 주소는 넥슨의 응답에서 오지만, 다른 곳을 가리키면 열지 않는다."""
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL as exc:
+        raise _bad_image("읽을 수 없는 주소") from exc
+    if parsed.scheme != "https" or not parsed.host.endswith(".nexon.com"):
+        raise _bad_image("넥슨 밖의 주소")
 
 
 def _check_image(data: bytes) -> None:
@@ -250,11 +267,12 @@ class NexonClient:
 
         API 데이터 호출과 달리 스로틀/에러분류 미적용 — 정적 자산이라 단순 GET + 네트워크 재시도.
         실패는 NexonAPIError(TIMEOUT)로 raise (호출자가 잡아 아이콘 없이 렌더).
-        봇이 여는 외부 이미지는 모두 여기를 지난다 — 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
+        봇이 여는 외부 이미지는 모두 여기를 지난다 — 넥슨 밖의 주소, 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
 
         cache=False: 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
         max_retry: 재시도 횟수(미지정 = 클라이언트 기본). 꾸밈용은 0 으로 빨리 포기한다.
         """
+        _check_image_url(url)
         retries = self._max_retry if max_retry is None else max_retry
         cached = self._image_cache.get(url) if cache else None
         if cached is not None:

@@ -12,14 +12,14 @@ import pytest
 
 from maple_mate.bot.status import Missing
 from maple_mate.compare import commands, data, people, warm
-from maple_mate.compare.context import Context
+from maple_mate.compare.context import Context, Player
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.notification import scheduler
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.registration.service import Target
 
-from .compare_helpers import Click, files, forget_limits
+from .compare_helpers import LUCKY, Click, files, forget_limits, personal_key
 from .test_combat_power import _item
 
 PER_POWER = 15  # 기본 1, 계산 재료 12, 길드 2
@@ -541,6 +541,42 @@ async def test_old_values_are_forgotten_after_a_day(server):
     server.targets[Realm.MAIN].pop()
     await _warm(server)
     assert {ocid for _, ocid in data._values} == {"o1"}
+
+
+async def test_a_new_key_is_asked_again_for_the_luck(server):
+    """키를 바꾸거나 지우면 앞 키로 읽은 강화 운을 잊는다. 친구의 값과 공개된 값은 남는다."""
+    server.fill(2)
+    me, friend = (Player(**vars(t)) for t in server.targets[Realm.MAIN])
+    for user in (1, 2):
+        server.strengthen(user, *LUCKY)
+
+    async def luck(player: Player):
+        return (await data.refresh(server.deps, player, "luck")).value
+
+    server.nexon.fail[personal_key(1)] = "OPENAPI00001"
+    assert await luck(me) is Missing.UNAVAILABLE
+    del server.nexon.fail[personal_key(1)]
+    assert await luck(me) is Missing.UNAVAILABLE  # 방금 실패해 다시 묻지 않는다
+    data.forget(1)
+    assert isinstance(await luck(me), data.Luck)
+    await luck(friend)
+    await data.refresh(server.deps, me, "level")
+    data.forget(1)
+    assert set(data._values) == {("luck", 2), ("level", "o1")}
+
+
+async def test_luck_that_arrives_after_the_key_changed_is_not_kept(server):
+    """받는 동안 키를 바꿨다."""
+    server.fill(1)
+    server.strengthen(1, *LUCKY)
+    server.nexon.latency = 0.01
+    [me] = server.targets[Realm.MAIN]
+    asking = asyncio.create_task(data.refresh(server.deps, Player(**vars(me)), "luck"))
+    while not server.nexon.history:
+        await asyncio.sleep(0)
+    data.forget(1)
+    await asking
+    assert ("luck", 1) not in data._values and ("luck", 1) not in data._failed
 
 
 async def test_a_failed_refresh_keeps_the_last_value(server):

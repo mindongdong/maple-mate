@@ -304,12 +304,13 @@ def _message(press: Press, opener: int) -> SimpleNamespace:
     row = SimpleNamespace(
         children=[SimpleNamespace(custom_id=me.SHOW_ID, options=menu)]
     )
+    pressed = SimpleNamespace(custom_id=press.data["custom_id"], options=[])
     opened = press.user.id if press.own else opener
     return SimpleNamespace(
         id=77,
         flags=SimpleNamespace(ephemeral=press.own and not press.dm),
         interaction_metadata=SimpleNamespace(user=SimpleNamespace(id=opened)),
-        components=[row],
+        components=[row, SimpleNamespace(children=[pressed])],
         created_at=press.created_at,
     )
 

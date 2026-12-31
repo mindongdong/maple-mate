@@ -131,6 +131,9 @@ async def sync_characters(
         leaving = _leaving(saved.values(), wanted, count=count)
         for row in leaving:
             await session.delete(row)
+        if leaving:
+            await session.flush()
+            await service.forget_news(session, [row.ocid for row in leaving])
         visible = len(saved) - len(excluded) - len(leaving)
         room = max(MAX_SAVED_CHARACTERS - visible, 0)
         new = [c for c in picked if c.ocid not in saved][:room]

@@ -90,5 +90,6 @@ class Health:
         try:
             return await scheduler.last_runs(self._deps.session_factory)
         except Exception as exc:  # 원인이 무엇이든 응답은 나가야 한다
-            log.warning("헬스체크: DB 조회 실패: %r", exc)
+            # 오류의 원문에는 DB 의 주소가 있어 이름만 남긴다
+            log.warning("헬스체크: DB 조회 실패: %s", type(exc).__name__)
             return None
