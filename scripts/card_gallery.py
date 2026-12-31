@@ -1249,7 +1249,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _hardest_enhance(), 29, badge=CHALLENGERS
     ),
     "업적 소식, 1인 격파": lambda: render_achievement(
-        _winner(1), *_SEREN, place="가장 먼저", motion=True
+        _winner(1), *_SEREN, place="이 서버에서 첫 번째", motion=True
     ),
     "업적 소식, 순서가 없을 때": lambda: render_achievement(
         _winner(6), "하드 카링", "첫 격파", "일어날 수 있겠냐?", motion=True
@@ -1267,7 +1267,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _hardest_winner(),
         *_SLIME[:2],
         _ANVIL,
-        place="두 번째로",
+        place="이 서버에서 두 번째",
         badge=CHALLENGERS,
         motion=True,
     ),
