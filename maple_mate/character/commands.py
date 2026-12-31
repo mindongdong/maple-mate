@@ -55,6 +55,7 @@ async def fetch_spec_outcomes(
         [outcome] = await reg.fetch_each(
             targets=[target],
             nexon=deps.nexon,
+            cipher=deps.cipher,
             session_factory=deps.session_factory,
             command=command,
             fetch=fetch,

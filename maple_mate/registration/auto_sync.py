@@ -52,11 +52,17 @@ def _leaving(
 
     한 번 빠진 날은 `missed_on` 에 적고, 다시 들면 지운다. 넥슨이 덜 준 목록 한 번으로 캐릭터가 사라지지 않는다.
     매일 잡이 온전한 목록을 받았을 때만(`count`) 세고 지운다. 직접 등록한 것(`pinned`)과 본인이 뺀 것
-    (`excluded`)은 남긴다 — 뺀 행을 지우면 다시 순위에 들 때 새 캐릭터로 들어와 보인다.
+    (`excluded`)은 남긴다 — 뺀 행을 지우면 다시 순위에 들 때 새 캐릭터로 들어와 보인다. 다른 계정의 키로 바꾸기 전의
+    캐릭터(`OTHER_ACCOUNT`)는 뺀 것이라도 첫 번에 지운다.
     """
     today, leaving = _today(), []
     for row in rows:
-        if row.ocid in wanted or row.pinned or row.excluded:
+        if row.missed_on == service.KEY_CHANGED:  # 어느 계정의 것인지 아직 모른다
+            continue
+        if row.missed_on == service.OTHER_ACCOUNT:
+            if count:
+                leaving.append(row)
+        elif row.ocid in wanted or row.pinned or row.excluded:
             row.missed_on = None
         elif not count:
             continue
@@ -65,6 +71,26 @@ def _leaving(
         elif row.missed_on < today:
             leaving.append(row)
     return leaving
+
+
+def _judge_changed_key(
+    rows: Collection[UserCharacter], listed: Collection[str], *, sure: bool
+) -> None:
+    """키를 바꾼 뒤의 첫 목록으로 같은 계정의 새 키인지 가린다.
+
+    앞 키의 캐릭터가 하나라도 있으면 같은 계정이고, 온전한 목록(sure)에 하나도 없으면 다른 계정이다. 모르면 표시를
+    그대로 두고 다음 목록에서 본다.
+    """
+    changed = [row for row in rows if row.missed_on == service.KEY_CHANGED]
+    if any(row.ocid in listed for row in changed):
+        for row in changed:
+            row.missed_on = None
+    elif sure:
+        for row in changed:
+            row.missed_on = service.OTHER_ACCOUNT
+    for row in rows:  # 원래 계정의 키로 돌아왔다
+        if row.missed_on == service.OTHER_ACCOUNT and row.ocid in listed:
+            row.missed_on = None
 
 
 async def sync_characters(
@@ -79,7 +105,7 @@ async def sync_characters(
 
     고른 캐릭터(`pick_characters`)를 `MAX_SAVED_CHARACTERS` 까지 넣고, 이미 있는 캐릭터는 이름·레벨·월드를
     고친다. 고른 것에 들지 못한 캐릭터는 매일 잡(`daily`)에서만 `_leaving` 이 가려 지운다 — 키를 등록할 때도
-    세면 몇 분 사이에 두 번이 된다. 목록을 받지 못했거나 일부라도 깨져서 왔거나 그 사이 키를 지우거나 바꿨으면
+    세면 몇 분 사이에 두 번이 된다. 다른 계정의 키로 바꿨으면 앞 계정의 대표는 자동으로 돌린다. 목록을 받지 못했거나 일부라도 깨져서 왔거나 그 사이 키를 지우거나 바꿨으면
     아무것도 바꾸지 않고 False.
     """
     async with session_factory() as session:
@@ -123,6 +149,12 @@ async def sync_characters(
         for c in account:
             if row := saved.get(c.ocid):
                 row.maple_nickname, row.level, row.world = c.nickname, c.level, c.world
+        _judge_changed_key(
+            saved.values(), {c.ocid for c in account}, sure=whole and bool(account)
+        )
+        top = saved.get(profile.representative_ocid)
+        if top is not None and top.missed_on == service.OTHER_ACCOUNT:
+            profile.representative_ocid = None
         excluded = {ocid for ocid, row in saved.items() if row.excluded}
         picked = pick_characters(account, excluded)
         wanted = {c.ocid for c in picked} | {profile.representative_ocid}
@@ -134,7 +166,7 @@ async def sync_characters(
         if leaving:
             await session.flush()
             await service.forget_news(session, [row.ocid for row in leaving])
-        visible = len(saved) - len(excluded) - len(leaving)
+        visible = sum(not row.excluded for row in saved.values() if row not in leaving)
         room = max(MAX_SAVED_CHARACTERS - visible, 0)
         new = [c for c in picked if c.ocid not in saved][:room]
         if new:

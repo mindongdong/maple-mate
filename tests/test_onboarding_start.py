@@ -94,6 +94,8 @@ class Account:
             for i in range(12)
         ]
         self.saved: list[CharacterInfo] = []
+        self.chosen: str | None = None  # 직접 고른 대표
+        self.other_account = False  # 다른 계정의 키를 넣는다
         self.verified = 0
         # 키 검증의 (HTTP, 오류 코드) 또는 연결 실패
         self.key_answer: tuple[int, str] | Exception | None = None
@@ -151,6 +153,8 @@ class Account:
                 return False
             if self.list_fails:
                 return False
+            if self.other_account:
+                self.chosen = None
             account = service.to_account_characters(self.characters)
             self.saved = [
                 CharacterInfo(c.ocid, c.nickname, c.level, i == 0, c.world)
@@ -177,6 +181,10 @@ class Account:
             self.achievements = achievements
             server.join(user_id, 90_000_000)
 
+        async def chosen_representative(session_factory, user_id):
+            return self.chosen
+
+        monkeypatch.setattr(service, "chosen_representative", chosen_representative)
         monkeypatch.setattr(service, "register_key", register_key)
         monkeypatch.setattr(service, "get_characters", get_characters)
         monkeypatch.setattr(start, "sync_characters", sync_characters)
@@ -601,6 +609,19 @@ async def test_a_long_line_of_pictures_is_a_wait(server, account, monkeypatch):
     monkeypatch.setattr(start, "render_list", crowded)
     click = await _submit(server)
     assert _waiting(click) and custom_ids(click.result) == {"다시 시도": start.OPEN_ID}
+
+
+async def test_a_key_of_another_account_says_the_representative_is_automatic(
+    server, account
+):
+    account.chosen = "a3"
+    kept = await _submit(server)
+    assert kept.after == [] and account.chosen == "a3"
+    account.other_account = True
+    changed = await _submit(server, at=10)
+    [told] = changed.after
+    assert told["embed"].description == texts.START_OTHER_ACCOUNT
+    assert (await _submit(server, at=20)).after == []  # 고른 적이 없으면 알릴 것이 없다
 
 
 async def test_a_message_i_closed_is_not_an_error(server, account):

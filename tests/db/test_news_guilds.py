@@ -84,7 +84,10 @@ def test_one_fetch_and_news_in_every_server_i_joined(two_guilds, monkeypatch):
         bot(
             two_guilds,
             lambda sf: run_news_job(
-                discord, SimpleNamespace(config=CONFIG, session_factory=sf, nexon=nexon)
+                discord,
+                SimpleNamespace(
+                    config=CONFIG, cipher=None, session_factory=sf, nexon=nexon
+                ),
             ),
         )
         assert nexon.calls == {"me": 1, "friend": 1, "here": 1}
@@ -120,7 +123,10 @@ def test_exp_is_recorded_once_no_matter_how_many_servers(two_guilds):
     bot(
         two_guilds,
         lambda sf: run_exp_snapshot_job(
-            None, SimpleNamespace(config=CONFIG, session_factory=sf, nexon=nexon)
+            None,
+            SimpleNamespace(
+                config=CONFIG, cipher=None, session_factory=sf, nexon=nexon
+            ),
         ),
     )
     # 두 서버에 참여한 사람과 한 서버에만 참여한 사람의 조회 수가 같다

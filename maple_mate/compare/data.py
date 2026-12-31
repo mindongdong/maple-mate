@@ -364,8 +364,7 @@ async def _fetch(
         except NexonAPIError as exc:
             if exc.error_class is ErrorClass.DATA_NOT_READY:
                 return Missing.NOT_UPDATED
-            # `fetch_each` 는 넥슨이 모르는 ocid 를 닉네임으로 다시 찾아 저장된 것을 바꾼다. 그 사이 남이 그
-            # 이름을 가져갔으면 남의 캐릭터가 되므로, 사람이 부른 조회에서만 한다.
+            # `fetch_each` 는 넥슨이 모르는 ocid 를 다시 찾아 저장된 것을 바꾼다. 사람이 부른 조회에서만 한다.
             if background and exc.error_class in _UNKNOWN_OCID:
                 return Missing.UNAVAILABLE
             raise
@@ -377,6 +376,7 @@ async def _fetch(
             [outcome] = await fetch_each(
                 targets=[player],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="비교",
                 fetch=fetch,

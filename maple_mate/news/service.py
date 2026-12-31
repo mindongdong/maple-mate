@@ -1166,6 +1166,7 @@ async def fetch_current(deps: Deps, targets: Sequence[Target]) -> dict[str, Curr
             [outcome] = await fetch_each(
                 targets=[target],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="소식알림",
                 fetch=fetch,
@@ -1200,6 +1201,7 @@ async def fetch_unions(deps: Deps, targets: Sequence[Target]) -> dict[str, int]:
             [outcome] = await fetch_each(
                 targets=[target],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="일일소식",
                 fetch=fetch,

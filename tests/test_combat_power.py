@@ -647,7 +647,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
         for n, o in enumerate(("good", "bad"))
     ]
     deps = SimpleNamespace(
-        nexon=object(), session_factory=object(), combat_power_cache={}
+        nexon=object(), cipher=None, session_factory=object(), combat_power_cache={}
     )
     outcomes = await char_commands.fetch_spec_outcomes(
         deps, targets, command="내 캐릭터 전투력"

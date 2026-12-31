@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -363,6 +364,38 @@ def test_deleting_the_key_removes_only_that_user_everywhere(user_db):
     assert bot(user_db, lambda sf: service.delete_user(sf, CIPHER, ME)) is False
 
 
+def test_deleting_and_registering_at_once_do_not_block_each_other(user_db, monkeypatch):
+    """둘 다 프로필부터 잠근다. 등록한 적이 없는 사람이 삭제하는 사이 키를 두 번 넣어도 차례로 끝난다."""
+    forget, registering = service._forget_history, []
+
+    async def go(sf):
+        async def register():
+            return await service.register_key(
+                nexon=Nexon(),
+                cipher=CIPHER,
+                session_factory=sf,
+                discord_user_id=ME,
+                api_key="new-key",
+            )
+
+        async def forget_slowly(session, cipher, user, **kwargs):
+            if kwargs:  # 등록
+                return await forget(session, cipher, user, **kwargs)
+            registering.append(asyncio.create_task(register()))
+            await asyncio.wait(registering, timeout=0.3)
+            await forget(session, cipher, user)
+            registering.append(asyncio.create_task(register()))
+            await asyncio.sleep(0.2)
+
+        monkeypatch.setattr(service, "_forget_history", forget_slowly)
+        had_key = await service.delete_user(sf, CIPHER, ME)
+        return had_key, await asyncio.gather(*registering)
+
+    had_key, registered = bot(user_db, go)
+    assert had_key is False and [result.ok for result in registered] == [True, True]
+    assert fetch(user_db, "SELECT count(*) FROM user_profile") == [(1,)]
+
+
 def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
     """DB 의 모든 표를 훑는다. 유저나 캐릭터가 든 표를 새로 만들고 지우지 않으면 여기서 드러난다."""
     user, friend = 900000000000000101, 900000000000000102
@@ -556,6 +589,84 @@ def test_removed_characters_come_back_only_when_added_again(user_db):
     ]
 
 
+class Mine(Nexon):
+    """이름 → 지금 그 이름을 쓰는 캐릭터. mine 이면 내 계정의 목록에도 있다."""
+
+    def __init__(self, name: str, ocid: str, *, mine: bool = True, **basic) -> None:
+        super().__init__(**{name: ocid})
+        self.basic = {"world_name": "스카니아", "character_level": 280} | basic
+        self.listed = [{"ocid": ocid, "character_name": name}] if mine else []
+        self.before_answer = None
+
+    async def character_list(self, key):
+        if self.before_answer:
+            await self.before_answer()
+        return self.listed
+
+    async def character_basic(self, ocid, date_iso=None):
+        return self.basic
+
+
+def _look_again(url: str, nexon: Nexon) -> str | None:
+    target = Target(guild_id=None, discord_user_id=ME, nickname="닉old", ocid="old")
+    return bot(url, lambda sf: service.refresh_ocid(sf, nexon, CIPHER, target))
+
+
+def _mine_is_untouched(url: str) -> bool:
+    rows = fetch(url, "SELECT ocid FROM user_character")
+    return rows == [("old",)] and fetch(
+        url, "SELECT representative_ocid FROM user_profile"
+    ) == [("old",)]
+
+
+def test_someone_else_with_the_same_name_does_not_become_mine(user_db):
+    """키가 있으면 본인 계정의 목록에서만 찾는다."""
+    add_profile(user_db, ME, representative_ocid="old")
+    add_characters(user_db, ME, "old", world="스카니아")
+    assert _look_again(user_db, Mine("닉old", "theirs", mine=False)) is None
+    assert _mine_is_untouched(user_db)
+
+
+@pytest.mark.parametrize(
+    ("saved", "basic", "same"),
+    [
+        ({"world": "스카니아"}, {}, True),
+        ({"world": "루나"}, {}, False),
+        ({"world": None}, {}, False),
+        ({"world": "스카니아"}, {"character_level": 30}, False),
+        ({"world": "스카니아"}, {"character_level": None}, False),
+    ],
+)
+def test_without_a_key_only_the_same_looking_character_is_taken(
+    user_db, saved, basic, same
+):
+    add_profile(user_db, ME, key=None, representative_ocid="old")
+    add_characters(user_db, ME, "old", pinned=True, **saved)
+    found = _look_again(user_db, Mine("닉old", "new", **basic))
+    assert found == ("new" if same else None)
+    assert _mine_is_untouched(user_db) is not same
+
+
+def test_a_key_replaced_meanwhile_does_not_move_the_character(user_db):
+    add_profile(user_db, ME, representative_ocid="old")
+    add_characters(user_db, ME, "old")
+    nexon = Mine("닉old", "new")
+
+    async def go(sf):
+        async def replace_key():
+            async with sf() as session:
+                changed = sa.text("UPDATE user_profile SET api_key_encrypted = :key")
+                await session.execute(changed, {"key": CIPHER.encrypt("다른 키")})
+                await session.commit()
+
+        nexon.before_answer = replace_key
+        target = Target(guild_id=None, discord_user_id=ME, nickname="-", ocid="old")
+        return await service.refresh_ocid(sf, nexon, CIPHER, target)
+
+    assert bot(user_db, go) is None
+    assert _mine_is_untouched(user_db)
+
+
 @pytest.mark.parametrize("both", [True, False], ids=["두 행", "한 행"])
 def test_a_changed_ocid_moves_the_character(user_db, both):
     """서버마다 옛 ocid 와 새 ocid 로 등록했으면 이관 뒤 두 행이다. 하나로 합친다."""
@@ -563,9 +674,7 @@ def test_a_changed_ocid_moves_the_character(user_db, both):
     add_characters(user_db, ME, "old", pinned=True)
     if both:
         add_characters(user_db, ME, "new")
-    target = Target(guild_id=None, discord_user_id=ME, nickname="닉", ocid="old")
-    new = bot(user_db, lambda sf: service.refresh_ocid(sf, Nexon(닉="new"), target))
-    assert new == "new"
+    assert _look_again(user_db, Mine("닉old", "new")) == "new"
     assert fetch(user_db, "SELECT ocid, pinned FROM user_character") == [("new", True)]
     assert shown(user_db) == [("new", True)]
     assert fetch(user_db, "SELECT representative_ocid FROM user_profile") == [("new",)]

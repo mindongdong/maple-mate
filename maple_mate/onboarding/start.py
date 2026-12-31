@@ -337,6 +337,7 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
     typed = _typed_key(interaction)
+    chosen = await service.chosen_representative(deps.session_factory, me)
     result = await service.register_key(
         nexon=deps.nexon,
         cipher=deps.cipher,
@@ -349,7 +350,13 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
         fetch.forget(me)
         compare_data.forget(me)
         listed = await _sync(deps, me)
+        kept = await service.chosen_representative(deps.session_factory, me)
         await after_key(deps, interaction, listed=listed)
+        if chosen and kept is None:
+            with suppress(discord.HTTPException):  # 그 사이 본인이 닫았다
+                await interaction.followup.send(
+                    embed=status.notice(texts.START_OTHER_ACCOUNT), ephemeral=True
+                )
     elif result.error == service.KEY_REJECTED:
         if service.looks_like_key(typed):  # 넥슨에 물어본 것만 센다
             _count_wrong(me, now)

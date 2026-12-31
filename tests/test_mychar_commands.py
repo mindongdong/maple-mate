@@ -352,7 +352,9 @@ async def test_power_keeps_who_came_in_time(monkeypatch):
     monkeypatch.setattr(character.service, "fetch_power_info", info)
     monkeypatch.setattr(character.service, "fetch_best_power", best)
     monkeypatch.setattr(character, "_LIMIT", 0.05)
-    deps = SimpleNamespace(session_factory=None, nexon=None, combat_power_cache={})
+    deps = SimpleNamespace(
+        session_factory=None, cipher=None, nexon=None, combat_power_cache={}
+    )
     targets = [_target(ocid, ocid) for ocid in ("다 받음", "덜 받음", "늦음")]
     for _ in range(2):
         got = await character.fetch_spec_outcomes(deps, targets, command="시험")

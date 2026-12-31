@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+import sqlalchemy as sa
 
 from maple_mate.nexon.client import NexonClient
 from maple_mate.registration import auto_sync, service
@@ -533,6 +534,132 @@ def test_a_key_of_another_account_replaces_the_automatic_ones(user_db, day):
     day(3)
     sync(user_db, nexon)
     assert saved(user_db).keys() == {"pin", "b1"}
+
+
+def _change_key(url: str, nexon: Nexon, key: str, characters: list[dict]) -> None:
+    """키를 바꿔 등록한다. 목록까지 받는 것이 시작하기의 제출과 같다."""
+
+    async def go(sf):
+        result = await service.register_key(
+            nexon=nexon.client(),
+            cipher=CIPHER,
+            session_factory=sf,
+            discord_user_id=ME,
+            api_key=f"{key}-{ME}",
+        )
+        assert result.ok
+        await _sync(sf, nexon)
+
+    nexon.accounts[ME] = characters
+    bot(url, go)
+
+
+def _representative(url: str) -> str | None:
+    sql = f"SELECT representative_ocid FROM user_profile WHERE discord_user_id = {ME}"
+    return fetch(url, sql)[0][0]
+
+
+def _pick(url: str, ocid: str) -> None:
+    assert bot(url, lambda sf: service.set_representative(sf, ME, ocid))
+
+
+def _exclude(url: str, *ocids: str) -> None:
+    bot(url, lambda sf: service.exclude_characters(sf, ME, ocids))
+
+
+def test_nothing_i_chose_in_another_account_stays(user_db, day):
+    """대표는 바로 자동으로 돌아가고, 뺀 것까지 다음 매일 갱신에서 사라진다. 직접 등록한 것만 남는다."""
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "pin", pinned=True)
+    nexon = Nexon(u101=account(3))
+    register(user_db, nexon)
+    _pick(user_db, "a00")
+    _exclude(user_db, "a01")
+    mine = [character("b1", 250), character("b2", 210)]
+    _change_key(user_db, nexon, "mine", mine)
+    assert _representative(user_db) is None
+    assert saved(user_db).keys() == ocids(0, 1, 2) | {"pin", "b1", "b2"}
+    # 지워지기 전에 다시 고르거나 뺐다 넣어도 남지 않는다
+    _pick(user_db, "a00")
+    menu = ["a00", "a01", "b1", "b2"]
+    bot(user_db, lambda sf: service.show_characters(sf, ME, menu, menu))
+    day(2)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == {"pin", "b1", "b2"}
+    assert _representative(user_db) is None
+
+
+def test_going_back_the_same_day_brings_my_choices_back(user_db, day):
+    """잘못 넣은 키를 바로잡으면 내가 고른 것은 그대로고, 그 사이 고른 남의 캐릭터만 사라진다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    register(user_db, nexon)
+    _exclude(user_db, "a01")
+    _change_key(user_db, nexon, "other", [character("b1", 299)])
+    _pick(user_db, "b1")
+    _change_key(user_db, nexon, "mine", account(3))
+    assert _representative(user_db) is None
+    day(2)
+    sync(user_db, nexon)
+    after = saved(user_db)
+    assert after.keys() == ocids(0, 1, 2) and after["a01"][-1] is True
+
+
+def test_a_new_key_of_the_same_account_keeps_my_choices(user_db, day):
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(3))
+    register(user_db, nexon)
+    _pick(user_db, "a00")
+    _exclude(user_db, "a01")
+    before = saved(user_db)
+    # 고른 캐릭터가 이 목록에 없어도 같은 계정이다
+    _change_key(user_db, nexon, "again", account(3)[2:])
+    for number in (2, 3, 4):
+        day(number)
+        sync(user_db, nexon)
+    assert saved(user_db) == before and _representative(user_db) == "a00"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [[], "OPENAPI00001", [character("b1", None)]],
+    ids=["빈 목록", "장애", "덜 온 목록"],
+)
+def test_an_unsure_list_waits_for_the_next_one(user_db, day, answer):
+    """어느 계정인지 모르면 그대로 두고, 온전한 목록이 오면 그때 가린다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(2))
+    register(user_db, nexon)
+    _pick(user_db, "a00")
+    _exclude(user_db, "a01")
+    _change_key(user_db, nexon, "mine", account(2))
+    nexon.accounts[ME] = answer
+    encrypted = CIPHER.encrypt(f"other-{ME}")
+    on_db(user_db, lambda conn: _swap_key(conn, encrypted))
+    day(2)
+    sync(user_db, nexon)
+    assert _representative(user_db) == "a00" and ocids(0, 1) <= saved(user_db).keys()
+    nexon.accounts[ME] = [character("b1", 250)]
+    day(3)
+    sync(user_db, nexon)
+    assert saved(user_db).keys() == {"b1"} and _representative(user_db) is None
+
+
+def _swap_key(conn, encrypted: str) -> None:
+    """키를 바꾼 직후, 아직 새 목록을 받지 못한 때."""
+    conn.execute(sa.update(UserProfile).values(api_key_encrypted=encrypted))
+    conn.execute(sa.update(UserCharacter).values(missed_on=service.KEY_CHANGED))
+
+
+def test_the_same_key_again_marks_nothing(user_db, day):
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "a00", "out", excluded=True)
+    nexon = Nexon(u101=[character("b1", 250)])
+    _change_key(user_db, nexon, "key", [character("b1", 250)])
+    assert missed(user_db) == {}
+    day(2)
+    sync(user_db, nexon)
+    assert "out" in saved(user_db)
 
 
 def test_the_last_visible_character_stays(user_db, day):
