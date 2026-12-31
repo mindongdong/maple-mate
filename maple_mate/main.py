@@ -12,6 +12,7 @@ import os
 import sys
 
 import uvicorn
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from .api.core import create_app
 from .bot.core import MapleMateBot
@@ -25,11 +26,20 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자가 들어 있다.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("maple_mate")
 
 HTTP_HOST = "0.0.0.0"
 # 운영(Render 등)은 $PORT 를 주입한다. 없으면 로컬 기본 8080.
 HTTP_PORT = int(os.environ.get("PORT", "8080"))
+
+# 평소의 요청은 헬스 체크와 운영자 호출뿐이다. Railway 입구도 머리글을 32KB까지만 받는다.
+MAX_CONNECTIONS = 500
+MAX_HEADER_BYTES = 32 * 1024
+KEEP_ALIVE_S = 5  # 답한 뒤 다음 요청을 기다리는 시간
+REQUEST_WAIT_S = 30  # 연결한 뒤 첫 요청의 머리글을 기다리는 시간
+MIN_TOKEN_LENGTH = 32
 
 
 def build_deps(config: Config) -> tuple[Deps, object]:
@@ -44,16 +54,50 @@ def build_deps(config: Config) -> tuple[Deps, object]:
     return deps, engine
 
 
+class _Http(H11Protocol):
+    """요청이 오지 않는 연결을 끊는다. uvicorn 의 시간 제한은 첫 답을 보낸 뒤부터만 센다."""
+
+    def connection_made(self, transport: asyncio.Transport) -> None:
+        super().connection_made(transport)
+        self.loop.call_later(REQUEST_WAIT_S, self._close_if_no_request)
+
+    def _close_if_no_request(self) -> None:
+        if self.cycle is None:
+            self.transport.close()
+
+
+def make_server(app, port: int) -> uvicorn.Server:
+    return uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=HTTP_HOST,
+            port=port,
+            log_level="info",
+            loop="asyncio",
+            http=_Http,
+            limit_concurrency=MAX_CONNECTIONS,
+            h11_max_incomplete_event_size=MAX_HEADER_BYTES,
+            timeout_keep_alive=KEEP_ALIVE_S,
+            server_header=False,
+        )
+    )
+
+
+def warn_short_token(config: Config) -> None:
+    if len(config.operator_token) < MIN_TOKEN_LENGTH:
+        log.warning(
+            "OPERATOR_TOKEN 이 %d자보다 짧습니다. 무작위로 만든 긴 값으로 바꾸세요",
+            MIN_TOKEN_LENGTH,
+        )
+
+
 async def serve(config: Config) -> None:
+    warn_short_token(config)
     deps, engine = build_deps(config)
     bot = MapleMateBot(deps=deps, dev_guild_id=config.dev_guild_id)
     app = create_app(deps)
     app.state.bot = bot  # 수동 썬데이 HTTP 핸들러가 broadcast 에 쓸 봇 레퍼런스(#1)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app, host=HTTP_HOST, port=HTTP_PORT, log_level="info", loop="asyncio"
-        )
-    )
+    server = make_server(app, HTTP_PORT)
 
     log.info(
         "maple-mate 기동: discord 봇 + uvicorn(%s:%d) 동시 시작", HTTP_HOST, HTTP_PORT
