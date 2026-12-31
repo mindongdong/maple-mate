@@ -90,20 +90,20 @@ def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
     """이벤트 → 임베드(클릭 제목 + 기간 + 작은 썸네일 + 상세 배너 큰 이미지). 순수 — 단위테스트 대상(Q6).
 
     `thumbnail_url`=목록의 작은 썸네일(우상단), `detail_image_url`=상세 본문 배너(본문 하단 큰 이미지).
-    둘 다 None 가드 — 없으면 해당 이미지 생략.
+    둘 다 None 가드 — 없으면 해당 이미지 생략. 링크와 이미지는 넥슨의 주소만 쓴다(수동 발송도 같다).
     """
     embeds: list[discord.Embed] = []
     for event in events:
         embed = discord.Embed(
             title=emojis.with_title("cheer", event.title),  # 주말 강화 예고(ADR-0029)
-            url=event.url or None,
+            url=service.nexon_url(event.url),
             description=event.period_text,
             color=BRAND_COLOR,
         )
-        if event.thumbnail_url:
-            embed.set_thumbnail(url=event.thumbnail_url)
-        if event.detail_image_url:
-            embed.set_image(url=event.detail_image_url)
+        if thumbnail := service.nexon_url(event.thumbnail_url):
+            embed.set_thumbnail(url=thumbnail)
+        if image := service.nexon_url(event.detail_image_url):
+            embed.set_image(url=image)
         embed.set_footer(text=DATA_SOURCE)  # 넥슨 결과데이터 출처표시(제6조④)
         embeds.append(embed)
     return embeds
@@ -118,7 +118,7 @@ async def _resolve_channel(
         return channel  # type: ignore[return-value]
     try:
         return await bot.fetch_channel(channel_id)  # type: ignore[return-value]
-    except discord.HTTPException as exc:  # NotFound/Forbidden 포함
+    except Exception as exc:  # NotFound/Forbidden 과 연결 끊김
         log.warning(
             "채널 해석 실패 (guild=%s channel=%s): %s", guild_id, channel_id, exc
         )
@@ -155,12 +155,15 @@ async def _dm_embeds(
         delivered = False
         for batch in batches:
             last = {"view": _dm_view()} if batch is batches[-1] else {}
-            if await send_alert(
-                bot, deps.session_factory, user_id, embeds=batch, **last
-            ):
-                delivered = True
-            else:
+            try:
+                if not await send_alert(
+                    bot, deps.session_factory, user_id, embeds=batch, **last
+                ):
+                    break
+            except Exception as exc:  # 한 사람의 오류가 다음 사람을 막지 않는다
+                log.warning("알림 발송 실패 (user=%s): %s", user_id, type(exc).__name__)
                 break
+            delivered = True
         if delivered:
             sent += 1
     return sent
@@ -187,7 +190,7 @@ async def broadcast_sunday(
         try:
             await channel.send(embeds=embeds)
             sent += 1
-        except discord.HTTPException as exc:
+        except Exception as exc:  # 한 채널의 오류가 다음 채널을 막지 않는다
             log.warning(
                 "썬데이 발송 실패 (guild=%s channel=%s): %s", guild_id, channel_id, exc
             )
@@ -367,7 +370,7 @@ def build_notice_embeds(items: Sequence[NoticeItem]) -> list[discord.Embed]:
     for item in items:
         embed = discord.Embed(
             title=emojis.with_title("hello", item.title),  # 공지 알림(ADR-0029)
-            url=item.url or None,
+            url=service.nexon_url(item.url),
             description=item.date_text,
             color=BRAND_COLOR,
         )
@@ -403,7 +406,7 @@ async def broadcast_notices(
             try:
                 await channel.send(embeds=batch)
                 delivered = True
-            except discord.HTTPException as exc:
+            except Exception as exc:  # 한 채널의 오류가 다음 채널을 막지 않는다
                 log.warning(
                     "공지 발송 실패 (guild=%s channel=%s): %s",
                     guild_id,
@@ -424,7 +427,7 @@ async def _poll_notice_category(
     category: str,
     fetch: Callable[[], Awaitable[list[dict]]],
 ) -> None:
-    """한 카테고리(공지 또는 업데이트) 1회 폴링: 페치→파싱→신규선별→채널 발송 + 개인 DM→마킹.
+    """한 카테고리(공지 또는 업데이트) 1회 폴링: 페치→파싱→신규선별→마킹→채널 발송 + 개인 DM.
 
     페치 실패는 error_log 적재 후 마킹 없이 반환(다음 폴링 재시도). baseline(last_id None)은
     발송 없이 최대 id 만 마킹해 과거 공지 폭주를 막는다(design §3.6). 마커는 채널·DM 공유라
@@ -448,6 +451,13 @@ async def _poll_notice_category(
 
     last_id = await notice_service.get_last_notice_id(deps.session_factory, category)
     new_items = notice_service.select_new(items, last_id)
+    # 마커는 전진만(절대 후퇴 금지). 페이지가 일시적으로 짧게 와 max id 가 last_id 보다 작아도
+    # 마커를 낮추지 않는다 — 낮추면 이미 보낸 공지를 다음 폴링에 중복 재발송하게 됨.
+    # 보내기 전에 적는다. 보내다 멈춰도 다음 폴링이 같은 공지를 되풀이하지 않는다.
+    # baseline(last_id None) 포함, marker > last_id 일 때만 기록(items 비어있지 않으므로 marker 는 int).
+    marker = notice_service.latest_id(items)
+    if marker is not None and (last_id is None or marker > last_id):
+        await notice_service.set_last_notice_id(deps.session_factory, category, marker)
     if new_items:
         sent = await broadcast_notices(bot, channels, new_items)
         dm_sent = (
@@ -464,12 +474,6 @@ async def _poll_notice_category(
             dm_sent,
             len(dm_users),
         )
-    # 마커는 전진만(절대 후퇴 금지). 페이지가 일시적으로 짧게 와 max id 가 last_id 보다 작아도
-    # 마커를 낮추지 않는다 — 낮추면 이미 보낸 공지를 다음 폴링에 중복 재발송하게 됨.
-    # baseline(last_id None) 포함, marker > last_id 일 때만 기록(items 비어있지 않으므로 marker 는 int).
-    marker = notice_service.latest_id(items)
-    if marker is not None and (last_id is None or marker > last_id):
-        await notice_service.set_last_notice_id(deps.session_factory, category, marker)
 
 
 async def run_notice_job(bot: discord.Client, deps: Deps) -> None:

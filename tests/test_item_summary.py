@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import pytest
 
+from maple_mate.character import item_summary
 from maple_mate.character.item import parse_item
 from maple_mate.character.item_summary import (
     MAIN_STATS,
@@ -679,3 +681,10 @@ def test_parse_item_carries_the_summary():
     sub = _zero(375, 250, "대검", 270)
     raw = _zero(370, 250, "태도", 270) | {"item_name": "태도"}
     assert parse_item(raw, "무기", "제로", sub).summary.flame == "1추"
+
+
+@pytest.mark.parametrize("text", ["a" + " " * 50_000, "a : " * 20_000, "1" * 50_000])
+def test_a_long_option_is_read_quickly(text):
+    started = time.perf_counter()
+    item_summary._read(text)
+    assert time.perf_counter() - started < 0.5

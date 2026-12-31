@@ -49,7 +49,7 @@ def _format_date(date_iso: str | None) -> str:
         return "날짜 미상"
     try:
         dt = datetime.fromisoformat(date_iso)
-    except ValueError:
+    except (TypeError, ValueError):
         return "날짜 미상"
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=KST)
@@ -70,7 +70,7 @@ def parse_notices(raw: Sequence[dict]) -> list[NoticeItem]:
         items.append(
             NoticeItem(
                 notice_id=notice_id,
-                title=entry.get("title") or "",
+                title=str(entry.get("title") or ""),
                 url=entry.get("url") or "",
                 date_text=_format_date(entry.get("date")),
             )

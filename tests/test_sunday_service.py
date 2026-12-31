@@ -6,10 +6,14 @@ DB 함수(dedup 마커·채널 토글)는 pg_insert 통합 영역이라 제외(�
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
+
+import pytest
 
 from maple_mate.nexon.client import KST
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+from maple_mate.notification.notice_service import parse_notices
 from maple_mate.notification.service import (
     current_week_id,
     extract_content_image,
@@ -211,3 +215,28 @@ async def test_select_skips_detail_call_when_no_notice_id():
     nexon = _FakeNexon(events=[{"title": "썬데이 메이플", "url": "https://x/1"}])
     [event] = await select_sunday_events(nexon)
     assert event.detail_image_url is None
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "<img " * 100_000,
+        '<img src="' * 100_000,
+        "<img a src='" * 100_000,
+        "<img " + "src='" * 100_000,
+        "<img " + "a" * 500_000,
+    ],
+)
+def test_a_long_body_is_read_quickly(contents):
+    started = time.perf_counter()
+    assert extract_content_image(contents) is None
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize("wrong", [3, ["썬데이 메이플"], {"a": 1}])
+def test_a_field_of_the_wrong_kind_is_skipped(wrong):
+    assert match_sunday(wrong) is False
+    assert extract_content_image(wrong) is None
+    assert format_period(wrong, wrong) == "기간 미정"
+    [item] = parse_notices([{"notice_id": 1, "title": wrong, "date": wrong}])
+    assert item.date_text == "날짜 미상" and isinstance(item.title, str)

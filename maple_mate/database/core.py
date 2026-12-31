@@ -7,8 +7,11 @@ dispatch 의 `database/core.py` 격. 모든 도메인 모델은 여기 `Base` �
 from __future__ import annotations
 
 import asyncio
+import re
 
 import asyncpg
+from sqlalchemy import event
+from sqlalchemy.engine import ExceptionContext
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -49,9 +52,26 @@ class _Connection(asyncpg.Connection):
             await super().close(timeout=timeout)
 
 
+def _hide_values(context: ExceptionContext) -> None:
+    """값 때문에 난 오류의 글에서 값을 뺀다. 저장하려던 줄이나 값이 들어 있고, 오류는 로그에 그대로 찍힌다."""
+    cause = context.original_exception.__cause__
+    name = type(cause).__name__
+    if isinstance(cause, asyncpg.IntegrityConstraintViolationError):
+        text = f"{name}: {cause.args[0]}"  # 어느 규칙인지. 줄의 내용은 detail 에 있다
+    elif isinstance(cause, asyncpg.DataError | ValueError):  # Postgres 와 asyncpg
+        reason = re.split(r'[:"]', str(cause.args[0]))[0]  # 값은 그 뒤에 온다
+        text = f"{name}: {reason.strip()}"
+    else:
+        return
+    cause.detail = None  # type: ignore[union-attr]
+    for exc in (cause, context.original_exception, context.sqlalchemy_exception):
+        if exc is not None:
+            exc.args = (text,)
+
+
 def make_engine(database_url: str) -> AsyncEngine:
     """DATABASE_URL 로 async 엔진 생성(스킴은 asyncpg 로 정규화). SQL 오류 문구에 값을 남기지 않는다."""
-    return create_async_engine(
+    engine = create_async_engine(
         normalize_db_url(database_url),
         pool_pre_ping=True,
         hide_parameters=True,
@@ -61,6 +81,8 @@ def make_engine(database_url: str) -> AsyncEngine:
             "connection_class": _Connection,
         },
     )
+    event.listen(engine.sync_engine, "handle_error", _hide_values)
+    return engine
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
@@ -741,3 +742,10 @@ async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
     await compare()
     assert calls == []  # 30분 안에는 다시 부르지 않는다
     await nexon.aclose()
+
+
+def test_long_texts_are_read_quickly():
+    started = time.perf_counter()
+    cp._Total().add_text("1" * 50_000 + "레벨 당", 280)
+    assert cp._set_label("(" * 50_000)
+    assert time.perf_counter() - started < 0.5
