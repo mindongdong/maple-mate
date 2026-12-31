@@ -78,6 +78,7 @@ def main() -> None:
         watch.EVERY, health.CACHE_SECONDS = 1.0, 0.2
         watch.run = _after_ready(watch.run)
         scheduler.CATCH_UP_FIRST = timedelta(seconds=3)
+        scheduler.STOP_WAIT = 2.0
         data.FAILED_FOR = timedelta(seconds=1)
     entry.main()
 

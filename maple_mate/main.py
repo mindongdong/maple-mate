@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import sys
 
 import uvicorn
@@ -21,6 +22,7 @@ from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
 from .error_log import watch
 from .nexon.client import NexonClient
+from .notification.scheduler import finish_jobs
 from .security.crypto import KeyCipher
 
 logging.basicConfig(
@@ -63,6 +65,9 @@ async def serve(config: Config) -> None:
     log.info(
         "maple-mate 기동: discord 봇 + uvicorn(%s:%d) 동시 시작", HTTP_HOST, HTTP_PORT
     )
+    # 배포는 이전 봇에 SIGTERM 을 보낸다(#365). uvicorn 이 받아 제 연결을 닫고 같은 신호를 다시 내는데, 그때
+    # 프로세스가 바로 끝나지 않게 한다. uvicorn 이 끝난 것을 보고 아래에서 나머지를 정리한다.
+    signal.signal(signal.SIGTERM, lambda *_: None)
     server_task = asyncio.create_task(server.serve(), name="uvicorn")
     bot_task = asyncio.create_task(
         bot.start(config.discord_bot_token), name="discord-bot"
@@ -74,7 +79,9 @@ async def serve(config: Config) -> None:
     tasks = {server_task, bot_task}
     try:
         # 둘 중 하나라도 끝나거나 실패하면 전체를 종료(한쪽만 살아남는 상태 방지).
-        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if bot_task not in done and bot.scheduler is not None:
+            await finish_jobs(bot.scheduler)
     finally:
         server.should_exit = True  # uvicorn graceful stop 신호
         for task in (*tasks, watch_task, switch_task):
@@ -88,6 +95,9 @@ async def serve(config: Config) -> None:
     for task in done:
         if not task.cancelled() and task.exception() is not None:
             raise task.exception()  # type: ignore[misc]
+    # 0으로 끝나면 Railway 가 다시 켜지 않는다. 배포가 아닌 까닭으로 받은 신호에 꺼진 채 남지 않게 한다
+    log.info("종료")
+    sys.exit(128 + signal.SIGTERM)
 
 
 def main() -> None:

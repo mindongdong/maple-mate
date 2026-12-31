@@ -89,7 +89,7 @@ def test_missed_job_runs_once(bots):
 
 
 def test_failed_job_is_retried_three_times_even_across_restarts(bots):
-    """잡이 봇을 죽이면 재시작마다 다시 돌아 Railway 의 재시작 10번을 다 쓴다."""
+    """잡이 봇을 죽이면 재시작마다 다시 돌아 Railway 의 재시작 횟수를 다 쓴다."""
     bots.failing = {"exp_snapshot"}
     only = ("exp_snapshot",)
     assert bots.boot(FRIDAY, _later(10), only=only) == ["exp_snapshot"] * 2

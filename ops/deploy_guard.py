@@ -226,7 +226,7 @@ def restore(env: Mapping[str, str]) -> tuple[bool, str]:
 
 
 def restart(env: Mapping[str, str]) -> tuple[bool, str]:
-    """Railway가 재시작 10번을 다 써 멈춘 봇을 다시 켠다."""
+    """Railway가 다시 켜도 돌아오지 않거나 재시작 횟수를 다 써 멈춘 봇을 다시 배포한다."""
     text = "**봇이 15분째 답하지 않음**\n- "
     try:
         sha = main_head()
