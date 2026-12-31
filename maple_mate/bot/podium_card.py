@@ -205,8 +205,9 @@ def _draw_moving(
             top + 3,
             zoom=layout.zoom,
             half=layout.half,
-            height=int((top - 6) / layout.zoom),  # 높은 장식은 카드 안에서 자른다
+            height=int((top - 6) / layout.zoom),  # 높은 장식도 카드 안에 있다
             bottom=foot,
+            among=images,
         )
         c.box(
             cx - layout.column / 2,

@@ -74,14 +74,13 @@ async def draw(
     label: Callable[[Any], str],
     gap: Callable[[Any, Any], str],
     sub: Callable[[Any], str] | None = None,
-    cell: Callable[[Any], tuple[str, str]] | None = None,
     count: int = 0,
 ) -> bytes:
     """stands 를 왼쪽부터 단상에, cells 를 그 밑에 세운다. 어느 분야든 이 카드를 쓴다.
 
     label 은 값을 적는 법, gap 은 (앞선 값, 뒤의 값)의 차이를 적는 법이고 빈 글이면 적지 않는다.
-    차이는 셋이 서면 1위가 아닌 사람의 단상에, 둘이 서면 사이에 놓는다. sub 는 차이 대신 모두의 단상에
-    적는 글, cell 은 `draw_cells` 에 넘기는 것, count 는 제목 옆의 인원수다.
+    차이는 셋이 서면 1위가 아닌 사람의 단상에, 둘이 서면 사이에 놓는다. sub 는 차이 대신 모두의 단상과
+    칸에 적는 글, count 는 제목 옆의 인원수다.
     """
     nexon = ctx.deps.nexon
     walks, faces = await asyncio.gather(
@@ -94,7 +93,7 @@ async def draw(
                 for p in stands
             )
         ),
-        draw_cells(ctx, values, cells, label, cell),
+        draw_cells(ctx, values, cells, label, sub),
     )
     first = min(stands, key=lambda place: place.rank)
 
@@ -137,12 +136,9 @@ async def draw_cells(
     values: Mapping[Player, Any],
     places: Sequence[cast.Place],
     label: Callable[[Any], str],
-    cell: Callable[[Any], tuple[str, str]] | None = None,
     sub: Callable[[Any], str] | None = None,
 ) -> list[RankCell]:
-    """순위 얼굴 칸에 넣을 사람들. cell 은 좁은 칸에만 다르게 적을 글과 그것이 넘칠 때의 짧은 글,
-    sub 는 넓은 칸의 값 아래에 적는 글이다.
-    """
+    """순위 얼굴 칸에 넣을 사람들. sub 는 값 아래에 적는 글이다."""
     faces = await asyncio.gather(
         *(
             data.picture(
@@ -155,18 +151,16 @@ async def draw_cells(
     cells = []
     for place, face in zip(places, faces, strict=True):
         got = values[place.player]
-        value, shorter = cell(got) if cell else (label(got), "")
         cells.append(
             RankCell(
                 place.rank,
                 place.player.nickname,
                 place.player.owner,
-                value,
+                label(got),
                 face,
                 tied=place.tied,
                 accent=place.rank == 1,
                 mine=place.player.discord_user_id == ctx.me,
-                shorter=shorter,
                 sub=sub(got) if sub else "",
             )
         )

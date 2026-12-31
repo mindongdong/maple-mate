@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import discord
-from PIL import Image, ImageChops, ImageSequence
+from PIL import Image, ImageChops, ImageDraw, ImageSequence
 
 from maple_mate.bot import status, texts
 from maple_mate.bot.achievement_card import (
@@ -103,6 +103,25 @@ _FRIENDS = [
 
 def _picture(look: str) -> bytes:
     return (_CHARACTERS / f"{look}_A00_E02.png").read_bytes()
+
+
+def masked(png: bytes, ears: int = 24) -> bytes:
+    """얼굴을 다 덮는 토끼 탈을 씌운 그림(#377). ears 는 귀의 길이(원본 px)다. 게임에 없는 지어낸 탈이다."""
+    image = Image.open(io.BytesIO(png)).convert("RGBA")
+    draw = ImageDraw.Draw(image)
+    skin, line, pink = (126, 196, 178), (36, 70, 66), (240, 150, 176)
+    for x in (130, 153):
+        ear = (x, 128 - ears, x + 13, 142)
+        draw.rounded_rectangle(ear, 6, fill=skin, outline=line)
+        draw.rounded_rectangle((x + 4, 134 - ears, x + 9, 134), 3, fill=pink)
+    draw.ellipse((116, 126, 176, 170), fill=skin, outline=line)
+    for x in (126, 148):
+        draw.ellipse((x, 142, x + 8, 152), fill="white", outline=line)
+        draw.rectangle((x + 2, 146, x + 4, 149), fill=line)
+    draw.ellipse((137, 154, 143, 158), fill=pink, outline=line)
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
 
 
 def _stand(place: int, **kwargs) -> Stand:
@@ -324,6 +343,27 @@ def _newcomer(place: int, **kwargs) -> bytes:
 _LONG_ITEM = "이름이 아주아주 길어서 카드의 한 줄에는 다 들어가지 않는 장비"
 
 
+def _masked_newcomer() -> bytes:
+    walk = [masked(frame) for frame in _stand(3).frames]
+    image = masked(_picture("thief"))
+    return _newcomer(3, image=image, walk=walk, jump=image)
+
+
+def _masked_luck() -> bytes:
+    """1위와 4위가 큰 탈을 썼다."""
+    frames = [masked(frame) for frame in _stand(1).frames]
+    image = masked(_picture("arc"))
+    return _luck(
+        _lucky(2, 21, 34),
+        _lucky(1, 8, 12, frames=frames),
+        _lucky(3, 34, 128),
+        cells=[
+            replace(_cell(4, **_tried(42, 26)), image=image),
+            _cell(5, **_tried(55, 7), mine=True),
+        ],
+    )
+
+
 def _enhanced(place: int, item: str, **kwargs) -> EnhanceStar:
     """강화 소식의 주인공. place 는 `_FRIENDS` 의 순서. 없는 자세는 다른 그림으로 대신한다."""
     character, name, *_, look, _ = _FRIENDS[place - 1]
@@ -433,14 +473,9 @@ def _hardest_page(**marks) -> bytes:
 
 
 def _tried(top: int, tries: int) -> dict:
-    """`상위 N%` 와 강화 횟수. 단상, 한 명 카드, 전체 순위 목록의 두 줄이다."""
+    """`상위 N%` 와 강화 횟수. 어디에서나 두 줄이다."""
     got = data.Luck(100 - top, tries)
     return {"value": luck.label(got), "sub": luck.sub(got)}
-
-
-def _luck_cell(top: int, tries: int) -> dict:
-    value, shorter = luck.cell(data.Luck(100 - top, tries))
-    return {"value": value, "shorter": shorter}
 
 
 def _luck(*stands: Stand, **kwargs) -> bytes:
@@ -461,7 +496,7 @@ def _hardest_luck() -> bytes:
         for rank, top in ((2, 99), (1, 0), (3, 100))
     ]
     cells = [
-        _long_cell(rank, **_luck_cell(top, tries))
+        _long_cell(rank, **_tried(top, tries))
         for rank, top, tries in ((98, 42, 1000), (99, 100, 7), (100, 100, 1000))
     ]
     return _luck(*stands, cells=cells, stale=True)
@@ -680,6 +715,28 @@ def _open_unknown_job() -> bytes:
     flame = ("", "STR 12 · DEX 48 · 올스탯 5%")
     people = [_open(4, gear, options, (), flame, ("0/12작",)), _open(6, None)]
     return render_item_detail("모자", people)
+
+
+def _open_long_options() -> bytes:
+    """두 줄로 쓰는 긴 옵션. 위는 추옵과 작이 있고 아래는 없다."""
+    recovery = "HP 회복 아이템 및 회복 스킬 효율 30%"
+    people = [
+        _open(
+            2,
+            _gear("앱솔랩스 나이트슈즈", None, 17, _U, _E),
+            ("DEX 6%", "9레벨당 STR 2", recovery),
+            ("INT 2%", "피격 시 5% 확률로 2초간 무적", "방어력 60"),
+            ("92급", "STR 52 · 올스탯 4%"),
+            ("7작", "모두 주흔 30%"),
+        ),
+        _open(
+            6,
+            _gear("앱솔랩스 메이지슈즈", None, 0, _U, _R),
+            (recovery, "공격 시 20% 확률로 240의 HP 회복", "INT 6%"),
+            ("마력 6", "9레벨당 INT 1", "이동속도 4"),
+        ),
+    ]
+    return render_item_detail("신발", people)
 
 
 def _hardest_open(**marks) -> bytes:
@@ -995,7 +1052,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _lucky(1, 8, 61, tied=True),
         _lucky(3, 34, 12),
         cells=[
-            _cell(i, **_luck_cell(top, tries), mine=i == 6)
+            _cell(i, **_tried(top, tries), mine=i == 6)
             for i, top, tries in ((5, 52, 7), (6, 61, 23), (7, 78, 128))
         ],
     ),
@@ -1004,7 +1061,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _lucky(1, 0, 40),
         _lucky(3, 8, 5),
         cells=[
-            _cell(i, **_luck_cell(top, tries), mine=i == 5)
+            _cell(i, **_tried(top, tries), mine=i == 5)
             for i, top, tries in (
                 (4, 9, 6),
                 (5, 42, 7),
@@ -1015,6 +1072,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
             )
         ],
     ),
+    "강화 운, 큰 머리 장식": _masked_luck,
     "강화 운, 긴 이름과 그림 없음": _hardest_luck,
     "강화 운, 한 명": lambda: _solo(
         **_tried(34, 12), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
@@ -1152,6 +1210,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템 자세히, 제논과 데몬어벤져": _open_xenon,
     "아이템 자세히, 특수 반지와 잠재 없음": _open_ring,
     "아이템 자세히, 직업을 모름과 끼지 않음": _open_unknown_job,
+    "아이템 자세히, 긴 옵션": _open_long_options,
     "아이템 자세히, 긴 이름과 긴 옵션": _hardest_open,
     "아이템 자세히, 챌린저스": lambda: _open_hats(challengers=True),
     "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
@@ -1211,6 +1270,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "새 친구": lambda: _newcomer(2),
     "새 친구, 챌린저스": lambda: _newcomer(1, badge=CHALLENGERS),
     "새 친구, 걷는 그림 없음": lambda: _newcomer(4, walk=()),
+    "새 친구, 큰 머리 장식": _masked_newcomer,
     "새 친구, 긴 이름": lambda: _newcomer(
         3, name=LONG * 3, character=LONG, level=300, badge=CHALLENGERS
     ),

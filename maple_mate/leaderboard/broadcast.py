@@ -246,7 +246,8 @@ async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
 
 
 async def _fill_month(deps: Deps, ref_date: date) -> None:
-    """참여자의 대표 캐릭터마다 30일 그래프에 나올 날을 채운다. 새 참여자만 한 번에 7~8번 부른다.
+    """참여자의 대표 캐릭터마다 30일 그래프에 나올 날을 채운다. 새 참여자만 처음에 8번,
+    그 뒤 3주 동안은 기간의 첫날을 받느라 하루 1번까지 부른다.
 
     `/비교` 의 경험치 그래프를 열 때 채우면 몇 초씩 기다린다(#270). 주간 그래프가 늦어지지 않게 그 뒤에 한다.
     """

@@ -150,7 +150,8 @@ def render_achievement_together(
             turn = step - 1 - i * (len(_HOPS) + 1)
             up = _HOPS[turn] if still and 0 <= turn < len(_HOPS) else 0
             image = jump if up else still
-            c.character(image, x, _FLOOR - up, zoom=_ZOOM, half=_HALF, height=_TALL)
+            place = {"zoom": _ZOOM, "half": _HALF, "height": _TALL}
+            c.character(image, x, _FLOOR - up, **place, among=(still, jump))
         return c.image
 
     if not motion or not any(still for _, still, _ in people):

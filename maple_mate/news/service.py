@@ -32,6 +32,7 @@ from ..history.service import (
     get_users_history_targets,
 )
 from ..leaderboard.models import UserExpSnapshot
+from ..leaderboard.service import progress
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..notification.models import ChannelSettings, NoticeState
@@ -82,7 +83,7 @@ def to_entry(basic: Mapping) -> Entry | None:
         return None  # 0% 로 보면 다음 확인에서 없던 역전이 생긴다
     if level is None:
         return None
-    return Entry(level=int(level), progress=round(int(level) + rate / 100, 4))
+    return Entry(level=int(level), progress=progress(int(level), rate))
 
 
 # ── 참여자 ──────────────────────────────────────────────────────────────────
@@ -1246,7 +1247,7 @@ async def days_led(
         ).all()
     by_day: dict[date, dict[str, float]] = {}
     for day, ocid, level, rate in rows:
-        by_day.setdefault(day, {})[ocid] = level + (rate or 0) / 100
+        by_day.setdefault(day, {})[ocid] = progress(level, rate or 0)
     winner_led = [
         day
         for day, values in by_day.items()

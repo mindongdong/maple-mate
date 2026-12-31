@@ -295,6 +295,14 @@ async def snapshots_on(
         return list((await session.execute(stmt)).scalars().all())
 
 
+def progress(level: int, rate: float) -> float:
+    """레벨 + 레벨 내 %/100. 반올림은 글로 적을 때만 한다.
+
+    지금 값과 기록, 모든 화면이 이것을 쓴다. 한쪽만 먼저 반올림하면 같은 만큼이 화면마다 다르게 적힌다(#377).
+    """
+    return level + rate / 100
+
+
 def _rank_key(level: int, exp_rate: float | None) -> tuple[int, float]:
     """통일 순위 키 — (레벨, 레벨 내 exp%). 그래프의 줄 순서와 선이 **한 공식**을 공유한다.
 
@@ -424,7 +432,7 @@ def append_live_point(
     out: dict[str, list[tuple[date, float | None]]] = {}
     for label, pts in series.items():
         lv = live.get(label_to_ocid.get(label, ""))
-        point = lv[0] + lv[1] / 100 if lv is not None and lv[1] is not None else None
+        point = progress(*lv) if lv is not None and lv[1] is not None else None
         out[label] = [*pts, (today, point)]
     return out
 
@@ -433,16 +441,14 @@ def sample_dates(ref_date: date, days: int) -> list[date]:
     """순수: 그래프 기간 `ref_date-(days-1)..ref_date` 의 샘플 날짜(오름차순, 끝 = ref_date).
 
     간격 = PERIOD_STEPS[days]. **달력 앵커**(`toordinal() % step == 0`)라 기준일이 하루씩 밀려도
-    같은 날짜가 계속 뽑힌다 — 한 번 받은 스냅샷을 재사용해 콜이 하루 캐릭터당 최대 1건(D6).
-    기준일(가장 최근 스냅샷)은 앵커와 무관하게 항상 포함한다. 7일 = 간격 1 = 매일(종전과 동일).
+    같은 날짜가 계속 뽑힌다 — 한 번 받은 스냅샷을 재사용한다(D6). 기간의 첫날과 기준일(가장 최근
+    스냅샷)은 앵커와 무관하게 항상 포함한다. 첫날을 빼면 오른 만큼이 0~2일 치 적다(#377). 매일 모은
+    기록이 기간보다 짧은 동안에는 첫날을 하루 캐릭터당 1번 더 받는다. 7일 = 간격 1 = 매일(종전과 동일).
     """
     step = PERIOD_STEPS[days]
     start = ref_date - timedelta(days=days - 1)
-    window = (start + timedelta(days=i) for i in range(days))
-    picked = [d for d in window if d.toordinal() % step == 0]
-    if not picked or picked[-1] != ref_date:
-        picked.append(ref_date)
-    return picked
+    window = [start + timedelta(days=i) for i in range(days)]
+    return [d for d in window if d.toordinal() % step == 0 or d in (start, ref_date)]
 
 
 async def history_progress(
@@ -480,7 +486,7 @@ async def history_progress(
     for ocid, snap_date, level, exp_rate in rows:
         if exp_rate is None:  # exp_rate 결손이면 진행도 미산출(그날 점 없음)
             continue
-        by_ocid.setdefault(ocid, {})[snap_date] = level + exp_rate / 100
+        by_ocid.setdefault(ocid, {})[snap_date] = progress(level, exp_rate)
 
     series: dict[str, list[tuple[date, float | None]]] = {}
     for ocid, label in labels.items():
@@ -510,7 +516,7 @@ async def history_of(
             )
         )
         found = {
-            (user, ocid, day): level + rate / 100
+            (user, ocid, day): progress(level, rate)
             for user, ocid, day, level, rate in rows
             if rate is not None
         }

@@ -85,7 +85,7 @@ def render_level(
             at.floor,
             zoom=at.zoom,
             half=at.half,
-            height=int((at.floor - 50) / at.zoom),  # 높은 장식은 제목 줄 밑에서 자른다
+            height=int((at.floor - 50) / at.zoom),  # 높은 장식도 제목 줄 밑에 있다
         )
     for i, (text, accent) in enumerate(gaps):
         _draw_gap(c, (at.centers[i] + at.centers[i + 1]) / 2, at, text, accent)

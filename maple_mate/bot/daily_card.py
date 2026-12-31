@@ -281,6 +281,7 @@ def _together(stars: Sequence[Star], badge: str | None, motion: bool) -> bytes:
                 zoom=zoom,
                 half=_HALF,
                 height=_TALL,
+                among=(still, jump or None),
             )
         frames.append(c.image)
     ms = [_FIRST_MS, *[_HOP_MS] * (len(frames) - 1)]
