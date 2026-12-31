@@ -97,12 +97,27 @@ def test_unreadable_card_value_stops_the_bot(tmp_path, value):
 
 def test_bot_image_keeps_the_css():
     """`.dockerignore` 가 빼면 봇이 뜨지 못한다."""
-    path = "site/app/tokens.css"
-    parts = [path, "site/app", "site", "tokens.css", "app"]
+    assert not _ignored("site/app/tokens.css")
+
+
+@pytest.mark.parametrize(
+    "path", ["site/app/layout.tsx", "site/public/og.png", ".github/workflows/ci.yml"]
+)
+def test_bot_image_has_no_site_or_ci(path):
+    assert _ignored(path)
+
+
+def _ignored(path: str) -> bool:
+    """도커처럼 마지막에 맞은 줄을 따른다."""
+    parts = path.split("/")
+    names = {path, *parts, *("/".join(parts[:n]) for n in range(1, len(parts)))}
+    ignored = False
     for line in (_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines():
-        pattern = line.strip().removeprefix("**/").strip("/")
-        if pattern and not pattern.startswith(("#", "!")):
-            assert not any(fnmatch(part, pattern) for part in parts), line
+        pattern = line.strip().removeprefix("!").removeprefix("**/").strip("/")
+        if pattern and not pattern.startswith("#"):
+            if any(fnmatch(name, pattern) for name in names):
+                ignored = not line.startswith("!")
+    return ignored
 
 
 # ── 사이트가 읽는 값 ────────────────────────────────────────────────────────

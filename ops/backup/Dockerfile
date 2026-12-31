@@ -1,6 +1,6 @@
 # DB 백업 예약 서비스와 복구에 쓰는 이미지 (#159). 절차는 docs/db-backup.md.
 # 태그가 곧 pg_dump의 버전이다. 운영 DB보다 낮으면 뜨지 못하므로 운영과 같이 올린다.
-FROM postgres:18
+FROM postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends awscli ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

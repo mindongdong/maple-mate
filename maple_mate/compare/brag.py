@@ -13,7 +13,7 @@ from datetime import date
 
 import discord
 
-from ..bot import status, texts
+from ..bot import drawing, status, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_brag_card import render_brag
 from ..bot.names import with_object
@@ -102,7 +102,7 @@ async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> Non
     face, person = await asyncio.gather(
         _cheering(ctx, me), item.wearer(ctx, me, worn, slot)
     )
-    picture = await asyncio.to_thread(
+    picture = await drawing.draw(
         render_brag,
         replace(person, image=face),
         challengers=ctx.world is Realm.CHALLENGERS,

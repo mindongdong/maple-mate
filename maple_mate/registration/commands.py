@@ -6,6 +6,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+from ..bot import drawing
 from ..bot.character_card import (
     CharacterTile,
     render_character_list,
@@ -79,6 +80,6 @@ async def render_list(
     ]
     # 본서버 먼저, 각각 레벨 높은 순(화면에 보이는 레벨 기준)
     tiles.sort(key=lambda t: (t.challengers, -(t.level or 0)))
-    return await asyncio.to_thread(
+    return await drawing.draw(
         render_character_list, tiles, service.MAX_CHARACTERS_PER_USER
     )

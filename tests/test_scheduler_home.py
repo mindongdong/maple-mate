@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from maple_mate.bot import texts
+from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.nexon.client import KST
@@ -214,6 +214,25 @@ def _changed(clicked: Press) -> dict:
 
 def _states(mine) -> int:
     return mine.nexon.count("state")
+
+
+async def test_moving_around_is_held_only_when_it_never_stops(mine, press):
+    for turn in range(40):
+        assert (await press(at=turn / 4)).steps == ["defer", "edit"]
+    held = await press(at=11)
+    assert held.steps == ["send"] and held.last("send")["ephemeral"] is True
+    assert "잠시 뒤에 다시 눌러 주세요" in held.last("send")["embed"].description
+    assert _items(held.last("send")) == (None, [("다시 시도", "mm:sch:home")])
+    assert (await press(at=21)).steps == ["defer", "edit"]
+
+
+async def test_a_long_line_of_pictures_is_a_wait(mine, press, monkeypatch):
+    async def crowded(*args, **kwargs):
+        raise cooldowns.TooSoon(5.0)
+
+    monkeypatch.setattr(home.drawing, "draw", crowded)
+    held = _changed(await press())
+    assert "잠시 뒤에 다시 눌러 주세요" in held["embed"].description
 
 
 # ── 한 장 ───────────────────────────────────────────────────────────────────

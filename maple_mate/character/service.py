@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from ..bot import texts
 from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError
+from ..nexon.recent import Recent
 from ..registration.realm import is_challengers
 from .combat_power import EstimateError, PowerMaterials, estimate_best_power
 
@@ -112,6 +113,10 @@ def format_power_behind(ahead: int, behind: int) -> str:
 CombatPowerCache = dict[tuple[str, str], int]
 WEEKLY_DAYS = 7
 
+# 값이 없던 날과 실패한 날은 이 동안(초) 다시 묻지 않는다. 버튼을 누를 때마다 같은 날을 되묻지 않게.
+_NOTHING_FOR, _FAILED_FOR = 1800.0, 30.0
+_nothing: Recent[bool] = Recent()  # (ocid, date)
+
 
 async def fetch_combat_power_on(
     nexon: NexonClient,
@@ -123,12 +128,31 @@ async def fetch_combat_power_on(
     """특정 일자(KST `YYYY-MM-DD`)의 전투력 정수. 미준비(00009)·전투력 없음 → None.
 
     (ocid, date) 인메모리 캐시: 과거 일자 스냅샷은 불변이라 무효화 없이 영구 보관한다.
-    성공한 정수값만 저장(미준비/파싱불가는 저장 안 해 다음에 재시도). DATA_NOT_READY 외
-    넥슨 에러는 호출자로 전파한다(상위에서 best-effort 처리).
+    성공한 정수값만 저장한다. 미준비·값 없음·실패는 잠깐만 기억해 그동안 묻지 않고 None 이다. DATA_NOT_READY 외
+    넥슨 에러는 처음 한 번 호출자로 전파한다(상위에서 best-effort 처리).
     """
     key = (ocid, date_iso)
-    if cache is not None and key in cache:
+    if cache is None:
+        return await _ask_combat_power_on(nexon, ocid, date_iso)
+    if key in cache:
         return cache[key]
+    if _nothing.get(key):
+        return None
+    try:
+        power = await _ask_combat_power_on(nexon, ocid, date_iso)
+    except NexonAPIError:
+        _nothing.put(key, True, _FAILED_FOR)
+        raise
+    if power is None:
+        _nothing.put(key, True, _NOTHING_FOR)
+    else:
+        cache[key] = power
+    return power
+
+
+async def _ask_combat_power_on(
+    nexon: NexonClient, ocid: str, date_iso: str
+) -> int | None:
     try:
         stat = await nexon.character_stat(ocid, date=date_iso)
     except NexonAPIError as exc:
@@ -136,15 +160,10 @@ async def fetch_combat_power_on(
             return None
         raise
     raw = extract_combat_power(stat)
-    if raw is None:
-        return None
     try:
-        power = int(str(raw).replace(",", ""))
-    except (ValueError, TypeError):
+        return int(str(raw).replace(",", ""))
+    except ValueError:
         return None
-    if cache is not None:
-        cache[key] = power
-    return power
 
 
 async def fetch_weekly_max_power(
@@ -178,13 +197,13 @@ async def fetch_weekly_max_power(
 async def _fetch_power_materials(
     nexon: NexonClient, ocid: str, basic: dict
 ) -> PowerMaterials:
-    """계산 재료 조회 — 이미 부른 항목은 클라이언트 단기 캐시로 재사용된다."""
+    """계산 재료 조회 — 이미 부른 항목은 클라이언트 단기 캐시로 재사용된다. 하나라도 실패하면 나머지는 그만둔다."""
 
     async def guild() -> dict:
         name = basic.get("character_guild_name")
         return await nexon.guild(name, basic["world_name"]) if name else {}
 
-    responses = await asyncio.gather(
+    calls = (
         nexon.character_stat(ocid),
         nexon.character_item_equipment(ocid),
         nexon.character_set_effect(ocid),
@@ -199,6 +218,12 @@ async def _fetch_power_materials(
         nexon.union_champion(ocid),
         guild(),
     )
+    asking = [asyncio.create_task(call) for call in calls]
+    try:
+        responses = await asyncio.gather(*asking)
+    finally:  # 끝난 것에는 아무 일도 없다
+        for task in asking:
+            task.cancel()
     return PowerMaterials(
         basic["character_class"], basic["character_level"], *responses
     )

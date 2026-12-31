@@ -152,7 +152,9 @@ def built(monkeypatch) -> list:
     return recorded
 
 
-DEPS = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=object())
+DEPS = SimpleNamespace(
+    config=CONFIG, cipher=None, session_factory=object(), nexon=object()
+)
 
 
 async def _check(guild=None, realm=Realm.MAIN, now=NOW) -> list[Message]:
@@ -576,7 +578,7 @@ class _Servers:
         guilds = {id: _guild(names, id=id) for id, names in self.names.items()}
         bot = SimpleNamespace(get_guild=guilds.get, get_channel=self.dest.get)
         deps = SimpleNamespace(
-            config=CONFIG, session_factory=object(), nexon=self.nexon
+            config=CONFIG, cipher=None, session_factory=object(), nexon=self.nexon
         )
         await broadcast.run_news_job(bot, deps)
         return {guild_id: len(dest.sent) for guild_id, dest in self.dest.items()}
@@ -732,7 +734,9 @@ async def test_checks_do_not_reuse_the_spec_cache():
         )
 
     nexon = NexonClient("k", throttle=0.0, transport=httpx.MockTransport(handler))
-    deps = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=nexon)
+    deps = SimpleNamespace(
+        config=CONFIG, cipher=None, session_factory=object(), nexon=nexon
+    )
     target = [Target(9, 1, "닉", "o1")]
     first = await service.fetch_current(deps, target)
     second = await service.fetch_current(deps, target)

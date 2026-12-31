@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import discord
 import pytest
 
-from maple_mate.bot import texts
+from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import limits
 from maple_mate.news import service as news
@@ -190,6 +190,10 @@ class Press:
             edit_message=self._first("change"),
             defer=self._first("defer"),
         )
+        self.followup = SimpleNamespace(send=self._follow)
+
+    async def _follow(self, **kwargs):
+        self.log.append(("followup", kwargs))
 
     def _first(self, name):
         async def call(**kwargs):
@@ -566,6 +570,27 @@ async def test_buttons_that_ask_nexon_share_the_limit_of_the_comparison(
         me._looks.clear()
         mine.pictures = 0
         opened.clear()
+
+
+async def test_a_long_line_of_pictures_is_a_private_wait(mine, monkeypatch):
+    async def crowded(deps, interaction, *args):
+        await interaction.response.defer(ephemeral=True)
+        raise cooldowns.TooSoon(5.0)
+
+    monkeypatch.setattr(me, "handle_my_spec", crowded)
+    held = await press(mine, me.POWER_ID)
+    [_, (how, message)] = held.log
+    assert how == "followup" and message["ephemeral"] is True
+    assert held.buttons == {"다시 시도": me.POWER_ID}
+    assert "잠시 뒤에 다시 눌러 주세요" in held.text
+
+
+async def test_redrawing_the_characters_is_held_only_when_it_never_stops(mine):
+    """그림을 받아 두었으면 넥슨을 부르지 않는다. 그래도 카드는 그린다."""
+    await press(mine, me.CHARACTER_ID)
+    for turn in range(40):
+        assert "잠시 뒤에" not in (await press(mine, me.CHARACTER_ID, at=turn / 4)).text
+    assert "잠시 뒤에" in (await press(mine, me.CHARACTER_ID, at=11)).text
 
 
 async def test_buttons_that_do_not_ask_nexon_are_not_held(mine):

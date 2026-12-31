@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import date
 
 import pytest
 
+from maple_mate.character import service
 from maple_mate.character.service import (
     extract_combat_power,
     fetch_combat_power_on,
@@ -14,6 +17,7 @@ from maple_mate.character.service import (
     format_power_behind,
     format_power_lead,
 )
+from maple_mate.nexon import recent
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 
 
@@ -108,6 +112,62 @@ async def test_fetch_combat_power_on_not_ready_returns_none_and_not_cached():
     cache: dict = {}
     assert await fetch_combat_power_on(client, "oc1", "2026-06-01", cache=cache) is None
     assert cache == {}  # 미준비는 캐시 안 함 → 다음에 재시도
+
+
+async def test_a_day_without_a_value_is_not_asked_again_for_a_while(monkeypatch):
+    client = _FakeStatClient({}, not_ready={"2026-06-02"})
+    cache: dict = {}
+    for _ in range(3):
+        for day in ("2026-06-01", "2026-06-02"):
+            assert await fetch_combat_power_on(client, "oc1", day, cache=cache) is None
+    assert client.calls == ["2026-06-01", "2026-06-02"]
+    now = time.monotonic()
+    monkeypatch.setattr(recent.time, "monotonic", lambda: now + 1801)
+    await fetch_combat_power_on(client, "oc1", "2026-06-01", cache=cache)
+    assert len(client.calls) == 3
+
+
+async def test_a_failed_day_is_asked_again_soon(monkeypatch):
+    class Failing:
+        calls = 0
+
+        async def character_stat(self, ocid, date=None):
+            self.calls += 1
+            raise NexonAPIError("OPENAPI00001", "x")
+
+    client, cache = Failing(), {}
+    for _ in range(2):
+        await fetch_weekly_max_power(client, "oc1", date(2026, 6, 8), cache=cache)
+    assert client.calls == 7
+    now = time.monotonic()
+    monkeypatch.setattr(recent.time, "monotonic", lambda: now + 31)
+    await fetch_weekly_max_power(client, "oc1", date(2026, 6, 8), cache=cache)
+    assert client.calls == 14
+
+
+async def test_a_failed_material_stops_the_rest():
+    """하나를 못 받으면 계산하지 못한다. 나머지를 기다리거나 끝까지 부르지 않는다."""
+    stopped = []
+
+    class Nexon:
+        async def character_stat(self, ocid, date=None):
+            raise NexonAPIError("OPENAPI00001", "x")
+
+        def __getattr__(self, name):
+            async def slow(*args):
+                try:
+                    await asyncio.sleep(5)
+                except asyncio.CancelledError:
+                    stopped.append(name)
+                    raise
+
+            return slow
+
+    basic = {"character_class": "나이트로드", "character_level": 280}
+    with pytest.raises(NexonAPIError):
+        await service._fetch_power_materials(Nexon(), "oc1", basic)
+    await asyncio.sleep(0)
+    assert len(stopped) == 11  # 길드가 없는 캐릭터
 
 
 async def test_fetch_weekly_max_power_picks_max_over_window():

@@ -581,3 +581,13 @@ def test_fields_are_in_order():
 
     assert list(FIELDS.values()) == [power, level, luck]
     assert [f.LABEL for f in FIELDS.values()] == ["전투력", "레벨", "강화 운"]
+
+
+async def test_the_opener_who_lost_the_channel_is_answered_alone(server):
+    """글을 쓸 수 없게 되면 자기가 연 공개 카드도 바꾸지 못한다. 본인만 보던 것은 그대로 바뀐다."""
+    server.fill(3)
+    level = "mm:compare:level:main"
+    lost = await _press(server, 1, level, opened_by=1, writes=False)
+    assert lost.steps == ["send", "edit"] and lost.log[0][1]["ephemeral"] is True
+    mine = await _press(server, 1, level, ephemeral=True, writes=False)
+    assert mine.steps == ["defer", "edit"]

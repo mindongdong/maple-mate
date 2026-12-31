@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_compare_card import Gear, Wearer, render_items
 from ..bot.names import safe_name
@@ -258,7 +258,7 @@ async def _draw(
             for player, one in zip(players, worn, strict=True)
         )
     )
-    return await asyncio.to_thread(render_items, SLOTS[slot], people, **ctx.marks)
+    return await drawing.draw(render_items, SLOTS[slot], people, **ctx.marks)
 
 
 async def _wearer(ctx: Context, player: Player, worn: data.Worn, slot: str) -> Wearer:

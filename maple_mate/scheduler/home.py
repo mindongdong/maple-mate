@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -10,7 +9,7 @@ from datetime import datetime
 
 import discord
 
-from ..bot import status, texts
+from ..bot import drawing, status, texts
 from ..bot.embeds import Mate, append_source, format_footer, make_embed
 from ..bot.scheduler_done_card import render_scheduler_done
 from ..bot.scheduler_home_card import left_text, render_scheduler_home
@@ -174,10 +173,10 @@ async def _picture(
     if done:
         # 마지막 값으로는 축하하지 않는다
         motion = deps.config.card_motion and not badge
-        return await asyncio.to_thread(
+        return await drawing.draw(
             render_scheduler_done, rows, faces, day, badge=badge, motion=motion
         )
-    return await asyncio.to_thread(render_scheduler_home, rows, faces, day, badge=badge)
+    return await drawing.draw(render_scheduler_home, rows, faces, day, badge=badge)
 
 
 async def _outage(

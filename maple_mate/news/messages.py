@@ -17,7 +17,7 @@ from itertools import batched
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.achievement_card import (
     MAX_TOGETHER,
     Winner,
@@ -380,7 +380,8 @@ async def _passing(
 
 async def _render(draw: Callable[..., bytes], *args, **kwargs) -> bytes | None:
     try:
-        return await asyncio.to_thread(draw, *args, **kwargs)
+        with drawing.patient():
+            return await drawing.draw(draw, *args, **kwargs)
     except Exception:  # 그림 때문에 소식을 버리지 않는다
         log.warning("소식 카드 렌더 실패 — 글로 보냄", exc_info=True)
         return None

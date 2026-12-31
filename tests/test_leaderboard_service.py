@@ -744,6 +744,23 @@ async def test_backfill_with_explicit_dates_fetches_only_those_days():
     assert sorted(nexon.basic_calls) == sorted([d.isoformat() for d in dates] * 2)
 
 
+async def test_a_pressed_backfill_does_not_ask_the_same_empty_day_again(monkeypatch):
+    """누를 때마다 되묻지 않는다. 매일 잡은 늘 다시 묻는다."""
+    asked = []
+
+    async def nothing(deps, target, day):
+        asked.append(day)
+        return False
+
+    monkeypatch.setattr(service, "_fetch_one_day", nothing)
+    deps = SimpleNamespace(session_factory=_backfill_factory(), nexon=None)
+    for _ in range(2):
+        await service.backfill(deps, [_target(10, "oc1")], days=3, pressed=True)
+    assert len(asked) == 3
+    await service.backfill(deps, [_target(10, "oc1")], days=3)
+    assert len(asked) == 6
+
+
 async def test_backfill_explicit_dates_newest_first_and_stops_at_first_gap(monkeypatch):
     # 기간 백필은 최신 → 과거로 조회하다 첫 실패(캐릭터 생성 전·데이터 없음)에서 멈춘다 — 영구 결손
     # 날짜를 매 호출 재조회하지 않게(코드리뷰 MEDIUM). 일시 장애였다면 다음 호출에서 그 날부터 재시도.

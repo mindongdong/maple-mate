@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from ...bot import texts
+from ...bot import drawing, texts
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
 from ...bot.rank_card import RankCell
@@ -131,7 +131,7 @@ async def draw(
     gap, note = lead(stands[1], stands[0]) if len(stands) == 2 else ("", "")
     owner = stands[-1].player.owner or stands[-1].player.nickname
 
-    return await asyncio.to_thread(
+    return await drawing.draw(
         render_podium,
         [
             Stand(

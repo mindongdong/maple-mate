@@ -57,7 +57,7 @@ async def pose_image(
     nexon: NexonClient, image_url: str | None, action: str, emotion: str
 ) -> bytes | None:
     """동작·표정을 지정한 정지 이미지 PNG(300×300 투명). 받지 못하면 None."""
-    if not image_url:
+    if not image_url or not isinstance(image_url, str):
         return None
     try:
         return await asyncio.wait_for(
@@ -66,6 +66,6 @@ async def pose_image(
             ),
             _TIMEOUT,
         )
-    except (NexonAPIError, TimeoutError) as exc:
+    except (NexonAPIError, TimeoutError, ValueError) as exc:  # 깨진 주소는 ValueError
         log.debug("캐릭터 자세 이미지 생략: %s", exc)
         return None

@@ -696,7 +696,13 @@ async def _send(
                     break
                 sent += 1
             except Exception as exc:  # 한 건의 오류가 다른 소식과 채널을 막지 않는다
-                log.warning("소식 발송 실패 (channel=%s): %s", channel_id, exc)
+                log.warning(
+                    "소식 발송 실패 (channel=%s): %s",
+                    channel_id,
+                    exc
+                    if isinstance(exc, discord.HTTPException)
+                    else type(exc).__name__,
+                )
     if sent:
         await metrics.count(deps.session_factory, metrics.Item.NEWS_SENT, sent)
     return sent

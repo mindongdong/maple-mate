@@ -10,7 +10,7 @@ from maple_mate.leaderboard import broadcast
 from maple_mate.registration.service import Target
 
 
-async def _noop_backfill(deps, targets, days=8, *, dates=None):
+async def _noop_backfill(deps, targets, days=8, *, dates=None, pressed=False):
     return None
 
 
@@ -281,7 +281,7 @@ def _period_patches(monkeypatch, n: int):
     async def fake_live_levels(deps, tgts):
         return {}
 
-    async def fake_backfill(deps, tgts, days=8, *, dates=None):
+    async def fake_backfill(deps, tgts, days=8, *, dates=None, pressed=False):
         captured["backfills"].append(([t.ocid for t in tgts], dates))
 
     async def fake_history_progress(sf, labels, dates, *, realm=None):

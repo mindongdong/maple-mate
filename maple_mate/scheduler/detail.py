@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import date
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.scheduler_detail_card import Item, render_scheduler_detail
 from ..dependencies import Deps
 from ..registration.service import has_personal_key
@@ -85,7 +84,7 @@ async def picture(
     faces = await fetch.faces(deps, got, {row.ocid: home.emotion(row)})
     day = got.at.date()
     today, later = sections(hw, excluded, day)
-    return await asyncio.to_thread(
+    return await drawing.draw(
         render_scheduler_detail,
         row,
         info,

@@ -26,6 +26,8 @@ from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.service import Target, TargetOutcome
 
+from .time_limit import within
+
 
 def _item(name: str, slot: str = "모자", *, options=(), star: int = 0, **stats) -> dict:
     option = dict.fromkeys(
@@ -647,7 +649,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
         for n, o in enumerate(("good", "bad"))
     ]
     deps = SimpleNamespace(
-        nexon=object(), session_factory=object(), combat_power_cache={}
+        nexon=object(), cipher=None, session_factory=object(), combat_power_cache={}
     )
     outcomes = await char_commands.fetch_spec_outcomes(
         deps, targets, command="내 캐릭터 전투력"
@@ -741,3 +743,10 @@ async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
     await compare()
     assert calls == []  # 30분 안에는 다시 부르지 않는다
     await nexon.aclose()
+
+
+def test_long_texts_are_read_quickly():
+    with within(0.5):
+        cp._Total().add_text("1" * 50_000 + "레벨 당", 280)
+        cp._Total().add_text(("1" * 900 + "\n") * 2000, 280)
+        assert cp._set_label("(" * 50_000)

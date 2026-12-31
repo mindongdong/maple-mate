@@ -196,7 +196,7 @@ class _World:
         self.now, before = now, len(self.sent[9])
         bot = SimpleNamespace(get_guild=self._guild, get_channel=self._channel)
         deps = SimpleNamespace(
-            config=CONFIG, session_factory=object(), nexon=self.nexon
+            config=CONFIG, cipher=None, session_factory=object(), nexon=self.nexon
         )
         await broadcast.run_news_job(bot, deps)
         return _lines(self.sent[9][before:])

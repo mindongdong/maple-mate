@@ -15,7 +15,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from maple_mate.bot import texts
+from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.embeds import Mate
 from maple_mate.database.core import make_engine, make_session_factory
@@ -95,6 +95,8 @@ class Account:
             for i in range(12)
         ]
         self.saved: list[CharacterInfo] = []
+        self.chosen: str | None = None  # 직접 고른 대표
+        self.other_account = False  # 다른 계정의 키를 넣는다
         self.verified = 0
         # 키 검증의 (HTTP, 오류 코드) 또는 연결 실패
         self.key_answer: tuple[int, str] | Exception | None = None
@@ -152,6 +154,8 @@ class Account:
                 return False
             if self.list_fails:
                 return False
+            if self.other_account:
+                self.chosen = None
             account = service.to_account_characters(self.characters)
             self.saved = [
                 CharacterInfo(c.ocid, c.nickname, c.level, i == 0, c.world)
@@ -178,6 +182,10 @@ class Account:
             self.achievements = achievements
             server.join(user_id, 90_000_000)
 
+        async def chosen_representative(session_factory, user_id):
+            return self.chosen
+
+        monkeypatch.setattr(service, "chosen_representative", chosen_representative)
         monkeypatch.setattr(service, "register_key", register_key)
         monkeypatch.setattr(service, "get_characters", get_characters)
         monkeypatch.setattr(start, "sync_characters", sync_characters)
@@ -527,6 +535,88 @@ async def test_a_database_error_ends_with_a_retry(server, account, monkeypatch, 
     assert submitted.steps == ["change", "edit"] and opened.steps == ["change"]
     for secret in (KEY, "fake0db0password"):
         assert secret not in caplog.text
+
+
+def _waiting(click: Start) -> bool:
+    return "잠시 뒤에 다시 눌러 주세요" in _text(click.result)
+
+
+def _wrong_key(account) -> None:
+    account.key_answer = 400, "OPENAPI00005"
+
+
+async def test_wrong_keys_in_a_row_wait_longer(server, account):
+    """세 번까지는 바로 다시 넣는다. 그 뒤로는 틀릴 때마다 더 오래 쉰다."""
+    _wrong_key(account)
+    for turn in range(3):
+        click = await _submit(server, at=turn * 6)
+        assert _text(click.result) == REJECTED
+    assert _waiting(held := await _submit(server, at=70))
+    assert custom_ids(held.result) == {"다시 시도": start.KEY_ID}
+    assert account.verified == 3
+    assert _text((await _submit(server, at=73)).result) == REJECTED
+    assert _waiting(await _submit(server, at=73 + 119))
+    account.key_answer = None  # 맞는 키를 넣으면 처음부터 센다
+    assert not _waiting(await _submit(server, at=73 + 121))
+    _wrong_key(account)
+    for turn in range(3):
+        click = await _submit(server, at=300 + turn * 6)
+        assert _text(click.result) == REJECTED
+
+
+async def test_only_keys_nexon_refused_are_counted(server, account):
+    """잘못 붙여 넣은 글과 넥슨 장애로는 오래 기다리지 않는다."""
+    account.key_answer = 500, "OPENAPI00001"
+    for turn in range(4):
+        shown = await _submit(server, at=turn * 30)
+        assert texts.START_KEY_UNCHECKED in _text(shown.result)
+        pasted = await _submit(server, "공백 있는 글", at=turn * 30 + 15)
+        assert _text(pasted.result) == REJECTED
+    account.key_answer = None
+    assert not _waiting(await _submit(server, at=120))
+
+
+async def test_the_wrong_ones_are_forgotten_after_a_while(server, account):
+    _wrong_key(account)
+    for turn in range(3):
+        await _submit(server, at=turn * 6)
+    await _submit(server, user_id=77, at=4000)
+    assert set(start._wrong) == {77}
+
+
+async def test_a_few_people_do_not_use_up_the_server(server, account):
+    """세 사람이 쉬지 않고 넣어도 다른 친구가 등록한다. 한 사람의 몫은 서버를 옮겨도 하나다."""
+    account.key_answer = 500, "OPENAPI00001"
+    for second in range(0, 60, 5):
+        for user_id in (71, 72, 73):
+            click = _dialog(server, user_id=user_id, at=second)
+            click.guild_id = GUILD_ID if second < 30 else 2
+            await start.handle_component(click)
+    assert account.verified == 3 * 5
+    account.key_answer = None
+    assert not _waiting(await _submit(server, at=59))
+
+
+async def test_a_long_line_of_pictures_is_a_wait(server, account, monkeypatch):
+    async def crowded(*args, **kwargs):
+        raise cooldowns.TooSoon(5.0)
+
+    monkeypatch.setattr(start, "render_list", crowded)
+    click = await _submit(server)
+    assert _waiting(click) and custom_ids(click.result) == {"다시 시도": start.OPEN_ID}
+
+
+async def test_a_key_of_another_account_says_the_representative_is_automatic(
+    server, account
+):
+    account.chosen = "a3"
+    kept = await _submit(server)
+    assert kept.after == [] and account.chosen == "a3"
+    account.other_account = True
+    changed = await _submit(server, at=10)
+    [told] = changed.after
+    assert told["embed"].description == texts.START_OTHER_ACCOUNT
+    assert (await _submit(server, at=20)).after == []  # 고른 적이 없으면 알릴 것이 없다
 
 
 async def test_a_message_i_closed_is_not_an_error(server, account):
