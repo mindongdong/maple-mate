@@ -133,7 +133,8 @@ class Rehearsal:
         for line in _ps("pid=,pgid="):
             pid, group = map(int, line.split())
             if group == self.shell.pid != pid:
-                os.kill(pid, signal.SIGKILL)
+                with contextlib.suppress(ProcessLookupError):  # 그사이 스스로 끝났다
+                    os.kill(pid, signal.SIGKILL)
 
     def stop(self) -> None:
         """배포로 이전 봇을 끄는 신호. 컨테이너의 첫 프로세스만 받는다."""
