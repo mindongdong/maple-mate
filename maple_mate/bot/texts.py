@@ -317,7 +317,7 @@ LUCK_FEW_TRIES = "최근 7일 동안 10성 이상 강화를 5번 이상 한 친�
 LUCK_OFF = "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
 LUCK_ALL_OFF = "강화 운에 나오는 친구가 없어요"
 LUCK_WINS = "{tries}번 중 {wins}번 성공"
-LUCK_WINS_SHORT = "{wins}/{tries}"  # 좁은 칸
+LUCK_WINS_SHORT = "{tries}번 중 {wins}번"  # 좁은 칸
 
 # ── /비교: 아이템 (#118) ────────────────────────────────────────────────────
 

@@ -22,7 +22,7 @@ from .canvas import (
 from .card_parts import both_names, rank_mark, same_size, title_row
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-CELL_ROW = 60  # 시상대 밑의 한 줄
+_CELL_ROW, _CELL_TALL = 60, 82  # 시상대 밑의 한 줄. 값 아래에 횟수가 있으면 뒤의 것
 _TOP, _ROW = 74, 80  # 전체 순위의 제목 줄과 한 줄
 _COLUMNS = 28  # 두 줄 사이
 _VALUE = 150  # 넓은 칸에서 값이 이보다 길면 글자를 줄인다
@@ -37,8 +37,12 @@ class RankCell:
     owner: str  # 서버 별명. 없으면 빈 문자열
     value: str
     image: bytes | None = None  # 캐릭터 PNG(300×300)
-    shorter: str = ""  # 한 칸이라도 value 가 넘치는 카드에서 대신 쓰는 글
-    sub: str = ""  # 넓은 칸의 값 아래에 적는 작은 글 (성공 횟수)
+    sub: str = ""  # 값 아래에 적는 작은 글 (성공 횟수)
+
+
+def cell_row(cells: Sequence[RankCell]) -> int:
+    """시상대 밑의 한 줄의 높이. 한 카드에서는 모든 줄이 같다."""
+    return _CELL_TALL if any(cell.sub for cell in cells) else _CELL_ROW
 
 
 def draw_rank_cells(
@@ -47,22 +51,16 @@ def draw_rank_cells(
     spots: Sequence[tuple[float, float]],
     width: float,
 ) -> None:
-    """시상대 밑의 칸 모두. spots = 칸마다 (왼쪽, 세로 가운데). 별명 아래에 값을 쓴다.
-
-    값의 꼴은 모든 칸을 보고 하나로 정한다. 칸마다 고르면 한 카드에 섞인다(#354).
-    """
+    """시상대 밑의 칸 모두. spots = 칸마다 (왼쪽, 세로 가운데). 별명 아래에 값, 그 아래에 횟수를 쓴다."""
     text_x, room = 92, width - 92 - 10
-    values = [cell.value for cell in cells]
-    if any(
-        cell.shorter and c.number_width(cell.value, SIZE_NOTE) > room for cell in cells
-    ):
-        values = [cell.shorter or cell.value for cell in cells]
-    for cell, value, (x, y) in zip(cells, values, spots, strict=True):
+    for cell, (x, y) in zip(cells, spots, strict=True):
         rank_mark(c, x + 18, y, 12, cell.rank, SIZE_BODY)
         c.face(load_character(cell.image), x + 58, y, 21)
         owner = c.fit(both_names(c, cell.owner, cell.name)[0], SIZE_BODY, True, room)
-        c.text(x + text_x, y - 3, owner, SIZE_BODY, NAME, bold=True)
-        c.number(x + text_x, y + 20, value, SIZE_NOTE, TEXT, unit=MUTED)
+        up = 11 if cell.sub else 0
+        c.text(x + text_x, y - 3 - up, owner, SIZE_BODY, NAME, bold=True)
+        c.number(x + text_x, y + 20 - up, cell.value, SIZE_NOTE, TEXT, unit=MUTED)
+        c.text(x + text_x, y + 32, cell.sub, SIZE_NOTE, MUTED)
 
 
 def render_rank_page(

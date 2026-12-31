@@ -140,18 +140,11 @@ def sub(luck: data.Luck) -> str:
     return texts.LUCK_WINS.format(tries=_count(luck.tries), wins=_count(luck.wins))
 
 
-def cell(luck: data.Luck) -> tuple[str, str]:
-    """시상대 밑의 좁은 칸에 적는 값과 성공 횟수, 그리고 칸을 넘는 카드에서 대신 쓰는 `상위` 를 뺀 글.
-
-    양 끝의 값은 `상위` 를 빼면 뜻이 흐려지고 횟수까지는 들어가지 않아 늘 값만 적는다.
-    """
-    value = label(luck)
-    if value in (texts.LUCK_BEST, texts.LUCK_WORST):
-        return value, ""
-    wins = texts.LUCK_WINS_SHORT.format(
+def cell(luck: data.Luck) -> str:
+    """시상대 밑의 좁은 칸에서 값 아래에 적는 성공 횟수."""
+    return texts.LUCK_WINS_SHORT.format(
         tries=_count(luck.tries), wins=_count(luck.wins)
     )
-    return f"{value} · {wins}", f"{value.removeprefix('상위 ')} · {wins}"
 
 
 def behind(ahead: int, other: int) -> str:

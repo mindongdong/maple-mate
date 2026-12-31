@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from maple_mate.bot.canvas import ACCENT, PAD, WIDTH, Canvas
-from maple_mate.bot.rank_card import RankCell, draw_rank_cells, render_rank_page
+from maple_mate.bot.rank_card import (
+    RankCell,
+    cell_row,
+    draw_rank_cells,
+    render_rank_page,
+)
 from maple_mate.compare.data import Luck
 from maple_mate.compare.fields import luck
 
@@ -91,27 +96,31 @@ def test_picture_is_optional_and_marks_keep_the_height():
 
 
 @pytest.mark.parametrize(
-    ("people", "shown"),
+    ("people", "values"),
     [
-        ([(8, 7), (9, 6)], ["상위 8% · 3/7", "상위 9% · 3/6"]),
-        # 한 칸이라도 넘치면 모두 `상위` 를 뺀다
-        ([(8, 7), (99, 1000)], ["8% · 3/7", "99% · 500/999+"]),
-        # 양 끝의 값은 늘 같은 글이고 다른 칸의 꼴을 바꾸지 않는다
-        ([(8, 7), (100, 128)], ["상위 8% · 3/7", "상위 99% 초과"]),
-        ([(0, 999), (99, 1000)], ["상위 1% 미만", "99% · 500/999+"]),
+        ([(8, 7), (9, 6)], ["상위 8%", "상위 9%"]),
+        ([(8, 7), (42, 128)], ["상위 8%", "상위 42%"]),
+        ([(8, 7), (99, 1000)], ["상위 8%", "상위 99%"]),
+        ([(0, 999), (100, 128)], ["상위 1% 미만", "상위 99% 초과"]),
     ],
 )
-def test_luck_is_written_one_way_on_a_card(monkeypatch, people, shown):
-    """강화 운의 값은 꼴과 글자 크기가 칸마다 같고, 넘치면 말줄임표 대신 짧은 글을 쓴다(#354)."""
-    drawn = texts(monkeypatch)
-    cells = []
-    for rank, (top, tries) in enumerate(people, 4):
-        value, shorter = luck.cell(Luck(100 - top, tries, tries // 2))
-        cells.append(RankCell(rank, "캐릭", "별명", value, shorter=shorter))
-    spots = [(i * _NARROW, 0) for i in range(len(cells))]
-    draw_rank_cells(Canvas(500, 80), cells, spots, _NARROW)
-    size = {value: size for value, _, _, size, _ in drawn if "%" in value}
-    assert list(size) == shown and len(set(size.values())) == 1
+def test_luck_is_written_one_way_on_a_card(monkeypatch, people, values):
+    """강화 운은 순위와 횟수가 몇이든 `상위 N%` 와 그 아래의 횟수다(#377)."""
+    boxes, drawn = text_boxes(monkeypatch), texts(monkeypatch)
+    got = [Luck(100 - top, tries, tries) for top, tries in people]
+    cells = [
+        RankCell(rank, "캐릭", f"별명{rank}", luck.label(one), sub=luck.cell(one))
+        for rank, one in enumerate(got, 4)
+    ]
+    high = cell_row(cells)
+    spots = [(i * _NARROW, high / 2) for i in range(len(cells))]
+    draw_rank_cells(Canvas(500, high), cells, spots, _NARROW)
+    at = {value: y for value, _, y, *_ in drawn}
+    box = {value: found for value, found, _ in boxes}
+    for i, (value, one) in enumerate(zip(values, got, strict=True)):
+        count = luck.cell(one)
+        assert at[f"별명{i + 4}"] + 18 <= at[value] <= at[count] - 18
+        assert box[count][3] <= high * 2 and box[count][2] <= (i + 1) * _NARROW * 2
 
 
 def _listed(top: int, tries: int, owner: str = "별명", **kwargs) -> RankCell:

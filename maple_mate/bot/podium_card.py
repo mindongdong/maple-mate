@@ -31,7 +31,7 @@ from .canvas import (
     span,
 )
 from .card_parts import both_names, moving, name_row, name_tag, same_size, title_row
-from .rank_card import CELL_ROW, RankCell, draw_rank_cells
+from .rank_card import RankCell, cell_row, draw_rank_cells
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
 _FLOOR = 462  # 세 명부터의 바닥선
@@ -135,9 +135,9 @@ def _podium(
         for i, stand in enumerate(stands)
     ]
     bottom = _FLOOR + 56 + name_row(Canvas(1, 1), stands)
-    rows = -(-len(cells) // 3)
+    rows, high = -(-len(cells) // 3), cell_row(cells)
     lights = ((WIDTH / 2, 130, 330, 0.2), (WIDTH / 2, 20, 520, 0.08))
-    c = Canvas(WIDTH, bottom + (rows * CELL_ROW + 10 if rows else 0), lights)
+    c = Canvas(WIDTH, bottom + (rows * high + 10 if rows else 0), lights)
     for stand, spot in zip(stands, spots, strict=True):
         metal, shine = METAL.get(stand.rank, NEUTRAL), _SHINE.get(stand.rank, 0.2)
         c.stage(spot.x, column, spot.top, _FLOOR, metal, shine)
@@ -163,7 +163,7 @@ def _podium(
     for i in range(rows):
         row = cells[i * 3 : i * 3 + 3]  # 모자란 줄은 가운데로 모은다
         x = (WIDTH - len(row) * width) / 2
-        y = bottom + i * CELL_ROW + CELL_ROW / 2
+        y = bottom + i * high + high / 2
         places += [(x + j * width, y) for j in range(len(row))]
     draw_rank_cells(c, cells, places, width)
     return c, spots

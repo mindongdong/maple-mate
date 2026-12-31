@@ -96,14 +96,14 @@ async def draw(
     behind: Callable[[Any, Any], str],
     lead: Callable[[cast.Place, cast.Place], tuple[str, str]],
     sub: Callable[[Any], str] | None = None,
-    cell: Callable[[Any], tuple[str, str]] | None = None,
+    cell: Callable[[Any], str] | None = None,
     count: int = 0,
 ) -> bytes:
     """stands 를 왼쪽부터 단상에, cells 를 그 밑에 세운다. 어느 분야든 이 카드를 쓴다.
 
     label 은 값을 적는 법이다. 셋이 서면 1위가 아닌 사람의 단상에 behind(1위 값, 이 사람 값)를, 둘이 서면
     가운데에 lead(앞선 사람, 다른 사람)의 (차이, 앞선 이름에 이어 적을 말)를 놓는다. sub 는 차이 대신 모두의
-    단상에 적는 글, cell 은 `draw_cells` 에 넘기는 것, count 는 제목 옆의 인원수다.
+    단상에 적는 글, cell 은 밑의 칸에서 값 아래에 적는 글, count 는 제목 옆의 인원수다.
     """
     nexon = ctx.deps.nexon
     walks, faces = await asyncio.gather(
@@ -116,7 +116,7 @@ async def draw(
                 for p in stands
             )
         ),
-        draw_cells(ctx, values, cells, label, cell),
+        draw_cells(ctx, values, cells, label, sub=cell),
     )
     first = min(stands, key=lambda place: place.rank)
 
@@ -162,7 +162,6 @@ async def draw_cells(
     values: Mapping[Player, Any],
     places: Sequence[cast.Place],
     label: Callable[[Any], str],
-    cell: Callable[[Any], tuple[str, str]] | None = None,
     sub: Callable[[Any], str] | None = None,
 ) -> list[RankCell]:
     """순위 얼굴 칸에 넣을 사람들. cell 은 좁은 칸에만 다르게 적을 글과 그것이 넘칠 때의 짧은 글,
@@ -180,15 +179,13 @@ async def draw_cells(
     cells = []
     for place, face in zip(places, faces, strict=True):
         got = values[place.player]
-        value, shorter = cell(got) if cell else (label(got), "")
         cells.append(
             RankCell(
                 place.rank,
                 place.player.nickname,
                 place.player.owner,
-                value,
+                label(got),
                 face,
-                shorter=shorter,
                 sub=sub(got) if sub else "",
             )
         )

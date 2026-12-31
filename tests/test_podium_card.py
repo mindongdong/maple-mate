@@ -17,7 +17,7 @@ from maple_mate.bot.canvas import (
     Canvas,
 )
 from maple_mate.bot.podium_card import Stand, render_podium
-from maple_mate.bot.rank_card import CELL_ROW, RankCell
+from maple_mate.bot.rank_card import RankCell, cell_row
 
 from .card_helpers import opened, text_boxes, texts, tinted
 
@@ -181,7 +181,7 @@ def test_cells_sit_below_and_gather_in_the_middle(monkeypatch, count, rows):
     bare = opened(_podium(*_three())).height / 2
     cells = [RankCell(4 + i, f"칸{i}", "", "2억") for i in range(count)]
     image = opened(_podium(*_three(), cells=cells))
-    assert image.height / 2 == bare + (rows * CELL_ROW + 10 if rows else 0)
+    assert image.height / 2 == bare + (rows * cell_row(cells) + 10 if rows else 0)
     at = {value: (x, y) for value, x, y, *_ in drawn}
     assert len({at[f"칸{i}"][1] for i in range(count)}) == rows
     assert all(at[f"칸{i}"][1] > at["별명가"][1] for i in range(count))

@@ -21,6 +21,7 @@ from maple_mate.leaderboard.service import (
     snapshot_cutoff,
     yesterday_kst,
 )
+from maple_mate.news.service import to_entry
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 
 pytestmark = pytest.mark.usefixtures("challengers_enabled")
@@ -688,19 +689,39 @@ def test_sample_dates_calendar_anchor_within_window_and_ends_at_ref(days):
     dates = service.sample_dates(ref, days)
     assert dates == sorted(set(dates))  # 오름차순·중복 없음
     assert dates[-1] == ref  # 기준일은 항상 포함(최신 스냅샷)
-    assert dates[0] >= ref - timedelta(days=days - 1)  # 창 안
-    anchored = dates[:-1] if ref.toordinal() % step else dates
+    assert dates[0] == ref - timedelta(days=days - 1)  # 기간의 첫날도 항상(#377)
+    anchored = dates[1:-1]
     assert all(d.toordinal() % step == 0 for d in anchored)  # 달력 앵커
     gaps = [(b - a).days for a, b in zip(anchored, anchored[1:])]
     assert all(g == step for g in gaps)
 
 
+@pytest.mark.parametrize("day", range(3))
+def test_sample_dates_have_both_ends_whatever_the_day(day):
+    """달력에 고정한 날이 첫날과 어긋나는 사흘 모두. 첫날이 빠지면 오른 만큼이 적게 나온다(#377)."""
+    ref = date(2026, 10, 5) + timedelta(days=day)
+    dates = service.sample_dates(ref, 30)
+    assert (dates[0], dates[-1]) == (ref - timedelta(days=29), ref)
+
+
 def test_sample_dates_anchor_stable_when_ref_moves():
     # 기준일이 하루 밀려도 앵커 날짜는 그대로 — 어제 받은 날짜를 오늘도 재사용(콜 재사용 보장).
-    a = set(service.sample_dates(date(2026, 10, 5), 30)[:-1])
-    b = set(service.sample_dates(date(2026, 10, 6), 30)[:-1])
+    a = set(service.sample_dates(date(2026, 10, 5), 30)[1:-1])
+    b = set(service.sample_dates(date(2026, 10, 6), 30)[1:-1])
     overlap = a & b
     assert len(overlap) >= len(a) - 1  # 창 밖으로 빠지는 최대 1개 외에는 공통
+
+
+def test_the_same_gain_has_one_number_on_every_screen():
+    """`/비교` 의 값(`to_entry`)과 내 설정의 값(`append_live_point`)이 같다. 한쪽만 반올림하면 0.40 과 0.41 이다(#377)."""
+    basic = {"character_level": 290, "character_exp_rate": "45.234"}
+    now = to_entry(basic).progress
+    today = date(2026, 10, 6)
+    [(_, live)] = service.append_live_point(
+        {"가": []}, {"oc1": "가"}, {"oc1": (290, 45.234)}, today
+    )["가"]
+    assert now == live
+    assert f"{now - service.progress(290, 4.732):.2f}" == "0.41"
 
 
 async def test_history_progress_queries_only_given_sample_dates():
