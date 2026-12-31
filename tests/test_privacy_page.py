@@ -387,8 +387,30 @@ def test_the_site_has_no_cookies_or_analytics():
     code = "\n".join(path.read_text(encoding="utf-8") for path in files)
     code += (_SITE / "package.json").read_text(encoding="utf-8")
     assert not re.search(r"cookie|analytics|gtag|next/script|<script|<iframe", code)
-    outside = {*re.findall(r"@import url\('https://([^/']+)", code)}
-    assert outside == {"cdn.jsdelivr.net"} and "jsDelivr" in _section("site")
+    (outside,) = re.findall(r"@import url\('(https:[^']+)", code)
+    font = re.match(
+        r"https://cdn\.jsdelivr\.net/gh/orioncactus/pretendard@v\d+\.\d+\.\d+/", outside
+    )
+    assert font and "jsDelivr" in _section("site")
+    # 브라우저에는 그 버전의 글꼴만 바깥에서 받게 한다
+    config = (_SITE / "next.config.mjs").read_text(encoding="utf-8")
+    assert re.findall(r"https?://[^\s'`]+", config) == [font[0]]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Content-Security-Policy",
+        "X-Frame-Options",
+        "X-Content-Type-Options",
+        "Referrer-Policy",
+        "Permissions-Policy",
+    ],
+)
+def test_every_page_has_the_security_headers(header):
+    config = (_SITE / "next.config.mjs").read_text(encoding="utf-8")
+    assert f"key: '{header}'" in config
+    assert "source: '/:path*', headers: SECURITY_HEADERS" in config
 
 
 def test_blanks_for_the_owner_do_not_show():

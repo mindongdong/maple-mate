@@ -1,4 +1,4 @@
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css');
 @import './tokens.css';
 
 /* 머리, 메뉴, 목차, 바닥은 Nextra 의 것이다. 여기서는 폭만 맞추고 색은 layout.tsx 의 Head 가 정한다. */
