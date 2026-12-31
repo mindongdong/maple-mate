@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       restart: ${{ steps.watch.outputs.restart }}
+      bot_error: ${{ steps.watch.outputs.bot_error }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -48,7 +49,8 @@ jobs:
           path: .watch
           key: watch-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # 15분째 답이 없으면 한 번 다시 켠다 (#157). main에 쓰는 권한은 그때만 도는 이 잡에만 있다
+  # 15분째 나쁘면 다시 켤지 정한다 (#157). Railway가 실패를 남겼거나 봇이 오류로 답할 때만 켠다.
+  # main에 쓰는 권한은 그때만 도는 이 잡에만 있다
   restart:
     needs: watch
     if: ${{ !cancelled() && needs.watch.outputs.restart == 'true' }}
@@ -67,4 +69,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           OPS_ENVIRONMENT: adequate-eagerness / production
           OPS_AUTO_RESTORE: ${{ vars.OPS_AUTO_RESTORE }}
+          OPS_BOT_ERROR: ${{ needs.watch.outputs.bot_error }}
           OPS_DISCORD_WEBHOOK: ${{ secrets.OPS_DISCORD_WEBHOOK }}

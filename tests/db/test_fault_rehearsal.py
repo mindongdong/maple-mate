@@ -305,7 +305,7 @@ def test_rejected_app_key(stage):
     assert health["nexon"]["state"] == "rejected"
     stage.told("**문제 발생**\n- 넥슨: 앱 키 거절")
     # 봇이 스스로 알리는 고장이다. 다시 켜거나 배포를 되돌리지 않는다
-    assert (stage.watch(), deploy_guard.watch(stage.health_url)) == ("", "")
+    assert (stage.watch(), deploy_guard.watch(stage.health_url)[0]) == ("", "")
     assert incident.look(stage.health_url) == {"nexon": "rejected"}
     assert fetch(stage.url, "SELECT key_invalid_at FROM user_profile") == [(None,)] * 2
 
@@ -326,7 +326,7 @@ def test_wrong_app_key_from_the_start(stage):
     assert (asked.public, asked.private.text) == ([], texts.COMPARE_UNAVAILABLE)
     assert stage.sees("degraded")["nexon"]["state"] == "rejected"
     stage.told("**문제 발생**\n- 넥슨: 앱 키 거절")
-    assert (stage.watch(), deploy_guard.watch(stage.health_url)) == ("", "")
+    assert (stage.watch(), deploy_guard.watch(stage.health_url)[0]) == ("", "")
 
     stage.kill()
     stage.exit_code()
@@ -350,7 +350,7 @@ def test_db_refuses(stage):
     assert stage.sees("down")["db"] == "error"
     stage.told("**문제 발생**\n- DB: 조회 실패")
     assert stage.watch() == "**문제 발생**\n- DB: 조회 실패"
-    assert deploy_guard.watch(stage.health_url) == ""
+    assert deploy_guard.watch(stage.health_url)[0] == ""
     assert incident.look(stage.health_url)["db"] == "error"
     stage.outage()
 

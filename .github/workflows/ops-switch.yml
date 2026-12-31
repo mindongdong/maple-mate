@@ -29,6 +29,10 @@ concurrency:
 jobs:
   switch:
     if: github.repository == 'mindongdong/maple-mate'
+    # 이 환경은 main만 쓸 수 있게 만든다 (docs/STATE.md#비밀을-두는-곳). 만들기 전에는 저장소 비밀을 읽는다
+    environment:
+      name: ops
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

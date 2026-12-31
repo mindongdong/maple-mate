@@ -18,11 +18,11 @@
 | 봇 토큰 | `DISCORD_BOT_TOKEN` | 디스코드 개발자 포털의 Bot에서 다시 발급한다. 옛 토큰은 바로 죽고, 새 토큰으로 배포할 때까지 봇이 꺼진다 | `/health`의 `discord`가 `ok` |
 | 넥슨 앱 키 | `NEXON_APP_KEY` | 넥슨 Open API에서 새 키를 발급하고 옛 키를 없앤다 | 서버에서 `/비교`의 `전투력`을 연 뒤 `/health`의 `nexon.state`가 `ok`. 새 키가 서비스 단계인지 본다. 개발 단계면 `NEXON_THROTTLE`을 비운다 |
 | 운영자 토큰 | `OPERATOR_TOKEN` | 임의의 긴 문자열 | 아래 [운영자 토큰 확인](#운영자-토큰-확인) |
-| 스위치 토큰 | `SWITCH_TOKEN`과 Actions 비밀 `OPS_SWITCH_TOKEN` | 임의의 긴 문자열. 두 곳에 같은 값을 넣는다. 이 토큰으로는 기능을 끄고 켜는 것만 된다 | [운영자 토큰 확인](#운영자-토큰-확인)과 같은 방법으로 옛 토큰을 `/ops/switches`에 보내면 401 |
+| 스위치 토큰 | `SWITCH_TOKEN`과 [환경 `ops`](STATE.md#비밀을-두는-곳)의 비밀 `OPS_SWITCH_TOKEN` | 임의의 긴 문자열. 두 곳에 같은 값을 넣는다. 이 토큰으로는 기능을 끄고 켜는 것만 된다 | [운영자 토큰 확인](#운영자-토큰-확인)과 같은 방법으로 옛 토큰을 `/ops/switches`에 보내면 401 |
 | DB 비밀번호 | `DATABASE_URL` | Railway의 Postgres 서비스에서 비밀번호를 다시 만든다. 변수가 참조가 아니라 직접 넣은 값이면 새 주소로 바꾼다 | `/health`의 `db`가 `ok`. 옛 주소로는 접속되지 않는다. `db-backup`을 한 번 돌려 백업도 되는지 본다 |
 | 백업 저장소 키 | `db-backup`의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 저장소 `backup-bucket`의 Credentials 탭에서 다시 만든다. 변수는 참조라 그대로 두고 `db-backup`을 다시 배포한다. 이 키로 백업 전체를 읽을 수 있으므로, 샜으면 아래 [암호화 키](#암호화-키)도 함께 샜는지 본다 | `db-backup`을 한 번 돌려 `백업 완료`가 나온다([확인](db-backup.md#확인)) |
 | 장애 채널 웹후크 | Actions 비밀 `OPS_DISCORD_WEBHOOK` | 디스코드 채널 편집의 연동에서 옛 웹후크를 지우고 새로 만든다. Railway 프로젝트의 Webhooks에 넣은 주소도 함께 바꾼다. 봇은 다시 배포하지 않는다 | GitHub Actions의 `Watch`를 `시험 글 보내기`로 실행하면 장애 채널에 한 줄이 온다 |
-| 공지 채널 웹후크 | Actions 비밀 `OPS_NOTICE_WEBHOOK` | 디스코드 채널 편집의 연동에서 옛 웹후크를 지우고 새로 만든다. 봇은 다시 배포하지 않는다 | 다음 공지 때 확인된다. 옛 주소로는 올라가지 않는다 |
+| 공지 채널 웹후크 | [환경 `ops`](STATE.md#비밀을-두는-곳)의 비밀 `OPS_NOTICE_WEBHOOK` | 디스코드 채널 편집의 연동에서 옛 웹후크를 지우고 새로 만든다. 봇은 다시 배포하지 않는다 | 다음 공지 때 확인된다. 옛 주소로는 올라가지 않는다 |
 | 문의 레포 토큰 | `CS_GITHUB_TOKEN` | GitHub의 Settings → Developer settings에서 옛 토큰을 지우고, 비공개 문의 레포 하나만 여는 세분화 토큰을 만든다. 권한은 Issues 읽기·쓰기만. 이 토큰으로 문의 글을 모두 읽을 수 있다 | 문의 채널에서 문의를 하나 보내면 비공개 레포에 이슈가 생긴다 |
 | 암호화 키 | `FERNET_MASTER_KEY` | 새 Fernet 키 | 아래 [암호화 키](#암호화-키) |
 

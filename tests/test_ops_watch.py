@@ -263,6 +263,16 @@ def test_restart_needs_three_in_a_row_and_a_told_recovery_starts_over(restarts):
     assert restarts(GONE, GONE, GONE) == [False, False, True]
 
 
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [(GONE, False), ((503, ""), False), ((504, ""), False), ((500, ""), True)],
+)
+def test_the_restart_is_told_who_answered(world, restarts, answer, error):
+    """502, 503, 504는 답하지 않는 봇 대신 Railway의 입구도 보낸다."""
+    assert restarts(answer, answer, answer)[-1]
+    assert ("bot_error=true" in world.output.read_text()) is error
+
+
 def test_answering_bot_is_never_restarted(restarts):
     """DB나 디스코드가 끊긴 봇은 다시 켜도 낫지 않는다."""
     assert not any(restarts(*[(200, DB_DOWN)] * 5))
@@ -326,7 +336,10 @@ def test_only_the_restart_job_can_write_to_main():
     restart = FLOW["jobs"]["restart"]
     assert restart["permissions"] == {"contents": "write", "deployments": "read"}
     assert "needs.watch.outputs.restart == 'true'" in restart["if"]
-    assert JOB["outputs"] == {"restart": "${{ steps.watch.outputs.restart }}"}
+    for name in ("restart", "bot_error"):
+        assert JOB["outputs"][name] == f"${{{{ steps.watch.outputs.{name} }}}}"
+    given = restart["steps"][1]["env"]["OPS_BOT_ERROR"]
+    assert given == "${{ needs.watch.outputs.bot_error }}"
     assert restart["steps"][0]["with"]["ref"] == "main"
     assert "OPS_HEALTH_URL" not in json.dumps(restart)
 

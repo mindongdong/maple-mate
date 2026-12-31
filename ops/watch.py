@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -24,7 +25,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 TRIES, WAIT, TIMEOUT = 3, 30.0, 10.0
-# 이만큼 이어서 답이 없으면 봇을 다시 켠다(ops/deploy_guard.py, #157). 5분마다 도니 15분쯤이다.
+# 이만큼 이어서 답이 없으면 다시 켤지 정한다(ops/deploy_guard.py, #157). 5분마다 도니 15분쯤이다.
 RESTART_AT = 3
 GOOD_IN_A_ROW = 2  # 잠깐 답한 것을 복구로 보지 않는다
 NAMES = {
@@ -47,6 +48,8 @@ HEADERS = {
     "Content-Type": "application/json",
     "User-Agent": "DiscordBot (https://github.com/mindongdong/maple-mate, 1)",
 }
+# Railway의 입구가 답하지 않는 봇 대신 보내는 코드. 봇도 503을 쓰지만 준비되기 전뿐이다(api/health.py)
+GATEWAY = ("502", "503", "504")
 TEST = "시험 글이에요. 장애 알림이 이 채널로 와요"
 
 
@@ -73,6 +76,12 @@ def look(url: str) -> dict[str, str | None]:
     except Exception:
         # 연결 실패, 시간 초과, 모르는 본문. 오류 글에는 주소가 있을 수 있다
         return {"response": "응답 없음"}
+
+
+def bot_error(problem: str) -> bool:
+    """봇이 스스로 오류로 답했는지. 답이 없거나 입구가 대신 답한 것은 까닭을 알 수 없어 넣지 않는다."""
+    code = re.fullmatch(r"응답 코드 (5\d\d)", problem)
+    return bool(code) and code[1] not in GATEWAY
 
 
 def check(url: str) -> dict[str, str | None]:
@@ -169,6 +178,8 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
             output.write("changed=true\n")
             if silent == RESTART_AT and found["response"]:
                 output.write("restart=true\n")
+                if bot_error(found["response"]):
+                    output.write("bot_error=true\n")
     return 1 if failed and not before.get("muted") else 0
 
 

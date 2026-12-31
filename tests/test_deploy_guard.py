@@ -29,7 +29,8 @@ OK = {
     "errors": "ok",
     "ops_channel": "ok",
 }
-CRASHED = (502, "Application failed to respond")
+CRASHED = (502, "Application failed to respond")  # 봇이 꺼져 Railway의 입구가 답했다
+BROKEN = (500, "Internal Server Error")  # 봇이 스스로 답했다
 NOW = datetime.now(UTC).replace(microsecond=0)
 REVISION = "maple_mate/alembic/versions/abc_add.py"
 FINE = {"told": [], "turning": {}, "silent": 0}  # `Watch` 가 정상으로 본 상태
@@ -143,9 +144,13 @@ class _World:
         assert "127.0.0.1" not in printed and "token" not in printed
         return "".join(self.texts[before:])
 
-    def fail(self, sha: str, code: int = 0, **env: str) -> str:
+    def gave_up(self) -> None:
+        """Railway가 마지막 배포를 실패로 남긴다."""
+        self.records[-1][1].append(("failure", NOW + timedelta(minutes=5)))
+
+    def fail(self, sha: str, code: int = 0, answer=BROKEN, **env: str) -> str:
         """나쁜 배포. check가 고르면 restore까지 돌린다."""
-        self.health = [CRASHED]
+        self.health = [answer]
         self.output.write_text("")
         text = self.run("check", code, OPS_SHA=sha, **env)
         if picked := re.fullmatch(r"previous=(\w+)\n", self.output.read_text()):
@@ -195,7 +200,7 @@ def test_bad_deploy_puts_the_previous_content_on_top_of_main(world):
     bad = _code_only(world)
     text = world.fail(bad)
     assert text == (
-        f"**배포 뒤 문제 발생**\n- `{bad[:7]}` 봇: 응답 코드 502\n"
+        f"**배포 뒤 문제 발생**\n- `{bad[:7]}` 봇: 응답 코드 500\n"
         f"- `{world.good[:7]}`로 되돌리는 중"
     )
     assert world.files("main") == world.files(world.good)
@@ -243,7 +248,12 @@ def test_what_is_left_still_runs_on_the_restored_main(world, tmp_path):
         got = subprocess.run(
             [sys.executable, "-S", "-c", RUN.format(module), *args],
             cwd=there,
-            env=world.env | {"PATH": os.environ["PATH"], "OPS_SHA": restored},
+            env=world.env
+            | {
+                "PATH": os.environ["PATH"],
+                "OPS_SHA": restored,
+                "OPS_BOT_ERROR": "true",
+            },
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -255,7 +265,7 @@ def test_what_is_left_still_runs_on_the_restored_main(world, tmp_path):
     run("deploy_guard", "check")
     run("deploy_guard", "restart")
     assert world.texts[before:] == [
-        "**문제 발생**\n- 봇: 응답 코드 502",
+        "**문제 발생**\n- 봇: 응답 코드 500",
         f"**복구됨**\n- 배포 `{restored[:7]}`",
         "**봇이 15분째 답하지 않음**\n- 다시 켜는 중",
     ]
@@ -438,15 +448,100 @@ def test_without_secrets_nothing_happens(world, command):
 # ── 나쁜 배포 ───────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    ("answer", "problem"),
-    [(CRASHED, "봇: 응답 코드 502"), ((200, "<html>"), "봇: 응답 없음")],
-)
-def test_three_bad_looks_in_a_row_are_a_bad_deploy(world, answer, problem):
+def test_three_errors_in_a_row_are_a_bad_deploy(world):
     bad = _code_only(world)
-    world.health = [(200, OK), answer, answer, (200, OK), answer, answer, answer]
-    assert problem in world.run("check", OPS_SHA=bad)
-    assert world.asked == 7
+    looks = [(200, OK), BROKEN, BROKEN, (200, OK), CRASHED, BROKEN, BROKEN, BROKEN]
+    world.health = looks
+    text = world.run("check", OPS_SHA=bad)
+    assert "봇: 응답 코드 500" in text and "로 되돌리는 중" in text
+    assert world.asked == len(looks)
+
+
+SILENT = [
+    (CRASHED, "봇: 응답 코드 502"),
+    ((504, ""), "봇: 응답 코드 504"),
+    ((200, "<html>"), "봇: 응답 없음"),
+    ((404, ""), "봇: 응답 코드 404"),
+]
+
+
+@pytest.mark.parametrize(("answer", "problem"), SILENT)
+def test_silence_alone_is_only_told(world, answer, problem):
+    """까닭이 새 코드인지 알 수 없다."""
+    bad = _code_only(world)
+    text = world.fail(bad, answer=answer)
+    assert problem in text and "되돌리지 않음: 답이 없는 것만으로는" in text
+    assert (world.head, world.asked) == (bad, deploy_guard.LOOKS)
+
+
+@pytest.mark.parametrize(("answer", "problem"), SILENT)
+def test_silence_after_railway_gave_up_is_a_bad_deploy(world, answer, problem):
+    bad = _code_only(world)
+    world.gave_up()
+    text = world.fail(bad, answer=answer)
+    assert problem in text and f"`{world.good[:7]}`로 되돌리는 중" in text
+    assert world.files("main") == world.files(world.good)
+
+
+def test_failure_that_comes_while_watching_counts(world, monkeypatch):
+    bad = _code_only(world)
+    look, seen = deploy_guard.look, []
+
+    def later(url):
+        seen.append(url)
+        if len(seen) == 10:
+            world.gave_up()
+        return look(url)
+
+    monkeypatch.setattr(deploy_guard, "look", later)
+    assert "로 되돌리는 중" in world.fail(bad, answer=CRASHED)
+    assert len(seen) == 10
+
+
+def test_failure_that_comes_after_the_bot_is_back_does_not_count(world, monkeypatch):
+    bad = _code_only(world)
+    world.health = [*[CRASHED] * 3, (200, OK)]
+    look = deploy_guard.look
+
+    def later(url):
+        if world.asked == deploy_guard.LOOKS - 1:
+            world.gave_up()
+        return look(url)
+
+    monkeypatch.setattr(deploy_guard, "look", later)
+    assert "답이 없는 것만으로는" in world.run("check", OPS_SHA=bad)
+
+
+def test_failure_of_another_deploy_or_before_it_came_up_does_not_count(world):
+    world.records[0][1].append(("failure", NOW - timedelta(hours=1)))
+    bad = world.deployed(world.merge({"maple_mate/bot.py": "2"}), 0)
+    world.records[-1][1].append(("failure", NOW - timedelta(minutes=5)))
+    assert "답이 없는 것만으로는" in world.fail(bad, answer=CRASHED)
+    assert world.head == bad
+
+
+def test_bot_that_answers_again_is_told_but_not_restored(world):
+    """Railway의 기록이 실패여도 봇이 답하면 되돌리지 않는다."""
+    bad = _code_only(world)
+    world.health = [*[CRASHED] * 3, (200, OK)]
+    text = world.run("check", OPS_SHA=bad)
+    assert "되돌리지 않음: 답이 없는 것만으로는" in text
+    assert "봇: 응답 코드 502 (지금은 답해요)" in text
+    world.health = [*[CRASHED] * 18, BROKEN, BROKEN]  # 오류는 두 번뿐이다
+    text = world.run("check", OPS_SHA=bad)
+    assert "되돌리지 않음: 답이 없는 것만으로는" in text and "지금은" not in text
+    world.gave_up()
+    world.health = [(200, OK)]
+    assert world.run("check", OPS_SHA=bad) == ""
+    assert world.head == bad
+
+
+def test_unreadable_record_is_not_a_failure(world):
+    bad = _code_only(world)
+    world.gave_up()
+    unreachable = {"GITHUB_API_URL": "http://127.0.0.1:9"}
+    text = world.fail(bad, answer=CRASHED, **unreachable)
+    assert "답이 없는 것만으로는" in text and world.head == bad
 
 
 @pytest.mark.parametrize(
@@ -477,7 +572,18 @@ def test_restored_deploy_that_is_fine_is_told(world):
 # ── 다시 켜기 ───────────────────────────────────────────────────────
 
 
-def test_silent_bot_gets_an_empty_commit_once_a_day(world):
+def test_silence_alone_does_not_restart(world):
+    assert "다시 켜지 않음: 답이 없는 것만으로는" in world.run("restart")
+    assert world.head == world.good
+
+
+def test_bot_that_answers_with_errors_is_restarted(world):
+    assert world.run("restart", OPS_BOT_ERROR="true").endswith("다시 켜는 중")
+    assert world.head != world.good
+
+
+def test_bot_railway_gave_up_on_gets_an_empty_commit_once_a_day(world):
+    world.gave_up()
     assert world.run("restart").endswith("다시 켜는 중")
     first = world.deployed(world.head, 0)
     assert first != world.good and world.files(first) == world.files(world.good)
@@ -487,6 +593,21 @@ def test_silent_bot_gets_an_empty_commit_once_a_day(world):
     assert world.head == first
 
 
+def test_old_failure_or_one_of_another_deploy_does_not_restart(world):
+    """같은 버전이라도 지금 떠 있는 배포가 방금 남긴 실패만 근거다."""
+    world.records[-1][1].append(("failure", NOW - timedelta(hours=20)))
+    assert "답이 없는 것만으로는" in world.run("restart")
+    world.records[-1][1].append(("failure", NOW - timedelta(minutes=20)))
+    world.deployed(world.good, 1)  # 그 뒤에 같은 버전을 다시 배포했다
+    world.records[0][1].append(("failure", NOW - timedelta(minutes=10)))
+    assert "답이 없는 것만으로는" in world.run("restart")
+    world.deployed(world.good, 0.1, state="failure")  # 뜨지 못한 배포
+    assert "답이 없는 것만으로는" in world.run("restart")
+    assert world.head == world.good
+    world.records[1][1].append(("failure", NOW - timedelta(minutes=20)))
+    assert world.run("restart").endswith("다시 켜는 중")
+
+
 def test_version_that_never_came_up_is_not_deployed_again(world):
     head = world.deployed(world.merge({"maple_mate/bot.py": "2"}), 0, state="failure")
     assert "main과 마지막에 뜬 버전이 달라요" in world.run("restart")
@@ -494,6 +615,7 @@ def test_version_that_never_came_up_is_not_deployed_again(world):
 
 
 def test_restart_is_only_told_when_switched_off(world):
+    world.gave_up()
     assert "자동 복구가 꺼져 있어요" in world.run("restart", OPS_AUTO_RESTORE="")
     assert world.head == world.good
 
