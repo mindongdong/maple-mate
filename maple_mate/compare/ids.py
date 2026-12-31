@@ -143,11 +143,20 @@ def read_graph(values: list[str]) -> tuple[Realm | None, int, int, bool] | None:
 
 
 def stamp(values: list[str], at: datetime) -> list[str]:
-    """`gear` 의 값 뒤에 소식이 올라온 시각(초)을 붙인다. 이미 있으면 그대로다.
+    """`gear` 의 값 뒤에 소식이 올라온 시각(초)을 붙인다. 이미 있으면 그대로다. at = 누른 메시지가 올라온 시각.
 
     `다시 시도` 는 소식이 아니라 본인만 보는 답에 달려, 담지 않으면 며칠 지난 소식이 방금 것이 된다.
+    소식은 누른 메시지보다 뒤일 수 없다. 적힌 시각이 더 뒤면 메시지의 시각으로 고친다.
     """
-    return values if len(values) != 4 else [*values, _base36(ceil(at.timestamp()))]
+    second = ceil(at.timestamp())
+    match values:
+        case [_, _, _, _]:
+            return [*values, _base36(second)]
+        case [*rest, late] if (
+            len(rest) == 4 and _SECOND.fullmatch(late) and int(late, 36) > second
+        ):
+            return [*rest, _base36(second)]
+    return values
 
 
 def read_gear(values: list[str]) -> tuple[Realm, int, str, str, datetime] | None:

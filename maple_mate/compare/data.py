@@ -289,6 +289,8 @@ async def refresh(
             return known
         value = await _fetch(deps, player, kind, background)
         got = Got(value, datetime.now(KST))
+        if _locks.get(whose) is not lock:  # 받는 동안 `forget` 했다
+            return got
         if _is_failure(got):
             _failed[kind, whose] = got
         else:
@@ -307,6 +309,13 @@ def _keep(kind: str, whose: str | int, got: Got) -> None:
     """앞선 실패는 지운다 — 나중에 이 값이 `since` 보다 낡으면 그 실패가 답이 된다."""
     _values[kind, whose] = got
     _failed.pop((kind, whose), None)
+
+
+def forget(user_id: int) -> None:
+    """키를 지우거나 바꿨을 때. 앞 키로 읽은 강화 운을 잊는다. 지금 받고 있는 값도 남지 않는다."""
+    for kept in (_values, _failed):
+        kept.pop(("luck", user_id), None)
+    _locks.pop(user_id, None)
 
 
 def forget_old() -> None:
@@ -355,8 +364,7 @@ async def _fetch(
         except NexonAPIError as exc:
             if exc.error_class is ErrorClass.DATA_NOT_READY:
                 return Missing.NOT_UPDATED
-            # `fetch_each` 는 넥슨이 모르는 ocid 를 닉네임으로 다시 찾아 저장된 것을 바꾼다. 그 사이 남이 그
-            # 이름을 가져갔으면 남의 캐릭터가 되므로, 사람이 부른 조회에서만 한다.
+            # `fetch_each` 는 넥슨이 모르는 ocid 를 다시 찾아 저장된 것을 바꾼다. 사람이 부른 조회에서만 한다.
             if background and exc.error_class in _UNKNOWN_OCID:
                 return Missing.UNAVAILABLE
             raise
@@ -368,6 +376,7 @@ async def _fetch(
             [outcome] = await fetch_each(
                 targets=[player],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="비교",
                 fetch=fetch,

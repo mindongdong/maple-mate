@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import io
 import time
 import traceback
@@ -175,6 +176,31 @@ async def test_errors_never_carry_the_key(personal):
         assert key not in "".join(traceback.format_exception(exc.value))
 
 
+@pytest.mark.parametrize(
+    "name", ["bad fake_personal_key", "openapi 5", "", None, 5, ["OPENAPI00005"]]
+)
+async def test_only_a_nexon_code_is_kept_as_the_name(name):
+    def refused(request: httpx.Request) -> httpx.Response:
+        return _error_response(400, name, "x")
+
+    async with _client(refused, max_retry=0) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client._request("maplestory/v1/id", api_key="fake_personal_key")
+    assert exc.value.code is None and str(exc.value) == "[400] None: x"
+    assert exc.value.error_class is ErrorClass.UNKNOWN
+
+
+async def test_a_nexon_code_is_read_with_spaces_and_small_letters():
+    def refused(request: httpx.Request) -> httpx.Response:
+        return _error_response(400, " openapi00005 ", "x")
+
+    async with _client(refused, max_retry=0) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.get_ocid("a")
+    assert exc.value.code == "OPENAPI00005"
+    assert exc.value.error_class is ErrorClass.AUTH_INVALID
+
+
 def _image(fmt: str = "PNG", size: tuple[int, int] = (1, 1)) -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size).save(out, fmt)
@@ -206,7 +232,7 @@ async def test_kept_icons_do_not_pile_up(monkeypatch):
 
     async with _client(handler) as client:
         for name in "abcbca":  # c 가 오면 가장 먼저 받은 a 를 버린다
-            await client.fetch_image(f"https://x/{name}")
+            await client.fetch_image(f"https://x.nexon.com/{name}")
     assert asked == ["/a", "/b", "/c", "/a"]
 
 
@@ -216,11 +242,11 @@ async def test_fetch_image_failure_raises_timeout_class():
 
     async with _client(handler, max_retry=1) as client:
         with pytest.raises(NexonAPIError) as exc:
-            await client.fetch_image("https://x/icon")
+            await client.fetch_image("https://x.nexon.com/icon")
     assert exc.value.error_class is ErrorClass.TIMEOUT
 
 
-@pytest.mark.parametrize("fmt", ["PNG", "GIF", "JPEG", "WEBP"])
+@pytest.mark.parametrize("fmt", ["PNG", "GIF", "WEBP"])
 async def test_fetch_image_accepts_supported_formats(fmt):
     data = _image(fmt, (300, 300))
 
@@ -228,7 +254,7 @@ async def test_fetch_image_accepts_supported_formats(fmt):
         return httpx.Response(200, content=data, headers={"content-type": "image/x"})
 
     async with _client(handler) as client:
-        assert await client.fetch_image("https://x/icon") == data
+        assert await client.fetch_image("https://x.nexon.com/icon") == data
 
 
 async def test_fetch_image_uses_its_own_connection():
@@ -250,6 +276,7 @@ async def test_fetch_image_uses_its_own_connection():
         pytest.param(b"\x89PNG-bytes", {}, id="깨진 파일"),
         pytest.param(_image()[:20], {}, id="잘린 헤더"),
         pytest.param(_image("BMP"), {}, id="지원하지 않는 형식"),
+        pytest.param(_image("JPEG"), {}, id="쓰지 않는 형식"),
         pytest.param(_image(size=(1001, 1)), {}, id="넓은 그림"),
         pytest.param(_image(size=(1, 1001)), {}, id="긴 그림"),
         pytest.param(_image() + bytes(client_mod.IMAGE_MAX_BYTES), {}, id="큰 용량"),
@@ -273,10 +300,34 @@ async def test_fetch_image_rejects_unsafe_image_without_retry_or_cache(
     async with _client(handler) as client:
         for _ in range(2):
             with pytest.raises(NexonAPIError) as exc:
-                await client.fetch_image("https://x/icon", cache=cache)
+                await client.fetch_image("https://x.nexon.com/icon", cache=cache)
             assert exc.value.code == "IMAGE_FETCH"
             assert exc.value.error_class is ErrorClass.TIMEOUT
     assert calls["n"] == 2  # 부를 때마다 한 번씩 — 재시도도 캐시도 없다
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://open.api.nexon.com/a",
+        "https://img.example/a",
+        "https://nexon.com.example/a",
+        "https://notnexon.com/a",
+        "https://xn--a.nexon.com/a",
+        "https://open.api.nexon.com@img.example/a",
+        "https://127.0.0.1/a",
+        "https://[",
+        "",
+    ],
+)
+async def test_pictures_come_only_from_nexon(url):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("열지 않는다")
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.fetch_image(url)
+    assert exc.value.code == "IMAGE_FETCH"
 
 
 async def test_fetch_image_stops_reading_an_endless_body():
@@ -294,7 +345,7 @@ async def test_fetch_image_stops_reading_an_endless_body():
 
     async with _client(handler) as client:
         with pytest.raises(NexonAPIError):
-            await client.fetch_image("https://x/icon")
+            await client.fetch_image("https://x.nexon.com/icon")
     assert sent["bytes"] <= client_mod.IMAGE_MAX_BYTES + 65536
 
 
@@ -335,6 +386,29 @@ async def test_same_key_calls_keep_bucket_interval():
     app = sorted(times["app_key"])
     assert len(app) == 2
     assert all(b - a >= 0.05 - 0.02 for a, b in zip(app, app[1:]))
+
+
+async def test_a_long_line_of_the_app_key_ends_like_a_slow_nexon(monkeypatch):
+    """줄 끝에서 오래 기다려야 하면 부르지 않는다. 개인 키의 줄과 `/health` 의 상태는 그대로다."""
+    monkeypatch.setattr(client_mod, "APP_KEY_WAIT_MAX", 0.1)
+    times: dict[str, list[float]] = {}
+    client = NexonClient(
+        "app_key",
+        throttle=0.05,
+        personal_throttle=0.05,
+        transport=httpx.MockTransport(_bucket_probe_handler(times)),
+    )
+    async with client:
+        got = await asyncio.gather(
+            *(client.get_ocid(str(i)) for i in range(6)), return_exceptions=True
+        )
+        late = [exc for exc in got if isinstance(exc, NexonAPIError)]
+        assert {exc.error_class for exc in late} == {ErrorClass.TIMEOUT}
+        assert len(times["app_key"]) == 4 and len(late) == 2
+        assert client.app_key_result[0] == "ok"
+        assert await client.get_ocid("다시") == "x"  # 줄이 빠지면 다시 부른다
+        await asyncio.gather(*(client.character_list("pk") for _ in range(6)))
+    assert len(times["pk"]) == 6
 
 
 async def test_app_key_not_blocked_by_personal_key_burst():
@@ -567,9 +641,11 @@ async def test_fetch_image_rejects_non_image_body_and_does_not_cache():
 
     async with _client(handler) as client:
         with pytest.raises(NexonAPIError):
-            await client.fetch_image("https://x/icon")  # 비이미지 → 실패
+            await client.fetch_image("https://x.nexon.com/icon")  # 비이미지 → 실패
         with pytest.raises(NexonAPIError):
-            await client.fetch_image("https://x/icon")  # 캐시 오염 없음 → 다시 네트워크
+            await client.fetch_image(
+                "https://x.nexon.com/icon"
+            )  # 캐시 오염 없음 → 다시 네트워크
     assert calls["n"] == 2
 
 
@@ -610,3 +686,119 @@ async def test_scheduler_character_state_4xx_raises():
         with pytest.raises(NexonAPIError) as exc:
             await client.scheduler_character_state("k", "oc1")
     assert exc.value.error_class is ErrorClass.INVALID_ID
+
+
+# ── 읽을 수 없는 응답 ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html>", b"", b"[1]", b'"x"', b"null", b"\xff", b"[" * 100_000],
+    ids=["HTML", "빈 글", "목록", "글자", "null", "깨진 글자", "깊은 겹침"],
+)
+async def test_an_answer_that_is_not_an_object_is_a_nexon_error(body):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, content=body)
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.character_basic("oc1")
+        assert client.app_key_result[0] == "unavailable"
+    assert exc.value.error_class is ErrorClass.NEXON_API and len(calls) == 1
+
+
+@pytest.mark.parametrize("wrong", ["글자", 3, {"a": 1}, ["글자"], [None]])
+async def test_a_list_of_the_wrong_kind_is_a_nexon_error(wrong):
+    names = ("event_notice", "notice", "update_notice", "account_list", "cube_history")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=dict.fromkeys(names, wrong) | {"ocid": wrong})
+
+    async with _client(handler, personal_throttle=0) as client:
+        for ask in (
+            client.notice_event,
+            client.notice,
+            client.notice_update,
+            lambda: client.character_list("key"),
+            lambda: client.cube_history("key", "2026-12-01"),
+            *([] if wrong == "글자" else [lambda: client.get_ocid("닉")]),
+        ):
+            with pytest.raises(NexonAPIError):
+                await ask()
+
+
+async def test_a_missing_list_is_empty():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"notice": None})
+
+    async with _client(handler) as client:
+        assert await client.notice() == [] == await client.notice_update()
+
+
+@pytest.mark.parametrize("status", [200, 500])
+@pytest.mark.parametrize("packed", [False, True], ids=["그대로", "압축"])
+async def test_a_huge_answer_is_not_read_to_the_end(monkeypatch, status, packed):
+    monkeypatch.setattr(client_mod, "RESPONSE_MAX_BYTES", 200_000)
+    body = b'{"a": "' + b"0" * 3_000_000 + b'"}'
+    if packed:
+        body = gzip.compress(body)
+    read = {"bytes": 0}
+
+    async def stream():
+        for start in range(0, len(body), 1000):
+            read["bytes"] += len(body[start : start + 1000])
+            yield body[start : start + 1000]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = {"content-encoding": "gzip"} if packed else {}
+        return httpx.Response(status, content=stream(), headers=headers)
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.character_basic("oc1")
+    assert read["bytes"] < len(body) and len(str(exc.value)) < 200
+
+
+async def test_a_long_error_is_cut():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="가" * 5000)
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError) as exc:
+            await client.get_ocid("닉")
+    assert len(exc.value.message) == client_mod.ERROR_MESSAGE_MAX
+
+
+async def test_a_broken_compression_is_a_nexon_error():
+    async def stream():
+        yield b"not gzip"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = {"content-encoding": "gzip"}
+        return httpx.Response(200, content=stream(), headers=headers)
+
+    async with _client(handler) as client:
+        with pytest.raises(NexonAPIError):
+            await client.get_ocid("닉")
+
+
+async def test_a_history_that_never_ends_is_an_error(monkeypatch):
+    """덜 받은 하루를 다 받은 것으로 저장하지 않는다. 한도까지는 모두 받는다."""
+    monkeypatch.setattr(client_mod, "HISTORY_PAGES_MAX", 3)
+    state = {"pages": 0, "last": 3}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        state["pages"] += 1
+        cursor = "next" if state["pages"] < state["last"] else None
+        body = {"starforce_history": [{"n": state["pages"]}], "next_cursor": cursor}
+        return httpx.Response(200, json=body)
+
+    async with _client(handler, personal_throttle=0) as client:
+        assert len(await client.starforce_history("key", "2026-12-01")) == 3
+        state |= {"pages": 0, "last": 99}
+        with pytest.raises(NexonAPIError):
+            await client.starforce_history("key", "2026-12-01")
+    assert state["pages"] == 3

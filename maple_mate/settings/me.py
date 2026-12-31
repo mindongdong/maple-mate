@@ -22,6 +22,7 @@ from ..bot import cooldowns, status, texts
 from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
+from ..compare import data as compare_data
 from ..compare import limits
 from ..dependencies import Deps
 from ..mychar.commands import handle_my_exp, handle_my_spec
@@ -55,6 +56,7 @@ from ..onboarding.start import (
     _show,
     _switch,
     _too_soon,
+    _wait,
     start_button,
 )
 from ..onboarding.welcome import TUTORIAL_URL
@@ -103,7 +105,7 @@ _PICTURE_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
 _LEVEL_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
 _POWER_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SPEC_PER)
 # 넥슨을 부르는 버튼은 비교 화면과 같은 유저별·서버별 한도를 함께 쓴다(#142).
-_MY_LIMIT, _GUILD_LIMIT = limits._ACTIONS
+_MY_LIMIT, *_MORE_LIMITS = limits._ACTIONS
 
 # 유저 → (받기 시작한 시각, 캐릭터 그림). 칸을 오가거나 메뉴를 고를 때 넥슨을 다시 부르지 않는다.
 _looks: dict[int, tuple[float, dict]] = {}
@@ -334,9 +336,10 @@ async def _show_characters(deps: Deps, interaction: discord.Interaction) -> None
 async def _open_characters(deps: Deps, interaction: discord.Interaction) -> None:
     me = interaction.user.id
     mine = await service.get_characters(deps.session_factory, me)
-    if any(c.ocid not in _my_looks(me) for c in mine) and await _too_soon(
-        interaction, _PICTURE_COOLDOWN, CHARACTER_ID, _MY_LIMIT, _GUILD_LIMIT
-    ):
+    limit = [cooldowns.DRAWS]
+    if any(c.ocid not in _my_looks(me) for c in mine):  # 넥슨에서 받는다
+        limit = [_PICTURE_COOLDOWN, _MY_LIMIT, *_MORE_LIMITS]
+    if await _too_soon(interaction, limit[0], CHARACTER_ID, *limit[1:]):
         return
     await _loading(interaction)
     await _show_characters(deps, interaction)
@@ -344,7 +347,7 @@ async def _open_characters(deps: Deps, interaction: discord.Interaction) -> None
 
 async def _picked_too_often(interaction: discord.Interaction) -> bool:
     """고를 때마다 그림이 없는 캐릭터를 넥슨에 다시 묻는다. 너무 잦으면 저장하기 전에 안내하고 True."""
-    return await _too_soon(interaction, _MY_LIMIT, CHARACTER_ID, _GUILD_LIMIT)
+    return await _too_soon(interaction, _MY_LIMIT, CHARACTER_ID, *_MORE_LIMITS)
 
 
 async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> None:
@@ -392,15 +395,20 @@ async def _compare_mine(
             await interaction.response.defer()
             return
         retry_after = cooldowns.first_wait(
-            interaction, cooldown, _MY_LIMIT, _GUILD_LIMIT
+            interaction, cooldown, _MY_LIMIT, *_MORE_LIMITS
         )
         if retry_after is None:
-            await handler(deps, interaction)
-            return
-    view = _screen(cooldowns.cooldown_embed(retry_after), [_button(texts.RETRY, again)])
-    await interaction.response.send_message(
-        embed=view["embed"], view=view["view"], ephemeral=True
-    )
+            try:
+                await handler(deps, interaction)
+                return
+            except cooldowns.TooSoon as exc:  # 그림의 줄이 길다
+                retry_after = exc.retry_after
+    wait = _wait(retry_after, again)
+    wait = {"embed": wait["embed"], "view": wait["view"], "ephemeral": True}
+    if interaction.response.is_done():
+        await interaction.followup.send(**wait)
+    else:
+        await interaction.response.send_message(**wait)
 
 
 async def _my_level(deps: Deps, interaction: discord.Interaction) -> None:
@@ -655,6 +663,7 @@ async def _delete(deps: Deps, interaction: discord.Interaction) -> None:
     me = interaction.user.id
     await service.delete_user(deps.session_factory, deps.cipher, me)
     fetch.forget(me)
+    compare_data.forget(me)
     _looks.pop(me, None)
     screen = _screen(status.empty(texts.ME_DELETED), [start_button()])
     if in_bot_dm(interaction):  # 스케줄러의 시작 화면으로 돌아간다

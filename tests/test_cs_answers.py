@@ -103,11 +103,12 @@ async def test_more_offers_the_dialog_again(repo):
     assert button.custom_id == intake.OPEN_ID
 
 
-@pytest.mark.parametrize("error", ["blocked", "network"])
+@pytest.mark.parametrize("error", ["blocked", "network", "unknown"])
 async def test_blocked_dm_is_marked_and_not_tried_again(repo, caplog, error):
     response = SimpleNamespace(status=403, reason="Forbidden")
     blocked = discord.Forbidden(response, {"code": 50007, "message": "x"})
-    bot = Bot(blocked if error == "blocked" else OSError("x"))
+    errors = {"blocked": blocked, "network": OSError("x"), "unknown": KeyError("x")}
+    bot = Bot(errors[error])
     issue = _waiting(repo, "compare")
     await _run(bot)
     assert table.FAILED in repo.labels(1) and issue["state"] == "open"
@@ -129,6 +130,25 @@ async def test_nothing_is_sent_twice_when_github_refuses(repo):
     repo.readonly = False
     await _run(bot)
     assert len(bot.sent) == 1
+
+
+async def test_one_refused_inquiry_does_not_stop_the_others(repo, monkeypatch):
+    for _ in range(3):
+        _waiting(repo, "compare")
+    change = github.change
+
+    async def refuse_second(cs, number, labels, **kwargs):
+        if number == 2:
+            raise github.Refused("응답 코드 422")
+        await change(cs, number, labels, **kwargs)
+
+    monkeypatch.setattr(github, "change", refuse_second)
+    bot = Bot()
+    with pytest.raises(github.Refused):
+        await _run(bot)
+    assert len(bot.sent) == 2
+    assert table.DONE in repo.labels(1) and table.DONE in repo.labels(3)
+    assert table.WAITING in repo.labels(2)
 
 
 async def test_issue_without_an_owner_line_is_left_for_the_owner(repo):

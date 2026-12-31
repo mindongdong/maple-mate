@@ -281,12 +281,17 @@ def moment_body(
     *,
     x: float = MOMENT_CX,
     foot: int | None = None,
+    among: Sequence[Image.Image | None] = (),
 ) -> None:
-    """왼쪽의 전신. up 만큼 바닥에서 뜬다. 걸어 들어올 때는 장마다의 x 와 발의 자리(원본 y)를 넘긴다."""
+    """왼쪽의 전신. up 만큼 바닥에서 뜬다. 걸어 들어올 때는 장마다의 x 와 발의 자리(원본 y)를 넘긴다.
+
+    움직이는 카드는 among 에 그 사람의 모든 장을 넘긴다(`Canvas.character`).
+    """
     if image is not None:
         image = fade_sides(image, _HALF)
     floor = _MOMENT_FLOOR - up
-    c.character(image, x, floor, zoom=3.5, half=_HALF, height=78, bottom=foot)
+    place = {"zoom": 3.5, "half": _HALF, "height": 78, "bottom": foot}
+    c.character(image, x, floor, **place, among=among)
 
 
 def hop_once(
@@ -308,7 +313,8 @@ def hop_once(
     for i in range(len(_HOPS)) if motion else [len(_HOPS) - 1]:
         c = Canvas(WIDTH, MOMENT_HEIGHT)
         c.image.paste(base.image)
-        moment_body(c, jumping if _HOPS[i] else standing, _HOPS[i])
+        body = jumping if _HOPS[i] else standing
+        moment_body(c, body, _HOPS[i], among=(standing, jumping))
         if paint:
             paint(c, i)
         frames.append(c.image)

@@ -168,6 +168,15 @@ async def test_quick_second_submit_waits(server, repo):
     assert len(repo.issues) == 1
 
 
+async def test_another_server_counts_as_the_same_person(server, repo):
+    await _submit(server)
+    click = _click(server, intake.SUBMIT_ID)
+    click.guild_id = None  # 답 DM 의 `문의하기`
+    click.data["components"] = [{"component": {"value": "또"}}]
+    await intake.handle_component(click)
+    assert len(repo.issues) == 1
+
+
 # ── 받지 못함 ───────────────────────────────────────────────────────────────
 
 

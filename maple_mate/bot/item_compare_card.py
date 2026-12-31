@@ -40,6 +40,7 @@ _STALE_ROW = 34  # 마지막 값 표시가 오른쪽 끝에 서면 `잠재`·`�
 _ROW = 98
 _BODY_X, _BODY_ZOOM, _BODY_HALF = 80, 1.5, 42  # 몸 중심, 배율, 남길 좌우(원본 px)
 _NAME_X, _NAME_WIDTH = 148, 164
+_NAME_STEP = 25  # 두 줄로 나눈 아이템 이름의 줄 사이
 _ICON_X, ICON = 320, 72
 _TEXT_X, _TEXT_WIDTH = 404, 352
 _STAR_WIDTH, _GRADE_WIDTH = 64, 108  # 등급이 줄마다 같은 자리에서 시작한다
@@ -148,12 +149,13 @@ def _draw_body(c: Canvas, image: bytes | None, y: float) -> None:
 
 
 def _draw_name(c: Canvas, person: Wearer, item_name: str, middle: float) -> None:
-    """서버 별명과 그 아래 아이템 이름."""
-    y = middle - 17 if item_name else middle
-    draw_owner(c, person, _NAME_X, y, _NAME_WIDTH)
-    if item_name:
-        shown = _short_name(c, item_name)
-        c.text(_NAME_X, middle + 18, shown, SIZE_TITLE, MUTED, anchor="lm")
+    """서버 별명과 그 아래 아이템 이름. 이름이 한 줄에 들어가지 않으면 두 줄이다."""
+    lines = two_lines(c, item_name, _NAME_WIDTH) if item_name else []
+    owner_y, first = ((0, 0), (-17, 18), (-26, 5))[len(lines)]
+    draw_owner(c, person, _NAME_X, middle + owner_y, _NAME_WIDTH)
+    for i, line in enumerate(lines):
+        y = middle + first + i * _NAME_STEP
+        c.text(_NAME_X, y, line, SIZE_TITLE, MUTED, anchor="lm")
 
 
 def draw_owner(c: Canvas, person: Wearer, x: float, y: float, room: float) -> None:
@@ -169,15 +171,17 @@ def draw_owner(c: Canvas, person: Wearer, x: float, y: float, room: float) -> No
         c.text(x, y + 2, me, SIZE_BODY, MUTED, anchor="lm")
 
 
-def _short_name(c: Canvas, name: str) -> str:
-    """앞 낱말부터 들어가는 만큼. 뺀 낱말이 있으면 끝에 말줄임표."""
-    words = c.printable(name).split()
-    for count in range(len(words), 0, -1):
-        kept = " ".join(words[:count]).rstrip(" :·-")
-        text = kept + ("…" if count < len(words) else "")
-        if c.width(text, SIZE_TITLE, False) <= _NAME_WIDTH:
-            return text
-    return c.fit(name, SIZE_TITLE, False, _NAME_WIDTH)
+def two_lines(c: Canvas, name: str, room: int) -> list[str]:
+    """아이템의 전체 이름을 낱말 단위로 두 줄까지. 앞의 세트 이름과 뒤의 종류가 모두 보인다. 넘치면 말줄임표."""
+    words, first = c.printable(name).split(), ""
+    while words:
+        longer = f"{first} {words[0]}".strip()
+        if first and c.width(longer, SIZE_TITLE, False) > room:
+            break
+        first = longer
+        words.pop(0)
+    lines = [first, " ".join(words)] if words else [first]
+    return [c.fit(line, SIZE_TITLE, False, room) for line in lines]
 
 
 def draw_icon(

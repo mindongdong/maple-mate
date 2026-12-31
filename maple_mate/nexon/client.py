@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -28,6 +30,9 @@ KST = timezone(timedelta(hours=9))
 # 환경변수로 노출하지 않는다(ADR-0004). 앱 키 간격은 생성자 `throttle`(NEXON_THROTTLE).
 PERSONAL_KEY_THROTTLE = 0.2
 
+# 앱 키의 줄에서 이만큼(초) 넘게 기다려야 하면 부르지 않는다. 화면은 20초까지만 기다리므로 더 늦은 답은 쓸 곳이 없다.
+APP_KEY_WAIT_MAX = 30.0
+
 # 이만큼(초) 쓰지 않은 키의 간격은 잊는다.
 BUCKET_IDLE = 60.0
 
@@ -43,9 +48,17 @@ SPEC_CACHE_MAX = 100
 # 여는 이미지의 상한. 캐릭터 그림이 300×300, 약 15KB 다(ADR-0030).
 IMAGE_MAX_BYTES = 1_000_000
 IMAGE_MAX_SIDE = 1000  # 한 변(px)
-IMAGE_FORMATS = ("PNG", "GIF", "JPEG", "WEBP")
+# 봇이 여는 캐릭터 그림과 장비 아이콘의 형식. 캐릭터 그림은 PNG 고 아이콘도 배경이 투명하다.
+IMAGE_FORMATS = ("PNG", "GIF", "WEBP")
 IMAGE_CACHE_MAX = 500  # 기억하는 아이콘 수. 넘으면 먼저 받은 것부터 버린다
 
+# API 응답(압축을 푼 뒤)의 상한. 가장 큰 장비 응답이 약 0.5MB 다.
+RESPONSE_MAX_BYTES = 10_000_000
+ERROR_MESSAGE_MAX = 500  # 오류에 남기는 글자 수
+HISTORY_PAGES_MAX = 50  # 하루 이력의 쪽 수. 한 쪽이 1,000건이다
+
+# 넥슨 오류의 이름
+_CODE = re.compile(r"OPENAPI[0-9]{5}")
 
 # 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
 # 답한 오류는 ok, 그 밖은 unavailable.
@@ -60,36 +73,83 @@ _APP_KEY_STATES = {
 
 
 def _app_key_state(exc: Exception) -> str:
-    if not isinstance(exc, NexonAPIError):  # 200인데 JSON이 아님
+    if not isinstance(exc, NexonAPIError):
         return "unavailable"
     if exc.code in _MAINTENANCE_CODES:
         return "maintenance"
     return _APP_KEY_STATES.get(exc.error_class, "unavailable")
 
 
+class _LineTooLong(NexonAPIError):
+    """우리 줄이 길어 부르지 않았다. 부른 쪽에는 넥슨이 늦을 때와 같다."""
+
+    def __init__(self) -> None:
+        super().__init__("BUSY", "호출이 밀림", error_class=ErrorClass.TIMEOUT)
+
+
 class _ThrottleBucket:
     """키 1개의 스로틀 상태. lock 으로 같은 키 호출만 직렬화한다(타 키 비차단)."""
 
-    __slots__ = ("lock", "next_allowed")
+    __slots__ = ("lock", "next_allowed", "waiting")
 
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
+        self.waiting = 0
         self.next_allowed = 0.0  # time.monotonic() 기준 다음 호출 허용 시각
 
 
-def _extract_error(response: httpx.Response) -> tuple[str | None, str | None]:
-    """넥슨 표준 에러 바디 { "error": { name, message } } 에서 (code, message) 추출."""
+def _bad_response(reason: str, status: int = 200) -> NexonAPIError:
+    """받았지만 읽을 수 없는 응답. 다시 불러도 같아 재시도하지 않는다."""
+    return NexonAPIError(
+        "BAD_RESPONSE", reason, http_status=status, error_class=ErrorClass.NEXON_API
+    )
+
+
+def _parse(body: bytes) -> dict:
+    """성공 응답의 본문. JSON 객체가 아니면(점검 HTML 등) NexonAPIError."""
     try:
-        body = response.json()
-    except ValueError:  # JSON 아님(점검 HTML 등) → 원문 텍스트로 폴백
-        log.debug(
-            "non-JSON error body (%s): %s", response.status_code, response.text[:200]
-        )
-        return None, response.text
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        raise _bad_response("JSON 이 아닌 응답") from None
+    if not isinstance(data, dict):
+        raise _bad_response("객체가 아닌 응답")
+    return data
+
+
+def _rows(data: dict, name: str) -> list[dict]:
+    """응답의 목록. null 이거나 없으면 빈 목록이고, 다른 형이면 NexonAPIError."""
+    rows = data.get(name)
+    if rows is None:
+        return []
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise _bad_response(f"목록이 아닌 {name}")
+    return rows
+
+
+def _name_of(data: dict, name: str) -> str:
+    """응답의 식별자."""
+    value = data.get(name)
+    if not isinstance(value, str) or not value:
+        raise _bad_response(f"글자가 아닌 {name}")
+    return value
+
+
+def _extract_error(status: int, raw: bytes) -> tuple[str | None, str | None]:
+    """넥슨 표준 에러 바디 { "error": { name, message } } 에서 (code, message) 추출.
+
+    code 는 로그와 error_log 에 그대로 남으므로 `OPENAPI00005` 꼴이 아니면 None 으로 버린다.
+    """
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):  # JSON 아님(점검 HTML 등) → 원문으로 폴백
+        text = raw.decode("utf-8", "replace")
+        log.debug("non-JSON error body (%s): %s", status, text[:200])
+        return None, text
     if isinstance(body, dict):
         err = body.get("error")
         if isinstance(err, dict):
-            return err.get("name"), err.get("message")
+            code = str(err.get("name")).strip().upper()
+            return code if _CODE.fullmatch(code) else None, err.get("message")
     return None, str(body)
 
 
@@ -98,6 +158,17 @@ def _bad_image(reason: str) -> NexonAPIError:
     return NexonAPIError(
         "IMAGE_FETCH", reason, http_status=200, error_class=ErrorClass.TIMEOUT
     )
+
+
+def _check_image_url(url: str) -> None:
+    """넥슨의 주소인지. 그림 주소는 넥슨의 응답에서 오지만, 다른 곳을 가리키면 열지 않는다."""
+    try:
+        parsed = httpx.URL(url)
+        host = parsed.host
+    except (httpx.InvalidURL, TypeError, ValueError) as exc:
+        raise _bad_image("읽을 수 없는 주소") from exc
+    if parsed.scheme != "https" or not host.endswith(".nexon.com"):
+        raise _bad_image("넥슨 밖의 주소")
 
 
 def _check_image(data: bytes) -> None:
@@ -170,12 +241,18 @@ class NexonClient:
         if bucket is None:
             self._forget_idle_buckets()
             bucket = self._buckets[api_key] = _ThrottleBucket()
-        async with bucket.lock:
-            now = time.monotonic()
-            wait = bucket.next_allowed - now
-            if wait > 0:
-                await asyncio.sleep(wait)
-            bucket.next_allowed = time.monotonic() + interval
+        if api_key is None and bucket.waiting * interval > APP_KEY_WAIT_MAX:
+            raise _LineTooLong
+        bucket.waiting += 1
+        try:
+            async with bucket.lock:
+                now = time.monotonic()
+                wait = bucket.next_allowed - now
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                bucket.next_allowed = time.monotonic() + interval
+        finally:
+            bucket.waiting -= 1
 
     def _forget_idle_buckets(self) -> None:
         old = time.monotonic() - BUCKET_IDLE
@@ -189,6 +266,8 @@ class NexonClient:
         """GET 호출. 스로틀 + 재시도. 비정상 응답은 NexonAPIError 로 raise."""
         try:
             data = await self._send(path, api_key, params)
+        except _LineTooLong:  # 넥슨의 상태가 아니다
+            raise
         except Exception as exc:
             if api_key is None:
                 self.app_key_result = (_app_key_state(exc), datetime.now(KST))
@@ -206,7 +285,9 @@ class NexonClient:
         while True:
             await self._await_throttle(api_key)
             try:
-                response = await self._client.get(path, params=query, headers=headers)
+                status, body = await self._read(path, query, headers)
+            except httpx.DecodingError:
+                raise _bad_response("압축을 풀 수 없는 응답") from None
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 if attempt < self._max_retry:
                     attempt += 1
@@ -220,10 +301,10 @@ class NexonClient:
                     error_class=ErrorClass.TIMEOUT,
                 ) from None
 
-            if response.status_code == 200:
-                return response.json()
+            if status == 200:
+                return _parse(body)
 
-            code, message = _extract_error(response)
+            code, message = _extract_error(status, body)
             error_class = classify(code)
             # rate_limit(429) 는 백오프 후 재시도
             if error_class is ErrorClass.RATE_LIMIT and attempt < self._max_retry:
@@ -240,8 +321,25 @@ class NexonClient:
             # 응답이 키를 되돌려 줘도 로그와 error_log 에 남지 않게 지운다.
             message = str(message or "").replace(api_key or self._app_key, "***")
             raise NexonAPIError(
-                code, message, http_status=response.status_code, error_class=error_class
+                code,
+                message[:ERROR_MESSAGE_MAX],
+                http_status=status,
+                error_class=error_class,
             )
+
+    async def _read(
+        self, path: str, query: dict[str, object], headers: dict[str, str] | None
+    ) -> tuple[int, bytes]:
+        """(상태, 본문). 본문은 상한까지만 받는다."""
+        async with self._client.stream(
+            "GET", path, params=query, headers=headers
+        ) as response:
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > RESPONSE_MAX_BYTES:
+                    raise _bad_response("너무 큰 응답", response.status_code)
+            return response.status_code, bytes(body)
 
     async def fetch_image(
         self, url: str, *, cache: bool = True, max_retry: int | None = None
@@ -250,11 +348,12 @@ class NexonClient:
 
         API 데이터 호출과 달리 스로틀/에러분류 미적용 — 정적 자산이라 단순 GET + 네트워크 재시도.
         실패는 NexonAPIError(TIMEOUT)로 raise (호출자가 잡아 아이콘 없이 렌더).
-        봇이 여는 외부 이미지는 모두 여기를 지난다 — 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
+        봇이 여는 외부 이미지는 모두 여기를 지난다 — 넥슨 밖의 주소, 상한(IMAGE_*)을 넘거나 깨진 것도 실패다.
 
         cache=False: 캐시에 넣지 않는다 — 캐릭터 외형 이미지는 주소가 외형마다 달라 끝없이 늘어난다.
         max_retry: 재시도 횟수(미지정 = 클라이언트 기본). 꾸밈용은 0 으로 빨리 포기한다.
         """
+        _check_image_url(url)
         retries = self._max_retry if max_retry is None else max_retry
         cached = self._image_cache.get(url) if cache else None
         if cached is not None:
@@ -304,7 +403,7 @@ class NexonClient:
     async def get_ocid(self, character_name: str) -> str:
         """닉네임 → ocid (스펙류 공통, 앱 키). 없는 닉이면 NexonAPIError(INVALID_PARAM)."""
         data = await self._request("maplestory/v1/id", character_name=character_name)
-        return data["ocid"]
+        return _name_of(data, "ocid")
 
     async def character_list(self, api_key: str) -> list[dict]:
         """개인 키 계정의 전체 캐릭터(`account_list[].character_list[]` 평탄화, 1콜).
@@ -315,10 +414,8 @@ class NexonClient:
         """
         data = await self._request("maplestory/v1/character/list", api_key=api_key)
         chars: list[dict] = []
-        for account in data.get("account_list") or []:
-            listed = (
-                account.get("character_list") if isinstance(account, dict) else None
-            )
+        for account in _rows(data, "account_list"):
+            listed = account.get("character_list")
             if not isinstance(listed, list):
                 raise NexonAPIError(
                     "CHARACTER_LIST", "캐릭터 목록이 없는 계정", http_status=200
@@ -360,37 +457,21 @@ class NexonClient:
         self, api_key: str, date_iso: str, count: int = 1000
     ) -> list[dict]:
         """개인 키로 그 계정 starforce 이력(해당 KST 1일). next_cursor 누적, null→[]."""
-        records: list[dict] = []
-        cursor: str | None = None
-        while True:
-            if cursor is None:
-                data = await self._request(
-                    "maplestory/v1/history/starforce",
-                    api_key=api_key,
-                    count=count,
-                    date=date_iso,
-                )
-            else:  # cursor 전달 시 date 제외(실측: date 우선·cursor 무시)
-                data = await self._request(
-                    "maplestory/v1/history/starforce",
-                    api_key=api_key,
-                    count=count,
-                    cursor=cursor,
-                )
-            page = data.get("starforce_history")
-            if isinstance(page, list):
-                records.extend(page)
-            cursor = data.get("next_cursor")
-            if not cursor:
-                return records
+        return await self._history(
+            "maplestory/v1/history/starforce",
+            "starforce_history",
+            api_key,
+            date_iso,
+            count,
+        )
 
     async def _history(
         self, path: str, wrapper: str, api_key: str, date_iso: str, count: int
     ) -> list[dict]:
-        """이력류 공통 페치(starforce_history 와 동일 규약). next_cursor 누적, null→[]."""
+        """이력류 공통 페치. next_cursor 누적, null→[]. 쪽이 끝나지 않으면 덜 받은 것을 주지 않고 오류다."""
         records: list[dict] = []
         cursor: str | None = None
-        while True:
+        for _ in range(HISTORY_PAGES_MAX):
             if cursor is None:
                 data = await self._request(
                     path, api_key=api_key, count=count, date=date_iso
@@ -399,12 +480,11 @@ class NexonClient:
                 data = await self._request(
                     path, api_key=api_key, count=count, cursor=cursor
                 )
-            page = data.get(wrapper)
-            if isinstance(page, list):
-                records.extend(page)
+            records.extend(_rows(data, wrapper))
             cursor = data.get("next_cursor")
             if not cursor:
                 return records
+        raise _bad_response("끝나지 않는 이력")
 
     async def cube_history(
         self, api_key: str, date_iso: str, count: int = 1000
@@ -540,7 +620,7 @@ class NexonClient:
             guild_name=name,
             world_name=world,
         )
-        oguild_id = found["oguild_id"]
+        oguild_id = _name_of(found, "oguild_id")
         return await self._cached(
             "maplestory/v1/guild/basic", oguild_id, oguild_id=oguild_id
         )
@@ -571,8 +651,7 @@ class NexonClient:
     async def notice_event(self) -> list[dict]:
         """진행 중 이벤트 공지 목록(`event_notice` 리스트). 없으면 빈 리스트."""
         data = await self._request("maplestory/v1/notice-event")
-        events = data.get("event_notice")
-        return events if isinstance(events, list) else []
+        return _rows(data, "event_notice")
 
     async def notice_event_detail(self, notice_id: int) -> dict:
         """이벤트 상세(`contents` HTML 포함). 본문 배너 이미지 URL 추출에 사용."""
@@ -586,11 +665,9 @@ class NexonClient:
     async def notice(self) -> list[dict]:
         """공지사항 목록(`notice` 리스트, 최신순). 없으면 빈 리스트."""
         data = await self._request("maplestory/v1/notice")
-        items = data.get("notice")
-        return items if isinstance(items, list) else []
+        return _rows(data, "notice")
 
     async def notice_update(self) -> list[dict]:
         """업데이트 공지 목록(`update_notice` 리스트, 최신순). 없으면 빈 리스트."""
         data = await self._request("maplestory/v1/notice-update")
-        items = data.get("update_notice")
-        return items if isinstance(items, list) else []
+        return _rows(data, "update_notice")

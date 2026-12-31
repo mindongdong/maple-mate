@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import date
 
 import discord
 
-from ..bot import status, texts
+from ..bot import drawing, status, texts
 from ..bot.names import safe_name
 from ..bot.solo_card import render_solo
 from ..character.motion import pose_image
@@ -46,7 +45,7 @@ async def draw(
     image = await data.picture(
         pose_image(ctx.deps.nexon, image_url, "A00", "E02"), None
     )
-    return await asyncio.to_thread(
+    return await drawing.draw(
         render_solo,
         player.nickname,
         player.owner,

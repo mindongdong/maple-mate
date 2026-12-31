@@ -55,7 +55,6 @@ _OPEN_COOLDOWNS = {
     tab: cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER) for tab in (None, *TABS)
 }
 
-
 # ── 스케줄러 열기 ───────────────────────────────────────────────────────────
 
 
@@ -76,7 +75,7 @@ async def handle_open(interaction: discord.Interaction, tab: str | None = None) 
     from ..settings.me import open_tab  # 순환 import 회피
 
     again = f"{OPEN_ID}:{tab}" if tab else OPEN_ID
-    if await _too_soon(interaction, _OPEN_COOLDOWNS[tab], again):
+    if await _too_soon(interaction, again, _OPEN_COOLDOWNS[tab], cooldowns.DRAWS):
         return
     in_dm = in_bot_dm(interaction)
     await interaction.response.send_message(
@@ -113,25 +112,25 @@ async def _home(deps: Deps, interaction: discord.Interaction) -> Screen:
     return await home.home(deps, interaction.user.id, bot=interaction.client)
 
 
-async def _change(interaction: discord.Interaction, draw: Draw) -> None:
-    """누른 메시지를 다른 화면으로 바꾼다."""
+async def _change(
+    interaction: discord.Interaction, draw: Draw, *more: cooldowns.ComponentCooldown
+) -> None:
+    """누른 메시지를 다른 화면으로 바꾼다. 너무 자주 누르면 본인에게만 알리고 화면은 그대로 둔다.
+
+    more = 넥슨이나 DM 을 부르는 버튼의 더 긴 간격.
+    """
+    again = interaction.data["custom_id"]
+    if await _too_soon(interaction, again, *more, cooldowns.DRAWS):
+        return
     await interaction.response.defer()
     await _fill(interaction, draw, HOME_ID)
 
 
-async def _handle_refresh(
-    interaction: discord.Interaction, custom_id: str, draw: Draw
-) -> None:
-    """넥슨에서 다시 받는다. 너무 자주 누르면 본인에게만 알리고 화면은 그대로 둔다."""
-    if not await _too_soon(interaction, _REFRESH_COOLDOWN, custom_id):
-        await _change(interaction, draw)
-
-
 async def _too_soon(
-    interaction: discord.Interaction, cooldown: cooldowns.ComponentCooldown, again: str
+    interaction: discord.Interaction, again: str, *limits: cooldowns.ComponentCooldown
 ) -> bool:
     """간격이 지나지 않았으면 본인에게만 알리고 True. again = `다시 시도` 가 누르는 버튼."""
-    retry_after = cooldown.retry_after(interaction)
+    retry_after = cooldowns.first_wait(interaction, *limits)
     if retry_after is None:
         return False
     wait = Screen(cooldowns.cooldown_embed(retry_after), [_retry(again)])
@@ -150,8 +149,7 @@ async def _handle_resume(interaction: discord.Interaction) -> None:
         back = button(texts.SCHEDULER_BACK, HOME_ID)
         return Screen(resume_answer(delivery), [_retry(RESUME_ID), back])
 
-    if not await _too_soon(interaction, RESUME_COOLDOWN, RESUME_ID):
-        await _change(interaction, draw)
+    await _change(interaction, draw, RESUME_COOLDOWN)
 
 
 async def _send_to_dm(
@@ -178,6 +176,10 @@ async def _fill(
         await interaction.edit_original_response(**screen.edit())
     except discord.NotFound:  # 그 사이 본인이 메시지를 지웠다
         log.debug("스케줄러 화면이 지워졌음", exc_info=True)
+    except cooldowns.TooSoon as exc:  # 그림의 줄이 길다
+        wait = Screen(cooldowns.cooldown_embed(exc.retry_after), [_retry(retry_id)])
+        with suppress(discord.HTTPException):
+            await interaction.edit_original_response(**wait.edit())
     except Exception:
         log.exception("스케줄러를 열지 못함")
         screen = Screen(status.error(texts.BROKEN), [_retry(retry_id)])
@@ -204,10 +206,10 @@ async def handle_component(interaction: discord.Interaction) -> None:
     elif custom_id == HOME_ID:
         await _change(interaction, lambda deps: home.home(deps, me, bot=bot))
     elif custom_id == REFRESH_ID:
-        await _handle_refresh(
+        await _change(
             interaction,
-            custom_id,
             lambda deps: home.home(deps, me, fresh=True, bot=bot),
+            _REFRESH_COOLDOWN,
         )
     elif custom_id == CHARACTER_ID:
         values = data.get("values") or []
@@ -215,10 +217,10 @@ async def handle_component(interaction: discord.Interaction) -> None:
         await _change(interaction, lambda deps: detail.detail(deps, me, ocid, bot))
     elif custom_id.startswith(f"{CHARACTER_ID}:"):
         ocid = custom_id.removeprefix(f"{CHARACTER_ID}:")
-        await _handle_refresh(
+        await _change(
             interaction,
-            custom_id,
             lambda deps: detail.detail(deps, me, ocid, bot, fresh=True),
+            _REFRESH_COOLDOWN,
         )
     elif custom_id == ALERT_ID:
         await _change(interaction, lambda deps: home.turn_on_alert(deps, me, bot))

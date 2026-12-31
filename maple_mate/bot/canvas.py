@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import math
+from collections.abc import Sequence
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -38,6 +39,7 @@ SIZE_HERO = PX["size-hero"]
 SIZE_VALUE = PX["size-value"]
 SIZE_MOMENT = PX["size-moment"]
 WIDTH = PX["width"]
+LONGEST = 200  # 그릴지 보는 글자 수. 넥슨이 아주 긴 이름을 줘도 카드가 늦어지지 않는다
 _PILL_PAD = PX["space-2"]  # 알약 안쪽 위아래
 BADGE_ROW = SIZE_NOTE + _PILL_PAD * 2 + PX["space-3"]  # 표시 알약과 그 아래 여백
 
@@ -79,6 +81,15 @@ _FONT_CANDIDATES: tuple[tuple[str, int, str, int], ...] = (
 SCALE = 2
 _BODY_X = 150  # 원본 300×300 에서 캐릭터 몸 중심
 _FACE_Y = 154  # 원본에서 얼굴 중심
+_CHIN = 171  # 원본에서 턱 바로 아래. 머리에 무엇을 써도 얼굴과 턱의 자리는 같다
+_HEAD_HALF = (
+    28  # 머리를 재는 좌우 폭(원본 px). 날개와 양옆으로 퍼진 머리카락을 재지 않는다
+)
+_HEAD_X = 146  # 원본에서 머리 중심. 왼쪽을 보고 있어 몸보다 왼쪽이다
+_FACE_HALF = (
+    32  # 얼굴 칸에 담는 가장 넓은 폭의 절반(원본 px). 더 담으면 얼굴이 작아진다
+)
+_HIGH = 121  # 머리끝(원본 y)이 이보다 위면 머리 장식이 큰 것이다. 여느 캐릭터는 123~132
 
 
 def _load_fonts(size: int) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
@@ -111,6 +122,25 @@ def foot_y(image: Image.Image, half: int) -> int:
     """좌우 half 폭 안에서 캐릭터가 끝나는 y(원본 px). 그 폭이 비었으면 0."""
     box = image.crop((_BODY_X - half, 0, _BODY_X + half, image.height)).getbbox()
     return box[3] if box else 0
+
+
+def _head_top(image: Image.Image) -> int:
+    """머리끝의 y(원본 px). 얼굴에서 위로 끊기지 않고 이어진 데까지라 떠 있는 장식은 재지 않는다."""
+    box = (_BODY_X - _HEAD_HALF, 0, _BODY_X + _HEAD_HALF, _FACE_Y)
+    solid = image.crop(box).getchannel("A").point(lambda v: 255 * (v >= 128))
+    rows = solid.resize((1, _FACE_Y), Image.Resampling.BOX).tobytes()
+    return rows.rfind(0) + 1
+
+
+def _shrink(zoom: float, height: int, tall: int) -> tuple[float, int]:
+    """머리 장식이 큰 캐릭터의 (배율, 남길 키). 발에서 머리끝까지 tall 이 height 를 넘으면 들어갈 만큼 작게 그린다.
+
+    도트가 고르게 정수배로만 줄이고 2/3 밑으로는 줄이지 않는다. 그래도 넘치면 장식의 위를 자른다.
+    """
+    full = smaller = round(zoom * SCALE)
+    while tall > height * full // smaller and smaller - 1 >= full * 2 / 3:
+        smaller -= 1
+    return smaller / SCALE, height * full // smaller
 
 
 def fade_sides(image: Image.Image, half: int) -> Image.Image:
@@ -254,12 +284,12 @@ class Canvas:
     def printable(self, text: str) -> str:
         """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다.
 
-        글꼴에 있어도 그려지는 것이 없는 글자는 빈칸으로 본다.
+        글꼴에 있어도 그려지는 것이 없는 글자는 빈칸으로 본다. LONGEST 자까지만 본다.
         """
         font = self.font(SIZE_NAME, True)
         missing = bytes(font.getmask("\U0010ffff"))
         kept = ""
-        for letter in text:
+        for letter in text[:LONGEST]:
             mask = font.getmask(letter)
             if mask.getbbox() is None:
                 kept += " "
@@ -307,10 +337,13 @@ class Canvas:
         half: int,
         height: int,
         bottom: int | None = None,
+        among: Sequence[Image.Image | None] = (),
     ) -> None:
         """캐릭터를 발이 base_y 에 닿게 세운다. half·height 는 남길 좌우 폭·키(원본 px).
 
-        bottom 은 발 위치(원본 y)를 고정할 때 넘긴다 — 동작 프레임마다 위아래로 흔들리지 않게.
+        머리 장식이 커서 height 를 넘으면 전신을 작게 그린다(`_shrink`). bottom 은 발 위치(원본 y)를 고정할 때
+        넘긴다 — 동작 프레임마다 위아래로 흔들리지 않게. among 은 같은 사람의 다른 장이다. 함께 재서 장마다
+        크기가 같다.
         """
         if image is None:
             self._silhouette(cx, base_y, zoom)
@@ -321,16 +354,25 @@ class Canvas:
             self._silhouette(cx, base_y, zoom)
             return
         foot = box[3] if bottom is None else bottom
+        top = min(_head_top(each) for each in (image, *among) if each is not None)
+        if top < _HIGH:
+            zoom, height = _shrink(zoom, height, foot - top)
         body = body.crop((0, max(box[1], foot - height), body.width, foot))
         self._paste(body, cx, base_y, zoom)
 
     def face(
         self, image: Image.Image | None, x, y, size: int, *, radius=PX["radius-md"]
     ) -> None:
-        """얼굴만 둥근 칸에 담는다. (x, y) 는 왼쪽 위."""
+        """얼굴만 둥근 칸에 담는다. (x, y) 는 왼쪽 위.
+
+        머리 장식이 크면 턱에서 장식 끝까지 담는다. 탈을 쓴 캐릭터는 얼굴 자리만 담으면 무엇인지 알 수 없다.
+        """
         tile = Canvas(size, size, IMG_BG)
         half = 16  # 얼굴 32×32 를 칸에 꽉 채운다
         box = (_BODY_X - half, _FACE_Y - half, _BODY_X + half, _FACE_Y + half)
+        if image is not None and (top := _head_top(image)) < _HIGH:
+            half = min((_CHIN - top + 3) // 2, _FACE_HALF)
+            box = (_HEAD_X - half, _CHIN - half * 2, _HEAD_X + half, _CHIN)
         crop = image.crop(box) if image is not None else None
         if crop is None or crop.getbbox() is None:
             tile._silhouette(size / 2, size * 1.35, size / 52)

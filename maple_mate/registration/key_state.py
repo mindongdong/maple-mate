@@ -59,6 +59,24 @@ async def key_state(session_factory: SessionFactory, user_id: int) -> KeyState:
     return (await key_info(session_factory, user_id)).state
 
 
+async def hold_key(
+    session: AsyncSession, user_id: int, api_key_encrypted: str | None
+) -> bool:
+    """이 유저의 키가 아직 그대로면 True. 그때는 이 트랜잭션이 끝날 때까지 바꾸거나 지우지 못한다.
+
+    개인 키로 받은 것을 적기 직전에 부른다. 키의 등록과 삭제도 프로필부터 잠근다.
+    """
+    held = await session.scalar(
+        select(UserProfile.discord_user_id)
+        .where(
+            UserProfile.discord_user_id == user_id,
+            UserProfile.api_key_encrypted == api_key_encrypted,
+        )
+        .with_for_update(read=True)
+    )
+    return held is not None
+
+
 # ── 죽은 키 ─────────────────────────────────────────────────────────────────
 
 

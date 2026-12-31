@@ -126,7 +126,7 @@ def test_sunday_that_died_while_sending_is_not_sent_again(user_db, monkeypatch):
         title="썬데이", url="", thumbnail_url=None, period_text=""
     )
 
-    async def events(nexon):
+    async def events(nexon, now):
         return [event]
 
     monkeypatch.setattr(scheduler.service, "select_sunday_events", events)
@@ -138,17 +138,18 @@ def test_sunday_that_died_while_sending_is_not_sent_again(user_db, monkeypatch):
 
         async def send(self, **kwargs):
             if sent:
-                raise RuntimeError("보내다 죽었다")
+                raise asyncio.CancelledError  # 보내다 죽었다
             sent.append(self.id)
 
     client = SimpleNamespace(get_channel=_Channel)
 
     async def run(sf):
-        deps = SimpleNamespace(session_factory=sf, nexon=None)
+        deps = SimpleNamespace(session_factory=sf, nexon=None, unmarked_sundays=set())
         job = "sunday", scheduler.run_sunday_job
-        with pytest.raises(RuntimeError):
+        with pytest.raises(asyncio.CancelledError):
             await scheduler._run_once(*job, client, deps)
         assert await scheduler.last_runs(sf) == {}  # 놓친 잡이라 다시 돈다
+        deps.unmarked_sundays.clear()  # 새로 뜬 봇의 메모리
         await scheduler._run_once(*job, client, deps)
 
     bot(user_db, run)

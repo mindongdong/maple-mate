@@ -63,6 +63,8 @@ class Press(Click):
     def __init__(self, server, user: int, post: Post, **kwargs) -> None:
         super().__init__(server, user, CHEER, message_id=post.id, **kwargs)
         self.post = post
+        button = SimpleNamespace(custom_id=CHEER)
+        self.message.components = [SimpleNamespace(children=[button])]
         self.edit_original_response = self._edit
 
     async def original_response(self):
@@ -111,6 +113,15 @@ def town(server):
 
 
 # ── 이름 남기기 ─────────────────────────────────────────────────────────────
+
+
+async def test_only_a_message_with_the_button_takes_names(town):
+    """`/비교` 카드처럼 `축하하기` 가 없는 글은 그대로다."""
+    post = Post("")
+    press = Press(town, 1, post)
+    press.message.components = []
+    await MapleMateBot(deps=town.deps, dev_guild_id=None).on_interaction(press)
+    assert post.content == "" and post.edits == 0 and press.log == []
 
 
 async def test_names_pile_up_and_a_second_press_takes_mine_out(town):
@@ -347,12 +358,14 @@ async def test_a_press_is_counted_as_a_reaction(town):
 async def test_the_card_and_the_buttons_are_not_sent_again(town, monkeypatch):
     """진짜 라이브러리의 요청. 고치는 것은 글뿐이라 첨부, 버튼, 접어 둔 미리보기가 그대로 남는다."""
     calls = []
+    button = {"type": 2, "style": 2, "label": "축하하기", "custom_id": CHEER}
     author = {"id": "9", "username": "메이트", "discriminator": "0", "avatar": None}
     shown = {
         **{"id": "77", "channel_id": "5", "content": BODY, "author": author},
         **{"type": 0, "tts": False, "pinned": False, "mention_everyone": False},
         **{"timestamp": "2027-01-08T00:00:00+00:00", "edited_timestamp": None},
-        **{"attachments": [], "embeds": [], "components": [], "mentions": []},
+        **{"attachments": [], "embeds": [], "mentions": []},
+        "components": [{"type": 1, "components": [button]}],
         **{"mention_roles": [], "flags": 4},
     }
 

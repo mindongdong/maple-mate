@@ -18,6 +18,7 @@ import discord
 from ..bot import cooldowns, status, texts
 from ..bot.embeds import Mate, make_embed
 from ..bot.scope import in_bot_dm, in_uninvited_guild
+from ..compare import data as compare_data
 from ..compare import ids, people
 from ..compare.people import Standing
 from ..dependencies import Deps
@@ -45,11 +46,24 @@ SUBMIT_ID = "mm:start:submit"  # 입력창 제출
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 _MODAL_TIMEOUT = 600.0
 
-_SUBMIT_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
-_OPEN_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
-# 서버마다 1분에 받는 수. 한 사람은 5초 간격이라 혼자서는 다 쓰지 못한다.
+# 여러 서버에서 눌러도 한 사람으로 센다.
+_SUBMIT_COOLDOWN = cooldowns.ComponentCooldown(
+    cooldowns.SETTINGS_PER, key=cooldowns.per_person
+)
+_OPEN_COOLDOWN = cooldowns.ComponentCooldown(
+    cooldowns.SETTINGS_PER, key=cooldowns.per_person
+)
+# 한 사람이 1분에 넣는 수. 서버의 몫보다 훨씬 작아 몇 사람이 그 서버의 등록을 막지 못한다.
+_SUBMITS_OF_ONE = cooldowns.ComponentCooldown(60.0, 5, cooldowns.per_person)
+# 서버마다 1분에 받는 수
 _SUBMITS_IN_GUILD = cooldowns.ComponentCooldown(60.0, 30, cooldowns.per_guild)
 _OPENS_IN_GUILD = cooldowns.ComponentCooldown(60.0, 30, cooldowns.per_guild)
+
+# 틀린 키를 이만큼 이어서 넣으면 쉬게 한다. 더 틀릴 때마다 두 배로 는다.
+_WRONG_FREE = 3
+_WRONG_WAIT, _WRONG_WAIT_MAX = 60.0, 600.0
+_WRONG_KEPT = 3600.0  # 마지막으로 틀리고 이만큼(초) 지나면 잊는다
+_wrong: dict[int, tuple[int, float]] = {}  # 유저 → (이어서 틀린 수, 마지막 시각)
 
 Step = Callable[[Deps, discord.Interaction], Awaitable[None]]
 
@@ -182,6 +196,12 @@ async def _show(
         )
 
 
+def _wait(retry_after: float, again: str) -> dict:
+    """기다리라는 안내. again = `다시 시도` 가 여는 곳."""
+    embed = cooldowns.cooldown_embed(retry_after)
+    return _screen(embed, [_button(texts.RETRY, again)])
+
+
 async def _safely(
     interaction: discord.Interaction, step: Step, again: str = OPEN_ID
 ) -> None:
@@ -190,6 +210,9 @@ async def _safely(
         await step(interaction.client.deps, interaction)  # type: ignore[attr-defined]
     except discord.NotFound:  # 그 사이 본인이 메시지를 닫았다
         log.debug("본인만 보는 화면이 닫혔음", exc_info=True)
+    except cooldowns.TooSoon as exc:  # 그림의 줄이 길다
+        with suppress(discord.HTTPException):
+            await _show(interaction, _wait(exc.retry_after, again))
     except Exception:
         log.exception("본인만 보는 화면을 잇지 못함 (%s)", again)
         screen = _screen(status.error(texts.BROKEN), [_button(texts.RETRY, again)])
@@ -207,9 +230,7 @@ async def _too_soon(
     retry_after = cooldowns.first_wait(interaction, cooldown, *more)
     if retry_after is None:
         return False
-    embed = cooldowns.cooldown_embed(retry_after)
-    screen = _screen(embed, [_button(texts.RETRY, again)])
-    await _show(interaction, screen, private=True)
+    await _show(interaction, _wait(retry_after, again), private=True)
     return True
 
 
@@ -287,24 +308,58 @@ def _typed_key(interaction: discord.Interaction) -> str:
     return ""
 
 
+def _wrong_wait(user_id: int, now: float) -> float | None:
+    """틀린 키를 이어서 넣은 사람이 더 기다릴 초."""
+    count, at = _wrong.get(user_id, (0, 0.0))
+    if count < _WRONG_FREE:
+        return None
+    wait = min(_WRONG_WAIT * 2 ** (count - _WRONG_FREE), _WRONG_WAIT_MAX)
+    return left if (left := at + wait - now) > 0 else None
+
+
+def _count_wrong(user_id: int, now: float) -> None:
+    for old in [u for u, (_, at) in _wrong.items() if now - at > _WRONG_KEPT]:
+        del _wrong[old]
+    count, _ = _wrong.get(user_id, (0, 0.0))
+    _wrong[user_id] = count + 1, now
+
+
 async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
     # 비교가 실패했을 때의 `다시 시도`. 입력창 제출은 버튼으로 다시 누를 수 없다.
     interaction.extras["retry"] = ids.compare_id("power", None)
-    if await _too_soon(interaction, _SUBMIT_COOLDOWN, KEY_ID, _SUBMITS_IN_GUILD):
+    me, now = interaction.user.id, interaction.created_at.timestamp()
+    if (left := _wrong_wait(me, now)) is not None:
+        await _show(interaction, _wait(left, KEY_ID), private=True)
+        return
+    if await _too_soon(
+        interaction, _SUBMIT_COOLDOWN, KEY_ID, _SUBMITS_OF_ONE, _SUBMITS_IN_GUILD
+    ):
         return
     await _show(interaction, _screen(status.loading(texts.START_LOADING)))
+    typed = _typed_key(interaction)
+    chosen = await service.chosen_representative(deps.session_factory, me)
     result = await service.register_key(
         nexon=deps.nexon,
         cipher=deps.cipher,
         session_factory=deps.session_factory,
-        discord_user_id=interaction.user.id,
-        api_key=_typed_key(interaction),
+        discord_user_id=me,
+        api_key=typed,
     )
     if result.ok:
-        fetch.forget(interaction.user.id)
-        listed = await _sync(deps, interaction.user.id)
+        _wrong.pop(me, None)
+        fetch.forget(me)
+        compare_data.forget(me)
+        listed = await _sync(deps, me)
+        kept = await service.chosen_representative(deps.session_factory, me)
         await after_key(deps, interaction, listed=listed)
+        if chosen and kept is None:
+            with suppress(discord.HTTPException):  # 그 사이 본인이 닫았다
+                await interaction.followup.send(
+                    embed=status.notice(texts.START_OTHER_ACCOUNT), ephemeral=True
+                )
     elif result.error == service.KEY_REJECTED:
+        if service.looks_like_key(typed):  # 넥슨에 물어본 것만 센다
+            _count_wrong(me, now)
         await _show(interaction, key_rejected())
     else:
         await _show(interaction, key_unchecked())

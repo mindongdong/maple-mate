@@ -79,7 +79,6 @@ async def build(ctx: Context) -> Screen:
             label=label,
             gap=gap,
             sub=sub,
-            cell=cell,
         )
     mine = [p for p in cells if p.player.discord_user_id == ctx.me]
     return Screen(
@@ -130,26 +129,11 @@ def label(luck: data.Luck) -> str:
     return texts.LUCK_WORST if top == 100 else texts.LUCK_TOP.format(top=top)
 
 
-def _tries(luck: data.Luck) -> str:
-    if luck.tries > 999:
-        return texts.LUCK_TRIES_MANY
-    return texts.LUCK_TRIES_COUNT.format(count=luck.tries)
-
-
 def sub(luck: data.Luck) -> str:
-    """단상, 한 명 카드, 전체 순위 목록의 값 아래에 적는 강화 횟수."""
-    return texts.LUCK_TRIES.format(tries=_tries(luck))
-
-
-def cell(luck: data.Luck) -> tuple[str, str]:
-    """시상대 밑의 좁은 칸에 적는 값과 횟수, 그리고 칸을 넘는 카드에서 대신 쓰는 `상위` 를 뺀 글.
-
-    양 끝의 값은 `상위` 를 빼면 뜻이 흐려지고 횟수까지는 들어가지 않아 늘 값만 적는다.
-    """
-    value, tries = label(luck), _tries(luck)
-    if value in (texts.LUCK_BEST, texts.LUCK_WORST):
-        return value, ""
-    return f"{value} · {tries}", f"{value.removeprefix('상위 ')} · {tries}"
+    """단상, 순위 얼굴 칸, 한 명 카드의 값 아래에 적는 강화 횟수."""
+    many = luck.tries > 999
+    count = texts.LUCK_TRIES_COUNT.format(count=luck.tries)
+    return texts.LUCK_TRIES.format(tries=texts.LUCK_TRIES_MANY if many else count)
 
 
 def gap(ahead: int, behind: int) -> str:

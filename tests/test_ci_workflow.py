@@ -46,8 +46,26 @@ def test_backup_is_restored_on_the_same_postgres_as_production():
     job = CI["jobs"]["migrations"]
     assert "bash ops/backup/ci_test.sh" in [step.get("run") for step in job["steps"]]
     dockerfile = GITHUB.parent / "ops" / "backup" / "Dockerfile"
-    base = re.findall(r"^FROM (.+)$", dockerfile.read_text(encoding="utf-8"), re.M)
-    assert base == [job["services"]["postgres"]["image"]] == ["postgres:18"]
+    (base,) = re.findall(r"^FROM (.+)$", dockerfile.read_text(encoding="utf-8"), re.M)
+    assert base.split("@")[0] == job["services"]["postgres"]["image"] == "postgres:18"
+
+
+@pytest.mark.parametrize("path", ["Dockerfile", "ops/backup/Dockerfile"])
+def test_base_images_are_pinned(path):
+    text = (GITHUB.parent / path).read_text(encoding="utf-8")
+    bases = re.findall(r"^FROM (.+)$", text, re.M)
+    bases += re.findall(r"^COPY --from=(\S+)", text, re.M)
+    assert bases
+    for base in bases:
+        assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", base), base
+
+
+def test_uv_image_names_its_version():
+    # 버전이 없는 태그는 어느 날부터 올라오지 않아도 알 수 없다
+    text = (GITHUB.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(
+        r"^FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+-python3\.12-", text, re.M
+    )
 
 
 def test_secrets_run_on_every_event_and_deps_only_on_pull_requests():
@@ -108,11 +126,24 @@ def test_vulnerability_exceptions_have_a_reason_and_an_end():
         assert isinstance(item["effectiveUntil"], date)
 
 
-def test_dependabot_covers_every_lock_file():
+def test_dependabot_covers_every_lock_file_and_image():
     config = yaml.safe_load((GITHUB / "dependabot.yml").read_text(encoding="utf-8"))
     covered = {(u["package-ecosystem"], u["directory"]) for u in config["updates"]}
-    assert covered == {("uv", "/"), ("npm", "/site"), ("github-actions", "/")}
+    assert covered == {
+        ("uv", "/"),
+        ("npm", "/site"),
+        ("github-actions", "/"),
+        ("docker", "/"),
+        ("docker", "/ops/backup"),
+    }
     assert all(u["schedule"]["interval"] == "weekly" for u in config["updates"])
+
+
+def test_local_containers_listen_on_this_computer_only():
+    text = (GITHUB.parent / "docker-compose.yml").read_text(encoding="utf-8")
+    services = yaml.safe_load(text)["services"].values()
+    ports = [port for service in services for port in service["ports"]]
+    assert ports and all(port.startswith("127.0.0.1:") for port in ports), ports
 
 
 def test_image_check_runs_without_secrets():

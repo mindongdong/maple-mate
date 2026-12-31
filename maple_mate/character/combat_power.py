@@ -20,6 +20,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 STATS = ("STR", "DEX", "INT", "LUK")
+_LINE_MAX = 1000  # 옵션 한 줄에서 읽는 글자 수
+_TEXT_MAX = 10_000  # 옵션 글 하나에서 읽는 글자 수. 가장 긴 글도 수백 자다
 _SUB_STATS = {"STR": ("DEX",), "DEX": ("STR",), "INT": ("LUK",), "LUK": ("DEX",)}
 _DOUBLE_SUB_JOBS = {"듀얼블레이더", "섀도어", "카데나"}  # LUK + (DEX·STR)
 _KOREAN_STATS = {
@@ -106,10 +108,10 @@ class _Total:
 
     def add_text(self, text: str | None, level: int, *, fixed: bool = False) -> None:
         """옵션 문구(여러 줄·쉼표 나열 가능)를 읽어 합산. 전투력과 무관한 문구는 무시."""
-        text = (text or "").replace("STR, DEX, LUK", "STR/DEX/LUK")
+        text = (text or "")[:_TEXT_MAX].replace("STR, DEX, LUK", "STR/DEX/LUK")
         text = text.replace("공격력과 마력", "공격력/마력")
         for line in re.split(r"[\r\n]+|, (?=[가-힣A-Z])", text):
-            self._add_line(line.strip().lstrip("[-※· "), level, fixed)
+            self._add_line(line.strip().lstrip("[-※· ")[:_LINE_MAX], level, fixed)
 
     def _add_line(self, line: str, level: int, fixed: bool) -> None:
         flat = self.fixed if fixed else self.flat
@@ -273,7 +275,7 @@ _LUCKY_HAT = "카오스 벨룸의 헬름"
 
 def _set_label(name: str) -> str:
     """'에테르넬 세트(전사)' → '에테르넬 세트'."""
-    return re.sub(r"\(.*\)", "", name).strip()
+    return re.sub(r"\(.*\)", "", name[:_LINE_MAX]).strip()
 
 
 def _is_liberated(items: Iterable[dict]) -> bool:

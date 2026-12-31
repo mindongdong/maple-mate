@@ -58,7 +58,7 @@ async def test_job_that_is_just_due_is_left_to_the_scheduler(missed):
 @pytest.mark.parametrize(
     ("job_id", "last_chance", "too_late"),
     [
-        ("sunday", _at(15, 23, 59), _at(16, 0, 1)),
+        ("sunday", _at(15, 21, 59), _at(15, 22, 1)),
         ("exp_snapshot", _at(15, 23, 58), _at(16, 0, 0)),
         ("account_sync", _at(15, 9, 19), _at(15, 9, 21)),
         ("scheduler_reminder", _at(15, 21, 29), _at(15, 21, 31)),

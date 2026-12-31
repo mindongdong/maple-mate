@@ -137,6 +137,8 @@ async def handle_component(interaction: discord.Interaction) -> None:
     apart = screen == "brag" or custom_id == "mm:invite"
     apart = apart or (screen == "info" and len(values) < 6)
     apart = apart and not ids.is_retry(custom_id)
+    # `자세히` 는 본인만 보는 화면이라 채널의 카드를 바꾸지 않는다.
+    apart = apart or (screen == "info" and not interaction.message.flags.ephemeral)
     if screen == "gear":
         values = ids.stamp(values, interaction.message.created_at)
         interaction.extras["retry"] = ":".join(["mm", screen, *values])

@@ -313,7 +313,7 @@ def _fake_history(server: Server, monkeypatch) -> None:
     async def read_stars(session_factory, account, day, now):
         return await read(session_factory, account, "starforce", day, now)
 
-    async def write_stars(session_factory, account, day, records, now):
+    async def write_stars(session_factory, account, day, records, now, target):
         await write(session_factory, account, "starforce", day, records, now)
 
     async def learned(session_factory):

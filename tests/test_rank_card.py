@@ -8,6 +8,7 @@ from maple_mate.bot.canvas import (
     ACCENT,
     DARK,
     NAME,
+    SCALE,
     SIZE_BODY,
     TEXT,
     TILE,
@@ -118,28 +119,34 @@ def test_picture_is_optional_and_marks_keep_the_height():
 
 
 @pytest.mark.parametrize(
-    ("people", "shown"),
+    ("people", "values"),
     [
-        ([(8, 7), (9, 6)], ["상위 8% · 7번", "상위 9% · 6번"]),
-        # 한 칸이라도 넘치면 모두 `상위` 를 뺀다
-        ([(8, 7), (42, 128)], ["8% · 7번", "42% · 128번"]),
-        ([(8, 7), (99, 1000)], ["8% · 7번", "99% · 999번+"]),
-        # 양 끝의 값은 늘 같은 글이고 다른 칸의 꼴을 바꾸지 않는다
-        ([(8, 7), (100, 128)], ["상위 8% · 7번", "상위 99% 초과"]),
-        ([(0, 999), (42, 128)], ["상위 1% 미만", "42% · 128번"]),
+        ([(8, 7), (9, 6)], ["상위 8%", "상위 9%"]),
+        ([(8, 7), (42, 26)], ["상위 8%", "상위 42%"]),
+        ([(8, 7), (42, 128)], ["상위 8%", "상위 42%"]),
+        ([(8, 7), (99, 1000)], ["상위 8%", "상위 99%"]),
+        ([(0, 999), (100, 128)], ["상위 1% 미만", "상위 99% 초과"]),
     ],
 )
-def test_luck_is_written_one_way_on_a_card(monkeypatch, people, shown):
-    """강화 운의 값은 꼴과 글자 크기가 칸마다 같고, 넘치면 말줄임표 대신 짧은 글을 쓴다(#354)."""
+def test_luck_is_written_one_way_on_a_card(monkeypatch, people, values):
+    """강화 운은 순위와 횟수가 몇이든 단상처럼 `상위 N%` 와 그 아래의 `강화 N번` 이다(#377)."""
+    boxes = text_boxes(monkeypatch)
     drawn = texts(monkeypatch)
-    cells = []
-    for rank, (top, tries) in enumerate(people, 4):
-        value, shorter = luck.cell(Luck(100 - top, tries))
-        cells.append(RankCell(rank, "캐릭", "별명", value, shorter=shorter))
+    got = [Luck(100 - top, tries) for top, tries in people]
+    cells = [
+        RankCell(rank, "캐릭", f"별명{rank}", luck.label(one), sub=luck.sub(one))
+        for rank, one in enumerate(got, 4)
+    ]
     spots = [(i * _NARROW, 0) for i in range(len(cells))]
     draw_rank_cells(Canvas(500, 80), cells, spots, _NARROW)
     words = {value: size for value, _, _, size, _ in drawn if "%" in value}
-    assert list(words) == shown and len(set(words.values())) == 1
+    assert list(words) == values and len(set(words.values())) == 1
+    counts = [luck.sub(one) for one in got]
+    assert [value for value, *_ in drawn if "강화" in value] == counts
+    box = {value: found for value, found, _ in boxes}
+    for rank, value, count in zip((4, 5), values, counts, strict=True):
+        assert box[f"별명{rank}"][3] <= box[value][1]
+        assert box[value][3] <= box[count][1] and box[count][3] <= 72 * SCALE
 
 
 def _listed(top: int, tries: int, owner: str = "별명", **kwargs) -> RankCell:
@@ -173,11 +180,15 @@ def test_the_list_writes_luck_in_two_lines(monkeypatch):
 
 @pytest.mark.parametrize(("top", "tries"), [*_EVERY, (48, 5)])
 def test_two_lines_leave_the_name_as_much_room(monkeypatch, top, tries):
-    """한 줄로 쓰던 `48% · 5번` 보다 별명의 자리가 줄지 않는다."""
+    """한 줄로 쓸 때의 `48% · 5번` 보다 별명의 자리가 줄지 않는다."""
     drawn = texts(monkeypatch)
     c = Canvas(400, 80)
-    value, shorter = luck.cell(Luck(100 - top, tries))
-    before = c.width(shorter or value, SIZE_BODY, True)
+    got = Luck(100 - top, tries)
+    value = luck.label(got)
+    if 0 < top < 100:
+        count = luck.sub(got).removeprefix("강화 ")
+        value = f"{value.removeprefix('상위 ')} · {count}"
+    before = c.width(value, SIZE_BODY, True)
     owner = "가"
     while c.width(owner + "가", SIZE_BODY, True) <= 362 - 12 - 102 - 12 - before:
         owner += "가"

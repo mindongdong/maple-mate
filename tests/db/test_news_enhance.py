@@ -108,6 +108,7 @@ def test_switches_are_per_server_and_only_for_participants(user_db):
 
 
 def test_marks_never_go_back(user_db):
+    add_profile(user_db, ME)
     save(user_db, ME)
     save(user_db, ME, kinds=["cube"], at=NIGHT - QUARTER)
     save(user_db, ME, kinds=["starforce"], at=NIGHT + QUARTER)
@@ -119,6 +120,8 @@ def test_marks_never_go_back(user_db):
 
 
 def test_marks_leave_when_nobody_looks(user_db):
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
     save(user_db, ME, FRIEND)
     bot(user_db, lambda sf: service.prune_marks(sf, {ME, FRIEND}, {ME}))
     kept = [(ME, kind) for kind in ALL] + [(FRIEND, "starforce")]
@@ -250,3 +253,14 @@ def test_each_server_hears_only_what_was_turned_on(user_db, monkeypatch, caplog)
     for guild in (GUILD, OTHER_GUILD):
         switch(user_db, guild, ME, enhance=False, destroy=False)
     assert run(NIGHT + 3 * QUARTER) == [] and fetch(user_db, MARKS) == []
+
+
+def test_no_mark_is_left_for_a_person_who_deleted_the_key_meanwhile(user_db):
+    """이력을 받는 사이 키를 삭제했다."""
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
+    bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, ME))
+    save(user_db, ME, FRIEND, kinds=("starforce",))
+    assert fetch(user_db, MARKS) == [(FRIEND, "starforce")]
+    save(user_db, ME)
+    assert fetch(user_db, MARKS) == [(FRIEND, "starforce")]

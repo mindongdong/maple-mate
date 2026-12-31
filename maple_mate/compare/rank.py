@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.rank_card import render_rank_page
 from ..registration.realm import Realm
@@ -49,7 +48,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
     if field == luck.KEY:
         loaded = await data.with_images(ctx, loaded, [p.player for p in shown])
     kind = FIELDS[field]
-    sub, cell = (luck.sub, luck.cell) if field == luck.KEY else (None, None)
+    sub = luck.sub if field == luck.KEY else None
     title = texts.COMPARE_RANK_TITLE.format(field=kind.LABEL)
     if page == 1:
         picture = await power.draw(
@@ -61,11 +60,10 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
             label=kind.label,
             gap=kind.gap,
             sub=sub,
-            cell=cell,
             count=len(places),
         )
     else:
-        picture = await asyncio.to_thread(
+        picture = await drawing.draw(
             render_rank_page,
             title,
             len(places),

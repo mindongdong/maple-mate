@@ -149,6 +149,13 @@ def test_db_timeout_and_error_are_told_apart_without_details(monkeypatch):
     assert time.monotonic() - started < 1
 
 
+def test_a_db_error_leaves_only_its_name_in_the_log(caplog):
+    db = _Db()
+    db.fail = RuntimeError(f"cannot connect to {SECRET}")
+    TestClient(_app(db)).get("/health")
+    assert "RuntimeError" in caplog.text and SECRET not in caplog.text
+
+
 async def test_hung_db_holds_one_connection_and_recovers(monkeypatch):
     """멈춘 DB는 취소한 조회의 연결 정리까지 멈춘다 — 실제 Postgres를 멈춰 확인한 동작이다."""
     monkeypatch.setattr(health, "DB_TIMEOUT", 0.02)
@@ -274,7 +281,15 @@ async def test_job_never_recorded_waits_then_becomes_late(jobs):
     }
     late = jobs({}, since, _kst(28, 9, 16))
     assert late["news"]["state"] == "late"
-    assert late["sunday"]["state"] == "waiting"  # 금요일까지 기다린다
+    assert late["sunday"]["state"] == "waiting"  # 다음 회차는 10:10
+
+
+async def test_sunday_resting_at_night_is_not_late(jobs):
+    """보낸 주와 볼 것이 없는 날에도 회차는 돌고 시각을 남긴다 (#380)."""
+    runs, since = {"sunday": _kst(28, 21, 10)}, _kst(27, 0, 0)
+    assert jobs(runs, since, _kst(29, 3, 0))["sunday"]["state"] == "ok"
+    assert jobs(runs, since, _kst(29, 11, 10))["sunday"]["state"] == "ok"
+    assert jobs(runs, since, _kst(29, 11, 11))["sunday"]["state"] == "late"
 
 
 async def test_jobs_are_unknown_when_the_db_cannot_be_read(jobs):

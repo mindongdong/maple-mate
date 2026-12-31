@@ -369,7 +369,7 @@ def test_backups_keep_what_the_page_says():
 def test_the_page_tells_where_the_last_backup_before_the_renewal_is():
     """`docs/release-1.0.0.md` 의 배포 직전 백업. 두는 곳과 기간이다(#355)."""
     assert (
-        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2주 동안 따로 보관해요"
+        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2027년 1월 24일까지 따로 보관해요"
         in _section("period")
     )
 
@@ -393,14 +393,39 @@ def test_the_site_has_no_cookies_or_analytics():
     code = "\n".join(path.read_text(encoding="utf-8") for path in files)
     code += (_SITE / "package.json").read_text(encoding="utf-8")
     assert not re.search(r"cookie|analytics|gtag|next/script|<script|<iframe", code)
-    outside = {*re.findall(r"@import url\('https://([^/']+)", code)}
-    assert outside == {"cdn.jsdelivr.net"} and "jsDelivr" in _section("site")
+    (outside,) = re.findall(r"@import url\('(https:[^']+)", code)
+    font = re.match(
+        r"https://cdn\.jsdelivr\.net/gh/orioncactus/pretendard@v\d+\.\d+\.\d+/", outside
+    )
+    assert font and "jsDelivr" in _section("site")
+    # 브라우저에는 그 버전의 글꼴만 바깥에서 받게 한다
+    config = (_SITE / "next.config.mjs").read_text(encoding="utf-8")
+    assert re.findall(r"https?://[^\s'`]+", config) == [font[0]]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Content-Security-Policy",
+        "X-Frame-Options",
+        "X-Content-Type-Options",
+        "Referrer-Policy",
+        "Permissions-Policy",
+    ],
+)
+def test_every_page_has_the_security_headers(header):
+    config = (_SITE / "next.config.mjs").read_text(encoding="utf-8")
+    assert f"key: '{header}'" in config
+    assert "source: '/:path*', headers: SECURITY_HEADERS" in config
 
 
 def test_blanks_for_the_owner_do_not_show():
-    """소유자가 정할 것(연락처, Railway 의 지역과 로그 보관 기간, 만 14세 미만)은 정해질 때까지 쓰지 않는다.
+    """채우지 않은 자리와 메일 주소가 없다. 문의는 디스코드로 받는다(2026-12-31 소유자 결정).
 
     Nextra 는 `{/* */}` 주석까지 페이지 소스에 넣으므로 메모도 두지 않는다.
     """
     for word in ("소유자", "채울", "TODO", "미정", "{/*", "<!--"):
         assert word not in _PAGE, word
+    assert not re.search(r"<[^>]*[가-힣][^>]*>", _PAGE)  # `<베타 배포일>` 같은 빈칸
+    assert not re.search(r"[\w.+-]+@[\w-]+\.\w", _PAGE)
+    assert "디스코드로 받아요" in _section("contact")

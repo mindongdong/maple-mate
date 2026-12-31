@@ -28,7 +28,7 @@ services:
       # 컨테이너 내부 DSN 으로 override(.env 의 localhost:5433 을 덮음). compose 우선순위 environment > env_file.
       DATABASE_URL: postgresql+asyncpg://maple:maple@db:5432/maple_mate
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"  # 이 컴퓨터에서만 접속
     depends_on:
       db:
         condition: service_healthy  # DB 헬스 통과 후 기동 → alembic upgrade head 실패 방지

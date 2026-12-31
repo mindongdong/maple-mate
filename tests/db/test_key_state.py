@@ -234,7 +234,9 @@ def test_a_dead_key_is_out_and_never_used(world):
 
 _KEPT = {
     "user_profile": "discord_user_id, representative_ocid",
-    "user_character": "*",
+    # `missed_on` 에는 같은 계정인지 새 목록으로 볼 때까지 표시가 남는다 (test_auto_sync.py)
+    "user_character": "discord_user_id, ocid, maple_nickname, level, world, pinned,"
+    " excluded, created_at",
     "user_scheduler_subscription": "*",
     "user_notification": "*",
     "news_member": "*",

@@ -47,6 +47,10 @@ START_KEY_UNCHECKED = (
 START_KEY_AGAIN = "다시 입력"
 START_NO_LIST = "키는 저장했어요. 지금은 넥슨에서 기록을 불러올 수 없어요"
 START_NO_CHARACTER = "이 키의 계정에는 아직 메이플 캐릭터가 없어요"
+START_OTHER_ACCOUNT = (
+    "다른 계정의 키로 바꿔서 직접 고른 대표 캐릭터를 자동으로 돌려놨어요."
+    " 서버의 내 설정에서 다시 고를 수 있어요"
+)
 START_RELOAD = "다시 불러오기"
 START_OTHER_KEY = "다른 키 입력"
 START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"
@@ -116,9 +120,9 @@ RENEWAL = (
 )
 # 셋째 줄. 소식이 올라가는 서버는 메이플 업적 소식을 열었는지에 따라 다르다
 RENEWAL_SWITCHES = {
-    True: "전부터 참여한 분은 강화, 파괴, 업적 소식이 꺼져 있어요."
+    True: "전부터 참여한 분은 강화, 파괴, 업적 소식이 처음에는 꺼져 있어요."
     " 내 설정의 참여에서 켤 수 있어요",
-    False: "전부터 참여한 분은 강화 소식과 파괴 소식이 꺼져 있어요."
+    False: "전부터 참여한 분은 강화 소식과 파괴 소식이 처음에는 꺼져 있어요."
     " 내 설정의 참여에서 켤 수 있어요",
 }
 RENEWAL_NO_NEWS = "소식을 올릴 채널을 고르면 친구들의 소식이 올라와요"
@@ -287,6 +291,7 @@ COMPARE_MY_WEEK = "{name} 님은 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
 COMPARE_BEHIND = "1위와 {gap}"
 COMPARE_ONLY_ME = "방금 올린 카드가 있어 이번에는 나만 볼 수 있게 열었어요"
+COMPARE_CLOSED = "이 채널에는 글을 쓸 수 없어서 나만 볼 수 있게 열었어요"
 
 # ── /비교: 한 명과 친구 초대 (#113) ─────────────────────────────────────────
 
@@ -646,3 +651,8 @@ NEWS_GAME_PLACE = f"{NEWS_GAME_AMONG} {{place}} 해냈어요"
 NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
 NEWS_GAME_LABEL = "업적"  # 여러 건일 때의 굵은 이름
 DAILY_GAME = "{name} 님 {feat}!"
+
+# 운영 요약에 나오는 글. 금요일 마지막 회차까지 보내지 못한 주에 한 번 (#380)
+SUNDAY_MISSING = "이번 주 썬데이를 아직 보내지 못했어요"
+# 다시 보내지는 않는다. kind 는 오류의 종류
+SUNDAY_UNMARKED = "썬데이를 보냈다는 표시를 적지 못했어요 ({kind})"

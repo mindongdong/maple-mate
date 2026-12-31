@@ -71,11 +71,14 @@ def render_overtake(
     base = _base(behind, ahead, "레벨", **marks)
     lost, stand = _load(behind.image), _load(ahead.image)
 
+    # 앞선 사람과 뒤처진 사람의 모든 장. 움직이지 않으면 멈춘 뒤의 그림뿐이다
+    winner, loser = [stand], [lost]
+
     def frame(rival, image, x: float, *, up: int = 0, foot: int | None = None):
         c = Canvas(WIDTH, _HEIGHT)
         c.image.paste(base.image)
-        _body(c, rival, _BEHIND)
-        _body(c, image, x, up=up, foot=foot)
+        _body(c, rival, _BEHIND, among=loser)
+        _body(c, image, x, up=up, foot=foot, among=winner)
         if again:
             c.outlined(_CENTER, 80, texts.NEWS_CARD_AGAIN, SIZE_NAME, ACCENT)
         c.outlined(_CENTER, 118, texts.NEWS_CARD_OVERTAKE, SIZE_MOMENT, ACCENT)
@@ -87,6 +90,8 @@ def render_overtake(
         before, jump = _load(passing.before), _load(passing.jump)
         walk = [_load(image) for image in passing.walk]
         if walk and None not in (lost, stand, before, jump, *walk):
+            winner += [jump, *walk]
+            loser += [before]
             foot = max(foot_y(image, _FEET) for image in walk)
             for i, x in enumerate(_STEPS):
                 rival = before if x < _BEHIND else lost
@@ -141,10 +146,10 @@ def _body(
     *,
     up: int = 0,
     foot: int | None = None,
+    among: Sequence[Image.Image | None] = (),
 ) -> None:
     """바닥에서 up 만큼 뜬 전신. foot 은 걷는 장마다 흔들리지 않게 고정한 발의 자리(원본 y)."""
     if image is not None and foot is None:
         foot = foot_y(image, _FEET) or None
-    c.character(
-        image, x, _FLOOR - up, zoom=_ZOOM, half=_HALF, height=_TALL, bottom=foot
-    )
+    place = {"zoom": _ZOOM, "half": _HALF, "height": _TALL, "bottom": foot}
+    c.character(image, x, _FLOOR - up, **place, among=among)

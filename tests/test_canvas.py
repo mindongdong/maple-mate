@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from maple_mate.bot.canvas import SIZE_BODY, Canvas
+from maple_mate.bot.canvas import LONGEST, SIZE_BODY, Canvas
 
 # 그려지는 것이 없는 글자(앞의 셋)와 글꼴에 없는 글자
 _INVISIBLE = ["\u3164\u3164", "\u115f\u1160", "\x01\x02", "\u200b\u2060"]
@@ -44,3 +44,9 @@ def test_long_name_is_cut_to_the_width():
     shown = canvas.fit("WWMMWWMMWWMM", SIZE_BODY, True, 100)
     assert shown.startswith("WW") and shown.endswith("…")
     assert canvas.width(shown, SIZE_BODY, True) <= 100
+
+
+def test_a_very_long_name_does_not_hold_the_card():
+    canvas = Canvas(1, 1)
+    assert len(canvas.printable("가" * 3000)) == LONGEST
+    assert canvas.fit("가" * 3000, SIZE_BODY, True, 100).endswith("…")

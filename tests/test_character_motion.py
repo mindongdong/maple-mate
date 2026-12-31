@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maple_mate.character import motion
+from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 
 _URL = "https://open.api.nexon.com/static/maplestory/character/look/TOKEN?wmotion=W01"
@@ -34,3 +37,13 @@ async def test_missing_pictures_are_skipped_quietly():
     assert await motion.pose_image(_Nexon(), None, "A00", "E02") is None
     # 한 프레임이라도 못 받으면 걷지 않는다
     assert await motion.walk_frames(_Nexon(broken="A02.2"), _URL, "E09") == []
+
+
+@pytest.mark.parametrize("url", ["https://[", "https://[::x]/a", 3, ["a"], "없음"])
+async def test_a_broken_address_is_only_a_missing_picture(url):
+    """한 사람의 깨진 주소가 여럿이 나오는 카드를 막지 않는다."""
+    async with NexonClient("app_key", max_retry=0) as nexon:
+        assert await motion.pose_image(nexon, url, "A00", "E02") is None
+        assert await motion.walk_frames(nexon, url, "E09") == []
+        with pytest.raises(NexonAPIError):
+            await nexon.fetch_image(url)

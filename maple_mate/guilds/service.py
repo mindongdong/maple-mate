@@ -43,7 +43,7 @@ FORGET = (
     NewsPending,
     NewsCardDay,
 )
-_LEGACY = "되돌리기용 보관. 전환 2주 뒤 테이블째 지운다"
+_LEGACY = "되돌리기용 보관. 2027-01-24 뒤 따로 동의를 받아 테이블째 지운다"
 KEEP = {
     "error_log": "90일 뒤 지운다",
     "registration": _LEGACY,

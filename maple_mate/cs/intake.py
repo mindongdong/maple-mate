@@ -31,7 +31,10 @@ MAX_A_DAY, MAX_A_DAY_ALL = 3, 50  # 한 사람, 전체. 하루는 KST 0시에 �
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 _MODAL_TIMEOUT = 1800.0
 
-_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
+# 여러 서버와 DM 에서 눌러도 한 사람으로 센다
+_COOLDOWN = cooldowns.ComponentCooldown(
+    cooldowns.SETTINGS_PER, key=cooldowns.per_person
+)
 _IN_GUILD = cooldowns.ComponentCooldown(60.0, 30, cooldowns.per_guild)
 _saving = asyncio.Lock()  # 세고 만드는 사이에 다른 문의가 끼어 한도를 넘지 않게
 # 한도에 닿은 날. None 은 전체. 그날은 GitHub 에 다시 묻지 않는다

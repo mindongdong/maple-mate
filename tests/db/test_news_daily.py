@@ -48,6 +48,15 @@ def save(url, values=None, feats=None, *, now=TEN, keep=("me", "friend")) -> Non
     )
 
 
+@pytest.fixture
+def stored(user_db):
+    """me 와 friend 가 저장된 캐릭터다. 저장되지 않은 캐릭터의 소식은 적지 않는다."""
+    for user, ocid in ((ME, "me"), (FRIEND, "friend")):
+        add_profile(user_db, user)
+        add_characters(user_db, user, ocid)
+    return user_db
+
+
 def take(url, guild=GUILD) -> list[Feat]:
     return bot(url, lambda sf: service.take_pending(sf, guild))
 
@@ -85,7 +94,7 @@ def test_revision_only_adds_three_tables(user_db):
 # ── 저장 ────────────────────────────────────────────────────────────────────
 
 
-def test_best_only_goes_up_and_leaves_with_the_character(user_db):
+def test_best_only_goes_up_and_leaves_with_the_character(user_db, stored):
     eleven_eok = 1_100_000_000  # Integer 를 넘는다
     save(user_db, {"me": {"level": 287, "power": eleven_eok}, "friend": {"level": 270}})
     save(user_db, {"me": {"level": 288, "power": 5}}, now=TEN + DAY)
@@ -103,6 +112,19 @@ def test_best_only_goes_up_and_leaves_with_the_character(user_db):
     assert fetch(user_db, BESTS) == []
 
 
+def test_nothing_is_saved_for_a_person_who_deleted_the_key_meanwhile(user_db, stored):
+    """넥슨에 묻는 사이 키를 삭제했다. 친구의 것과 오늘 표시는 적는다."""
+    bot(user_db, lambda sf: registration.delete_user(sf, CIPHER, ME))
+    save(
+        user_db,
+        {"me": {"level": 287}, "friend": {"level": 270}},
+        {GUILD: [feat("me"), feat("friend")]},
+    )
+    assert fetch(user_db, BESTS) == [("friend", "level", 270)]
+    assert [ocid for _, ocid, *_ in fetch(user_db, PENDING)] == ["friend"]
+    assert fetch(user_db, MARK) == [("2027-01-08",)]
+
+
 def test_mark_is_the_last_judged_day(user_db):
     assert bot(user_db, service.last_daily) is None
     save(user_db)
@@ -110,7 +132,7 @@ def test_mark_is_the_last_judged_day(user_db):
     assert bot(user_db, service.last_daily) == (TEN + DAY).date()
 
 
-def test_everything_is_saved_or_nothing(user_db):
+def test_everything_is_saved_or_nothing(user_db, stored):
     save(user_db, {"me": {"level": 286}}, {GUILD: [feat(value=286)]})
     everything = [fetch(user_db, sql) for sql in (BESTS, PENDING, MARK)]
     too_long = feat(kind="x" * 17)
@@ -125,7 +147,7 @@ def test_everything_is_saved_or_nothing(user_db):
     assert [fetch(user_db, sql) for sql in (BESTS, PENDING, MARK)] == everything
 
 
-def test_pending_is_taken_once_and_per_server(user_db):
+def test_pending_is_taken_once_and_per_server(user_db, stored):
     mine = [feat(), feat("friend", "union", 9000, Realm.CHALLENGERS)]
     save(user_db, {}, {GUILD: mine, OTHER_GUILD: [feat()]})
     assert sorted(take(user_db), key=lambda f: f.kind) == mine
@@ -133,7 +155,7 @@ def test_pending_is_taken_once_and_per_server(user_db):
     assert take(user_db, OTHER_GUILD) == [feat()]
 
 
-def test_unsent_line_is_replaced_and_dropped_after_two_days(user_db):
+def test_unsent_line_is_replaced_and_dropped_after_two_days(user_db, stored):
     save(user_db, {}, {GUILD: [feat(value=286), feat("friend", "union", 9000)]})
     save(user_db, {}, {GUILD: [feat(value=287)]}, now=TEN + DAY)
     assert fetch(user_db, PENDING) == [
@@ -144,7 +166,7 @@ def test_unsent_line_is_replaced_and_dropped_after_two_days(user_db):
     assert fetch(user_db, PENDING) == [(GUILD, "me", "level", "287")]
 
 
-def test_unsent_power_overtakes_wait_together(user_db):
+def test_unsent_power_overtakes_wait_together(user_db, stored):
     """상대가 다른 전투력 역전은 새 줄이 대신하지 않는다(#285). 버리는 때는 다른 줄과 같다."""
 
     def passed(*others) -> Feat:
@@ -161,6 +183,8 @@ def test_unsent_power_overtakes_wait_together(user_db):
 def test_the_friend_i_passed_leaves_my_line_with_the_key(user_db):
     register_key(user_db, FRIEND, "key")
     add_characters(user_db, FRIEND, "friend")
+    add_profile(user_db, ME)
+    add_characters(user_db, ME, "me", "you")
 
     def passed(ocid, *others) -> Feat:
         return Feat(Realm.MAIN, ocid, "power_overtake", others=others)
@@ -171,13 +195,13 @@ def test_the_friend_i_passed_leaves_my_line_with_the_key(user_db):
     assert take(user_db) == [passed("me", "other")]
 
 
-def test_unreadable_lines_are_thrown_away(user_db):
+def test_unreadable_lines_are_thrown_away(user_db, stored):
     save(user_db, {}, {GUILD: [feat(value="287"), feat(kind="dojang"), feat("friend")]})
     assert take(user_db) == [feat("friend")]
     assert fetch(user_db, PENDING) == []
 
 
-def test_turning_the_last_channel_off_drops_the_lines(user_db):
+def test_turning_the_last_channel_off_drops_the_lines(user_db, stored):
     insert(
         user_db,
         "channel_settings",
@@ -257,7 +281,7 @@ def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
     def run(now) -> dict[int, list[str]]:
         clock[0] = now
         discord.sent = {GUILD: [], OTHER_GUILD: []}
-        deps = {"nexon": nexon, "config": CONFIG}
+        deps = {"nexon": nexon, "cipher": None, "config": CONFIG}
         bot(
             user_db,
             lambda sf: broadcast.run_news_job(

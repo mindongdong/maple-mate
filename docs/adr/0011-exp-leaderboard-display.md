@@ -67,6 +67,8 @@
 3. **기간 백필은 표시 대상만.** 순위용 최근 8일 백필(전 캐릭터)은 그대로 두고, 순위 확정 뒤 **표시 Top10(또는 지정 유저)만** 샘플 날짜의 빈 날을 채운다(`build_targets_payload`). 콜드 시작 ≈ 10명 × 11콜. 기간 백필은 최신 → 과거로 조회하다 **첫 실패에서 그 캐릭터를 멈춘다** — 실패한 날은 행이 안 생겨(ADR-0020) 캐릭터 생성 전·데이터 없는 과거 날짜가 매 호출 재조회되던 것을 캐릭터당 1콜로 묶는다(일시 장애면 다음 호출에서 자가복구).
 4. **기간 증가량(`+132%`) 표기는 철회 — 표시는 종전대로 레벨만.** grill(D1·D4)에서 그래프 끝 라벨·임베드 순위판·푸터에 증가량을 붙이기로 했으나, PR #67 리뷰에서 사용자가 제외를 결정했다("기존 방식대로 레벨만 표기"). 선 끝 라벨은 `닉 Lv.287 (79%)`, 순위판은 메달·닉·레벨(exp%), 푸터는 `기준: 오늘(MM/DD) 현재` 그대로다. 고레벨 상승은 30일 기간의 기울기로만 읽힌다.
 
+5. **기간의 첫날도 늘 넣는다(2026-12-31, #377).** 앵커와 첫날이 어긋난 날에는 처음 0~2일이 빠져 `지난 30일`의 오른 만큼이 적게 나왔다. 매일 모은 기록이 있는 캐릭터는 넥슨을 더 부르지 않는다. 새 참여자는 매일 모은 기록이 30일이 될 때까지 3주 동안 사흘에 두 번, 하루 1콜을 더 쓴다. 진행도는 `leaderboard.service.progress` 하나로 계산하고 반올림은 글로 적을 때만 한다.
+
 **한계:** 알림 기간 설정이 필요해지면 `/경험치알림 켜기 기간:` 으로 확장한다(충돌 없음).
 
 **영향 파일:** [service.py](../../maple_mate/leaderboard/service.py)(`PERIOD_STEPS`·`sample_dates`·`history_progress(dates)`·`backfill(dates=)`), [broadcast.py](../../maple_mate/leaderboard/broadcast.py)(표시 대상 기간 백필), [leaderboard_image.py](../../maple_mate/bot/leaderboard_image.py)(날짜 비례 X축·날짜 라벨 솎기), [commands.py](../../maple_mate/leaderboard/commands.py)·[mychar/commands.py](../../maple_mate/mychar/commands.py)(`기간` 옵션).
