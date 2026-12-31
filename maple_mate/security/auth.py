@@ -23,6 +23,9 @@ def verify_operator_token(request: Request) -> None:
     header = request.headers.get("Authorization", "")
     expected = request.app.state.deps.config.operator_token
     token = header[7:] if header.startswith("Bearer ") else ""
-    if not token or not secrets.compare_digest(token, expected):
+    # Starlette 는 헤더를 latin-1 로 푼다. 받은 바이트로 되돌려 비교한다.
+    if not token or not secrets.compare_digest(
+        token.encode("latin-1"), expected.encode()
+    ):
         log.warning("수동 썬데이: 인증 실패")  # 앱로그만, error_log 미적재(#5)
         raise HTTPException(status_code=401, detail="unauthorized")
