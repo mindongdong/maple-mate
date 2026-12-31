@@ -645,3 +645,8 @@ NEWS_GAME_PLACES = ("첫 번째", "두 번째", "세 번째")
 NEWS_GAME_PLACE_CARD = "이 서버에서 {place}"
 NEWS_GAME_PLACE = f"{NEWS_GAME_PLACE_CARD}예요"
 NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
+
+# 운영 요약에 나오는 글. 금요일 마지막 회차까지 보내지 못한 주에 한 번 (#380)
+SUNDAY_MISSING = "이번 주 썬데이를 아직 보내지 못했어요"
+# 다시 보내지는 않는다. kind 는 오류의 종류
+SUNDAY_UNMARKED = "썬데이를 보냈다는 표시를 적지 못했어요 ({kind})"

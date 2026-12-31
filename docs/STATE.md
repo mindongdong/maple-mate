@@ -22,6 +22,7 @@
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
 | 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
 | 캐릭터 갱신 | 매일 08:20(KST)에 키가 있는 사람마다 넥슨을 한 번 부른다. 이 갱신에서 서로 다른 날 두 번 이어서 저장할 순위에서 빠진 자동 저장 캐릭터는 행을 지운다. 키를 등록할 때의 갱신은 세지 않는다. 직접 등록한 것, 직접 고른 대표, 뺀 것은 지우지 않는다. 0.2.0부터 돌고, 처음 지우는 것은 빨라도 배포 뒤 두 번째 08:20 갱신이다 | #108 (2026-12-29 소유자 결정), [ADR-0035](adr/0035-user-level-account-model.md) 결정 4 |
+| 썬데이 알림 | 매일 10:10~21:10(KST)에 매시 넥슨의 이벤트 목록을 보고, 이번 주에 시작하는 썬데이가 있으면 한 주에 한 번 보낸다. 휴일 주간에도 직접 보내지 않는다. 금요일 21:10까지 못 보낸 주는 토요일 09:00 운영 요약에 `sunday_missing`으로 나온다. 직접 보내기(`scripts/trigger_sunday.py`)는 제목이 바뀌었거나 넥슨이 하루 종일 안 될 때만 쓴다 | #380, [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
 | 사용 지표 | 날짜, 항목, 횟수만 센다. 유저와 서버의 ID는 저장하지 않고 밖으로 보내지 않는다. 운영자 토큰으로 `GET /usage?days=30`(1~365)을 부르면 날짜별 횟수, 기간의 합, 판단 지표 `follow_ratio`(남이 한 번이라도 이어 누른 비교 카드 ÷ 채널에 올라간 비교 카드)가 나온다 | #133 (2026-12-29 소유자 결정), [metrics/service.py](../maple_mate/metrics/service.py) |
 | 문의 글 | 디스코드로 받는다. 저장할 때는 비공개 레포에만 둔다. 공개 레포에는 [규칙](cs-privacy.md)대로 가린 버그와 제안의 내용만 옮긴다 | #148 (2026-12-29 소유자 결정), #135 (2026-12-31 소유자 결정) |
 | 사이트 | `site/` 폴더를 Vercel에 배포한다 | #134, [배포 런북](website-deploy-runbook.md) |

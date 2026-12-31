@@ -77,18 +77,20 @@
 - 발송: **제목 + 링크 + 등록일**.
 
 ### 3.7 `/썬데이`
-- 스케줄: 매주 **금요일 10:10 KST 1회**, 재시도 없음.
-- 매칭: 진행 이벤트 title에 "썬데이 메이플" 포함 검색. 다중 매칭 = 전부 발송, 0개 = 조용히 패스.
-- 중복 방지: `notice_state`에 마지막 발송 주차 기록.
+- 스케줄: **매일 10:10~21:10 KST 매시** 보고, 올라온 날에 한 주에 한 번 보낸다(#380). 보통 금요일 10:10이다. 보낸 주에는 넥슨을 부르지 않는다.
+- 매칭: 이벤트 title에 "썬데이 메이플" 포함 + `date_event_start`가 **이번 주(KST 월~일)**. 다중 매칭 = 전부 발송, 0개 = 다음 시각에 다시.
+- 실패: 조회나 모든 곳의 발송이 실패하면 다음 시각에 다시. 금요일 21:10까지 못 보낸 주는 `error_log`에 `sunday_missing` 한 줄.
+- 중복 방지: `notice_state`에 마지막 발송 주차 기록. 채널과 DM 중 한 곳이라도 받았을 때만 적는다. 보냈는데 적지 못하면 봇이 기억해 다음 시각에 기록만 다시 하고, `error_log`에 오류의 종류를 남긴다.
 - 발송: **제목 + 링크 + 이벤트 기간**.
-- **공휴일 예외(수동 발송)**: 아래 HTTP API로 처리.
+- **비상용(수동 발송)**: 제목이 바뀌었거나 넥슨 API가 하루 종일 안 될 때 아래 HTTP API로 보낸다.
 
 ## 4. 수동 썬데이 발송 (HTTP API)
 
 - 디스코드 명령어 아님. 통합 프로세스의 HTTP 엔드포인트.
 - 인증: **운영자 시크릿 토큰**(`Authorization: Bearer`, `.env`).
-- 바디: 제목 · 링크 · 기간(직접 입력).
-- 처리: `sunday_alert` 켜진 채널 **즉시 발송** + 해당 주차 중복 마킹(자동 발송과 공유).
+- 바디: 제목 · 링크 · 기간(직접 입력). 제목과 기간은 100자까지이고 꾸밈·멘션·링크로 풀리지 않는다.
+- 처리: `sunday_alert` 켜진 채널과 썬데이 DM을 켠 사람에게 **즉시 발송** + 해당 주차 중복 마킹(자동 발송과 공유).
+- 응답: `{sent, total, dm_sent}` = 보낸 채널, 전체 채널, DM을 받은 사람.
 
 ## 5. 데이터 모델
 
@@ -112,7 +114,7 @@
 
 ### ⑤ `error_log`
 - `id`, `timestamp`, `command`, `guild_id`/`discord_user_id`(nullable), `target_ocid`(nullable)
-- `error_type` ∈ {nexon_api, auth_invalid, timeout, rate_limit, internal, **unmatched_equipment**}
+- `error_type` ∈ {nexon_api, auth_invalid, timeout, rate_limit, internal, **unmatched_equipment**, **sunday_missing**}
 - `retry_count`, `resolved`(nullable), `detail`(미매칭 건은 장비명)
 - **재시도 발생 건만 기록**(첫 시도 성공은 미기록). 별도 제보 테이블 없음.
 
