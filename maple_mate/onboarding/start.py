@@ -18,6 +18,7 @@ import discord
 from ..bot import cooldowns, status, texts
 from ..bot.embeds import Mate, make_embed
 from ..bot.scope import in_bot_dm, in_uninvited_guild
+from ..compare import data as compare_data
 from ..compare import ids, people
 from ..compare.people import Standing
 from ..dependencies import Deps
@@ -302,6 +303,7 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
     )
     if result.ok:
         fetch.forget(interaction.user.id)
+        compare_data.forget(interaction.user.id)
         listed = await _sync(deps, interaction.user.id)
         await after_key(deps, interaction, listed=listed)
     elif result.error == service.KEY_REJECTED:

@@ -29,10 +29,11 @@ class TooSoon(Exception):
 
 # 화면을 그리는 모든 명령과 버튼(아이템은 따로). 한 사람이 쉬지 않고 눌러도 서버의 몫은 남는다.
 _ACTIONS = ComponentCooldown(20.0, 10), ComponentCooldown(60.0, 60, per_guild)
-# 아이템 화면은 24부위를 차례로 넘겨 본다. 받아 둔 값으로 그려 넥슨을 부르지 않는다.
+# 아이템 화면은 24부위를 차례로 넘겨 본다. 받아 둔 값으로 그려 넥슨을 부르지 않는다. 둘이 쉬지 않고 눌러도 서버의
+# 몫이 남는다.
 _ITEM_ACTIONS = (
     ComponentCooldown(20.0, 30),
-    ComponentCooldown(60.0, 120, per_guild),
+    ComponentCooldown(60.0, 240, per_guild),
 )
 # 채널에 공개로 올리는 카드와 초대 글, 자랑
 _POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
@@ -55,9 +56,10 @@ def post(interaction: discord.Interaction) -> float | None:
 
 
 def can_write(interaction: discord.Interaction) -> bool:
-    """누른 사람이 이 채널에 직접 글을 쓸 수 있는지. 버튼으로 채널에 글을 올리기 전에 본다.
+    """누른 사람이 이 채널에 직접 글을 쓸 수 있는지. 명령이나 버튼으로 채널에 글을 올리기 전에 본다.
 
-    버튼의 답은 봇이 올려 디스코드가 막지 않는다. 보지 않으면 공지 전용 채널에 누구나 글을 올린다.
+    답은 봇이 올려 디스코드가 막지 않는다. 보지 않으면 공지 전용 채널에 누구나 글을 올린다.
+    권한이 오지 않았으면 쓸 수 없는 것으로 본다.
     """
     may, channel = interaction.permissions, interaction.channel
     if not isinstance(channel, discord.Thread):

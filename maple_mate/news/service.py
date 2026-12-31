@@ -564,6 +564,7 @@ async def save_daily(
     """오늘의 판정을 한 트랜잭션으로 저장한다 — 최고값, 서버마다 보낼 줄, 오늘 표시.
 
     keep 에 없는 캐릭터의 최고값은 지운다(참여 취소, 대표 변경, 키 무효). 돌아오면 첫 확인이다.
+    넥슨에 묻는 사이 키를 삭제한 사람의 캐릭터는 적지 않는다.
     그제까지 보내지 못한 줄은 버린다. 넘친 소식(#128)과 메이플 업적(#310)은 일어난 다음 날의 줄이라 하루 더 둔다.
     """
     yesterday = datetime.combine(now.date() - timedelta(days=1), time(), now.tzinfo)
@@ -576,9 +577,25 @@ async def save_daily(
         },
     )
     mark = {"last_identifier": now.date().isoformat(), "updated_at": now}
+    seen = {*values, *(feat.ocid for lines in feats.values() for feat in lines)}
     async with session_factory() as session:
+        # 키의 삭제도 프로필부터 잠근다. 기다렸다가 지우므로 삭제한 뒤에 남지 않는다
+        saved = set(
+            await session.scalars(
+                select(UserCharacter.ocid)
+                .join(
+                    UserProfile,
+                    UserProfile.discord_user_id == UserCharacter.discord_user_id,
+                )
+                .where(UserCharacter.ocid.in_(seen))
+                .order_by(UserProfile.discord_user_id)
+                .with_for_update(read=True, of=UserProfile)
+            )
+        )
         await session.execute(delete(NewsBest).where(NewsBest.ocid.not_in(list(keep))))
         for ocid, by_kind in values.items():
+            if ocid not in saved:
+                continue
             for kind, value in by_kind.items():
                 await session.execute(
                     best.values(ocid=ocid, kind=kind, value=value, updated_at=now)
@@ -594,6 +611,8 @@ async def save_daily(
         )
         for guild_id, lines in feats.items():
             for feat in lines:
+                if feat.ocid not in saved:
+                    continue
                 # 못 보낸 같은 종류의 줄은 새 줄이 대신한다. 전투력 역전은 상대가 달라 함께 싣는다(#285)
                 if feat.kind in KINDS:
                     await session.execute(
@@ -835,20 +854,28 @@ async def load_marks(
 async def save_marks(
     session_factory: SessionFactory, marks: Mapping[int, Mapping[str, datetime]]
 ) -> None:
-    """표시는 뒤로 가지 않는다."""
-    rows = [
-        {"discord_user_id": uid, "kind": kind, "seen_at": at}
-        for uid, by_kind in marks.items()
-        for kind, at in by_kind.items()
-    ]
-    if not rows:
-        return
-    stmt = pg_insert(NewsEnhanceMark).values(rows)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["discord_user_id", "kind"],
-        set_={"seen_at": func.greatest(NewsEnhanceMark.seen_at, stmt.excluded.seen_at)},
-    )
+    """표시는 뒤로 가지 않는다. 넥슨에 묻는 사이 키를 삭제한 유저의 것은 적지 않는다."""
     async with session_factory() as session:
+        saved = await session.scalars(
+            select(UserProfile.discord_user_id)
+            .where(UserProfile.discord_user_id.in_(list(marks)))
+            .order_by(UserProfile.discord_user_id)
+            .with_for_update(read=True)  # 키의 삭제도 프로필부터 잠근다
+        )
+        rows = [
+            {"discord_user_id": uid, "kind": kind, "seen_at": at}
+            for uid in saved
+            for kind, at in marks[uid].items()
+        ]
+        if not rows:
+            return
+        stmt = pg_insert(NewsEnhanceMark).values(rows)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["discord_user_id", "kind"],
+            set_={
+                "seen_at": func.greatest(NewsEnhanceMark.seen_at, stmt.excluded.seen_at)
+            },
+        )
         await session.execute(stmt)
         await session.commit()
 

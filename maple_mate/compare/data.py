@@ -289,6 +289,8 @@ async def refresh(
             return known
         value = await _fetch(deps, player, kind, background)
         got = Got(value, datetime.now(KST))
+        if _locks.get(whose) is not lock:  # 받는 동안 `forget` 했다
+            return got
         if _is_failure(got):
             _failed[kind, whose] = got
         else:
@@ -307,6 +309,13 @@ def _keep(kind: str, whose: str | int, got: Got) -> None:
     """앞선 실패는 지운다 — 나중에 이 값이 `since` 보다 낡으면 그 실패가 답이 된다."""
     _values[kind, whose] = got
     _failed.pop((kind, whose), None)
+
+
+def forget(user_id: int) -> None:
+    """키를 지우거나 바꿨을 때. 앞 키로 읽은 강화 운을 잊는다. 지금 받고 있는 값도 남지 않는다."""
+    for kept in (_values, _failed):
+        kept.pop(("luck", user_id), None)
+    _locks.pop(user_id, None)
 
 
 def forget_old() -> None:

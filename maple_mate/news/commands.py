@@ -76,6 +76,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
         custom_id != CHEER_ID
         or interaction.guild_id is None
         or in_uninvited_guild(interaction)
+        or not _has_cheer(interaction.message)
     ):
         return
     await interaction.response.defer()
@@ -87,6 +88,12 @@ async def handle_component(interaction: discord.Interaction) -> None:
     if notice:
         with suppress(discord.HTTPException):
             await interaction.followup.send(**notice, ephemeral=True)
+
+
+def _has_cheer(message: discord.Message) -> bool:
+    """`축하하기` 가 달린 글인지. 이름은 그 글에만 남긴다."""
+    parts = [part for row in message.components for part in row.children]
+    return any(part.custom_id == CHEER_ID for part in parts)
 
 
 async def _cheer(interaction: discord.Interaction) -> dict | None:

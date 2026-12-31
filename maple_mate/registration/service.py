@@ -471,6 +471,25 @@ async def _forget_rival(session: AsyncSession, ocids: list[str]) -> None:
     )
 
 
+async def forget_news(session: AsyncSession, gone: Collection[str]) -> None:
+    """행을 지운 캐릭터의 소식 기억(직전 값, 최고값, 보낼 줄)을 지운다. 같은 캐릭터를 둔 다른 유저가 있으면 둔다.
+
+    남겨 두면 그 뒤에 키를 삭제할 때 누구의 것인지 알 수 없어 함께 지우지 못한다.
+    """
+    kept = select(UserCharacter.ocid).where(UserCharacter.ocid.in_(gone))
+    ocids = list(set(gone) - set(await session.scalars(kept)))
+    if not ocids:
+        return
+    for table in (NewsState, NewsBest, NewsPending):
+        await session.execute(delete(table).where(table.ocid.in_(ocids)))
+    await session.execute(
+        delete(NewsPairState).where(
+            NewsPairState.ocid_a.in_(ocids) | NewsPairState.ocid_b.in_(ocids)
+        )
+    )
+    await _forget_rival(session, ocids)
+
+
 async def delete_user(
     session_factory: async_sessionmaker[AsyncSession],
     cipher: KeyCipher,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import discord
 import pytest
@@ -17,6 +17,7 @@ from maple_mate.registration.realm import Realm
 from .compare_helpers import (
     Click,
     custom_ids,
+    files,
     forget_limits,
     labels,
     remember_powers,
@@ -482,6 +483,20 @@ async def test_too_often_keeps_the_time_of_the_news(town, cards):
     assert cards[-1][1][0].gear.star == 21 and _said(click)[1] == texts.GEAR_NOW
 
 
+async def test_the_news_is_never_later_than_the_pressed_message(town, cards):
+    """적힌 시각이 누른 메시지보다 뒤면 메시지의 시각으로 본다. 받아 둔 값이 있으면 넥슨에 다시 묻지 않는다."""
+    await _press(town, 3, _id(), posted=30)
+    asked = town.nexon.calls["o2"]
+    tomorrow = ids.stamp(
+        _id().split(":")[2:], datetime.now(timezone.utc) + timedelta(days=1)
+    )
+    for _ in range(2):
+        _later(1)
+        click = await _press(town, 3, f"mm:gear:{':'.join(tomorrow)}", posted=30)
+        assert files(click.result)
+    assert town.nexon.calls["o2"] == asked
+
+
 @pytest.mark.parametrize(
     "custom_id",
     [
@@ -527,8 +542,9 @@ def test_the_key_is_the_same_after_a_restart():
 def test_the_longest_id_fits():
     made = ids.gear_id(CHAL, 2**64 - 1, "s30", "o" * 32, "가" * 50)
     assert len(ids.retry_id(made)) <= 43
-    stamped = ids.stamp(made.split(":")[2:], data.datetime.now(data.KST))
-    assert ids.read_gear(stamped) and ids.stamp(stamped, None) == stamped
+    now = data.datetime.now(data.KST)
+    stamped = ids.stamp(made.split(":")[2:], now)
+    assert ids.read_gear(stamped) and ids.stamp(stamped, now) == stamped
 
 
 def test_the_waiting_time_is_longer_than_a_value_lasts():

@@ -116,6 +116,13 @@ def test_db_timeout_and_error_are_told_apart_without_details(monkeypatch):
     assert time.monotonic() - started < 1
 
 
+def test_a_db_error_leaves_only_its_name_in_the_log(caplog):
+    db = _Db()
+    db.fail = RuntimeError(f"cannot connect to {SECRET}")
+    TestClient(_app(db)).get("/health")
+    assert "RuntimeError" in caplog.text and SECRET not in caplog.text
+
+
 async def test_hung_db_holds_one_connection_and_recovers(monkeypatch):
     """멈춘 DB는 취소한 조회의 연결 정리까지 멈춘다 — 실제 Postgres를 멈춰 확인한 동작이다."""
     monkeypatch.setattr(health, "DB_TIMEOUT", 0.02)

@@ -109,7 +109,7 @@ flowchart LR
 | 키가 없는 사람의 시작 화면과 키 발급 방법 | 키 없는 계정이 있어야 한다 | `tests/test_onboarding_start.py`. 휴대폰에서 어떻게 보이는지는 처음 쓰는 친구가 있을 때 본다 |
 | 함께 있는 서버 없이 유저 설치만 한 계정 | 부계정이 있어야 한다 | `tests/test_scheduler_home.py`, `tests/db/test_send_stops.py`. 실제 DM은 [설정의 15번](release-1.0.0.md#1-설정)(#179) |
 | 둘째 사람이 참여한 순간의 첫 비교 카드 | 빈 서버에 친구가 있어야 한다 | `tests/test_news_newcomer.py` |
-| 친구에게만 `메시지 보내기`를 끈 채널의 `자랑하기`, `친구 초대하기` | 친구의 권한을 바꿔야 한다 | `tests/test_compare_brag.py`, `tests/test_compare_solo.py` |
+| 친구에게만 `메시지 보내기`를 끈 채널의 `/비교`, `자랑하기`, `친구 초대하기` | 친구의 권한을 바꿔야 한다 | `tests/test_compare_limits.py`, `tests/test_compare_brag.py`, `tests/test_compare_solo.py` |
 | 강화 운을 끈 사람을 친구가 보는 화면 | 친구의 화면이라 보이지 않는다 | `tests/test_compare_luck.py`, `tests/db/test_luck_switch.py` |
 | 4위 아래 친구에게만 붙는 내 줄 | 네 명이 함께 있어야 한다 | `tests/test_compare_item.py` |
 | 인원 3·5·10·20명 | 계정과 키가 그만큼 있어야 한다 | `tests/db/test_qa_walk.py` |
@@ -158,6 +158,7 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 참여하지 않은 친구를 우클릭 `나와 비교` | 3번 | `tests/test_compare_pair.py`, `tests/db/test_qa_walk.py` |
 | 내가 연 화면의 오래된 버튼 | 29번 | `tests/test_compare_screen.py`, `tests/test_button_lifetime.py` |
 | 남이 연 화면이나 소식의 버튼 | 4·24번 | `tests/test_compare_screen.py`, `tests/test_compare_gear.py`, `tests/test_compare_brag.py`, `tests/db/test_permissions.py` |
+| 글을 쓸 수 없는 채널에서 비교를 엶 | 보지 않는다 | `tests/test_compare_limits.py` |
 | `자랑하기`를 올릴 수 없음 | 18번을 네 번 | `tests/test_compare_brag.py` |
 | `친구 초대하기`를 올릴 수 없음 | 10번 | `tests/test_compare_solo.py` |
 | `축하하기`를 남길 수 없음 | 보지 않는다 | `tests/test_news_cheer.py` |

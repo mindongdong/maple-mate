@@ -38,6 +38,7 @@ SIZE_HERO = PX["size-hero"]
 SIZE_VALUE = PX["size-value"]
 SIZE_MOMENT = PX["size-moment"]
 WIDTH = PX["width"]
+LONGEST = 200  # 그릴지 보는 글자 수. 넥슨이 아주 긴 이름을 줘도 카드가 늦어지지 않는다
 _PILL_PAD = PX["space-2"]  # 알약 안쪽 위아래
 BADGE_ROW = SIZE_NOTE + _PILL_PAD * 2 + PX["space-3"]  # 표시 알약과 그 아래 여백
 
@@ -254,12 +255,12 @@ class Canvas:
     def printable(self, text: str) -> str:
         """글꼴에 없는 글자(이모지·장식 문자)를 뺀다. 그대로 그리면 깨진 네모가 된다.
 
-        글꼴에 있어도 그려지는 것이 없는 글자는 빈칸으로 본다.
+        글꼴에 있어도 그려지는 것이 없는 글자는 빈칸으로 본다. LONGEST 자까지만 본다.
         """
         font = self.font(SIZE_NAME, True)
         missing = bytes(font.getmask("\U0010ffff"))
         kept = ""
-        for letter in text:
+        for letter in text[:LONGEST]:
             mask = font.getmask(letter)
             if mask.getbbox() is None:
                 kept += " "

@@ -127,6 +127,14 @@ def missed(url: str, user: int = ME) -> dict[str, int]:
     return {ocid: day.day for ocid, day in rows}
 
 
+_NEWS = ("news_state", "news_best", "news_pair_state", "news_pending")
+
+
+def _news(url: str) -> dict[str, int]:
+    """소식의 기억마다 행 수."""
+    return {t: fetch(url, f"SELECT count(*) FROM {t}")[0][0] for t in _NEWS}
+
+
 @pytest.fixture
 def day(monkeypatch):
     """`day(3)` = 2027-01-03 로 옮긴다. 1일에서 시작한다."""
@@ -151,6 +159,58 @@ def test_a_new_character_is_added(user_db):
     after = saved(user_db)
     assert after.keys() == ocids(*range(2, 13))  # 11위로 밀린 a02 도 남는다
     assert after["a12"] == ("이름a12", 212, "스카니아", False, False)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_the_news_of_a_removed_character_leaves_with_it(user_db, day, shared):
+    """그 뒤에 키를 삭제해도 남는 것이 없다. 친구도 가진 캐릭터의 것과 다른 캐릭터의 것은 둔다."""
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
+    add_characters(user_db, FRIEND, "friend", *(["a02"] if shared else []))
+    nexon = Nexon(u101=account(12), u102=[character("friend", 250)])
+    nexon.accounts[ME].append(character("old", 250))
+    sync(user_db, nexon)
+    where = {"guild_id": 1, "realm": "본서버"}
+    both = ("old", "friend")
+    insert(
+        user_db,
+        "news_state",
+        [{**where, "ocid": o, "level": 250, "progress": 250.5} for o in both],
+    )
+    insert(
+        user_db, "news_best", [{"ocid": o, "kind": "level", "value": 250} for o in both]
+    )
+    pair = {"ocid_a": "friend", "ocid_b": "old", "leader": "old"}
+    insert(user_db, "news_pair_state", [{**where, **pair}])
+    fetch(
+        user_db,
+        "INSERT INTO news_pending (guild_id, realm, ocid, kind, detail) VALUES"
+        """ (1, '본서버', 'old', 'level', '{"value": 250}'),"""
+        """ (1, '본서버', 'friend', 'level', '{"value": 250}'),"""
+        """ (1, '본서버', 'friend', 'overtake', '{"value": 0, "others": ["old"]}')"""
+        " RETURNING 1",
+    )
+    if shared:
+        add_characters(user_db, FRIEND, "old")
+    before = _news(user_db)
+    nexon.accounts[ME] = account(12)
+    sync(user_db, nexon)
+    assert "old" in saved(user_db) and _news(user_db) == before
+    day(2)
+    sync(user_db, nexon)
+    assert "old" not in saved(user_db)
+    if shared:
+        assert _news(user_db) == before
+        return
+    assert _news(user_db) == {
+        "news_state": 1,
+        "news_best": 1,
+        "news_pair_state": 0,
+        "news_pending": 1,
+    }
+    bot(user_db, lambda sf: service.delete_user(sf, CIPHER, ME))
+    for table in _NEWS:
+        assert not fetch(user_db, f"SELECT 1 FROM {table} t WHERE t::text LIKE '%old%'")
 
 
 def test_a_renamed_or_moved_character_is_updated(user_db):
