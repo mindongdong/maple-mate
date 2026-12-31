@@ -56,10 +56,11 @@ def _hide_values(context: ExceptionContext) -> None:
     """값 때문에 난 오류의 글에서 값을 뺀다. 저장하려던 줄이나 값이 들어 있고, 오류는 로그에 그대로 찍힌다."""
     cause = context.original_exception.__cause__
     name = type(cause).__name__
+    said = str(cause.args[0]) if cause and cause.args else ""
     if isinstance(cause, asyncpg.IntegrityConstraintViolationError):
-        text = f"{name}: {cause.args[0]}"  # 어느 규칙인지. 줄의 내용은 detail 에 있다
+        text = f"{name}: {said}"  # 어느 규칙인지. 줄의 내용은 detail 에 있다
     elif isinstance(cause, asyncpg.DataError | ValueError):  # Postgres 와 asyncpg
-        reason = re.split(r'[:"]', str(cause.args[0]))[0]  # 값은 그 뒤에 온다
+        reason = re.split(r'[:"]', said)[0]  # 값은 그 뒤에 온다
         text = f"{name}: {reason.strip()}"
     else:
         return

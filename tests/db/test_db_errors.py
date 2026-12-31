@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 
+from maple_mate.database.core import _hide_values
 from maple_mate.registration.models import UserCharacter, UserProfile
 
 from .helpers import bot
@@ -36,6 +38,15 @@ def test_values_stay_out_of_the_log(user_db, caplog, row, said):
 
     bot(user_db, go)
     assert said in caplog.text and SECRET not in caplog.text
+
+
+def test_an_error_without_words_stays_itself():
+    """글이 빈 오류를 고치다가 다른 오류를 내지 않는다."""
+    original = RuntimeError("DB")
+    original.__cause__ = ValueError()
+    context = SimpleNamespace(original_exception=original, sqlalchemy_exception=None)
+    _hide_values(context)
+    assert original.args == ("ValueError: ",)
 
 
 def test_a_duplicate_says_only_which_rule(user_db, caplog):

@@ -164,9 +164,10 @@ def _check_image_url(url: str) -> None:
     """넥슨의 주소인지. 그림 주소는 넥슨의 응답에서 오지만, 다른 곳을 가리키면 열지 않는다."""
     try:
         parsed = httpx.URL(url)
-    except (httpx.InvalidURL, TypeError) as exc:
+        host = parsed.host
+    except (httpx.InvalidURL, TypeError, ValueError) as exc:
         raise _bad_image("읽을 수 없는 주소") from exc
-    if parsed.scheme != "https" or not parsed.host.endswith(".nexon.com"):
+    if parsed.scheme != "https" or not host.endswith(".nexon.com"):
         raise _bad_image("넥슨 밖의 주소")
 
 

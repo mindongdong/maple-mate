@@ -74,9 +74,11 @@ _KEY_SHAPE = re.compile(r"[!-~]{1,200}")
 KEY_REJECTED = texts.START_KEY_REJECTED
 # `_forget_history` 의 DB 잠금 번호(이슈 번호, 0). 정수가 둘이라 하나인 `lock_marks`, 스케줄러 잡과 겹치지 않는다
 _FORGET_LOCK = (374, 0)
-# 키를 바꾼 사람의 캐릭터에 적는 `missed_on` 의 두 표시. 실제 날짜와 겹치지 않게 옛날 날짜를 쓴다.
+# 키를 바꾼 사람의 캐릭터에 적는 `missed_on` 의 세 표시. 실제 날짜와 겹치지 않게 옛날 날짜를 쓴다.
 KEY_CHANGED = date(1970, 1, 1)  # 같은 계정의 새 키인지 새 목록으로 아직 보지 못했다
-OTHER_ACCOUNT = date(1970, 1, 2)  # 다른 계정의 키로 바꾸기 전의 캐릭터다
+OTHER_ACCOUNT = date(1970, 1, 2)  # 다른 계정의 키로 바꾸기 전의 캐릭터다. 보이지 않는다
+EMPTY_ONCE = date(1970, 1, 3)  # KEY_CHANGED 에서 매일 갱신이 빈 목록을 한 번 받았다
+_NOT_LEFT = UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT)
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -185,7 +187,7 @@ async def register_key(
                     .where(
                         UserCharacter.discord_user_id == discord_user_id,
                         UserCharacter.pinned.is_(False),
-                        UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT),
+                        _NOT_LEFT,
                     )
                     .values(missed_on=KEY_CHANGED)
                 )
@@ -298,8 +300,10 @@ def realm_representatives(characters: Sequence[CharacterInfo]) -> set[str]:
 async def _load_user_characters(
     session: AsyncSession, discord_user_id: int, *, with_excluded: bool = False
 ) -> list[UserCharacter]:
-    """본인의 캐릭터. 뺀 캐릭터는 `with_excluded` 일 때만 든다."""
-    stmt = select(UserCharacter).where(UserCharacter.discord_user_id == discord_user_id)
+    """본인의 캐릭터. 뺀 캐릭터는 `with_excluded` 일 때만 들고, 앞 계정의 캐릭터는 들지 않는다."""
+    stmt = select(UserCharacter).where(
+        UserCharacter.discord_user_id == discord_user_id, _NOT_LEFT
+    )
     if not with_excluded:
         stmt = stmt.where(UserCharacter.excluded.is_(False))
     return list((await session.execute(stmt)).scalars().all())
@@ -349,7 +353,7 @@ async def set_representative(
             )
         )
         char = await session.get(UserCharacter, (discord_user_id, ocid))
-        if char is None or char.excluded:
+        if char is None or char.excluded or char.missed_on == OTHER_ACCOUNT:
             return None  # 커밋하지 않아 지정도 취소된다
         await session.commit()
         return char.maple_nickname
@@ -436,14 +440,14 @@ async def show_characters(
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
         mine = await session.scalars(
             select(UserCharacter)
-            .where(UserCharacter.discord_user_id == discord_user_id)
+            .where(UserCharacter.discord_user_id == discord_user_id, _NOT_LEFT)
             .with_for_update()
         )
         menu = {c.ocid: c for c in mine if c.ocid in offered}
         if not chosen or not chosen <= menu.keys():
             return False
         for ocid, character in menu.items():
-            changed = character.missed_on in (KEY_CHANGED, OTHER_ACCOUNT)
+            changed = character.missed_on in (KEY_CHANGED, EMPTY_ONCE)
             if character.excluded and ocid in chosen and not changed:
                 character.missed_on = None  # 다시 넣으면 처음부터 센다 (#108)
             character.excluded = ocid not in chosen
@@ -766,6 +770,7 @@ async def _representatives(
                 .where(
                     UserCharacter.discord_user_id.in_(users),
                     UserCharacter.excluded.is_(False),
+                    _NOT_LEFT,
                 )
             )
         ).all()

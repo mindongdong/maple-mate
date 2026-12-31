@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import time
 
 import pytest
 
@@ -17,6 +16,8 @@ from maple_mate.character.item_summary import (
     _flame_value,
     summarize,
 )
+
+from .time_limit import within
 
 
 def _option(**values) -> dict:
@@ -685,6 +686,5 @@ def test_parse_item_carries_the_summary():
 
 @pytest.mark.parametrize("text", ["a" + " " * 50_000, "a : " * 20_000, "1" * 50_000])
 def test_a_long_option_is_read_quickly(text):
-    started = time.perf_counter()
-    item_summary._read(text)
-    assert time.perf_counter() - started < 0.5
+    with within(0.5):
+        item_summary._read(text)

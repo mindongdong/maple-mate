@@ -313,6 +313,7 @@ async def test_fetch_image_rejects_unsafe_image_without_retry_or_cache(
         "https://img.example/a",
         "https://nexon.com.example/a",
         "https://notnexon.com/a",
+        "https://xn--a.nexon.com/a",
         "https://open.api.nexon.com@img.example/a",
         "https://127.0.0.1/a",
         "https://[",

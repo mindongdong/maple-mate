@@ -77,6 +77,7 @@ def test_multi_match_builds_one_embed_each():
         "javascript:alert(1)//maplestory.nexon.com",
         "//maplestory.nexon.com/x",
         "https://[",
+        "https://xn--a.nexon.com/x",
         "",
         None,
         3,

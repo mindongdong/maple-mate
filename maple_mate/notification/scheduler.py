@@ -453,7 +453,7 @@ async def _poll_notice_category(
     new_items = notice_service.select_new(items, last_id)
     # 마커는 전진만(절대 후퇴 금지). 페이지가 일시적으로 짧게 와 max id 가 last_id 보다 작아도
     # 마커를 낮추지 않는다 — 낮추면 이미 보낸 공지를 다음 폴링에 중복 재발송하게 됨.
-    # 보내기 전에 적는다. 보내다 멈춰도 다음 폴링이 같은 공지를 되풀이하지 않는다.
+    # 보내기 전에 적는다. 보내다 멈춰도 다음 폴링이 같은 공지를 되풀이하지 않는다. 한 곳도 못 받았으면 되돌린다.
     # baseline(last_id None) 포함, marker > last_id 일 때만 기록(items 비어있지 않으므로 marker 는 int).
     marker = notice_service.latest_id(items)
     if marker is not None and (last_id is None or marker > last_id):
@@ -465,6 +465,10 @@ async def _poll_notice_category(
             if dm_users
             else 0
         )
+        if not sent and not dm_sent:  # 아무도 못 받았다. 다음 폴링에서 다시 보낸다
+            await notice_service.set_last_notice_id(
+                deps.session_factory, category, last_id
+            )
         log.info(
             "공지 발송(%s): 신규 %d건 → 채널 %d/%d · 개인 DM %d/%d",
             category,

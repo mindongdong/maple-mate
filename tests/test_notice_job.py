@@ -325,6 +325,26 @@ async def test_a_job_that_stops_while_sending_does_not_repeat(patched, monkeypat
     assert calls[-1] == ("mark", "notice", 101)
 
 
+@pytest.mark.parametrize("reached", [None, "채널", "DM"])
+async def test_a_notice_nobody_got_is_sent_again(patched, monkeypatch, reached):
+    calls, state = patched
+    state["last_ids"] = {"notice": 100}
+    state["dm_users"] = [10]
+
+    async def broadcast_notices(bot, channels, items):
+        return int(reached == "채널")
+
+    async def send_alert(bot, sf, user_id, **kwargs):
+        return reached == "DM"
+
+    monkeypatch.setattr(scheduler, "broadcast_notices", broadcast_notices)
+    monkeypatch.setattr(scheduler, "send_alert", send_alert)
+    nexon = _Nexon(calls, notice_raw=_raw(102, 101), update_raw=[])
+    await scheduler.run_notice_job(bot=object(), deps=_deps(nexon))
+    marks = [call[2] for call in calls if call[0] == "mark"]
+    assert marks == ([102] if reached else [102, 100])
+
+
 async def test_dm_failure_skips_to_next_user(patched, monkeypatch):
     calls, state = patched
     state["channels"] = []

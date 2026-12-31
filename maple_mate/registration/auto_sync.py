@@ -26,6 +26,10 @@ log = logging.getLogger(__name__)
 MAX_SAVED_CHARACTERS = 25
 
 
+# 어느 계정의 캐릭터인지 아직 모른다
+_UNKNOWN = (service.KEY_CHANGED, service.EMPTY_ONCE)
+
+
 def _today() -> date:
     return datetime.now(KST).date()
 
@@ -46,21 +50,25 @@ def pick_characters(
 
 
 def _leaving(
-    rows: Iterable[UserCharacter], wanted: Collection[str], *, count: bool
+    rows: Iterable[UserCharacter],
+    wanted: Collection[str],
+    *,
+    count: bool,
+    left: Collection[str],
 ) -> list[UserCharacter]:
     """지울 행 — 서로 다른 날의 온전한 목록에서 두 번 이어서 `wanted` 에 들지 못한 자동 저장 캐릭터 (#108).
 
     한 번 빠진 날은 `missed_on` 에 적고, 다시 들면 지운다. 넥슨이 덜 준 목록 한 번으로 캐릭터가 사라지지 않는다.
     매일 잡이 온전한 목록을 받았을 때만(`count`) 세고 지운다. 직접 등록한 것(`pinned`)과 본인이 뺀 것
     (`excluded`)은 남긴다 — 뺀 행을 지우면 다시 순위에 들 때 새 캐릭터로 들어와 보인다. 다른 계정의 키로 바꾸기 전의
-    캐릭터(`OTHER_ACCOUNT`)는 뺀 것이라도 첫 번에 지운다.
+    캐릭터(`OTHER_ACCOUNT`)는 뺀 것이라도 지운다. 이 목록을 받기 전에 이미 가려져 있던 것(`left`)만이다.
     """
     today, leaving = _today(), []
     for row in rows:
-        if row.missed_on == service.KEY_CHANGED:  # 어느 계정의 것인지 아직 모른다
+        if row.missed_on in _UNKNOWN:
             continue
         if row.missed_on == service.OTHER_ACCOUNT:
-            if count:
+            if row.ocid in left:
                 leaving.append(row)
         elif row.ocid in wanted or row.pinned or row.excluded:
             row.missed_on = None
@@ -74,22 +82,30 @@ def _leaving(
 
 
 def _judge_changed_key(
-    rows: Collection[UserCharacter], listed: Collection[str], *, sure: bool
+    rows: Collection[UserCharacter],
+    account: Collection[AccountCharacter],
+    *,
+    whole: bool,
+    daily: bool,
 ) -> None:
     """키를 바꾼 뒤의 첫 목록으로 같은 계정의 새 키인지 가린다.
 
-    앞 키의 캐릭터가 하나라도 있으면 같은 계정이고, 온전한 목록(sure)에 하나도 없으면 다른 계정이다. 모르면 표시를
-    그대로 두고 다음 목록에서 본다.
+    앞 키의 캐릭터가 하나라도 있으면 같은 계정이고, 온전한 목록(whole)에 하나도 없으면 다른 계정이다. 빈 목록은
+    매일 갱신이 두 번 이어서 받아야 다른 계정으로 본다. 모르면 표시를 그대로 두고 다음 목록에서 본다. 월드를 옮기면
+    ocid 가 바뀌므로 이름으로도 견준다.
     """
-    changed = [row for row in rows if row.missed_on == service.KEY_CHANGED]
-    if any(row.ocid in listed for row in changed):
+    ocids, names = {c.ocid for c in account}, {c.nickname for c in account}
+    listed = [r for r in rows if r.ocid in ocids or r.maple_nickname in names]
+    changed = [row for row in rows if row.missed_on in _UNKNOWN]
+    if any(row in listed for row in changed):
         for row in changed:
             row.missed_on = None
-    elif sure:
+    elif whole and (account or daily):
         for row in changed:
-            row.missed_on = service.OTHER_ACCOUNT
-    for row in rows:  # 원래 계정의 키로 돌아왔다
-        if row.missed_on == service.OTHER_ACCOUNT and row.ocid in listed:
+            sure = account or row.missed_on == service.EMPTY_ONCE
+            row.missed_on = service.OTHER_ACCOUNT if sure else service.EMPTY_ONCE
+    for row in listed:  # 원래 계정의 키로 돌아왔다
+        if row.missed_on == service.OTHER_ACCOUNT:
             row.missed_on = None
 
 
@@ -105,8 +121,9 @@ async def sync_characters(
 
     고른 캐릭터(`pick_characters`)를 `MAX_SAVED_CHARACTERS` 까지 넣고, 이미 있는 캐릭터는 이름·레벨·월드를
     고친다. 고른 것에 들지 못한 캐릭터는 매일 잡(`daily`)에서만 `_leaving` 이 가려 지운다 — 키를 등록할 때도
-    세면 몇 분 사이에 두 번이 된다. 다른 계정의 키로 바꿨으면 앞 계정의 대표는 자동으로 돌린다. 목록을 받지 못했거나 일부라도 깨져서 왔거나 그 사이 키를 지우거나 바꿨으면
-    아무것도 바꾸지 않고 False.
+    세면 몇 분 사이에 두 번이 된다. 다른 계정의 키로 바꿨으면 앞 계정의 대표는 자동으로 돌리고, 앞 계정의
+    캐릭터는 그 뒤의 매일 갱신에서 지운다. 목록을 받지 못했거나 일부라도 깨져서 왔거나 그 사이 키를 지우거나
+    바꿨으면 아무것도 바꾸지 않고 False.
     """
     async with session_factory() as session:
         key = await session.scalar(
@@ -149,9 +166,9 @@ async def sync_characters(
         for c in account:
             if row := saved.get(c.ocid):
                 row.maple_nickname, row.level, row.world = c.nickname, c.level, c.world
-        _judge_changed_key(
-            saved.values(), {c.ocid for c in account}, sure=whole and bool(account)
-        )
+        # 한 번 잘못 온 목록으로 지우지 않게, 이번에 가린 것은 다음 목록에서도 없을 때 지운다
+        left = {o for o, row in saved.items() if row.missed_on == service.OTHER_ACCOUNT}
+        _judge_changed_key(saved.values(), account, whole=whole, daily=daily)
         top = saved.get(profile.representative_ocid)
         if top is not None and top.missed_on == service.OTHER_ACCOUNT:
             profile.representative_ocid = None
@@ -160,7 +177,8 @@ async def sync_characters(
         wanted = {c.ocid for c in picked} | {profile.representative_ocid}
         # 고른 것이 없으면(빈 목록, 모두 뺀 계정) 세지 않는다. 남은 캐릭터까지 사라진다.
         count = daily and whole and bool(picked)
-        leaving = _leaving(saved.values(), wanted, count=count)
+        left = left if daily and whole else set()
+        leaving = _leaving(saved.values(), wanted, count=count, left=left)
         for row in leaving:
             await session.delete(row)
         if leaving:

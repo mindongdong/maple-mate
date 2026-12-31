@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
@@ -26,6 +25,8 @@ from maple_mate.nexon import client as client_module
 from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.service import Target, TargetOutcome
+
+from .time_limit import within
 
 
 def _item(name: str, slot: str = "모자", *, options=(), star: int = 0, **stats) -> dict:
@@ -745,7 +746,7 @@ async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
 
 
 def test_long_texts_are_read_quickly():
-    started = time.perf_counter()
-    cp._Total().add_text("1" * 50_000 + "레벨 당", 280)
-    assert cp._set_label("(" * 50_000)
-    assert time.perf_counter() - started < 0.5
+    with within(0.5):
+        cp._Total().add_text("1" * 50_000 + "레벨 당", 280)
+        cp._Total().add_text(("1" * 900 + "\n") * 2000, 280)
+        assert cp._set_label("(" * 50_000)

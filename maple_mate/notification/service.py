@@ -125,9 +125,9 @@ def nexon_url(url: object) -> str | None:
         return None
     try:
         parsed = httpx.URL(url)
-    except httpx.InvalidURL:
+        ours = f".{parsed.host}".endswith(".nexon.com")
+    except (httpx.InvalidURL, ValueError):  # 호스트를 읽다가 나는 오류는 ValueError 다
         return None
-    ours = f".{parsed.host}".endswith(".nexon.com")
     return url if ours and parsed.scheme in ("http", "https") else None
 
 
