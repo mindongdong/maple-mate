@@ -1,6 +1,6 @@
 # DB 백업과 복구
 
-운영 DB를 매일 떠서 Railway 저장소에 올리고 최근 7개를 남긴다. 켜기, 받아 두기, 복구는 소유자가 한다. 지금 켜져 있는지는 [STATE.md](STATE.md)에 있다.
+운영 DB를 매일 떠서 Railway 저장소에 올리고 최근 7개를 남긴다. 켜기, 받아 두기, 복구는 소유자가 한다. 지금 켜져 있는지는 [STATE.md](STATE.md)에 있다. 켜지 않았으면 배포 직전 백업은 [맥미니에서 바로 뜬다](#매일-백업-없이-뜨기).
 
 ## 흐름
 
@@ -45,7 +45,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    | Restart Policy | `Never` |
    | Healthcheck Path, 공개 도메인 | 비워 둔다 |
 
-4. **빌드 확인:** 대기 중인 변경이 `db-backup`과 `backup-bucket`뿐인지 보고 `Deploy`를 누른다. 봇이나 `maple-mate-db`가 섞여 있으면 멈춘다. 빌드 로그가 `postgres:18`에서 시작해야 한다. 아니면 3번의 Root Directory를 다시 본다.
+4. **빌드 확인:** 대기 중인 변경이 `db-backup`과 `backup-bucket`뿐인지 보고 `Deploy`를 누른다. 봇이나 `maple-mate-db`가 섞여 있으면 멈춘다. [배포 문서의 설정 4번](release-1.0.0.md#베타-전에-꼭)에서 함께 누를 때만 다르다. 빌드 로그가 `postgres:18`에서 시작해야 한다. 아니면 3번의 Root Directory를 다시 본다.
 5. **변수:** `Variables`에 아래 11개를 그대로 넣는다. 값이 아니라 참조라서 비밀번호나 키를 옮겨 적을 일이 없다. `DATABASE_URL`은 만들지 않는다. 넣은 뒤 4번처럼 변경 목록을 보고 `Deploy`를 누른다.
 
    ```
@@ -62,11 +62,11 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    PGOPTIONS=-c default_transaction_read_only=on
    ```
 
-   `PGOPTIONS`는 이 서비스가 DB에 한 줄도 쓰지 못하게 막는다. 성공 시각을 읽는 봇이 운영에 나간 뒤(1.0.0) 지운다.
+   `PGOPTIONS`는 이 서비스가 DB에 한 줄도 쓰지 못하게 막는다. 성공 시각을 읽는 봇이 운영에 나간 뒤(0.2.0) 지운다.
 
 6. **설정 다시 보기:** 배포 뒤 `Settings`에서 Restart Policy가 `Never`이고 Healthcheck Path가 비어 있는지 다시 본다. `Never`가 아니면 한 번 실패할 때 여러 번 다시 돌아 옛 백업을 밀어낼 수 있다.
 7. **맥미니 CLI 준비:** `brew install railway`, `railway login`, 레포 폴더에서 `railway link`로 이 프로젝트와 운영 환경을 고른다.
-8. **첫 실행:** `railway cron run --service db-backup`을 실행하고 확인 질문에 `y`로 답한다. 이 명령은 실행을 예약만 하고 로그를 보여 주지 않는다. 다시 누르지 말고 몇 분 뒤 화면의 실행 기록에서 로그를 연다. 끝에 `백업 완료`와 파일 이름, 크기, SHA-256이 나온다. 1.0.0 전에는 그 위에 `읽기 전용이라 성공 시각은 DB에 적지 않았다`가 있어야 한다. 없으면 `PGOPTIONS`를 다시 본다. 보고 나면 `railway logout`을 한다.
+8. **첫 실행:** `railway cron run --service db-backup`을 실행하고 확인 질문에 `y`로 답한다. 이 명령은 실행을 예약만 하고 로그를 보여 주지 않는다. 다시 누르지 말고 몇 분 뒤 화면의 실행 기록에서 로그를 연다. 끝에 `백업 완료`와 파일 이름, 크기, SHA-256이 나온다. 0.2.0 전에는 그 위에 `읽기 전용이라 성공 시각은 DB에 적지 않았다`가 있어야 한다. 없으면 `PGOPTIONS`를 다시 본다. 보고 나면 `railway logout`을 한다.
 9. **다음 날:** 04:40 뒤의 실행이 하나 더 성공했는지 본다.
 
 ## 확인
@@ -90,7 +90,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
 
 ## 맥미니에 받아 두기
 
-배포 직전 백업 하나를 받는다. 도커와 이 레포의 클론이 필요하다.
+배포 직전 백업 하나를 받는다. 도커와 이 레포의 클론이 필요하다. 매일 백업을 켜지 않았으면 [매일 백업 없이 뜨기](#매일-백업-없이-뜨기)로 한다.
 
 1. 봇을 멈춘 **뒤** `railway cron run --service db-backup`으로 백업을 뜬다. 멈추기 전에 뜨면 그사이의 등록이 빠진다. `railway logout`을 했으면 [켜기](#켜기) 7번의 CLI 준비부터 다시 한다.
 2. 실행 기록의 로그에서 파일 이름과 SHA-256을 확인한다.
@@ -131,6 +131,72 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
 - `railway` 명령을 다 쓰면 `railway logout`을 한다. 로그인이 남아 있으면 에이전트가 운영 변수의 값을 읽을 수 있다.
 - 되돌리기 기간이 끝나면 지운다. 리뉴얼 배포의 파일은 2027-01-24다.
 
+## 매일 백업 없이 뜨기
+
+`db-backup` 서비스가 없어도 된다. 맥미니의 도커가 운영 DB를 읽어 파일로 받는다. 운영 DB에는 쓰지 않는다.
+
+### 미리 한 번
+
+배포 전날까지 봇이 켜진 채로 해 본다. 도커와 임시 주소가 맥미니에서 되는지 봇을 멈추기 전에 안다.
+
+1. [켜기](#켜기) 7번의 CLI를 설치하고, 최신 `renewal`을 받은 레포 폴더에서 `docker build -t db-backup ops/backup`을 한다.
+2. 아래 [뜨기](#뜨기)를 1번부터 4번까지 한다. 봇이 켜져 있어 뜨는 사이에 바뀐 테이블은 한두 줄 다를 수 있다. 다시 해도 같은 테이블이 다르면 총괄에게 테이블 이름만 알린다.
+3. 끝나면 이번에 만든 파일을 지운다: `rm ~/maple-mate-backups/"${FILE:?}"*`
+
+### 뜨기
+
+1. 봇을 멈춘 **뒤** 레포 폴더의 소유자 터미널에서 `railway login`, `railway link`를 하고 `railway connect maple-mate-db --tunnel-only`로 임시 주소를 연다. 앞서 `railway logout`을 했으면 로그인이 풀려 있다. 비밀번호가 화면에 나오므로 에이전트 세션에서는 하지 않는다.
+2. 레포 폴더의 다른 터미널에서 뜬다. `<…>`는 1번 화면의 값이다. `read` 줄은 따로 실행하고 비밀번호를 붙여 넣는다. 화면에는 보이지 않는다.
+
+   ```bash
+   read -rs PGPASSWORD
+   ```
+
+   ```bash
+   export PGPASSWORD PGHOST=host.docker.internal PGPORT=<포트> PGUSER=<사용자> PGDATABASE=<DB 이름>
+   mkdir -p ~/maple-mate-backups && chmod 700 ~/maple-mate-backups
+   FILE=maple-mate-$(date -u +%Y%m%dT%H%M%SZ).dump
+   db() { docker run --rm -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE db-backup "$@"; }
+   db pg_dump --format=custom > ~/maple-mate-backups/"$FILE" && db psql -X -f check.sql > ~/maple-mate-backups/"$FILE.txt"; echo "종료 코드 $?"
+   unset PGPASSWORD PGHOST PGPORT PGUSER PGDATABASE
+   chmod 600 ~/maple-mate-backups/"$FILE"*
+   ```
+
+   종료 코드가 0이어야 한다. `.txt`에는 운영 DB의 마이그레이션 버전과 테이블마다 건수, 내용 지문이 있다.
+3. 같은 터미널에서 새 DB에 넣어 운영 DB와 견준다. [복구 연습](#복구-연습)과 같은 명령에 견주기를 더한 것이다. Postgres 버전은 달라도 되므로 테이블의 줄만 본다. 마이그레이션 버전도 `alembic_version` 줄로 견준다.
+
+   ```bash
+   docker run -d --rm --name restore-test -e POSTGRES_PASSWORD=restore postgres:18
+   sleep 10
+   docker run --rm -u root --network container:restore-test -v ~/maple-mate-backups:/work:ro \
+     -e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=restore -e PGDATABASE=postgres \
+     db-backup bash restore.sh "/work/$FILE" > ~/maple-mate-backups/"$FILE.restored"
+   docker stop restore-test
+   rows() { grep -E '^ [a-z_]+ +\|' ~/maple-mate-backups/"$FILE.$1"; }
+   rows txt > /dev/null && diff <(rows txt) <(rows restored) && echo 같다
+   ```
+
+   `같다`가 나와야 main에 병합한다. 다르면 다른 테이블의 줄이 나온다.
+4. 1번의 임시 주소를 `Ctrl+C`로 닫고 `railway logout`을 한다. 파일은 [파일 다루기](#맥미니에-받아-두기)대로 둔다.
+
+### 함께 바꿀 처리방침
+
+매일 백업을 켜지 않은 채 배포하면 처리방침의 말이 사실과 다르다. 총괄이 병합하기 전에 `site/content/privacy.mdx`의 세 곳을 바꾸고, 매일 백업을 켤 때 그 커밋을 되돌려 함께 내보낸다.
+
+| 절 | 지금 | 바꿀 글 |
+| --- | --- | --- |
+| 밖으로 나가는 것 | 메이트와 데이터베이스, 백업은 호스팅 서비스 Railway에서 돌아가요. | 메이트와 데이터베이스는 호스팅 서비스 Railway에서 돌아가요. |
+| 보관 기간 | `데이터베이스는 매일 백업하고`로 시작하는 문단 전체 | 리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2027년 1월 24일까지 따로 보관해요. 그 전에 저장한 것은 지워도 이 백업에는 그때까지 남아요. 더 앞서 뜬 Railway의 백업 하나는 2027년 1월 12일에 사라져요. 백업의 API 키는 암호문이고, 푸는 키는 백업에 들어 있지 않아요. |
+| 지우는 방법 | `지워도 [백업](#period)에는`으로 시작하는 줄 전체 | `지워도 [메모리와 실행 로그](#store-memory)에 한동안 남아 있을 수 있어요. 리뉴얼 전에 저장한 것은 [백업](#period)에도 2027년 1월 24일까지 남아요.` |
+
+`tests/test_privacy_page.py`의 `test_backups_keep_what_the_page_says`도 함께 바꾼다. 본문을 아래 세 줄로 둔다.
+
+```python
+assert "매일 백업" not in _PAGE
+assert "운영자의 컴퓨터에 2027년 1월 24일까지" in _section("period")
+assert "[백업](#period)에도 2027년 1월 24일까지" in _section("delete")
+```
+
 ## 복구 연습
 
 운영 DB에 닿지 않는다. 받아 둔 파일을 맥미니의 새 DB에 넣어 본다. `FILE`은 위에서 정한 이름이다.
@@ -158,7 +224,7 @@ docker stop restore-test
 
 1. 봇을 멈춘다.
 2. 넣을 파일을 [맥미니에 받는다](#맥미니에-받아-두기). 다음 백업이 돌면 가장 오래된 파일은 지워지므로 이것부터 한다.
-3. 지금 DB를 `railway cron run --service db-backup`으로 한 번 더 뜬다. 실패하면 그냥 넘어간다.
+3. 지금 DB를 `railway cron run --service db-backup`으로 한 번 더 뜬다. 매일 백업을 켜지 않았으면 [매일 백업 없이 뜨기](#매일-백업-없이-뜨기)로 한다. 실패하면 그냥 넘어간다.
 4. 소유자의 터미널에서 `railway connect maple-mate-db --tunnel-only`로 임시 주소를 연다. 비밀번호가 화면에 나오므로 에이전트 세션에서는 하지 않는다.
 5. 다른 터미널에서 넣는다. 첫 줄에 넣을 DB의 이름과 주소가 나온다. `<…>`는 4번 화면의 값이다. `read` 줄은 따로 실행하고 비밀번호를 붙여 넣는다.
 

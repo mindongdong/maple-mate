@@ -363,7 +363,7 @@ def test_backups_keep_what_the_page_says():
 def test_the_page_tells_where_the_last_backup_before_the_renewal_is():
     """`docs/release-1.0.0.md` 의 배포 직전 백업. 두는 곳과 기간이다(#355)."""
     assert (
-        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2주 동안 따로 보관해요"
+        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2027년 1월 24일까지 따로 보관해요"
         in _section("period")
     )
 

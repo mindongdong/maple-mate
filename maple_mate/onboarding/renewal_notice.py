@@ -2,7 +2,7 @@
 
 `RENEWAL_NOTICE=1` 일 때만 올린다. 표시는 `notice_state` 의 한 줄이다. 봇이 처음 켜질 때 넣고, 올리기 직전에
 닫는다. 그래서 다시 켜거나 두 봇이 함께 떠도 두 번 가지 않는다. 올리는 도중 꺼지면 남은 서버에는 가지 않는다.
-1.0.0 에만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다.
+0.2.0 베타 동안은 꺼 두고 1.0.0 을 낸 뒤 켠다(#364). 한 번만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ _KEY = "renewal_notice"  # notice_state 의 행. updated_at = 처음 켜진 시�
 _SENT, _CLOSED = "sent", "closed"
 HOLD = 3600.0  # 켜진 뒤 기다리는 초. 되돌릴지 정하고 `/비교` 가 명령 목록에 퍼지는 시간이다
 HOURS = range(10, 22)
-KEEP = timedelta(days=14)  # 되돌릴 수 있는 기한과 같다
+KEEP = timedelta(days=30)  # 베타부터 센다. 1.0.0 이 밀려도 나가고 너무 늦으면 막는다
 PACE = 1.0  # 서버 사이에 쉬는 초
 _NEEDED = ("view_channel", "send_messages", "embed_links")
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
@@ -59,7 +59,7 @@ _here = _Process()
 
 
 async def _opened(session_factory: SessionFactory) -> datetime | None:
-    """1.0.0 이 처음 켜진 시각. 행이 없으면 지금 넣는다. 이미 닫혔으면 None."""
+    """리뉴얼(0.2.0 베타)이 처음 켜진 시각. 행이 없으면 지금 넣는다. 이미 닫혔으면 None."""
     async with session_factory() as session:
         await session.execute(
             pg_insert(NoticeState).values(category=_KEY).on_conflict_do_nothing()

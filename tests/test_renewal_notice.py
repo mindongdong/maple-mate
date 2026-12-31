@@ -20,11 +20,11 @@ from maple_mate.onboarding.welcome import TUTORIAL_URL
 from .guild_helpers import refusal
 from .test_settings_server import Channel
 
-OPENED = datetime(2027, 1, 10, 13, tzinfo=KST)
+OPENED = datetime(2027, 1, 2, 13, tzinfo=KST)  # 0.2.0 베타를 처음 켠 때
 NOON = OPENED + timedelta(hours=2)
 FIRST = "이제 서버의 명령은 `/비교` 하나예요. 전투력, 레벨, 강화 운, 아이템을 한 번에 비교해요"
 SECOND = "등록한 키와 캐릭터는 그대로예요. 비교에는 참여한 친구만 나오니 아직이라면 참여하기를 눌러 주세요"
-SWITCHES = "전부터 참여한 분은 강화, 파괴, 업적 소식이 꺼져 있어요. 내 설정의 참여에서 켤 수 있어요"
+SWITCHES = "전부터 참여한 분은 강화, 파괴, 업적 소식이 처음에는 꺼져 있어요. 내 설정의 참여에서 켤 수 있어요"
 PRIVATE = "참여자만 보던 방식이 없어져 소식이 멈췄어요. 소식을 올릴 채널을 골라 주세요"
 NO_NEWS = "소식을 올릴 채널을 고르면 친구들의 소식이 올라와요"
 
@@ -166,7 +166,7 @@ async def test_game_achievements_are_only_mentioned_while_they_are_open(world):
     await world.check()
     line = _message(channel)[0][2]
     assert line == (
-        "전부터 참여한 분은 강화 소식과 파괴 소식이 꺼져 있어요."
+        "전부터 참여한 분은 강화 소식과 파괴 소식이 처음에는 꺼져 있어요."
         " 내 설정의 참여에서 켤 수 있어요"
     )
 
@@ -253,14 +253,42 @@ async def test_it_waits_and_stays_open(world, hold):
 @pytest.mark.parametrize("hour", [10, 21])
 async def test_the_first_and_the_last_hour(world, hour):
     [channel] = world.add(1, (Place.NEWS, Channel(100)))
-    world.now = datetime(2027, 1, 11, hour, 45, tzinfo=KST)
+    world.now = datetime(2027, 1, 3, hour, 45, tzinfo=KST)
     await world.check()
     assert len(channel.sent) == 1
 
 
-async def test_after_two_weeks_it_is_closed_without_sending(world):
+async def test_it_waits_through_the_beta_and_goes_once_with_the_release(world):
+    """베타 동안은 꺼 두고 1.0.0 뒤에 켠다. 베타 때 들어온 서버에는 가지 않는다 (#364)."""
+    [old] = world.add(1, (Place.NEWS, Channel(100)))
+    [new] = world.add(2, (Place.NEWS, Channel(200)), joined=OPENED + timedelta(days=3))
+    world.config.renewal_notice = False
+    for day in range(9):  # 0.2.1 을 내느라 여러 번 다시 켠다
+        world.now = NOON + timedelta(days=day)
+        world.restart()
+        await world.check()
+    assert not old.tried and world.mark is None
+
+    world.restart()
+    world.config.renewal_notice, world.up = True, 3599
+    await world.check()
+    assert not old.tried  # 켠 뒤 다시 1시간을 센다
+    world.up = 3600
+    for _ in range(2):
+        await world.check()
+    assert (old.tried, new.tried, world.mark) == (1, 0, "sent")
+
+
+async def test_the_last_day_is_the_thirtieth(world):
     [channel] = world.add(1, (Place.NEWS, Channel(100)))
-    world.now = OPENED + timedelta(days=14)
+    world.now = OPENED + timedelta(days=30, hours=-1)
+    await world.check()
+    assert len(channel.sent) == 1
+
+
+async def test_after_thirty_days_it_is_closed_without_sending(world):
+    [channel] = world.add(1, (Place.NEWS, Channel(100)))
+    world.now = OPENED + timedelta(days=30)
     world.config.renewal_notice = False
     await world.check()
     assert world.mark is None  # 꺼져 있으면 건드리지 않는다
@@ -330,7 +358,7 @@ async def test_a_broken_db_is_tried_at_the_next_check(world, caplog):
     assert len(channel.sent) == 1
 
 
-@pytest.mark.parametrize("later", [timedelta(), timedelta(days=14)])
+@pytest.mark.parametrize("later", [timedelta(), timedelta(days=30)])
 async def test_a_bot_that_is_not_ready_does_not_look(world, caplog, later):
     """준비되기 전에는 서버가 안 보인다. 0곳이라고 적지도, 기한이 지났다고 닫지도 않는다 (#348)."""
     caplog.set_level(logging.INFO)
