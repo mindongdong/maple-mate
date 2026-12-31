@@ -23,7 +23,7 @@ from .canvas import (
     load_character,
     span,
 )
-from .card_parts import play_once, title_row
+from .card_parts import play_once, steady_zoom, title_row
 from .level_card import PAIR_FLOOR, PAIR_X, Racer, pair_gap, pair_stage
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
@@ -64,11 +64,12 @@ def render_overtake(
     base = pair_stage((behind, ahead))
     title_row(base, "레벨", **marks)
     lost, stand = load_character(behind.image), load_character(ahead.image)
+    sizes = _ZOOM, _ZOOM  # 뒤처진 사람과 앞선 사람의 배율
 
     def frame(rival, image, x: float, *, up: int = 0, reach=None) -> Canvas:
         c = base.copy()
-        _body(c, rival, _BEHIND)
-        _body(c, image, x, up=up, reach=reach)
+        _body(c, rival, _BEHIND, zoom=sizes[0])
+        _body(c, image, x, up=up, zoom=sizes[1], reach=reach)
         # 뒤로 지나가는 캐릭터에 글이 묻히지 않게 어둠을 한 겹 깐다
         c.glow(_CENTER, 160, 130, IMG_BG, 0.75, 84)
         if again:
@@ -85,6 +86,10 @@ def render_overtake(
         walk = [load_character(image) for image in passing.walk]
         if walk and None not in (lost, stand, before, jump, *walk):
             reach = span(walk, _HALF)
+            sizes = (
+                steady_zoom((lost, before), _HALF, _ZOOM, _TALL),
+                steady_zoom((stand, jump), _HALF, _ZOOM, _TALL, walk),
+            )
             for i, x in enumerate(_STEPS):
                 rival = before if x < _BEHIND else lost
                 frames.append(frame(rival, walk[i % len(walk)], x, reach=reach))
@@ -108,13 +113,19 @@ def render_gap(
 
 
 def _body(
-    c: Canvas, image: Image.Image | None, x: float, *, up: int = 0, reach=None
+    c: Canvas,
+    image: Image.Image | None,
+    x: float,
+    *,
+    up: int = 0,
+    zoom: float = _ZOOM,
+    reach=None,
 ) -> None:
     c.character(
         image,
         x,
         PAIR_FLOOR + 1,
-        zoom=_ZOOM,
+        zoom=zoom,
         room=_TALL,
         half=_HALF,
         reach=reach,

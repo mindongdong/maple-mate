@@ -22,8 +22,10 @@ from .card_helpers import (
     frames,
     opened,
     painted,
+    tall,
     text_boxes,
     texts,
+    zooms,
 )
 
 RED, GREEN, BLUE = (220, 40, 40), (40, 200, 60), (60, 80, 230)
@@ -78,6 +80,15 @@ def test_the_winner_walks_past_hops_once_and_ends_on_the_right(monkeypatch):
     assert {x for _, x, _ in lost} == {PAIR_X[0]} and places[-1] == PAIR_X[1]
     ups = [up for *_, up in won]
     assert ups[:8] == [0] * 8 and all(ups[8:11]) and ups[11] == 0
+
+
+def test_the_size_stays_all_the_way(monkeypatch):
+    """걷고 뛰고 서는 그림의 키가 달라도 몸의 크기는 같다."""
+    drawn = zooms(monkeypatch)
+    behind, ahead = replace(BEHIND, image=tall(125)), replace(AHEAD, image=tall(112))
+    _overtake(behind, ahead, Passing(tall(115), [tall(118)] * 4, tall(122)))
+    lost = drawn.pop(PAIR_X[0])
+    assert len(lost) == 1 and len(set().union(*drawn.values())) == 1
 
 
 def test_the_other_one_changes_only_after_being_passed():

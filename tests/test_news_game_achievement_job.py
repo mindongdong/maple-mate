@@ -32,10 +32,10 @@ OLD, SEREN, WILL = "숙적", "대적자! 대적자! 대적자!", "꿈 깨"
 class _Achieving:
     """소식 잡의 가짜 세상에 업적을 더한다.
 
-    on = 서버 → 업적 소식을 켠 사람. noticed = 끈 사람의 업적도 묻는다고 알렸는지.
+    on = 서버 → 업적 소식을 켠 사람. noticed = 끈 사람의 업적도 묻는다고 알린 서버.
     """
 
-    noticed = False
+    noticed: frozenset[int] = frozenset()
 
     def achieve(self, monkeypatch, on: dict[int, set[int]]) -> None:
         self.on = on
@@ -52,7 +52,7 @@ class _Achieving:
             on = self.on.get(guild_id, set())
             return {uid: uid in on for uid in on | {*self.switches.get(guild_id, ())}}
 
-        async def told(sf):
+        async def told(bot, sf):
             return self.noticed
 
         async def load_achievements(sf, user_ids):
@@ -172,7 +172,7 @@ async def test_nobody_asks_for_someone_who_turned_it_off_everywhere(world):
 async def test_after_the_notice_whoever_turned_it_off_is_asked_too(world):
     """몇 번째인지 세려고 묻는다. 켠 서버가 없으면 소식은 없고, 다시 켜도 지난 것은 나오지 않는다."""
     now = await world.started()
-    world.noticed, world.on = True, {9: {2}, 10: set()}
+    world.noticed, world.on = {9, 10}, {9: {2}, 10: set()}
     world.done[1][0].append(SEREN)
     await world.look(now)
     assert world.nexon.calls["achievement", 1] == 1
@@ -180,6 +180,15 @@ async def test_after_the_notice_whoever_turned_it_off_is_asked_too(world):
     world.on[9] = {1, 2}
     await world.look(now + QUARTER)
     assert world.told == NOTHING
+
+
+async def test_only_servers_that_read_the_notice_ask_everyone(world):
+    """민지는 두 서버에서 모두 껐고 안내는 하늘만 켠 서버에 올라가지 않았다."""
+    now = await world.started()
+    world.noticed, world.on = {10}, {9: {1}, 10: set()}
+    del world.switches[10]
+    await world.look(now)
+    assert world.nexon.calls["achievement", 2] == 0 and world.saved.keys() == {1}
 
 
 async def test_someone_who_left_the_server_is_not_asked(world):
@@ -455,7 +464,7 @@ async def test_the_place_counts_the_friends_here(party, before, word):
 
 async def test_whoever_turned_it_off_is_counted_without_a_name(party):
     town = party(4)
-    town.noticed = True
+    town.noticed = {9}
     town.did(4, SEREN)
     town.on[9].discard(4)
     now = await town.started()
@@ -466,7 +475,7 @@ async def test_whoever_turned_it_off_is_counted_without_a_name(party):
 
 async def test_together_with_someone_who_turned_it_off_nobody_is_first(party):
     town = party(4)
-    town.noticed = True
+    town.noticed = {9}
     town.on[9].discard(4)
     now = await town.started()
     town.did(1, SEREN)
@@ -479,7 +488,7 @@ async def test_together_with_someone_who_turned_it_off_nobody_is_first(party):
 async def test_no_place_when_it_could_be_wrong_or_tell_too_much(party, why):
     """둘뿐이면 끈 사람이 누구인지 드러난다. 알리기 전에는 끈 사람의 업적을 모른다."""
     town = party(2 if why == "둘뿐이다" else 4)
-    town.noticed = why != "알리기 전이다"
+    town.noticed = set() if why == "알리기 전이다" else {9}
     town.on[9].discard(2)
     if why == "한 명은 기준 전이다":
         town.nexon.broken = {

@@ -91,6 +91,29 @@ def bodies(monkeypatch) -> list[tuple]:
     return drawn
 
 
+def zooms(monkeypatch) -> dict[float, set[float]]:
+    """세운 자리마다 캐릭터를 그린 배율. 장마다 같아야 한다."""
+    from maple_mate.bot.canvas import Canvas
+
+    drawn: dict[float, set[float]] = {}
+    original = Canvas._paste
+
+    def paste(self, body, cx, floor, zoom):
+        drawn.setdefault(cx, set()).add(zoom)
+        original(self, body, cx, floor, zoom)
+
+    monkeypatch.setattr(Canvas, "_paste", paste)
+    return drawn
+
+
+def tall(top: int) -> bytes:
+    """머리 끝이 top 이고 발이 200 에 있는 캐릭터 그림."""
+    image, out = Image.new("RGBA", (300, 300)), io.BytesIO()
+    image.paste((200, 80, 80, 255), (130, top, 170, 200))
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
 def texts(monkeypatch, *, parts: bool = False) -> list[tuple]:
     """그리는 글을 (글, x, y, 크기, 색) 으로 모은다. 색을 이어 칠한 글은 색이 여럿이다.
 

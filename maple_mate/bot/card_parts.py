@@ -256,6 +256,22 @@ def play_once(frames: Sequence[Canvas], ms: Sequence[int], *, motion: bool) -> b
     return moving([frame.image for frame in frames], ms, loop=1)
 
 
+def steady_zoom(
+    poses: Sequence[Image.Image | None],
+    half: int,
+    zoom: float,
+    room: float,
+    walk: Sequence[Image.Image] = (),
+) -> float:
+    """이 자세들이 모두 room 높이에 드는 배율. 장마다 따로 줄이면 움직이는 동안 몸의 크기가 달라진다.
+
+    walk = 걷는 장들. 함께 잰 `span` 으로 그리므로 여기서도 함께 잰다.
+    """
+    reaches = [span([image], half) for image in poses if image is not None]
+    reaches.append(span(walk, half))
+    return min([zoom, *(room / (foot - top) for top, foot in filter(None, reaches))])
+
+
 # ── 한 사람의 순간 ──────────────────────────────────────────────────────────
 # 한 사람의 소식이 함께 쓰는 배치. 왼쪽에 캐릭터, 오른쪽에 별명과 큰 글이 온다.
 
@@ -266,6 +282,7 @@ MOMENT_HEIGHT, MOMENT_CX = 320, 184  # 카드 높이, 전신의 가운데 x
 MOMENT_FLOOR = 286
 _MOMENT_TALL = 238  # 캐릭터의 키가 넘지 않는 높이
 _HALF = 44  # 그림이 글까지 오지 않는 폭(원본 px)
+_MOMENT_ZOOM = 3.4
 _HOPS = (0, 0, 0, 0, 10, 17, 20, 17, 10, 0)  # 장마다 캐릭터가 뜬 높이
 _HOP_MS = (300, 110, 70, 70, 80, 80, 90, 80, 80, 80)
 
@@ -309,21 +326,31 @@ def moment_body(
     up: int = 0,
     *,
     x: float = MOMENT_CX,
+    zoom: float = _MOMENT_ZOOM,
     reach: tuple[int, int] | None = None,
     shadow: bool = True,
 ) -> None:
-    """왼쪽의 전신. up 만큼 바닥에서 뜬다. 걸어 들어올 때는 장마다의 x 와 `span` 을 넘긴다."""
+    """왼쪽의 전신. up 만큼 바닥에서 뜬다. 걸어 들어올 때는 장마다의 x 와 `span` 을 넘긴다.
+
+    움직이는 카드는 zoom 에 `moment_zoom` 을 넘긴다.
+    """
     c.character(
         image,
         x,
         MOMENT_FLOOR,
-        zoom=3.4,
+        zoom=zoom,
         room=_MOMENT_TALL,
         half=_HALF,
         reach=reach,
         up=up,
         shadow=shadow,
     )
+
+
+def moment_zoom(
+    poses: Sequence[Image.Image | None], walk: Sequence[Image.Image] = ()
+) -> float:
+    return steady_zoom(poses, _HALF, _MOMENT_ZOOM, _MOMENT_TALL, walk)
 
 
 def hop_once(
@@ -340,13 +367,13 @@ def hop_once(
     """
     standing, jumping = load_character(still), load_character(jump)
     motion = motion and standing is not None and jumping is not None
-    standing = standing or jumping
+    standing, zoom = standing or jumping, moment_zoom((standing, jumping))
     frames = []
     for i in range(len(_HOPS)) if motion else [len(_HOPS) - 1]:
         c = base.copy()
         if paint:
             paint(c, i)
-        moment_body(c, jumping if _HOPS[i] else standing, _HOPS[i])
+        moment_body(c, jumping if _HOPS[i] else standing, _HOPS[i], zoom=zoom)
         frames.append(c)
     return play_once(frames, _HOP_MS[-len(frames) :], motion=motion)
 
@@ -370,18 +397,17 @@ def hop_in_turn(
     bodies = []
     for x, still, jump in people:
         images = load_character(still), load_character(jump)
-        shown = [image for image in images if image is not None]
-        reach = span(shown, half) if len(shown) == 2 else None
-        bodies.append((x, images[0] or images[1], images[1], reach))
-    motion = motion and any(reach for *_, reach in bodies)
+        size = steady_zoom(images, half, zoom, room)
+        bodies.append((x, images[0] or images[1], images[1], None not in images, size))
+    motion = motion and any(moves for *_, moves, _ in bodies)
     count = len(hops) * len(people) + 1 if motion else 1
     frames = []
     for step in range(count):
         c = base.copy()
         turn, hop = divmod(step, len(hops))
-        for i, (x, still, jump, reach) in enumerate(bodies):
-            up = hops[hop] if reach and i == turn else 0
+        for i, (x, still, jump, moves, size) in enumerate(bodies):
+            up = hops[hop] if moves and i == turn else 0
             image = jump if up else still
-            c.character(image, x, floor, zoom=zoom, room=room, half=half, up=up)
+            c.character(image, x, floor, zoom=size, room=room, half=half, up=up)
         frames.append(c)
     return play_once(frames, [300, *[80] * (count - 1)], motion=motion)

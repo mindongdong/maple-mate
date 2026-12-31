@@ -2,7 +2,8 @@
 
 `RENEWAL_NOTICE=1` 일 때만 올린다. 표시는 `notice_state` 의 한 줄이다. 봇이 처음 켜질 때 넣고, 올리기 직전에
 닫는다. 그래서 다시 켜거나 두 봇이 함께 떠도 두 번 가지 않는다. 올리는 도중 꺼지면 남은 서버에는 가지 않는다.
-0.2.0 베타 동안은 꺼 두고 1.0.0 을 낸 뒤 켠다(#364). 한 번만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다. 그때 `told` 를 읽는 곳은 늘 참으로 바꾼다.
+0.2.0 베타 동안은 꺼 두고 1.0.0 을 낸 뒤 켠다(#364). 한 번만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다.
+`told` 와 서버마다의 표시(`COUNTED_KEY`)는 남긴다. 안내를 읽지 못한 서버는 그 뒤에도 끈 사람에게 묻지 않는다.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from ..bot import texts
 from ..bot.embeds import make_embed
 from ..dependencies import Deps
 from ..news import service as news
-from ..news.models import NEWS_OFF_KEY
+from ..news.models import COUNTED_KEY, NEWS_OFF_KEY
 from ..news.service import Place, SessionFactory
 from ..nexon.client import KST
 from ..notification.models import NoticeState
@@ -96,13 +97,38 @@ async def start(deps: Deps) -> None:
         log.exception("리뉴얼 안내의 표시를 넣지 못함")
 
 
-async def told(session_factory: SessionFactory) -> bool:
-    """안내를 올렸는지. 그 뒤부터 업적 소식을 끈 참여자의 업적도 순서를 세려고 묻는다."""
+async def told(bot: discord.Client, session_factory: SessionFactory) -> set[int]:
+    """업적 소식을 끈 참여자의 업적도 순서를 세려고 물어도 되는 서버.
+
+    그렇게 센다는 안내가 올라간 서버와, 리뉴얼 뒤에 들어가 모두가 새 동의 화면을 본 서버다.
+    """
     async with session_factory() as session:
-        mark = await session.scalar(
-            select(NoticeState.last_identifier).where(NoticeState.category == _KEY)
+        marks = await session.scalars(
+            select(NoticeState.category).where(
+                NoticeState.category.startswith(COUNTED_KEY)
+            )
         )
-    return mark == _SENT
+        read = {int(mark.removeprefix(COUNTED_KEY)) for mark in marks}
+        opened = await session.scalar(
+            select(NoticeState.updated_at).where(NoticeState.category == _KEY)
+        )
+    if opened is None:
+        return read
+    return read | {
+        guild.id
+        for guild in bot.guilds
+        if guild.me and guild.me.joined_at and guild.me.joined_at >= opened
+    }
+
+
+async def _mark_told(session_factory: SessionFactory, guild_id: int) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            pg_insert(NoticeState)
+            .values(category=f"{COUNTED_KEY}{guild_id}")
+            .on_conflict_do_nothing()
+        )
+        await session.commit()
 
 
 def settled() -> bool:
@@ -155,7 +181,7 @@ async def _check(bot: discord.Client, deps: Deps, now: datetime) -> None:
     mine = await _close(sf, _SENT)
     _here.closed = True
     if mine:
-        await _send(bot, targets, quiet, achievements=deps.config.game_achievements)
+        await _send(bot, deps, targets, quiet)
 
 
 async def _targets(bot: discord.Client, deps: Deps, opened: datetime) -> _Targets:
@@ -186,17 +212,19 @@ async def _quiet_guilds(session_factory: SessionFactory) -> set[int]:
 
 
 async def _send(
-    bot: discord.Client, targets: _Targets, quiet: set[int], *, achievements: bool
+    bot: discord.Client, deps: Deps, targets: _Targets, quiet: set[int]
 ) -> None:
     """서버마다 한 곳에 한 장. 한 서버씩 쉬어 가며 올리고, 실패한 서버에 다시 올리지 않는다."""
     log.info("리뉴얼 안내: 서버 %d곳에 올리기 시작", len(targets))
-    sent = 0
+    achievements, sent = deps.config.game_achievements, 0
     for turn, (guild, places) in enumerate(targets):
         if turn:
             await asyncio.sleep(PACE)
         try:
             if await _post(bot, places, guild.id in quiet, achievements=achievements):
                 sent += 1
+                if achievements:
+                    await _mark_told(deps.session_factory, guild.id)
             else:
                 log.warning("리뉴얼 안내를 올릴 채널이 없음 (guild=%s)", guild.id)
         except Exception as exc:  # 이미 올라갔을 수 있어 다른 채널에 올리지 않는다

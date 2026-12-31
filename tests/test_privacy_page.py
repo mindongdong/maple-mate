@@ -204,13 +204,19 @@ def test_named_marks_are_the_ones_on_the_page():
         "GUILD_KEY",
         "FIRST_PAIR_KEY",
         "GRAPH_KEY",
+        "COUNTED_KEY",
         "NEWS_OFF_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
     }
     for mark in ("오늘 스케줄러 알림을 보냈다는", "알림을 보내지 못했다는"):
         assert f"{mark} 표시" in _rows(ME)[_ALERT]
         assert f"{mark} 표시" in _rows("period")
-    for mark in ("메이트가 있는 서버인지", "첫 비교 카드", "소식 없이 쓰기로 했는지"):
+    for mark in (
+        "메이트가 있는 서버인지",
+        "첫 비교 카드",
+        "소식 없이 쓰기로 했는지",
+        "개편 안내를 올렸는지",
+    ):
         assert mark in _rows(SERVER)[_SERVER]
 
 

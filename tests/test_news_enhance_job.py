@@ -1020,6 +1020,19 @@ async def test_one_doubt_is_enough_to_cheer_instead(hats, logged, change, why):
     assert _why(logged) == ("3=1 · 6=1" if change is _together else f"{why}=1")
 
 
+async def test_a_spare_is_noticed_after_other_news_of_the_same_person(hats):
+    """먼저 만든 소식이 장비 값을 새로 받아도, 낀 것이 전부터 22성이었던 것을 안다 (PR 382 검토)."""
+    hats.wear(1, ("모자", HAT, 22), ("망토", CAPE, 22))
+    await _a_spare_of_the_same_name(hats)
+    hats.wear(1, ("모자", HAT, 22), ("망토", CAPE, 23))
+    hats.star(1, 22, 23, at=AT, item=CAPE)
+    await hats.run(NIGHT + QUARTER)
+    assert len(hats.sent[9]) == 2
+    said = [news_in(m)[0][1].splitlines()[:2] for m in hats.sent[9]]
+    assert said[0] == [CAPE, ONLY.replace("모자", "망토").replace("22", "23")]
+    assert said[1][0] == HAT and said[1][1] in texts.NEWS_STAR_CHEERS
+
+
 async def test_both_who_made_it_together_get_a_cheer(hats, logged):
     """장비 값에 둘 다 보이든 아니든 어느 쪽도 하나뿐이 아니다."""
     await _together(hats)

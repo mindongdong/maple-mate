@@ -128,6 +128,8 @@ class Check:
     # 유저 → 어제와 오늘의 20성 이상 성공. 이력을 받지 않는 유저는 없고, 받지 못했으면 None
     stars: Mapping[int, Sequence[enhance.Success] | None] = field(default_factory=dict)
     only_one: Counter[int] = field(default_factory=Counter)  # 막은 조건 → 소식 수(#294)
+    # 캐릭터 → 이번 확인에서 새로 받기 전의 장비 값. 앞의 소식이 새로 받으면 덮여서 따로 적어 둔다
+    worn_before: dict[str, compare_data.Got | None] = field(default_factory=dict)
     # 서버 → 유저 → 새로 이룬 메이플 업적. achieved 는 `still_here` 가 한 서버의 소식으로 바꾼 것이다
     found: Mapping[int, Mapping[int, Sequence[Achievement]]] = field(
         default_factory=dict
@@ -347,7 +349,10 @@ async def _judge_only_one(
             deps, player, "item", max_age=max_age, background=True
         )
 
-    before = compare_data.remembered("item", hero)
+    for player in players:
+        if player.ocid not in check.worn_before:
+            check.worn_before[player.ocid] = compare_data.remembered("item", player)
+    before = check.worn_before[hero.ocid]
     got = await gear(hero, compare_data.age_since("item", feat.at))
     if isinstance(got.value, Missing):
         return 3, ""
@@ -522,18 +527,19 @@ async def find_achieved(
     ready = {plan.guild_id for plan in plans}
     kept: set[int] = set()
     asked: dict[int, set[int]] = {}
-    # 전부터 참여하던 사람에게 묻는 범위가 는 것을 알리기 전에는 켠 사람만 묻는다
-    everyone = await renewal_notice.told(sf)
+    # 전부터 참여하던 사람에게 묻는 범위가 는 것을 알리지 않은 서버에서는 켠 사람만 묻는다
+    told = await renewal_notice.told(bot, sf)
     # 업적 소식을 닫았으면(`GAME_ACHIEVEMENTS=0`) 모두 끈 것과 같다. 묻지 않고 저장한 것을 지운다
     for guild_id in await _channels(deps) if deps.config.game_achievements else ():
         members = await service.achievement_members(sf, guild_id)
-        wanted = {uid for uid, on in members.items() if on or everyone}
-        if guild_id in ready:
-            here = member_names(bot.get_guild(guild_id), list(wanted))
-            wanted = asked[guild_id] = {*here}
-        kept |= (
-            wanted  # 멤버 목록을 못 받은 서버의 참여자는 묻지 않지만 저장한 것은 남긴다
-        )
+        if guild_id not in ready:
+            kept |= (
+                members.keys()
+            )  # 멤버 목록을 못 받았다. 묻지 않고 저장한 것은 남긴다
+            continue
+        wanted = [uid for uid, on in members.items() if on or guild_id in told]
+        asked[guild_id] = {*member_names(bot.get_guild(guild_id), wanted)}
+        kept |= asked[guild_id]
     await service.prune_achievements(sf, kept)
     found = await service.fetch_achievements(deps, set().union(*asked.values()), now)
     return {

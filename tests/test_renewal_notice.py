@@ -44,6 +44,7 @@ class World:
         self.up = 3600.0  # 켜진 뒤 지난 초
         self.db_down = False
         self.naps: list[float] = []
+        self.told: list[int] = []  # 업적의 문장이 든 안내가 올라갔다고 적은 서버
         self.fetched: list[int] = []
         self.config = SimpleNamespace(renewal_notice=True, game_achievements=True)
         self.deps = SimpleNamespace(session_factory="DB", config=self.config)
@@ -109,6 +110,9 @@ def world(monkeypatch) -> World:
         taken, world.mark = world.mark is None, world.mark or mark
         return taken
 
+    async def mark_told(sf, guild_id):
+        world.told.append(guild_id)
+
     async def notice_places(sf):
         return world.places
 
@@ -125,6 +129,7 @@ def world(monkeypatch) -> World:
 
     monkeypatch.setattr(notice, "_opened", opened)
     monkeypatch.setattr(notice, "_close", close)
+    monkeypatch.setattr(notice, "_mark_told", mark_told)
     monkeypatch.setattr(notice, "_quiet_guilds", quiet_guilds)
     monkeypatch.setattr(service, "notice_places", notice_places)
     monkeypatch.setattr(notice, "datetime", Clock)
@@ -486,7 +491,7 @@ async def test_nowhere_to_write_is_only_logged(world, caplog):
     world.add(1, (Place.NEWS, Channel(100, "send_messages")))
     [channel] = world.add(2, (Place.NEWS, Channel(200)))
     await world.check()
-    assert len(channel.sent) == 1 and world.mark == "sent"
+    assert len(channel.sent) == 1 and world.mark == "sent" and world.told == [2]
     assert "리뉴얼 안내: 서버 2곳 중 1곳" in caplog.text
 
 

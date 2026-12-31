@@ -88,7 +88,7 @@ jobs:
           run() { docker run --rm --network host -e DATABASE_URL maple-mate "$@"; }
           uid=$(run id -u)
           [ "$uid" != 0 ] || { echo "::error::root로 돈다"; exit 1; }
-          run uv run --no-sync python -c "from maple_mate.bot.canvas import _load_fonts; assert _load_fonts(20)[0].getname()[0] == 'NanumGothic'"
+          run uv run --no-sync python -c "from maple_mate.bot.canvas import _load_font as f; assert [f(20, w).getname()[0] for w in ('Bold', 'Hanja')] == ['Pretendard', 'NanumGothic']"
           # 운영 명령을 그대로 실행한다. 마이그레이션을 지나 설정 확인에서 멈춰야 맞다
           out=$(run 2>&1) || true
           echo "$out"

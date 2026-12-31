@@ -12,7 +12,7 @@ from maple_mate.bot.canvas import ACCENT, NAME, SIZE_MOMENT, TEXT, Canvas
 from maple_mate.bot.card_parts import MOMENT_CX, MOMENT_ROOM
 from maple_mate.bot.newcomer_card import render_newcomer
 
-from .card_helpers import PICTURE, bodies, far, frames, opened, texts
+from .card_helpers import PICTURE, bodies, far, frames, opened, tall, texts, zooms
 
 
 def _card(name="민지", character="단풍이", **kwargs) -> bytes:
@@ -46,6 +46,12 @@ def test_walks_in_from_the_left_hops_once_and_stops(monkeypatch):
     # 글은 첫 장부터 그대로다
     area = (700, 120, 1512, 480)
     assert all(far(shown[0][0].crop(area), one.crop(area)) < 60 for one, _ in shown)
+
+
+def test_the_size_stays_all_the_way(monkeypatch):
+    drawn = zooms(monkeypatch)
+    _card(image=tall(112), walk=[tall(118)] * 4, jump=tall(125))
+    assert len(set().union(*drawn.values())) == 1
 
 
 @pytest.mark.parametrize(

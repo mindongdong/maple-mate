@@ -25,12 +25,24 @@ from maple_mate.bot.canvas import (
 from maple_mate.bot.card_parts import (
     corner_badge,
     exp_bar,
+    hop_in_turn,
+    hop_once,
+    moment_stage,
     name_tag,
     play_once,
     title_row,
 )
 
-from .card_helpers import PICTURE, far, frames, painted, text_boxes, texts
+from .card_helpers import (
+    PICTURE,
+    far,
+    frames,
+    painted,
+    tall,
+    text_boxes,
+    texts,
+    zooms,
+)
 
 LONG = "WWMMWWMMWWMM"  # 가장 넓은 영문 12자
 STALE = "지금 값이 아니에요"
@@ -223,3 +235,13 @@ def test_motion_off_is_the_last_frame(moving):
     [(shown, _)] = frames(data)
     assert len(data) <= 300_000 and shown.size == moving[-1].image.size
     assert data == play_once(moving[-1:], [80], motion=True) == moving[-1].still()
+
+
+@pytest.mark.parametrize("stand, jump", [(112, 128), (128, 112)])
+def test_the_size_stays_while_hopping(monkeypatch, stand, jump):
+    """높이를 넘는 모자를 써도 뛰는 동안 몸이 커지거나 작아지지 않는다 (PR 382 검토)."""
+    drawn = zooms(monkeypatch)
+    hop_once(moment_stage(), tall(stand), tall(jump), motion=True)
+    people = [(210, tall(stand), tall(jump)), (570, tall(jump), tall(stand))]
+    hop_in_turn(Canvas(WIDTH, 400), people, 307, zoom=3, room=236, motion=True)
+    assert len(drawn) == 3 and all(len(used) == 1 for used in drawn.values())

@@ -26,6 +26,7 @@ from .card_parts import (
     corner_badge,
     moment_body,
     moment_stage,
+    moment_zoom,
     play_once,
     same_size,
 )
@@ -65,14 +66,18 @@ def render_newcomer(
         detail = base.fit(character, SIZE_TITLE, False, room) + detail
     base.text(MOMENT_X, 220, detail, SIZE_TITLE, TEXT)
 
-    def frame(body, up: int = 0, **place) -> Canvas:
-        c = base.copy()
-        moment_body(c, body, up, **place)
-        return c
-
     standing, jumping = load_character(image), load_character(jump)
     walking = [load_character(step) for step in walk]
     motion = motion and bool(walking) and None not in (standing, jumping, *walking)
+    zoom = (
+        moment_zoom((standing, jumping), walking) if motion else moment_zoom([standing])
+    )
+
+    def frame(body, up: int = 0, **place) -> Canvas:
+        c = base.copy()
+        moment_body(c, body, up, zoom=zoom, **place)
+        return c
+
     frames = []
     if motion:
         reach = span(walking, 44)

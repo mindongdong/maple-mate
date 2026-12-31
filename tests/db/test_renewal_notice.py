@@ -81,15 +81,36 @@ def test_the_first_start_is_kept_through_restarts_and_the_send(user_db, noon):
         await notice.start(_deps(sf))
         await notice.run(server, _deps(sf))
 
-    assert not bot(user_db, notice.told)
+    assert not bot(user_db, lambda sf: notice.told(server, sf))
     bot(user_db, again)
-    assert bot(user_db, notice.told)  # 이때부터 업적 소식을 끈 사람도 센다
+    # 이때부터 업적 소식을 끈 사람도 센다
+    assert bot(user_db, lambda sf: notice.told(server, sf)) == {1}
     assert fetch(user_db, _ROW) == [("sent", first)]
     assert len(server.channel.sent) == 1
 
     notice._here = notice._Process()  # 다시 켜도, 다시 배포해도
     bot(user_db, again)
     assert server.channel.tried == 1
+
+
+@pytest.mark.parametrize("why", ["쓸 수 없는 채널", "업적 소식을 닫음"])
+def test_a_server_that_did_not_read_it_is_not_told(user_db, noon, why):
+    """안내는 끝났지만 이 서버에는 업적의 문장이 올라가지 않았다. 나중에 들어간 서버는 새 동의 화면을 봤다."""
+    server = Server(user_db)
+    if why == "쓸 수 없는 채널":
+        server.channel.denied = ("send_messages",)
+    later = SimpleNamespace(joined_at=datetime.now(KST) + timedelta(days=1))
+    server.guilds.append(SimpleNamespace(id=2, me=later, unavailable=False))
+
+    async def go(sf):
+        deps = _deps(sf)
+        deps.config.game_achievements = why != "업적 소식을 닫음"
+        await notice.start(deps)
+        await notice.run(server, deps)
+        return await notice.told(server, sf)
+
+    assert bot(user_db, go) == {2}
+    assert fetch(user_db, _ROW)[0][0] == "sent"
 
 
 def test_a_server_without_news_gets_no_menu(user_db, noon):
