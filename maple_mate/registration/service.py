@@ -71,6 +71,8 @@ MAX_CHARACTERS_PER_USER = 10
 _KEY_SHAPE = re.compile(r"[!-~]{1,200}")
 # 넥슨이 받지 않는 키(`KeyRegisterResult.error`). 시작하기는 이 값으로 다른 오류와 가른다.
 KEY_REJECTED = texts.START_KEY_REJECTED
+# `_forget_history` 의 DB 잠금 번호(이슈 번호, 0). 정수가 둘이라 하나인 `lock_marks`, 스케줄러 잡과 겹치지 않는다
+_FORGET_LOCK = (374, 0)
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -196,7 +198,10 @@ async def _forget_history(
     """이 유저가 쓰던 키의 이력 캐시를 지운다. 이관 때 고르지 않은 서버별 키도 포함한다.
 
     keep = 계속 쓸 계정. 다른 유저가 같은 키를 쓰는 계정도 남긴다. 키를 덮거나 지우기 전에 부른다.
+    본인의 프로필을 잠근 뒤에 부른다. 그 밖의 행을 먼저 잠그면 교착이 날 수 있다.
     """
+    # 한 번에 한 사람만 한다. 같은 키를 쓰는 두 사람이 겹치면 서로 상대가 아직 쓴다고 보고 둘 다 남긴다 (#374)
+    await session.execute(select(func.pg_advisory_xact_lock(*_FORGET_LOCK)))
     current = await session.execute(
         select(UserProfile.discord_user_id, UserProfile.api_key_encrypted).where(
             UserProfile.api_key_encrypted.is_not(None)
