@@ -195,6 +195,24 @@ async def broadcast_sunday(
     return sent
 
 
+async def _mark_sunday(deps: Deps, week_id: str) -> None:
+    """그 주를 보낸 것으로 적는다. 적지 못하면 프로세스가 기억해 다음 회차에 표시만 다시 적는다."""
+    deps.unmarked_sundays.add(week_id)
+    try:
+        await service.mark_week_sent(deps.session_factory, week_id)
+    except Exception as exc:  # 여기서 멈추면 회차마다 다시 보낸다
+        kind = type(exc).__name__
+        log.warning("썬데이 표시 실패 (%s): %s", week_id, kind)
+        await error_log.record(
+            deps.session_factory,
+            error_type="internal",
+            command="썬데이",
+            detail=texts.SUNDAY_UNMARKED.format(kind=kind),
+        )
+    else:
+        deps.unmarked_sundays.discard(week_id)
+
+
 async def _send_sunday(
     bot: discord.Client,
     deps: Deps,
@@ -211,7 +229,7 @@ async def _send_sunday(
     sent = await broadcast_sunday(bot, channels, events)
     dm_sent = await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
     if sent or dm_sent:
-        await service.mark_week_sent(deps.session_factory, week_id)
+        await _mark_sunday(deps, week_id)
     log.info(
         "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
         len(events),
@@ -245,11 +263,16 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
     채널 발송과 병행해 개인 DM 구독자(kind=sunday)에게도 같은 이벤트를 DM 한다(ADR-0017).
     공지·썬데이는 글로벌 콘텐츠라 user distinct(dm_subscriber_users) 로 다중 길드 중복을 막는다.
     주차 마커는 채널과 DM 이 함께 쓴다. 보내지 못한 회차는 다음 시각에 처음부터 다시 한다(#380).
+    보냈는데 마커를 적지 못했으면 다음 시각에 마커만 다시 적는다.
     """
     session_factory = deps.session_factory
     now = datetime.now(KST)
     week_id = service.current_week_id(now)
 
+    if week_id in deps.unmarked_sundays:
+        log.info("썬데이 잡 스킵: %s 이미 발송됨. 표시만 다시 적음", week_id)
+        await _mark_sunday(deps, week_id)
+        return
     if await service.already_sent_this_week(session_factory, week_id):
         log.info("썬데이 잡 스킵: %s 이미 발송됨", week_id)
         return

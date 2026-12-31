@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,9 @@ class _Nexon:
 
 def _deps():
     # session_factory/nexon 은 페이크 서비스가 가로채므로 더미면 충분.
-    return type("Deps", (), {"session_factory": object(), "nexon": _Nexon()})()
+    return SimpleNamespace(
+        session_factory=object(), nexon=_Nexon(), unmarked_sundays=set()
+    )
 
 
 def _event() -> SundayEvent:
@@ -196,9 +199,11 @@ class _World:
         self.channels, self.people = [(1, 100)], [10]
         self.channel_ok = self.dm_ok = True
         self.week: str | None = None
+        self.mark_error: Exception | None = None  # 표시를 적지 못하는 DB
         self.calls: list[datetime] = []
         self.sent: list[tuple[datetime, str]] = []
         self.errors: list[tuple[datetime, str]] = []
+        self.details: list[str] = []
 
     async def notice_event(self):
         self.calls.append(self.now)
@@ -219,12 +224,17 @@ class _World:
             self.sent.append((self.now, "DM"))
         return self.dm_ok
 
+    def deps(self):
+        return SimpleNamespace(
+            session_factory=object(), nexon=self, unmarked_sundays=set()
+        )
+
     async def run(self, until: datetime) -> None:
         """until 까지 예약된 회차를 모두 돌린다. 지금이 봇이 뜬 때다."""
         started = scheduler.start_scheduler(object(), object())
         trigger = started.get_job("sunday").trigger
         scheduler.shutdown(started)
-        deps = type("Deps", (), {"session_factory": object(), "nexon": self})()
+        deps = self.deps()
         while (due := trigger.get_next_fire_time(None, self.now)) <= until:
             self.now = due.astimezone(KST)
             await scheduler.run_sunday_job(self, deps)
@@ -245,6 +255,8 @@ def world(monkeypatch):
         return world.week == week_id
 
     async def mark(sf, week_id):
+        if world.mark_error:
+            raise world.mark_error
         world.week = week_id
 
     async def channels(sf):
@@ -255,6 +267,7 @@ def world(monkeypatch):
 
     async def record(sf, **kwargs):
         world.errors.append((world.now, kwargs["error_type"]))
+        world.details.append(kwargs["detail"])
 
     monkeypatch.setattr(scheduler, "datetime", Clock)
     monkeypatch.setattr(scheduler, "send_alert", world.dm)
@@ -349,10 +362,17 @@ async def test_an_unsent_week_is_reported_once_on_friday_night(world, why):
     assert world.calls[-1] == _at(12, 20, 21)  # 일요일까지 계속 본다
 
 
+async def test_a_week_sent_at_the_last_look_on_friday_is_not_reported(world):
+    world.posted = [(_at(12, 18, 20, 30), _sunday(_at(12, 20)))]
+    world.now = _at(12, 18, 0, 0)
+    await world.run(_at(12, 20, 23, 59))
+    assert [at for at, _ in world.sent] == [_at(12, 18, 21)] * 2
+    assert world.errors == []
+
+
 async def test_a_late_start_on_friday_night_is_still_reported(world):
     world.now = _at(12, 18, 21, 40)  # 회차가 밀려도 50분까지는 돈다
-    deps = type("Deps", (), {"session_factory": object(), "nexon": world})()
-    await scheduler.run_sunday_job(world, deps)
+    await scheduler.run_sunday_job(world, world.deps())
     assert world.errors == [(world.now, "sunday_missing")]
 
 
@@ -361,3 +381,55 @@ async def test_nothing_is_reported_when_nobody_asked_for_the_alert(world):
     world.now = _at(12, 18, 0, 0)
     await world.run(_at(12, 20, 23, 59))
     assert world.calls == [] and world.errors == []
+
+
+async def test_a_missed_look_runs_late_but_never_past_the_next_one():
+    started = scheduler.start_scheduler(object(), object())
+    late = timedelta(seconds=started.get_job("sunday").misfire_grace_time)
+    scheduler.shutdown(started)
+    assert timedelta(minutes=30) <= late < timedelta(hours=1)
+
+
+# ── 보낸 뒤 표시를 적지 못하는 DB ──────────────────────────────────────────
+
+
+async def test_a_week_that_cannot_be_marked_is_not_sent_again(world):
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.now = _at(12, 18, 0, 0)
+    world.mark_error = OSError("디스크 /data 가 찼음")
+    await world.run(_at(12, 20, 23, 59))
+    assert world.sent == [(_at(12, 18), "채널"), (_at(12, 18), "DM")]
+    assert world.calls == [_at(12, 18)]  # 넥슨도 다시 부르지 않는다
+    assert {kind for _, kind in world.errors} == {"internal"}  # sunday_missing 이 없다
+    assert all("OSError" in d and "/data" not in d for d in world.details)
+
+
+async def test_the_mark_is_written_at_the_next_look(world):
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.now, world.mark_error = _at(12, 18), OSError()
+    deps = world.deps()
+    await scheduler.run_sunday_job(world, deps)
+    assert world.week is None and len(world.sent) == 2
+
+    world.now, world.mark_error = _at(12, 18, 11), None
+    await scheduler.run_sunday_job(world, deps)
+    assert world.week == "2026-W51" and len(world.sent) == 2
+    assert deps.unmarked_sundays == set()
+
+    # 다음 주는 전처럼 보낸다
+    world.posted.append((_at(12, 24, 10, 0), _sunday(_at(12, 27))))
+    world.now = _at(12, 24)
+    await scheduler.run_sunday_job(world, deps)
+    assert world.week == "2026-W52" and len(world.sent) == 4
+
+
+async def test_a_week_sent_by_hand_but_not_marked_is_not_sent_by_the_job(world):
+    world.posted = [(_at(12, 18, 10, 0), _sunday(_at(12, 20)))]
+    world.now, world.mark_error = _at(12, 18, 9, 0), OSError()
+    deps = world.deps()
+    sent = await scheduler.manual_broadcast_sunday(world, deps, _event())
+    assert sent == (1, 1, 1)  # 표시를 못 적어도 보낸 수를 답한다
+
+    world.now, world.mark_error = _at(12, 18), None
+    await scheduler.run_sunday_job(world, deps)
+    assert world.week == "2026-W51" and len(world.sent) == 2

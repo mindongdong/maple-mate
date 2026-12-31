@@ -7,6 +7,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import text
 
 from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler
@@ -29,6 +30,7 @@ class _Bot:
 
     def __init__(self):
         self.sent = 0
+        self.unmarked_sundays: set[str] = set()
         self.sending, self.go = asyncio.Event(), asyncio.Event()
         self.go.set()
 
@@ -60,7 +62,9 @@ def channel_db(user_db, monkeypatch):
 
 
 def _run(sf, who: _Bot):
-    deps = SimpleNamespace(session_factory=sf, nexon=who)
+    deps = SimpleNamespace(
+        session_factory=sf, nexon=who, unmarked_sundays=who.unmarked_sundays
+    )
     return scheduler._run_once("sunday", scheduler.run_sunday_job, who, deps)
 
 
@@ -114,3 +118,34 @@ def test_a_bot_that_dies_before_sending_leaves_the_week_to_the_next(channel_db):
 
     assert bot(channel_db, work) == (0, 1)
     assert _week(channel_db) == [("2026-W51",)]
+
+
+def test_a_week_that_cannot_be_marked_is_sent_once_and_marked_later(channel_db):
+    refuse = (
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql"
+        " AS $$ BEGIN RAISE EXCEPTION 'no space'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON notice_state FOR EACH ROW"
+        " WHEN (NEW.category = 'sunday') EXECUTE FUNCTION refuse()",
+    )
+
+    async def work(sf):
+        async with sf() as session:
+            for sql in refuse:
+                await session.execute(text(sql))
+            await session.commit()
+        who = _Bot()
+        await _run(sf, who)
+        await _run(sf, who)
+        assert who.sent == 1
+        async with sf() as session:
+            await session.execute(text("DROP TRIGGER refuse ON notice_state"))
+            await session.commit()
+        await _run(sf, who)
+        return who.sent
+
+    assert bot(channel_db, work) == 1
+    assert _week(channel_db) == [("2026-W51",)]
+    rows = fetch(channel_db, "SELECT error_type, command, detail FROM error_log")
+    assert len(rows) == 2
+    assert all(row[:2] == ("internal", "썬데이") for row in rows)
+    assert not any("no space" in row[2] or "notice_state" in row[2] for row in rows)

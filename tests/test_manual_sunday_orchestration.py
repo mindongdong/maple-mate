@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from maple_mate.notification import scheduler
@@ -18,7 +20,7 @@ _EVENT = SundayEvent(
 
 def _deps():
     # session_factory 는 페이크 서비스가 가로채므로 더미면 충분.
-    return type("Deps", (), {"session_factory": object()})()
+    return SimpleNamespace(session_factory=object(), unmarked_sundays=set())
 
 
 @pytest.fixture
