@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import logging
 
-import aiohttp
 import discord
 
 from ..bot import texts
 from ..bot.embeds import make_embed
+from ..config import Cs
 from ..dependencies import Deps
 from . import github, intake, table
 
@@ -41,26 +41,36 @@ async def _send(bot: discord.Client, user_id: int, message: dict) -> bool:
     try:
         user = bot.get_user(user_id) or await bot.fetch_user(user_id)
         await user.send(**message)
-    except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:
+    except Exception as exc:  # 한 사람의 오류가 다음 문의를 막지 않는다
         log.warning("문의의 답을 보내지 못함: %s", type(exc).__name__)
         return False
     return True
 
 
 async def run_answers_job(bot: discord.Client, deps: Deps) -> None:
-    """GitHub 이 거절하면 예외로 끝난다. 이어지면 늦은 잡으로 장애 채널에 알려진다."""
+    """GitHub 이 거절한 문의가 있으면 나머지를 마치고 예외로 끝난다. 이어지면 늦은 잡으로 장애 채널에 알려진다."""
     cs = deps.config.cs
     if cs is None or bot.discord_state() != "ok":
         return
+    refused = None
     for issue in await github.find(cs, table.CS, table.WAITING):
-        labels = [label["name"] for label in issue["labels"]]
-        names = [n for n in texts.CS_ANSWERS if f"{table.ANSWER}{n}" in labels]
-        names = names[: table.MAX_ANSWERS] or [table.LATER]
-        kept = [label for label in labels if label != table.WAITING]
-        number, user_id = issue["number"], table.owner_of(issue["body"])
-        await github.change(cs, number, [*kept, table.FAILED])
-        if user_id is None or not await _send(bot, user_id, _message(names)):
-            continue
-        # 운영자가 볼 문의는 열어 둔다
-        close = table.LATER not in names
-        await github.change(cs, number, [*kept, table.DONE], close=close)
+        try:
+            await _answer(bot, cs, issue)
+        except github.Refused as exc:
+            refused = exc
+    if refused:
+        raise refused
+
+
+async def _answer(bot: discord.Client, cs: Cs, issue: dict) -> None:
+    labels = [label["name"] for label in issue["labels"]]
+    names = [n for n in texts.CS_ANSWERS if f"{table.ANSWER}{n}" in labels]
+    names = names[: table.MAX_ANSWERS] or [table.LATER]
+    kept = [label for label in labels if label != table.WAITING]
+    number, user_id = issue["number"], table.owner_of(issue["body"])
+    await github.change(cs, number, [*kept, table.FAILED])
+    if user_id is None or not await _send(bot, user_id, _message(names)):
+        return
+    # 운영자가 볼 문의는 열어 둔다
+    close = table.LATER not in names
+    await github.change(cs, number, [*kept, table.DONE], close=close)

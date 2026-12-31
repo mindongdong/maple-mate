@@ -32,6 +32,7 @@ from ..history.service import (
     get_users_history_targets,
 )
 from ..leaderboard.models import UserExpSnapshot
+from ..leaderboard.service import progress
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..notification.models import ChannelSettings, NoticeState
@@ -39,7 +40,12 @@ from ..registration.key_state import watch
 from ..registration.models import UserCharacter, UserProfile
 from ..registration.participants import participants
 from ..registration.realm import Realm
-from ..registration.service import Target, fetch_each, get_my_character_targets
+from ..registration.service import (
+    NOT_LEFT,
+    Target,
+    fetch_each,
+    get_my_character_targets,
+)
 from ..union.service import union_latest
 from . import enhance, game_achievements, rolls
 from .daily import GAME, HOUR, JUDGED, KINDS, LISTED, Feat
@@ -82,7 +88,7 @@ def to_entry(basic: Mapping) -> Entry | None:
         return None  # 0% 로 보면 다음 확인에서 없던 역전이 생긴다
     if level is None:
         return None
-    return Entry(level=int(level), progress=round(int(level) + rate / 100, 4))
+    return Entry(level=int(level), progress=progress(int(level), rate))
 
 
 # ── 참여자 ──────────────────────────────────────────────────────────────────
@@ -564,6 +570,7 @@ async def save_daily(
     """오늘의 판정을 한 트랜잭션으로 저장한다 — 최고값, 서버마다 보낼 줄, 오늘 표시.
 
     keep 에 없는 캐릭터의 최고값은 지운다(참여 취소, 대표 변경, 키 무효). 돌아오면 첫 확인이다.
+    넥슨에 묻는 사이 키를 삭제한 사람의 캐릭터는 적지 않는다.
     그제까지 보내지 못한 줄은 버린다. 넘친 소식(#128)과 메이플 업적(#310)은 일어난 다음 날의 줄이라 하루 더 둔다.
     """
     yesterday = datetime.combine(now.date() - timedelta(days=1), time(), now.tzinfo)
@@ -576,9 +583,25 @@ async def save_daily(
         },
     )
     mark = {"last_identifier": now.date().isoformat(), "updated_at": now}
+    seen = {*values, *(feat.ocid for lines in feats.values() for feat in lines)}
     async with session_factory() as session:
+        # 키의 삭제도 프로필부터 잠근다. 기다렸다가 지우므로 삭제한 뒤에 남지 않는다
+        saved = set(
+            await session.scalars(
+                select(UserCharacter.ocid)
+                .join(
+                    UserProfile,
+                    UserProfile.discord_user_id == UserCharacter.discord_user_id,
+                )
+                .where(UserCharacter.ocid.in_(seen))
+                .order_by(UserProfile.discord_user_id)
+                .with_for_update(read=True, of=UserProfile)
+            )
+        )
         await session.execute(delete(NewsBest).where(NewsBest.ocid.not_in(list(keep))))
         for ocid, by_kind in values.items():
+            if ocid not in saved:
+                continue
             for kind, value in by_kind.items():
                 await session.execute(
                     best.values(ocid=ocid, kind=kind, value=value, updated_at=now)
@@ -594,6 +617,8 @@ async def save_daily(
         )
         for guild_id, lines in feats.items():
             for feat in lines:
+                if feat.ocid not in saved:
+                    continue
                 # 못 보낸 같은 종류의 줄은 새 줄이 대신한다. 전투력 역전은 상대가 달라 함께 싣는다(#285)
                 if feat.kind in KINDS:
                     await session.execute(
@@ -774,6 +799,7 @@ async def owners(
                 UserCharacter.discord_user_id.in_(list(user_ids)),
                 UserCharacter.ocid.in_(list(ocids)),
                 UserCharacter.excluded.is_(False),
+                NOT_LEFT,
             )
         )
         return {ocid: uid for ocid, uid in rows}
@@ -835,20 +861,28 @@ async def load_marks(
 async def save_marks(
     session_factory: SessionFactory, marks: Mapping[int, Mapping[str, datetime]]
 ) -> None:
-    """표시는 뒤로 가지 않는다."""
-    rows = [
-        {"discord_user_id": uid, "kind": kind, "seen_at": at}
-        for uid, by_kind in marks.items()
-        for kind, at in by_kind.items()
-    ]
-    if not rows:
-        return
-    stmt = pg_insert(NewsEnhanceMark).values(rows)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["discord_user_id", "kind"],
-        set_={"seen_at": func.greatest(NewsEnhanceMark.seen_at, stmt.excluded.seen_at)},
-    )
+    """표시는 뒤로 가지 않는다. 넥슨에 묻는 사이 키를 삭제한 유저의 것은 적지 않는다."""
     async with session_factory() as session:
+        saved = await session.scalars(
+            select(UserProfile.discord_user_id)
+            .where(UserProfile.discord_user_id.in_(list(marks)))
+            .order_by(UserProfile.discord_user_id)
+            .with_for_update(read=True)  # 키의 삭제도 프로필부터 잠근다
+        )
+        rows = [
+            {"discord_user_id": uid, "kind": kind, "seen_at": at}
+            for uid in saved
+            for kind, at in marks[uid].items()
+        ]
+        if not rows:
+            return
+        stmt = pg_insert(NewsEnhanceMark).values(rows)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["discord_user_id", "kind"],
+            set_={
+                "seen_at": func.greatest(NewsEnhanceMark.seen_at, stmt.excluded.seen_at)
+            },
+        )
         await session.execute(stmt)
         await session.commit()
 
@@ -1138,6 +1172,7 @@ async def fetch_current(deps: Deps, targets: Sequence[Target]) -> dict[str, Curr
             [outcome] = await fetch_each(
                 targets=[target],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="소식알림",
                 fetch=fetch,
@@ -1172,6 +1207,7 @@ async def fetch_unions(deps: Deps, targets: Sequence[Target]) -> dict[str, int]:
             [outcome] = await fetch_each(
                 targets=[target],
                 nexon=deps.nexon,
+                cipher=deps.cipher,
                 session_factory=deps.session_factory,
                 command="일일소식",
                 fetch=fetch,
@@ -1219,7 +1255,7 @@ async def days_led(
         ).all()
     by_day: dict[date, dict[str, float]] = {}
     for day, ocid, level, rate in rows:
-        by_day.setdefault(day, {})[ocid] = level + (rate or 0) / 100
+        by_day.setdefault(day, {})[ocid] = progress(level, rate or 0)
     winner_led = [
         day
         for day, values in by_day.items()

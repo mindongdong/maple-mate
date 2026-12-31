@@ -15,6 +15,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any, Protocol
 
 from sqlalchemy import (
@@ -71,6 +72,13 @@ MAX_CHARACTERS_PER_USER = 10
 _KEY_SHAPE = re.compile(r"[!-~]{1,200}")
 # 넥슨이 받지 않는 키(`KeyRegisterResult.error`). 시작하기는 이 값으로 다른 오류와 가른다.
 KEY_REJECTED = texts.START_KEY_REJECTED
+# `_forget_history` 의 DB 잠금 번호(이슈 번호, 0). 정수가 둘이라 하나인 `lock_marks`, 스케줄러 잡과 겹치지 않는다
+_FORGET_LOCK = (374, 0)
+# 키를 바꾼 사람의 캐릭터에 적는 `missed_on` 의 세 표시. 실제 날짜와 겹치지 않게 옛날 날짜를 쓴다.
+KEY_CHANGED = date(1970, 1, 1)  # 같은 계정의 새 키인지 새 목록으로 아직 보지 못했다
+OTHER_ACCOUNT = date(1970, 1, 2)  # 다른 계정의 키로 바꾸기 전의 캐릭터다. 보이지 않는다
+EMPTY_ONCE = date(1970, 1, 3)  # KEY_CHANGED 에서 매일 갱신이 빈 목록을 한 번 받았다
+NOT_LEFT = UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT)
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -101,13 +109,17 @@ class CharacterInfo:
 # ── ocid / 키 검증 (재사용) ──────────────────────────────────────────────────
 
 
+def looks_like_key(text: str) -> bool:
+    """키의 모양인지. 아니면 넥슨에 보내지 않는다."""
+    return _KEY_SHAPE.fullmatch(text) is not None
+
+
 async def verify_and_encrypt_key(
     nexon: NexonClient, cipher: KeyCipher, api_key: str
 ) -> tuple[str | None, str | None]:
     """개인 키 검증 후 암호문. 성공 시 (암호문, None), 무효/오류 시 (None, 사용자메시지)."""
-    well_formed = _KEY_SHAPE.fullmatch(api_key) is not None
     try:
-        valid = well_formed and await nexon.verify_personal_key(api_key)
+        valid = looks_like_key(api_key) and await nexon.verify_personal_key(api_key)
     except NexonAPIError as exc:
         log.warning("키 검증 중 API 오류: %s", exc)
         return (
@@ -142,7 +154,8 @@ async def register_key(
     """개인 키 등록·교체. 유효성 검증 + Fernet 암호화 → user_profile upsert(키만).
 
     무효 표시와 키 통합 안내 표시를 지운다. 다른 키면 등록 시각을 새로 적고, 이전 키의 이력 캐시와
-    강화 소식이 어디까지 봤는지, 이룬 메이플 업적을 지운다.
+    강화 소식이 어디까지 봤는지, 이룬 메이플 업적을 지운다. 같은 계정의 새 키인지는 키로 알 수 없어, 캐릭터에
+    표시만 해 두고 `sync_characters` 가 새 목록으로 가린다.
     """
     api_key_encrypted, err = await verify_and_encrypt_key(nexon, cipher, api_key)
     if api_key_encrypted is None:
@@ -167,6 +180,17 @@ async def register_key(
             for table in (NewsEnhanceMark, NewsGameAchievement):
                 await session.execute(
                     delete(table).where(table.discord_user_id == discord_user_id)
+                )
+            if old is not None:
+                await session.execute(
+                    update(UserCharacter)
+                    .where(
+                        UserCharacter.discord_user_id == discord_user_id,
+                        UserCharacter.pinned.is_(False),
+                        UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT),
+                        UserCharacter.missed_on.is_distinct_from(EMPTY_ONCE),
+                    )
+                    .values(missed_on=KEY_CHANGED)
                 )
         await session.execute(
             update(UserProfile)
@@ -196,7 +220,10 @@ async def _forget_history(
     """이 유저가 쓰던 키의 이력 캐시를 지운다. 이관 때 고르지 않은 서버별 키도 포함한다.
 
     keep = 계속 쓸 계정. 다른 유저가 같은 키를 쓰는 계정도 남긴다. 키를 덮거나 지우기 전에 부른다.
+    본인의 프로필을 잠근 뒤에 부른다. 그 밖의 행을 먼저 잠그면 교착이 날 수 있다.
     """
+    # 한 번에 한 사람만 한다. 같은 키를 쓰는 두 사람이 겹치면 서로 상대가 아직 쓴다고 보고 둘 다 남긴다 (#374)
+    await session.execute(select(func.pg_advisory_xact_lock(*_FORGET_LOCK)))
     current = await session.execute(
         select(UserProfile.discord_user_id, UserProfile.api_key_encrypted).where(
             UserProfile.api_key_encrypted.is_not(None)
@@ -274,8 +301,10 @@ def realm_representatives(characters: Sequence[CharacterInfo]) -> set[str]:
 async def _load_user_characters(
     session: AsyncSession, discord_user_id: int, *, with_excluded: bool = False
 ) -> list[UserCharacter]:
-    """본인의 캐릭터. 뺀 캐릭터는 `with_excluded` 일 때만 든다."""
-    stmt = select(UserCharacter).where(UserCharacter.discord_user_id == discord_user_id)
+    """본인의 캐릭터. 뺀 캐릭터는 `with_excluded` 일 때만 들고, 앞 계정의 캐릭터는 들지 않는다."""
+    stmt = select(UserCharacter).where(
+        UserCharacter.discord_user_id == discord_user_id, NOT_LEFT
+    )
     if not with_excluded:
         stmt = stmt.where(UserCharacter.excluded.is_(False))
     return list((await session.execute(stmt)).scalars().all())
@@ -325,10 +354,19 @@ async def set_representative(
             )
         )
         char = await session.get(UserCharacter, (discord_user_id, ocid))
-        if char is None or char.excluded:
+        if char is None or char.excluded or char.missed_on == OTHER_ACCOUNT:
             return None  # 커밋하지 않아 지정도 취소된다
         await session.commit()
         return char.maple_nickname
+
+
+async def chosen_representative(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> str | None:
+    """직접 고른 대표의 ocid. 자동이면 None."""
+    async with session_factory() as session:
+        profile = await session.get(UserProfile, discord_user_id)
+    return profile and profile.representative_ocid
 
 
 # ── 관리 허브: 캐릭터 빼기 · 대표 자동 복귀 · 키 삭제 (ADR-0023·0035) ─────────
@@ -403,14 +441,15 @@ async def show_characters(
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
         mine = await session.scalars(
             select(UserCharacter)
-            .where(UserCharacter.discord_user_id == discord_user_id)
+            .where(UserCharacter.discord_user_id == discord_user_id, NOT_LEFT)
             .with_for_update()
         )
         menu = {c.ocid: c for c in mine if c.ocid in offered}
         if not chosen or not chosen <= menu.keys():
             return False
         for ocid, character in menu.items():
-            if character.excluded and ocid in chosen:
+            changed = character.missed_on in (KEY_CHANGED, EMPTY_ONCE)
+            if character.excluded and ocid in chosen and not changed:
                 character.missed_on = None  # 다시 넣으면 처음부터 센다 (#108)
             character.excluded = ocid not in chosen
         if profile is not None and profile.representative_ocid in menu.keys() - chosen:
@@ -471,6 +510,25 @@ async def _forget_rival(session: AsyncSession, ocids: list[str]) -> None:
     )
 
 
+async def forget_news(session: AsyncSession, gone: Collection[str]) -> None:
+    """행을 지운 캐릭터의 소식 기억(직전 값, 최고값, 보낼 줄)을 지운다. 같은 캐릭터를 둔 다른 유저가 있으면 둔다.
+
+    남겨 두면 그 뒤에 키를 삭제할 때 누구의 것인지 알 수 없어 함께 지우지 못한다.
+    """
+    kept = select(UserCharacter.ocid).where(UserCharacter.ocid.in_(gone))
+    ocids = list(set(gone) - set(await session.scalars(kept)))
+    if not ocids:
+        return
+    for table in (NewsState, NewsBest, NewsPending):
+        await session.execute(delete(table).where(table.ocid.in_(ocids)))
+    await session.execute(
+        delete(NewsPairState).where(
+            NewsPairState.ocid_a.in_(ocids) | NewsPairState.ocid_b.in_(ocids)
+        )
+    )
+    await _forget_rival(session, ocids)
+
+
 async def delete_user(
     session_factory: async_sessionmaker[AsyncSession],
     cipher: KeyCipher,
@@ -490,6 +548,8 @@ async def delete_user(
     )
     async with session_factory() as session:
         await lock_marks(session, discord_user_id)
+        # 키 등록과 같은 차례로 잠근다. 행이 없으면 만들어서 잠그고 끝에서 함께 지운다
+        await _ensure_profile(session, discord_user_id)
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
         had_key = profile is not None and profile.api_key_encrypted is not None
         await _forget_history(session, cipher, discord_user_id)
@@ -711,6 +771,7 @@ async def _representatives(
                 .where(
                     UserCharacter.discord_user_id.in_(users),
                     UserCharacter.excluded.is_(False),
+                    NOT_LEFT,
                 )
             )
         ).all()
@@ -814,7 +875,7 @@ async def get_all_character_targets(
 
     매일 10시 잡이 쓴다. 여러 서버에 있어도 유저당 한 번이다.
     """
-    stmt = select(UserCharacter).where(UserCharacter.excluded.is_(False))
+    stmt = select(UserCharacter).where(UserCharacter.excluded.is_(False), NOT_LEFT)
     async with session_factory() as session:
         chars = (await session.execute(stmt)).scalars().all()
     return _all_character_targets(chars)
@@ -834,21 +895,55 @@ async def get_representatives(
 async def refresh_ocid(
     session_factory: async_sessionmaker[AsyncSession],
     nexon: NexonClient,
+    cipher: KeyCipher,
     target: Target,
 ) -> str | None:
-    """닉 → ocid 재조회 후 DB 갱신(handoff §4 lazy 갱신). 성공 시 새 ocid, 실패 시 None.
+    """넥슨이 모르는 ocid 의 캐릭터를 다시 찾아 저장된 것을 바꾼다. 성공 시 새 ocid, 못 찾으면 None.
 
-    닉 자체가 사라졌으면(닉 변경) get_ocid 가 NexonAPIError → None 반환.
+    같은 이름을 그 사이 남이 가져갔을 수 있다. 키가 있으면 본인 계정의 목록에서만 찾고, 없으면 닉네임으로 찾되
+    저장된 월드와 레벨에 맞을 때만 바꾼다.
     """
+    user_id = target.discord_user_id
+    async with session_factory() as session:
+        profile = await session.get(UserProfile, user_id)
+        saved = await session.get(UserCharacter, (user_id, target.ocid))
+    if saved is None:
+        return None
+    key = profile and profile.api_key_encrypted
+    if key is not None:
+        account, _ = await fetch_account_characters(
+            nexon=nexon,
+            cipher=cipher,
+            session_factory=session_factory,
+            discord_user_id=user_id,
+        )
+        names = {c.nickname: c.ocid for c in account or ()}
+        found = names.get(saved.maple_nickname)
+    else:
+        found = await _same_character(nexon, saved)
+    if found is None or found == target.ocid:
+        return None
+    async with session_factory() as session:
+        # 매일 갱신과 같은 차례로 잠근다. 그 사이 키를 바꿨으면 앞 계정의 목록으로 찾은 것이다
+        profile = await session.get(UserProfile, user_id, with_for_update=True)
+        if (profile and profile.api_key_encrypted) != key:
+            return None
+        await move_character(session, user_id, target.ocid, found)
+        await session.commit()
+    return found
+
+
+async def _same_character(nexon: NexonClient, saved: UserCharacter) -> str | None:
+    """이 닉네임을 지금 쓰는 캐릭터의 ocid. 저장된 월드와 다르거나 레벨이 더 낮으면 남의 것으로 보고 None."""
     try:
-        new_ocid = await nexon.get_ocid(target.nickname)
+        ocid = await nexon.get_ocid(saved.maple_nickname)
+        basic = await nexon.character_basic(ocid)
     except NexonAPIError:
         return None
-    if new_ocid and new_ocid != target.ocid:
-        async with session_factory() as session:
-            await move_character(session, target.discord_user_id, target.ocid, new_ocid)
-            await session.commit()
-    return new_ocid
+    level = _listed_level(basic.get("character_level"))
+    if saved.world is None or basic.get("world_name") != saved.world:
+        return None
+    return ocid if level is not None and level >= (saved.level or 0) else None
 
 
 async def move_character(
@@ -885,19 +980,20 @@ def classify_target_error(exc: NexonAPIError) -> str:
     """넥슨 에러 → 대상별 사용자 메시지(부분 성공 행). 순수함수 — 단위테스트 대상."""
     if exc.error_class is ErrorClass.DATA_NOT_READY:
         return texts.ME_NOT_UPDATED
-    if exc.error_class in _STALE_OCID:  # 닉 재조회로도 못 찾았다
+    if exc.error_class in _STALE_OCID:  # 다시 찾아도 없다
         return texts.ME_NOT_FOUND
     return texts.COMPARE_UNAVAILABLE
 
 
 async def _fetch_one(
     nexon: NexonClient,
+    cipher: KeyCipher,
     session_factory: async_sessionmaker[AsyncSession],
     target: Target,
     command: str,
     fetch: Callable[[str], Awaitable[Any]],
 ) -> TargetOutcome:
-    """대상 1명 조회. 캐싱 ocid → 실패 시 닉 재조회 1회 → 재시도 → 분류/적재."""
+    """대상 1명 조회. 캐싱 ocid → 실패 시 다시 찾기 1회 → 재시도 → 분류/적재."""
     ocid = target.ocid
     refreshed = False
     while True:
@@ -905,10 +1001,10 @@ async def _fetch_one(
             data = await fetch(ocid)
             return TargetOutcome(target=target, data=data)
         except NexonAPIError as exc:
-            # 1) 스테일 ocid(없는 닉/잘못된 ocid=OPENAPI00004) → 닉 재조회 1회
+            # 1) 스테일 ocid(없는 닉/잘못된 ocid=OPENAPI00004) → 다시 찾기 1회
             if exc.error_class in _STALE_OCID and not refreshed:
                 refreshed = True
-                new_ocid = await refresh_ocid(session_factory, nexon, target)
+                new_ocid = await refresh_ocid(session_factory, nexon, cipher, target)
                 if new_ocid is not None:
                     ocid = new_ocid
                     continue
@@ -932,6 +1028,7 @@ async def fetch_each(
     *,
     targets: Sequence[Target],
     nexon: NexonClient,
+    cipher: KeyCipher,
     session_factory: async_sessionmaker[AsyncSession],
     command: str,
     fetch: Callable[[str], Awaitable[Any]],
@@ -943,6 +1040,6 @@ async def fetch_each(
     outcomes: list[TargetOutcome] = []
     for target in targets:
         outcomes.append(
-            await _fetch_one(nexon, session_factory, target, command, fetch)
+            await _fetch_one(nexon, cipher, session_factory, target, command, fetch)
         )
     return outcomes

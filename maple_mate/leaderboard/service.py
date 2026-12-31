@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..nexon.errors import NexonAPIError, to_error_log_type
+from ..nexon.recent import Recent
 from ..registration.realm import Realm, realm_of
 from ..registration.service import Target
 from .models import UserExpSnapshot
@@ -43,6 +44,9 @@ PERIOD_STEPS = {30: 3, 14: 2, 7: 1}
 DEFAULT_PERIOD_DAYS = 30
 # 스냅샷 보존 일수(작업지시서 Q12) — 09:00 운영 잡에 편승해 prune.
 RETENTION_DAYS = 90
+# 사람이 누른 조회가 채우지 못한 날을 다시 묻기까지(초). 매일 잡은 보지 않는다.
+_UNFILLED_FOR = 300.0
+_unfilled: Recent[bool] = Recent()  # (ocid, 날짜)
 
 
 @dataclass(frozen=True)
@@ -216,6 +220,7 @@ async def backfill(
     days: int = BACKFILL_DAYS,
     *,
     dates: Sequence[date] | None = None,
+    pressed: bool = False,
 ) -> None:
     """과거 D-1~D-`days`(또는 지정한 `dates`) 중 **빈 날만** 대상별로 적재(멱등 — 이미 있으면 건너뜀).
 
@@ -230,6 +235,8 @@ async def backfill(
     미가동·뒤늦게 추가된 캐릭터·일시 실패로 못 만든 행)만 채워 공백이 자가복구된다. 과거일도
     character/basic(date) 로 그날 마감 (레벨, exp%) 를 수집한다(_fetch_one_day 단일 경로,
     ADR-0020). 미준비·넥슨 장애는 _fetch_one_day 가 처리.
+
+    pressed = 사람이 누른 조회. 방금 채우지 못한 날은 잠깐 다시 묻지 않는다.
     """
     stop_at_gap = dates is not None
     if dates is None:
@@ -247,7 +254,12 @@ async def backfill(
         for snapshot_date in dates:
             if snapshot_date in existing:
                 continue
-            stored = await _fetch_one_day(deps, target, snapshot_date)
+            key = target.ocid, snapshot_date
+            stored = False
+            if not (pressed and _unfilled.get(key)):
+                stored = await _fetch_one_day(deps, target, snapshot_date)
+                if pressed and not stored:
+                    _unfilled.put(key, True, _UNFILLED_FOR)
             if not stored and stop_at_gap:
                 break
 
@@ -293,6 +305,14 @@ async def snapshots_on(
         if realm is not None:
             stmt = stmt.where(UserExpSnapshot.realm == realm.value)
         return list((await session.execute(stmt)).scalars().all())
+
+
+def progress(level: int, rate: float) -> float:
+    """레벨 + 레벨 내 %/100. 반올림은 글로 적을 때만 한다.
+
+    지금 값과 기록, 모든 화면이 이것을 쓴다. 한쪽만 먼저 반올림하면 같은 만큼이 화면마다 다르게 적힌다(#377).
+    """
+    return level + rate / 100
 
 
 def _rank_key(level: int, exp_rate: float | None) -> tuple[int, float]:
@@ -424,7 +444,7 @@ def append_live_point(
     out: dict[str, list[tuple[date, float | None]]] = {}
     for label, pts in series.items():
         lv = live.get(label_to_ocid.get(label, ""))
-        point = lv[0] + lv[1] / 100 if lv is not None and lv[1] is not None else None
+        point = progress(*lv) if lv is not None and lv[1] is not None else None
         out[label] = [*pts, (today, point)]
     return out
 
@@ -433,16 +453,14 @@ def sample_dates(ref_date: date, days: int) -> list[date]:
     """순수: 그래프 기간 `ref_date-(days-1)..ref_date` 의 샘플 날짜(오름차순, 끝 = ref_date).
 
     간격 = PERIOD_STEPS[days]. **달력 앵커**(`toordinal() % step == 0`)라 기준일이 하루씩 밀려도
-    같은 날짜가 계속 뽑힌다 — 한 번 받은 스냅샷을 재사용해 콜이 하루 캐릭터당 최대 1건(D6).
-    기준일(가장 최근 스냅샷)은 앵커와 무관하게 항상 포함한다. 7일 = 간격 1 = 매일(종전과 동일).
+    같은 날짜가 계속 뽑힌다 — 한 번 받은 스냅샷을 재사용한다(D6). 기간의 첫날과 기준일(가장 최근
+    스냅샷)은 앵커와 무관하게 항상 포함한다. 첫날을 빼면 오른 만큼이 0~2일 치 적다(#377). 매일 모은
+    기록이 기간보다 짧은 동안에는 첫날을 하루 캐릭터당 1번 더 받는다. 7일 = 간격 1 = 매일(종전과 동일).
     """
     step = PERIOD_STEPS[days]
     start = ref_date - timedelta(days=days - 1)
-    window = (start + timedelta(days=i) for i in range(days))
-    picked = [d for d in window if d.toordinal() % step == 0]
-    if not picked or picked[-1] != ref_date:
-        picked.append(ref_date)
-    return picked
+    window = [start + timedelta(days=i) for i in range(days)]
+    return [d for d in window if d.toordinal() % step == 0 or d in (start, ref_date)]
 
 
 async def history_progress(
@@ -480,7 +498,7 @@ async def history_progress(
     for ocid, snap_date, level, exp_rate in rows:
         if exp_rate is None:  # exp_rate 결손이면 진행도 미산출(그날 점 없음)
             continue
-        by_ocid.setdefault(ocid, {})[snap_date] = level + exp_rate / 100
+        by_ocid.setdefault(ocid, {})[snap_date] = progress(level, exp_rate)
 
     series: dict[str, list[tuple[date, float | None]]] = {}
     for ocid, label in labels.items():
@@ -510,7 +528,7 @@ async def history_of(
             )
         )
         found = {
-            (user, ocid, day): level + rate / 100
+            (user, ocid, day): progress(level, rate)
             for user, ocid, day, level, rate in rows
             if rate is not None
         }

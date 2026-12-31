@@ -78,7 +78,7 @@ def render_newcomer(
     def frame(body, up: int = 0, **place):
         c = Canvas(WIDTH, MOMENT_HEIGHT)
         c.image.paste(base.image)
-        moment_body(c, body, up, **place)
+        moment_body(c, body, up, **place, among=(standing, jumping, *walking))
         return c.image
 
     standing, jumping = load_character(image), load_character(jump)

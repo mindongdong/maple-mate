@@ -206,14 +206,14 @@ class _World:
             got = self.cache.get((account, kind, day))
             return got[0] if got and is_cache_fresh(day, got[1], now) else None
 
-        async def store(sf, account, kind, day, rows, now):
+        async def store(sf, account, kind, day, rows, now, target):
             self.cache[account, kind, day] = rows, now
 
         async def cached_stars(sf, account, day, now):
             return await cached(sf, account, "starforce", day, now)
 
-        async def store_stars(sf, account, day, rows, now):
-            await store(sf, account, "starforce", day, rows, now)
+        async def store_stars(sf, account, day, rows, now, target):
+            await store(sf, account, "starforce", day, rows, now, target)
 
         class Clock(datetime):
             @classmethod

@@ -659,7 +659,11 @@ async def _send(
                 log.info("소식을 멈춤 (guild=%s channel=%s)", guild_id, channel_id)
                 await service.stop_channel(deps.session_factory, guild_id, channel_id)
         except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
-            log.warning("소식 발송 실패 (channel=%s): %s", channel_id, exc)
+            log.warning(
+                "소식 발송 실패 (channel=%s): %s",
+                channel_id,
+                exc if isinstance(exc, discord.HTTPException) else type(exc).__name__,
+            )
     if sent:
         await metrics.count(deps.session_factory, metrics.Item.NEWS_SENT, sent)
     return sent

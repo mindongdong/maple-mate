@@ -323,6 +323,17 @@ def test_every_change_of_key_or_characters_forgets_the_values():
     assert found == {"start.py": (1, 1), "me.py": (2, 2)}
 
 
+def test_every_change_of_the_key_forgets_the_luck():
+    """키를 바꾸는 저장 함수를 부르는 곳마다 비교의 `forget` 도 있다."""
+    changes = re.compile(r"await service\.(register_key|delete_user)\(")
+    found = {}
+    for path in Path(fetch.__file__).parents[1].rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if count := len(changes.findall(source)):
+            found[path.name] = (count, source.count("compare_data.forget("))
+    assert found == {"start.py": (1, 1), "me.py": (1, 1)}
+
+
 # ── 얼굴 ────────────────────────────────────────────────────────────────────
 
 

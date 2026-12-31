@@ -5,6 +5,7 @@ DB·넥슨은 monkeypatch(가짜 타깃·outcome 주입)로 막고, 전달 계�
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -248,7 +249,7 @@ def _payload_stub():
 def _patch_exp_backfill(monkeypatch) -> dict:
     captured: dict = {}
 
-    async def fake(deps, targets, days=8):
+    async def fake(deps, targets, *, pressed):
         captured["targets"] = targets
         return None
 
@@ -306,6 +307,59 @@ async def test_level_is_private_and_only_a_picture(monkeypatch):
     [sent] = interaction.followup.sent
     assert sent["files"] == ["graph.png"]
     assert sent["embed"].description is None  # 순위는 그림에 있다
+
+
+async def test_level_draws_what_was_filled_in_time(monkeypatch):
+    """빈 날을 다 채우지 못해도 받은 데까지로 그린다. 남은 날은 다음에 채운다."""
+    _patch_targets(monkeypatch, [_target("o1", "본캐")])
+
+    async def endless(deps, targets, *, pressed):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(mychar.exp_service, "backfill", endless)
+    monkeypatch.setattr(mychar, "_LEVEL_LIMIT", 0.1)
+    monkeypatch.setattr(mychar, "_DRAW_LEFT", 0.05)
+    _patch_exp_payload(monkeypatch, _payload_stub())
+    interaction = _interaction()
+    await handle_my_exp(_deps(), interaction)
+    [sent] = interaction.followup.sent
+    assert sent["files"] == ["graph.png"]
+
+    monkeypatch.setattr(leaderboard_broadcast, "build_targets_payload", _endless)
+    interaction = _interaction()
+    await handle_my_exp(_deps(), interaction)
+    [sent] = interaction.followup.sent
+    assert sent["embed"].description == texts.COMPARE_UNAVAILABLE
+
+
+async def _endless(*args, **kwargs):
+    await asyncio.sleep(5)
+
+
+async def test_power_keeps_who_came_in_time(monkeypatch):
+    """한 사람이 기다리는 시간에 끝이 있다. 덜 받은 캐릭터는 잠깐 다시 묻지 않고, 늦은 캐릭터는 이어서 받는다."""
+    asked = []
+
+    async def info(nexon, ocid):
+        return PowerInfo(date=None, image_url=None)
+
+    async def best(nexon, ocid, today, *, cache):
+        asked.append(ocid)
+        if ocid == "늦음":
+            await asyncio.sleep(5)
+        return BestPower(1, estimated=False, complete=ocid == "다 받음")
+
+    monkeypatch.setattr(character.service, "fetch_power_info", info)
+    monkeypatch.setattr(character.service, "fetch_best_power", best)
+    monkeypatch.setattr(character, "_LIMIT", 0.05)
+    deps = SimpleNamespace(
+        session_factory=None, cipher=None, nexon=None, combat_power_cache={}
+    )
+    targets = [_target(ocid, ocid) for ocid in ("다 받음", "덜 받음", "늦음")]
+    for _ in range(2):
+        got = await character.fetch_spec_outcomes(deps, targets, command="시험")
+        assert [o.error for o in got] == [None, None, texts.COMPARE_UNAVAILABLE]
+    assert asked == ["다 받음", "덜 받음", "늦음", "다 받음", "늦음"]
 
 
 async def test_level_without_records_yet(monkeypatch):

@@ -101,14 +101,18 @@ def order(feat: Feat) -> tuple[int, int, datetime]:
 def pick(
     records: Records, seen: Mapping[str, datetime], now: datetime
 ) -> tuple[list[Feat], dict[str, datetime]]:
-    """(새 소식, 받은 종류마다 이제 본 시각). seen 에 없는 종류는 첫 확인이라 지금부터 본다."""
+    """(새 소식, 받은 종류마다 이제 본 시각). seen 에 없는 종류는 첫 확인이라 지금부터 본다.
+
+    지금보다 뒤의 시각이 적힌 기록은 그때가 될 때까지 보지 않는다. 본 시각이 앞서 가면 그 사이의 강화를 놓친다.
+    """
     marks: dict[str, datetime] = {}
     new: list[tuple[datetime, int, Feat]] = []
     for source, rows in records.items():
         if source not in seen:
             marks[source] = now
             continue
-        timed = [(at, row) for row in rows if (at := _time(row.date_create))]
+        times = [(_time(row.date_create), row) for row in rows]
+        timed = [(at, row) for at, row in times if at and at <= now]
         marks[source] = max([seen[source], *(at for at, _ in timed)])
         for at, row in timed:
             if at > seen[source] and (feat := _judge(row, at)) is not None:

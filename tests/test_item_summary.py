@@ -6,6 +6,7 @@ import logging
 
 import pytest
 
+from maple_mate.character import item_summary
 from maple_mate.character.item import parse_item
 from maple_mate.character.item_summary import (
     MAIN_STATS,
@@ -15,6 +16,8 @@ from maple_mate.character.item_summary import (
     _flame_value,
     summarize,
 )
+
+from .time_limit import within
 
 
 def _option(**values) -> dict:
@@ -581,6 +584,12 @@ def test_soul_potential_is_not_added():
         ("몬스터 방어율 무시 +40%", "방무 40%"),
         ("스킬 재사용 대기시간 -2초", "쿨감 2초"),
         ("캐릭터 기준 9레벨 당 STR +2", "9레벨당 STR 2"),
+        ("캐릭터 기준 9레벨 당 LUK +1 (최대 300레벨)", "9레벨당 LUK 1"),
+        # 가장 높은 레벨보다 낮은 데서 멈추면 뜻이 달라 줄이지 않는다
+        (
+            "캐릭터 기준 9레벨 당 LUK +1 (최대 200레벨)",
+            "캐릭터 기준 9레벨 당 LUK +1 (최대 200레벨)",
+        ),
         ("메소 획득량 +20%", "메획 20%"),
         ("아이템 드롭률 +20%", "아획 20%"),
         ("올스탯 +9%", "올스탯 9%"),
@@ -673,3 +682,9 @@ def test_parse_item_carries_the_summary():
     sub = _zero(375, 250, "대검", 270)
     raw = _zero(370, 250, "태도", 270) | {"item_name": "태도"}
     assert parse_item(raw, "무기", "제로", sub).summary.flame == "1추"
+
+
+@pytest.mark.parametrize("text", ["a" + " " * 50_000, "a : " * 20_000, "1" * 50_000])
+def test_a_long_option_is_read_quickly(text):
+    with within(0.5):
+        item_summary._read(text)

@@ -1,6 +1,7 @@
 """error_log ORM — 재시도 발생 건 적재 (design §5⑤).
 
-error_type ∈ {nexon_api, auth_invalid, timeout, rate_limit, internal, unmatched_equipment}.
+error_type ∈ {nexon_api, auth_invalid, timeout, rate_limit, internal, unmatched_equipment,
+sunday_missing}. sunday_missing 은 금요일 마지막 회차까지 썬데이를 보내지 못한 주에 한 줄이다(#380).
 재시도가 발생한 건만 기록(첫 시도 성공은 미기록). detail: 미매칭 장비명 등. 컬럼은 단순 문자열.
 """
 

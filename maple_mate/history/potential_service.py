@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
-from ..registration.key_state import watch
+from ..registration.key_state import hold_key, watch
 from .cache import is_cache_fresh
 from .models import HistoryCache
 from .service import HistoryTarget
@@ -212,9 +212,14 @@ async def _store(
     query_date: date,
     records: list[dict],
     now: datetime,
+    target: HistoryTarget,
 ) -> None:
-    """history_cache upsert(payload={type: records}, fetched_at 갱신)."""
+    """history_cache upsert(payload={type: records}, fetched_at 갱신). 받는 사이 키를 바꾸거나 지웠으면 적지 않는다."""
     async with session_factory() as session:
+        if not await hold_key(
+            session, target.discord_user_id, target.api_key_encrypted
+        ):
+            return
         stmt = (
             pg_insert(HistoryCache)
             .values(
@@ -271,6 +276,7 @@ async def fetch_potential_records(
                 query_date,
                 cached_cube,
                 now,
+                target,
             )
         cube_raw.extend(cached_cube)
 
@@ -289,6 +295,7 @@ async def fetch_potential_records(
                 query_date,
                 cached_reset,
                 now,
+                target,
             )
         reset_raw.extend(cached_reset)
 

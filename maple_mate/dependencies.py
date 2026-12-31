@@ -25,3 +25,5 @@ class Deps:
     # 주간 최고 전투력용 (ocid, date)→전투력 인메모리 캐시. 과거 스냅샷은 불변이라
     # 프로세스 수명 동안 영구 보관(재기동 시 콜드스타트). frozen 이라도 dict 내용 변경은 허용.
     combat_power_cache: dict[tuple[str, str], int] = field(default_factory=dict)
+    # 썬데이를 보냈지만 DB 에 그 표시를 적지 못한 주(#380). 다시 보내지 않고 표시만 다시 적는다.
+    unmarked_sundays: set[str] = field(default_factory=set)

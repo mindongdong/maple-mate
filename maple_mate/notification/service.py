@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+import httpx
 from sqlalchemy import (
     BigInteger,
     ColumnElement,
@@ -48,7 +49,8 @@ KIND_NOTICE = "notice"
 KIND_SUNDAY = "sunday"
 
 # 상세 본문(contents) HTML 에서 첫 <img src> 추출 — 단·쌍따옴표 모두 허용.
-_IMG_SRC_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
+# 태그 밖(`<`)으로 넘어가지 않게 해 긴 본문에서도 한 번만 훑는다.
+_IMG_SRC_RE = re.compile(r'<img[^<>]+src=["\']([^"\'<>]+)["\']', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -71,10 +73,10 @@ class SundayEvent:
 def match_sunday(title: str | None) -> bool:
     """제목이 썬데이 이벤트인지(공백 무시 부분일치, 작업지시서 Q2).
 
-    notice-event 는 진행 중 항목만 반환하므로 기간 필터는 두지 않는다. "썬데이 메이플"·
-    "썬데이메이플" 등 공백 변형을 모두 흡수하기 위해 공백 제거 후 부분일치한다.
+    "썬데이 메이플"·"썬데이메이플" 등 공백 변형을 모두 흡수하기 위해 공백 제거 후 부분일치한다.
+    어느 주의 것인지는 `select_sunday_events` 가 본다.
     """
-    if not title:
+    if not title or not isinstance(title, str):
         return False
     return "썬데이메이플" in title.replace(" ", "")
 
@@ -96,11 +98,9 @@ def _parse_kst(value: str | None) -> datetime | None:
         return None
     try:
         dt = datetime.fromisoformat(value)
-    except ValueError:
+        return (dt if dt.tzinfo else dt.replace(tzinfo=KST)).astimezone(KST)
+    except (TypeError, ValueError, OverflowError):  # 9999-12-31T23:59Z 는 넘친다
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=KST)
-    return dt.astimezone(KST)
 
 
 def format_period(start_iso: str | None, end_iso: str | None) -> str:
@@ -116,9 +116,22 @@ def format_period(start_iso: str | None, end_iso: str | None) -> str:
     return f"{start:%Y-%m-%d %H:%M} ~ {end:%Y-%m-%d %H:%M}"
 
 
+def nexon_url(url: object) -> str | None:
+    """넥슨(`nexon.com` 과 그 아래)의 주소면 그대로, 아니면 None. 알림의 링크와 그림에 쓴다."""
+    # 보통의 넥슨 주소에 없는 글자가 든 것은 쓰지 않는다
+    if not isinstance(url, str) or re.search(r"[\\@\s\x00-\x1f\x7f]", url):
+        return None
+    try:
+        parsed = httpx.URL(url)
+        ours = f".{parsed.host}".endswith(".nexon.com")
+    except (httpx.InvalidURL, ValueError):  # 호스트를 읽다가 나는 오류는 ValueError 다
+        return None
+    return url if ours and parsed.scheme in ("http", "https") else None
+
+
 def extract_content_image(contents: str | None) -> str | None:
     """상세 본문 HTML 에서 첫 절대(http/https) 이미지 URL. 없으면 None. 순수 — 단위테스트 대상."""
-    if not contents:
+    if not contents or not isinstance(contents, str):
         return None
     for match in _IMG_SRC_RE.finditer(contents):
         url = match.group(1).strip()
@@ -142,9 +155,10 @@ async def _detail_image_url(nexon: NexonClient, notice_id: object) -> str | None
     return extract_content_image(detail.get("contents"))
 
 
-async def select_sunday_events(nexon: NexonClient) -> list[SundayEvent]:
-    """진행 중 이벤트를 페치해 썬데이만 선별(매칭 0건이면 빈 리스트).
+async def select_sunday_events(nexon: NexonClient, now: datetime) -> list[SundayEvent]:
+    """이벤트를 페치해 이번 주(KST 월~일)에 시작하는 썬데이만 선별(없으면 빈 리스트).
 
+    목록에는 지난주 것과 아직 시작하지 않은 것도 있다. 시작일을 읽을 수 없는 것은 고르지 않는다.
     매칭된 항목은 상세를 1회 더 호출해 본문 배너 이미지 URL 까지 채운다(상세 실패는 비치명).
     목록 페치 실패는 NexonAPIError 로 그대로 전파(잡 본체가 잡아 error_log 적재).
     """
@@ -153,6 +167,12 @@ async def select_sunday_events(nexon: NexonClient) -> list[SundayEvent]:
     for event in events:
         title = event.get("title")
         if not match_sunday(title):
+            continue
+        start = _parse_kst(event.get("date_event_start"))
+        if start is None:
+            log.warning("썬데이의 시작일을 읽을 수 없어 고르지 않음")
+            continue
+        if current_week_id(start) != current_week_id(now):
             continue
         selected.append(
             SundayEvent(
@@ -183,7 +203,7 @@ async def already_sent_this_week(
 async def mark_week_sent(
     session_factory: async_sessionmaker[AsyncSession], week_id: str
 ) -> None:
-    """이번 주를 발송 완료로 마킹(notice_state upsert). 채널 부분 실패와 무관하게 강행(Q3③)."""
+    """이번 주를 발송 완료로 마킹(notice_state upsert)."""
     async with session_factory() as session:
         stmt = (
             pg_insert(NoticeState)

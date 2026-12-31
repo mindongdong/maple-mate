@@ -28,6 +28,14 @@ def _per_user(interaction: discord.Interaction) -> Hashable:
     return (interaction.guild_id, interaction.user.id)
 
 
+class TooSoon(Exception):
+    """지금은 하지 않는다. retry_after 초 뒤에 다시 누르면 된다."""
+
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(retry_after)
+        self.retry_after = retry_after
+
+
 def cooldown_embed(retry_after: float) -> discord.Embed:
     """쿨다운 안내(불러오는 중 화면) — 남은 시간은 디스코드 상대 시각이라 화면에서 저절로 줄어든다(ADR-0026)."""
     ready_at = math.ceil(time.time() + retry_after)
@@ -37,6 +45,11 @@ def cooldown_embed(retry_after: float) -> discord.Embed:
 def per_guild(interaction: discord.Interaction) -> Hashable:
     """서버마다. 봇 DM 은 유저마다라 서로 막지 않는다."""
     return interaction.guild_id or _per_user(interaction)
+
+
+def per_person(interaction: discord.Interaction) -> Hashable:
+    """서버와 상관없이 한 사람."""
+    return interaction.user.id
 
 
 def per_channel(interaction: discord.Interaction) -> Hashable:
@@ -76,6 +89,10 @@ class ComponentCooldown:
         bucket = self._buckets.get(self._key(interaction))
         if bucket is not None:
             bucket.reset()
+
+
+# 넥슨을 부르지 않고 그림만 다시 그리는 버튼. 캐릭터를 하나씩 열어 보고 돌아오는 것은 걸리지 않는다.
+DRAWS = ComponentCooldown(20.0, 40, per_person)
 
 
 def first_wait(

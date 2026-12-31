@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
+
 import discord
 
 from ..bot import comparison, status, texts
@@ -19,6 +22,8 @@ from ..registration.realm import is_challengers
 from ..registration.service import Target
 
 MAX_COMPARE = 5  # 전투력은 한 명에 넥슨을 14번쯤 부른다
+_LEVEL_LIMIT = 20.0  # 레벨 그래프를 기다리는 시간(초)
+_DRAW_LEFT = 6.0  # 그중 지금 레벨과 그림을 받고 그리는 몫
 
 
 async def _my_targets(
@@ -83,13 +88,22 @@ async def handle_my_exp(
     targets = await _my_targets(deps, interaction)
     if not targets:
         return
-    await exp_service.backfill(deps, targets)
-    payload = await leaderboard.build_targets_payload(
-        deps,
-        targets,
-        labels={t.ocid: t.nickname for t in targets},
-        period_days=period_days,
-    )
+    until = asyncio.get_running_loop().time() + _LEVEL_LIMIT
+    with suppress(TimeoutError):  # 채운 날까지로 그린다. 남은 날은 다음에 채운다
+        async with asyncio.timeout_at(until - _DRAW_LEFT):
+            await exp_service.backfill(deps, targets, pressed=True)
+    try:
+        async with asyncio.timeout_at(until):
+            payload = await leaderboard.build_targets_payload(
+                deps,
+                targets,
+                labels={t.ocid: t.nickname for t in targets},
+                period_days=period_days,
+            )
+    except TimeoutError:
+        embed = status.error(texts.COMPARE_UNAVAILABLE)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
     if payload is None:
         await interaction.followup.send(
             embed=status.empty(texts.ME_LEVEL_EMPTY), ephemeral=True

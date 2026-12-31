@@ -6,6 +6,10 @@ import discord
 import pytest
 
 from maple_mate import switches
+from maple_mate.bot import cooldowns
+from maple_mate.character import commands as spec
+from maple_mate.character import service as character
+from maple_mate.leaderboard import service as leaderboard
 from maple_mate.news import newcomer
 from maple_mate.nexon.client import KST
 from maple_mate.onboarding import renewal_notice, start
@@ -53,8 +57,12 @@ _SELECTS = [
 def forget_presses():
     """앞 테스트가 누른 수를 잊는다. 가짜 클릭은 모두 같은 시각에 누른 것이라 그냥 두면 쌓인다."""
     shared = start._OPENS_IN_GUILD, start._SUBMITS_IN_GUILD, newcomer._ONCE_A_DAY
-    for cooldown in (*shared, *scheduler._OPEN_COOLDOWNS.values()):
+    mine = start._OPEN_COOLDOWN, start._SUBMITS_OF_ONE, cooldowns.DRAWS
+    for cooldown in (*shared, *mine, *scheduler._OPEN_COOLDOWNS.values()):
         cooldown._buckets.clear()
+    start._wrong.clear()
+    for recent in (character._nothing, spec._partial, leaderboard._unfilled):
+        recent.clear()
 
 
 @pytest.fixture(autouse=True)

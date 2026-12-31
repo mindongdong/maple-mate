@@ -60,6 +60,14 @@ def test_component_cooldown_counts_a_whole_server():
     assert cooldown.retry_after(_interaction(guild_id=2, user_id=4, at=1)) is None
 
 
+def test_component_cooldown_counts_one_person_across_servers():
+    cooldown = cooldowns.ComponentCooldown(20.0, 2, cooldowns.per_person)
+    for guild_id in (1, None):
+        assert cooldown.retry_after(_interaction(guild_id=guild_id)) is None
+    assert cooldown.retry_after(_interaction(guild_id=3, at=1)) == pytest.approx(19)
+    assert cooldown.retry_after(_interaction(guild_id=3, user_id=11, at=1)) is None
+
+
 def test_finished_waits_do_not_pile_up(monkeypatch):
     monkeypatch.setattr(cooldowns, "BUCKETS_KEPT", 3)
     cooldown = cooldowns.ComponentCooldown(5.0)

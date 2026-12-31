@@ -58,7 +58,7 @@ class NoticeState(Base):
     # category 예: "notice", "notice-update"(공지 카테고리별 마지막 식별자), "sunday"(마지막 발송 주차),
     # "news:daily"(일일 소식을 마지막으로 판정한 날짜), "job:news"(잡의 마지막 실행 — updated_at, #154),
     # "key_merge_notice"(키 통합 안내 DM 을 한 바퀴 돌렸다, #109)
-    # "renewal_notice"(개편 안내 — updated_at 이 1.0.0 을 처음 켠 때, 값은 `sent`·`closed`, #275)
+    # "renewal_notice"(개편 안내 — updated_at 이 0.2.0 베타를 처음 켠 때, 값은 `sent`·`closed`, #275)
     # "guild:<서버 ID>"(봇이 있는 서버 — 값은 봇 ID 목록, 없는 것을 확인했으면 앞에 `-`, #149)
     # "first-pair:<서버 ID>"(첫 비교 카드를 올린 서버, #175)
     # "switch:<이름>"(끈 기능 — 값은 운영자 메모, updated_at 은 끈 시각, #156)

@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import discord
 
-from ..bot import texts
+from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_detail_card import render_item_detail
 from ..character.item_summary import Detail
@@ -79,6 +79,4 @@ async def _draw(
     found = [one.slots.get(item.SLOTS[slot]) for one in worn]
     details = [gear.summary.detail if gear else Detail() for gear in found]
     cells = list(zip(people, details, strict=True))
-    return await asyncio.to_thread(
-        render_item_detail, item.SLOTS[slot], cells, **ctx.marks
-    )
+    return await drawing.draw(render_item_detail, item.SLOTS[slot], cells, **ctx.marks)

@@ -17,7 +17,7 @@ from datetime import date, datetime, time, timedelta
 import discord
 
 from .. import switches
-from ..bot import leaderboard_image, texts
+from ..bot import drawing, leaderboard_image, texts
 from ..bot.canvas import NEUTRAL
 from ..bot.embeds import append_source, format_footer, make_embed
 from ..character.motion import pose_image
@@ -147,7 +147,7 @@ async def build_targets_payload(
     **표시 레벨은 character/basic 라이브(오늘 현재)** 로 덮어쓰고, 그래프 끝에도 오늘 라이브
     점을 붙여 선 끝과 적힌 레벨이 모두 '현재'로 일치한다(ADR-0011). 라이브 조회에 하나라도 실패하면
     그 캐릭터는 스냅샷 값이라 `지금 값이 아니에요` 를 표시하고 기준일을 적는다.
-    정렬·게이트·이력은 스냅샷 기반 유지. 렌더는 to_thread(루프 비차단).
+    정렬·게이트·이력은 스냅샷 기반 유지. 렌더는 스레드(루프 비차단).
 
     period_days(기본 30) = 그래프 기간. 이력은 달력 앵커 샘플 날짜만 조회·표시하고, 그 빈
     날은 **순위 확정 후 표시 대상(Top10)만** 백필한다 — 순위용 최근 8일 백필(전 캐릭터)과 별개라
@@ -190,7 +190,7 @@ async def build_targets_payload(
     top_ocids = {r.ocid for r in top_rows}
     dates = service.sample_dates(ref_date, period_days)
     await service.backfill(
-        deps, [t for t in targets if t.ocid in top_ocids], dates=dates
+        deps, [t for t in targets if t.ocid in top_ocids], dates=dates, pressed=True
     )
 
     challengers = {t.ocid for t in targets if is_challengers(t.world)}
@@ -198,7 +198,7 @@ async def build_targets_payload(
         deps, display_rows, live, dates, today, challengers=challengers
     )
     stale = any(row.ocid not in live for row in top_rows)
-    graph_png = await asyncio.to_thread(
+    graph_png = await drawing.draw(
         leaderboard_image.render_progress_graph,
         entries,
         period=period_days,
@@ -247,7 +247,8 @@ async def run_exp_snapshot_job(bot: discord.Client, deps: Deps) -> None:
 
 
 async def _fill_month(deps: Deps, ref_date: date) -> None:
-    """참여자의 대표 캐릭터마다 30일 그래프에 나올 날을 채운다. 새 참여자만 한 번에 7~8번 부른다.
+    """참여자의 대표 캐릭터마다 30일 그래프에 나올 날을 채운다. 새 참여자만 처음에 8번,
+    그 뒤 3주 동안은 기간의 첫날을 받느라 하루 1번까지 부른다.
 
     `/비교` 의 경험치 그래프를 열 때 채우면 몇 초씩 기다린다(#270). 주간 그래프가 늦어지지 않게 그 뒤에 한다.
     비교를 꺼 두었으면 쓰는 화면이 없어 쉰다. 비운 날은 다시 켠 뒤의 첫 잡이 채운다.
@@ -376,7 +377,8 @@ async def _weekly_message(
     if not graph.rose:
         return None
     motion = deps.config.card_motion
-    picture = await asyncio.to_thread(graph.picture, motion=motion)
+    with drawing.patient():
+        picture = await drawing.draw(graph.picture, motion=motion)
     kind = "gif" if picture.startswith(b"GIF") else "png"
     crowded = len(rows) > _TOP_N
     return Message(

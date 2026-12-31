@@ -123,6 +123,17 @@ def test_wrong_body_changes_nothing(client, changes, body):
     assert changes == []
 
 
+def test_db_trouble_is_told_without_its_words(client, monkeypatch, caplog):
+    async def change(*args, **kwargs):
+        raise OSError("Connect call failed ('10.0.0.7', 5432)")
+
+    monkeypatch.setattr(auth, "_failures", {})
+    monkeypatch.setattr(switches, "change", change)
+    got = client.post(PATH, json={"feature": "news", "on": False}, headers=AUTH)
+    assert got.status_code == 503
+    assert "OSError" in caplog.text and "10.0.0.7" not in caplog.text + got.text
+
+
 def test_long_body_is_not_read(client, changes):
     got = client.post(PATH, content=b" " * 1025, headers=AUTH)
     assert got.status_code == 413 and changes == []
