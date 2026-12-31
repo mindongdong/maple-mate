@@ -29,6 +29,9 @@ KST = timezone(timedelta(hours=9))
 # 환경변수로 노출하지 않는다(ADR-0004). 앱 키 간격은 생성자 `throttle`(NEXON_THROTTLE).
 PERSONAL_KEY_THROTTLE = 0.2
 
+# 앱 키의 줄에서 이만큼(초) 넘게 기다려야 하면 부르지 않는다. 화면은 20초까지만 기다리므로 더 늦은 답은 쓸 곳이 없다.
+APP_KEY_WAIT_MAX = 30.0
+
 # 이만큼(초) 쓰지 않은 키의 간격은 잊는다.
 BUCKET_IDLE = 60.0
 
@@ -70,13 +73,21 @@ def _app_key_state(exc: Exception) -> str:
     return _APP_KEY_STATES.get(exc.error_class, "unavailable")
 
 
+class _LineTooLong(NexonAPIError):
+    """우리 줄이 길어 부르지 않았다. 부른 쪽에는 넥슨이 늦을 때와 같다."""
+
+    def __init__(self) -> None:
+        super().__init__("BUSY", "호출이 밀림", error_class=ErrorClass.TIMEOUT)
+
+
 class _ThrottleBucket:
     """키 1개의 스로틀 상태. lock 으로 같은 키 호출만 직렬화한다(타 키 비차단)."""
 
-    __slots__ = ("lock", "next_allowed")
+    __slots__ = ("lock", "next_allowed", "waiting")
 
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
+        self.waiting = 0
         self.next_allowed = 0.0  # time.monotonic() 기준 다음 호출 허용 시각
 
 
@@ -187,12 +198,18 @@ class NexonClient:
         if bucket is None:
             self._forget_idle_buckets()
             bucket = self._buckets[api_key] = _ThrottleBucket()
-        async with bucket.lock:
-            now = time.monotonic()
-            wait = bucket.next_allowed - now
-            if wait > 0:
-                await asyncio.sleep(wait)
-            bucket.next_allowed = time.monotonic() + interval
+        if api_key is None and bucket.waiting * interval > APP_KEY_WAIT_MAX:
+            raise _LineTooLong
+        bucket.waiting += 1
+        try:
+            async with bucket.lock:
+                now = time.monotonic()
+                wait = bucket.next_allowed - now
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                bucket.next_allowed = time.monotonic() + interval
+        finally:
+            bucket.waiting -= 1
 
     def _forget_idle_buckets(self) -> None:
         old = time.monotonic() - BUCKET_IDLE
@@ -206,6 +223,8 @@ class NexonClient:
         """GET 호출. 스로틀 + 재시도. 비정상 응답은 NexonAPIError 로 raise."""
         try:
             data = await self._send(path, api_key, params)
+        except _LineTooLong:  # 넥슨의 상태가 아니다
+            raise
         except Exception as exc:
             if api_key is None:
                 self.app_key_result = (_app_key_state(exc), datetime.now(KST))

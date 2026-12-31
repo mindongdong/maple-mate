@@ -103,13 +103,17 @@ class CharacterInfo:
 # ── ocid / 키 검증 (재사용) ──────────────────────────────────────────────────
 
 
+def looks_like_key(text: str) -> bool:
+    """키의 모양인지. 아니면 넥슨에 보내지 않는다."""
+    return _KEY_SHAPE.fullmatch(text) is not None
+
+
 async def verify_and_encrypt_key(
     nexon: NexonClient, cipher: KeyCipher, api_key: str
 ) -> tuple[str | None, str | None]:
     """개인 키 검증 후 암호문. 성공 시 (암호문, None), 무효/오류 시 (None, 사용자메시지)."""
-    well_formed = _KEY_SHAPE.fullmatch(api_key) is not None
     try:
-        valid = well_formed and await nexon.verify_personal_key(api_key)
+        valid = looks_like_key(api_key) and await nexon.verify_personal_key(api_key)
     except NexonAPIError as exc:
         log.warning("키 검증 중 API 오류: %s", exc)
         return (

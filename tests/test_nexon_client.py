@@ -385,6 +385,29 @@ async def test_same_key_calls_keep_bucket_interval():
     assert all(b - a >= 0.05 - 0.02 for a, b in zip(app, app[1:]))
 
 
+async def test_a_long_line_of_the_app_key_ends_like_a_slow_nexon(monkeypatch):
+    """줄 끝에서 오래 기다려야 하면 부르지 않는다. 개인 키의 줄과 `/health` 의 상태는 그대로다."""
+    monkeypatch.setattr(client_mod, "APP_KEY_WAIT_MAX", 0.1)
+    times: dict[str, list[float]] = {}
+    client = NexonClient(
+        "app_key",
+        throttle=0.05,
+        personal_throttle=0.05,
+        transport=httpx.MockTransport(_bucket_probe_handler(times)),
+    )
+    async with client:
+        got = await asyncio.gather(
+            *(client.get_ocid(str(i)) for i in range(6)), return_exceptions=True
+        )
+        late = [exc for exc in got if isinstance(exc, NexonAPIError)]
+        assert {exc.error_class for exc in late} == {ErrorClass.TIMEOUT}
+        assert len(times["app_key"]) == 4 and len(late) == 2
+        assert client.app_key_result[0] == "ok"
+        assert await client.get_ocid("다시") == "x"  # 줄이 빠지면 다시 부른다
+        await asyncio.gather(*(client.character_list("pk") for _ in range(6)))
+    assert len(times["pk"]) == 6
+
+
 async def test_app_key_not_blocked_by_personal_key_burst():
     # 개인 키 연타(0.2s 간격 × 3)가 버킷을 점유하는 동안 앱 키 호출은 대기 없이 통과.
     # 구 전역 단일 버킷이면 앱 호출이 개인 키 대기열 뒤로 밀려 ≥0.2s 걸린다.

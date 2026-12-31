@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from ...bot import texts
+from ...bot import drawing, texts
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
 from ...bot.rank_card import RankCell
@@ -106,7 +106,7 @@ async def draw(
         behind = gap(first.value, place.value)
         return texts.COMPARE_BEHIND.format(gap=behind) if behind else ""
 
-    return await asyncio.to_thread(
+    return await drawing.draw(
         render_podium,
         [
             Stand(

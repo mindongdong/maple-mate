@@ -166,6 +166,45 @@ async def test_a_walk_through_every_slot_does_not_wait(server):
     assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(pressed)}
 
 
+async def _in(server, guild_id: int, custom_id: str, at: float) -> Click:
+    click = Click(server, 1, custom_id, opened_by=1, at=at)
+    click.guild_id = guild_id
+    await commands.handle_component(click)
+    return click
+
+
+async def test_one_person_has_one_limit_over_all_servers(server, cheap):
+    """세 서버를 오가며 평범하게 눌러도 걸리지 않는다. 한 사람의 몫은 모든 서버를 더해 센다."""
+    server.fill(3)
+    for turn in range(15):
+        assert not _held(await _in(server, turn % 3 + 1, POWER, turn))
+    held = await _in(server, 4, POWER, 15)
+    assert _held(held) and cheap.drawn == 15
+    other = Click(server, 2, POWER, opened_by=2, at=15)
+    await commands.handle_component(other)
+    assert not _held(other)
+    assert not _held(await _in(server, 4, POWER, 21))
+
+
+async def test_items_have_a_limit_over_all_servers_too(server):
+    server.fill(2)
+    pressed = "mm:item:compare:power:main:1.2:hat"
+    drawn = [await _in(server, turn % 4 + 1, pressed, turn / 4) for turn in range(41)]
+    assert [_held(click) for click in drawn] == [False] * 40 + [True]
+
+
+async def test_a_long_line_of_cards_is_a_wait(server, cheap, monkeypatch):
+    server.fill(3)
+
+    async def crowded(ctx: Context) -> Screen:
+        raise limits.TooSoon(5.0)
+
+    monkeypatch.setattr(commands.FIELDS["power"], "build", crowded)
+    held = await _press(server, 1)
+    assert _held(held)
+    assert custom_ids(held.result) == {texts.RETRY: ids.retry_id(POWER)}
+
+
 async def test_commands_wait_too(server, cheap):
     server.fill(3)
     for _ in range(10):
@@ -414,5 +453,6 @@ async def test_a_friend_who_comes_back_is_shown(server, clock):
 
 def test_the_limits_leave_room_for_others():
     """한 사람이 쓸 수 있는 가장 많은 수가 서버나 채널의 절반을 넘지 않는다."""
-    for mine, shared in (limits._ACTIONS, limits._POSTS):
+    for *limited, shared in (limits._ACTIONS, limits._POSTS):
+        mine = limited[0]
         assert mine._rate * (shared._per / mine._per) <= shared._rate / 2

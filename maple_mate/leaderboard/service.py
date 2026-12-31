@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..nexon.errors import NexonAPIError, to_error_log_type
+from ..nexon.recent import Recent
 from ..registration.realm import Realm, realm_of
 from ..registration.service import Target
 from .models import UserExpSnapshot
@@ -43,6 +44,9 @@ PERIOD_STEPS = {30: 3, 14: 2, 7: 1}
 DEFAULT_PERIOD_DAYS = 30
 # 스냅샷 보존 일수(작업지시서 Q12) — 09:00 운영 잡에 편승해 prune.
 RETENTION_DAYS = 90
+# 사람이 누른 조회가 채우지 못한 날을 다시 묻기까지(초). 매일 잡은 보지 않는다.
+_UNFILLED_FOR = 300.0
+_unfilled: Recent[bool] = Recent()  # (ocid, 날짜)
 
 
 @dataclass(frozen=True)
@@ -216,6 +220,7 @@ async def backfill(
     days: int = BACKFILL_DAYS,
     *,
     dates: Sequence[date] | None = None,
+    pressed: bool = False,
 ) -> None:
     """과거 D-1~D-`days`(또는 지정한 `dates`) 중 **빈 날만** 대상별로 적재(멱등 — 이미 있으면 건너뜀).
 
@@ -230,6 +235,8 @@ async def backfill(
     미가동·뒤늦게 추가된 캐릭터·일시 실패로 못 만든 행)만 채워 공백이 자가복구된다. 과거일도
     character/basic(date) 로 그날 마감 (레벨, exp%) 를 수집한다(_fetch_one_day 단일 경로,
     ADR-0020). 미준비·넥슨 장애는 _fetch_one_day 가 처리.
+
+    pressed = 사람이 누른 조회. 방금 채우지 못한 날은 잠깐 다시 묻지 않는다.
     """
     stop_at_gap = dates is not None
     if dates is None:
@@ -247,7 +254,12 @@ async def backfill(
         for snapshot_date in dates:
             if snapshot_date in existing:
                 continue
-            stored = await _fetch_one_day(deps, target, snapshot_date)
+            key = target.ocid, snapshot_date
+            stored = False
+            if not (pressed and _unfilled.get(key)):
+                stored = await _fetch_one_day(deps, target, snapshot_date)
+                if pressed and not stored:
+                    _unfilled.put(key, True, _UNFILLED_FOR)
             if not stored and stop_at_gap:
                 break
 
