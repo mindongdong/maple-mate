@@ -266,8 +266,23 @@ Settings → Secrets and variables → Actions → Variables에서 소유자만 
 
 | 비밀 | 둘 곳 | 쓰임 |
 | --- | --- | --- |
-| `OPS_NOTICE_WEBHOOK` | GitHub의 Actions 비밀 | 운영 서버 공지 채널의 웹후크 |
-| `OPS_SWITCH_TOKEN` | GitHub의 Actions 비밀. 같은 값을 Railway 변수 `SWITCH_TOKEN`에 | `/ops/switches`만 연다. 썬데이 발송과 사용 지표는 열지 못한다 |
+| `OPS_NOTICE_WEBHOOK` | [환경 `ops`](#비밀을-두는-곳)의 비밀 | 운영 서버 공지 채널의 웹후크 |
+| `OPS_SWITCH_TOKEN` | [환경 `ops`](#비밀을-두는-곳)의 비밀. 같은 값을 Railway 변수 `SWITCH_TOKEN`에 | `/ops/switches`만 연다. 썬데이 발송과 사용 지표는 열지 못한다 |
+
+#### 비밀을 두는 곳
+
+`Ops switch`의 비밀 둘은 `main`에서 돈 실행만 읽게 환경에 둔다. 소유자가 한다.
+
+1. Settings → Environments → New environment에서 `ops`를 만든다. 이미 있으면 연다. 만들기 전에 `Ops switch`를 돌리면 GitHub이 제한 없는 `ops`를 스스로 만든다.
+2. **비밀보다 먼저** Deployment branches and tags를 `Selected branches and tags`로 바꾸고 브랜치 규칙 `main` 하나만 넣는다.
+3. 같은 화면의 Environment secrets에 `OPS_SWITCH_TOKEN`과 `OPS_NOTICE_WEBHOOK`을 넣는다.
+4. Settings → Secrets and variables → Actions의 저장소 비밀에 같은 이름이 있으면 지운다. 남겨 두면 환경에 둔 뜻이 없다.
+
+| 비밀 | 둘 곳 | 까닭 |
+| --- | --- | --- |
+| `OPS_SWITCH_TOKEN`, `OPS_NOTICE_WEBHOOK` | 환경 `ops` | `main`에서 손으로 실행하는 `Ops switch`만 쓴다. 환경을 만들기 전에는 저장소 비밀을 읽어 전과 같이 돈다 |
+| `OPS_HEALTH_URL`, `OPS_DISCORD_WEBHOOK` | 저장소 비밀 | `Deploy watch`도 쓴다. 이 워크플로는 브랜치가 아니라 배포된 커밋으로 불려 `main`만 받는 환경에서 거절될 수 있다. 옮기려면 테스트 환경(#101)에서 먼저 본다 |
+| `NEXON_CONTRACT_KEY` | 저장소 비밀 | 긴급 수정은 `hotfix/<번호>`에서 계약 테스트를 돌려야 한다. #165가 들어올 때 정한다 |
 
 되풀이는 이렇게 막는다. 장애 하나에 긴급 수정 1번, 끄기 1번, 켜기 1번. 긴급 수정은 한 번에 하나, 하루 2번. 같은 기능 끄기는 하루 1번. 넥슨 계약은 이슈 하나에 짝인 기능마다 끄기 1번, 켜기 1번이고 긴급 수정의 한도는 장애와 나눠 쓴다. 넘으면 소유자에게 알린다. 넥슨 계약에서 `next`는 이 한도에 걸려 거절될 일을 권하지 않는다.
 
