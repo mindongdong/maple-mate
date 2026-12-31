@@ -7,17 +7,17 @@ import pytest
 from maple_mate.bot.canvas import (
     ACCENT,
     GRADE_COLORS,
-    LINE,
     MUTED,
     NAME,
-    SIZE_BODY,
-    SIZE_HERO,
+    PAD,
     SIZE_NAME,
-    SIZE_TITLE,
+    SIZE_NOTE,
+    SIZE_VALUE,
+    WIDTH,
 )
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 
-from .card_helpers import PICTURE, opened, painted, text_boxes, texts
+from .card_helpers import PICTURE, colors, opened, text_boxes, texts
 
 BEST = Gear(
     "아케인셰이드 투핸드소드",
@@ -48,25 +48,29 @@ def test_a_row_says_who_what_and_three_lines(monkeypatch):
     drawn = _words(monkeypatch, _wearer())
     written = {value: (size, color) for value, *_, size, color in drawn}
     assert written["민지"] == (SIZE_NAME, NAME)
-    assert written["아케인셰이드…"] == (SIZE_TITLE, MUTED)
-    assert written["22성"] == (SIZE_TITLE, NAME)
-    assert written["레전드리"] == (SIZE_TITLE, GRADE_COLORS["레전드리"])
-    assert written["유니크"] == (SIZE_TITLE, GRADE_COLORS["유니크"])
-    assert written["보뎀58% 공42%"] == (SIZE_HERO, NAME)
-    assert "1추 보뎀20% · 주흔15%" in written
+    [item] = [value for value in written if value.startswith("아케인")]
+    assert item.endswith("…") and written[item] == (SIZE_NOTE, MUTED)
+    assert written["레전드리"][1] == GRADE_COLORS["레전드리"]
+    assert written["유니크"][1] == GRADE_COLORS["유니크"]
+    assert written["보뎀58%"] == written["공42%"] == (SIZE_VALUE, NAME)
+    assert {"★ 22", "에디셔널", "1추 보뎀20% · 주흔15%"} <= set(written)
     assert "단풍이" not in written  # 캐릭터 이름은 시상대 카드에 있다
 
 
-def test_text_is_big_enough_for_a_phone(monkeypatch):
-    drawn = _words(monkeypatch, _wearer(mine=True), _wearer(None))
-    assert min(size for *_, size, _ in drawn) >= SIZE_BODY
+def test_item_names_never_shrink(monkeypatch):
+    """길면 글자를 줄이지 않고 말줄임표로 끊는다. 한 카드의 아이템 이름은 크기가 같다."""
+    names = ("검", "앱솔랩스 케이프", "아케인셰이드 투핸드소드와 아주 긴 이름")
+    drawn = _words(monkeypatch, *(_wearer(Gear(name, None, 22)) for name in names))
+    starts = ("검", "앱솔", "아케인")
+    sizes = [size for value, *_, size, _ in drawn if value.startswith(starts)]
+    assert sizes == [SIZE_NOTE] * 3
 
 
 def test_zero_stars_and_missing_values_are_not_written(monkeypatch):
     plain = Gear("앱솔랩스 케이프", None, 0, "에픽")
     drawn = _words(monkeypatch, _wearer(), _wearer(plain))
-    assert [value for value in _values(drawn) if value.endswith("성")] == ["22성"]
-    assert _values(drawn)[-2:] == ["에픽", "-"]
+    assert [value for value in _values(drawn) if "★" in value] == ["★ 22"]
+    assert _values(drawn)[-5:] == ["에픽", "에디셔널", "-", "민지", "앱솔랩스 케이프"]
 
 
 def test_no_potential_is_said_in_words(monkeypatch):
@@ -79,42 +83,33 @@ def test_no_potential_is_said_in_words(monkeypatch):
 def test_an_empty_slot_has_a_reason(monkeypatch, empty):
     given = {"empty": empty} if empty else {}
     drawn = _words(monkeypatch, _wearer(None, **given))
-    assert _values(drawn) == ["무기", "민지", empty or "끼지 않았어요"]
+    assert _values(drawn) == ["무기", empty or "끼지 않았어요", "민지"]
 
 
 def test_a_special_ring_shows_only_its_level(monkeypatch):
     ring = Gear("리스트레인트 링", None, ring_level=4)
     drawn = _words(monkeypatch, _wearer(ring), slot="반지1")
-    assert _values(drawn) == ["반지1", "민지", "리스트레인트 링", "특수 반지 4레벨"]
+    assert _values(drawn) == ["반지1", "특수 반지 4레벨", "민지", "리스트레인트 링"]
 
 
 def test_a_medal_has_its_whole_name_in_the_wide_place(monkeypatch):
     drawn = _words(monkeypatch, _wearer(Gear("칠요의 몬스터파커", None)), slot="훈장")
-    assert _values(drawn) == ["훈장", "민지", "칠요의 몬스터파커"]
+    assert _values(drawn) == ["훈장", "칠요의 몬스터파커", "민지"]
 
 
-def test_grades_start_on_the_left_without_stars(monkeypatch):
+def test_the_additional_grade_is_labelled(monkeypatch):
+    """등급 둘이 나란해 어느 것이 에디셔널인지 적는다(#354)."""
     emblem = Gear("골드 메이플리프 엠블렘", None, 0, "레전드리", "유니크")
-    with monkeypatch.context() as patch:
-        starred = _words(patch, _wearer(), _wearer(emblem))
-    with monkeypatch.context() as patch:
-        without = _words(patch, _wearer(emblem), slot="엠블렘")
-    for drawn, left in ((starred, 468), (without, 404)):
-        at = {(value, x) for value, x, *_ in drawn}
-        for value, x in (("잠재", left), ("레전드리", left), ("에디셔널", left + 108)):
-            assert (value, x) in at
-            assert len({x for v, x in at if v == value}) == 1
+    drawn = _words(monkeypatch, _wearer(emblem), slot="엠블렘")
+    x = {value: x for value, x, *_ in drawn}
+    assert x["레전드리"] < x["에디셔널"] < x["유니크"]
 
 
-def test_the_marks_are_in_the_title_row_and_labels_step_aside(monkeypatch):
-    drawn = _words(monkeypatch, _wearer(), challengers=True)
+def test_the_marks_are_in_the_title_row(monkeypatch):
+    drawn = _words(monkeypatch, _wearer(), challengers=True, stale=True)
     at = {value: y for value, _, y, *_ in drawn}
-    assert abs(at["챌린저스"] - at["무기"]) < 1 and at["잠재"] == at["무기"]
-    with monkeypatch.context() as patch:
-        boxes = text_boxes(patch)
-        render_items("무기", [_wearer()], stale=True)
-    box = {value: found for value, found, _ in boxes}
-    assert box["에디셔널"][1] > box["지금 값이 아니에요"][3]
+    assert abs(at["챌린저스"] - at["무기"]) < 1
+    assert abs(at["지금 값이 아니에요"] - at["무기"]) < 1
 
 
 def test_what_does_not_fit_is_cut_from_the_back(monkeypatch):
@@ -124,53 +119,40 @@ def test_what_does_not_fit_is_cut_from_the_back(monkeypatch):
         22,
         "레전드리",
         "레전드리",
-        ("쿨감 14초", "보뎀100%", "크뎀 100%"),
+        ("쿨감 14초", "보뎀100%", "크뎀 100%", "방무100%"),
         ("HP+14,200 공+107", "공10.3 STR13.2작"),
     )
+    boxes = text_boxes(monkeypatch)
     drawn = _words(monkeypatch, _wearer(wide, owner="주말에는메이플하는친구"))
     written = {value: size for value, *_, size, _ in drawn}
-    assert "에테르넬…" in written
-    assert written["쿨감 14초 보뎀100%"] == SIZE_NAME
-    assert "HP+14,200 공+107" in written
+    assert written["보뎀100%"] == SIZE_VALUE and "방무100%" not in written
     [owner] = [value for value in written if value.startswith("주말에는")]
-    assert owner.endswith("…") and written[owner] == SIZE_TITLE
+    assert owner.endswith("…") and written[owner] == SIZE_NAME
+    assert all(box[2] <= (WIDTH - PAD) * 2 for _, box, _ in boxes)
 
 
 def test_a_nickname_that_can_not_be_drawn_gives_the_character(monkeypatch):
     assert "단풍이" in _values(_words(monkeypatch, _wearer(owner="🍁🍁")))
 
 
-def test_the_border_is_the_potential_grade():
-    legendary = opened(render_items("무기", [_wearer()]))
-    plain = opened(render_items("무기", [_wearer(Gear("검", None, 22))]))
-    box = (318, 60, 394, 170)
-    assert painted(legendary, GRADE_COLORS["레전드리"], box) is not None
-    assert painted(plain, GRADE_COLORS["레전드리"], box) is None
-    assert painted(plain, LINE, box) is not None
-
-
-def test_only_i_am_marked_and_nobody_is_orange(monkeypatch):
-    drawn = texts(monkeypatch)
-    people = [_wearer(owner="서준"), _wearer(mine=True)]
-    image = opened(render_items("무기", people))
-    at = {value: (x, y) for value, x, y, *_ in drawn}
-    assert at[" (나)"][0] > at["민지"][0]
-    assert abs(at[" (나)"][1] - at["민지"][1]) < 5
-    assert painted(image, ACCENT) is None
+def test_nobody_is_marked_or_orange(monkeypatch):
+    drawn = _words(monkeypatch, _wearer(owner="서준"), _wearer())
+    assert not any("나)" in value for value in _values(drawn))
+    assert not any(colors(fill) & set(ACCENT) for *_, fill in drawn)
 
 
 @pytest.mark.parametrize("icon", [None, b"", b"<html>", PICTURE[:200]])
 def test_a_broken_picture_leaves_the_frame(icon, monkeypatch):
     drawn = texts(monkeypatch)
     person = Wearer("단풍이", "민지", icon, Gear("검", icon, 17, "유니크"))
-    image = opened(render_items("무기", [person]))
-    assert painted(image, GRADE_COLORS["유니크"], (318, 60, 394, 170)) is not None
-    assert "17성" in _values(drawn)
+    render_items("무기", [person])
+    assert "★ 17" in _values(drawn)
 
 
-@pytest.mark.parametrize(("count", "height"), [(1, 174), (2, 280), (4, 492), (5, 598)])
-def test_rows_keep_their_size_and_four_stay_low(count, height):
-    """디스코드는 큰 그림을 줄여 보여 준다. 496 을 넘으면 글자가 작아진다."""
-    card = render_items("무기", [_wearer()] * count)
-    assert len(card) <= 300_000
-    assert opened(card).size == (1560, height * 2)
+def test_every_row_has_the_same_height():
+    """디스코드는 큰 그림을 줄여 보여 준다. 네 명까지는 글자가 작아지지 않는 높이다."""
+    cards = [render_items("무기", [_wearer()] * count) for count in range(1, 6)]
+    heights = [opened(card).height / 2 for card in cards]
+    [row] = {b - a for a, b in zip(heights, heights[1:], strict=False)}
+    assert row < 120 and heights[3] < 550
+    assert all(len(card) <= 300_000 for card in cards)

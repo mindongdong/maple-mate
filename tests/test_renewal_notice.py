@@ -25,6 +25,7 @@ NOON = OPENED + timedelta(hours=2)
 FIRST = "이제 서버의 명령은 `/비교` 하나예요. 전투력, 레벨, 강화 운, 아이템을 한 번에 비교해요"
 SECOND = "등록한 키와 캐릭터는 그대로예요. 비교에는 참여한 친구만 나오니 아직이라면 참여하기를 눌러 주세요"
 SWITCHES = "전부터 참여한 분은 강화, 파괴, 업적 소식이 처음에는 꺼져 있어요. 내 설정의 참여에서 켤 수 있어요"
+COUNTED = "앞으로는 업적 소식을 끈 참여자의 업적도 조회해요. 이 서버에서 몇 번째인지 셀 때만 쓰고 이름은 나오지 않아요"
 PRIVATE = "참여자만 보던 방식이 없어져 소식이 멈췄어요. 소식을 올릴 채널을 골라 주세요"
 NO_NEWS = "소식을 올릴 채널을 고르면 친구들의 소식이 올라와요"
 
@@ -142,7 +143,7 @@ def _message(channel) -> tuple[list[str], str | None, list]:
 # ── 글 ──────────────────────────────────────────────────────────────────────
 
 
-async def test_a_server_with_news_gets_three_lines_and_three_buttons(world):
+async def test_a_server_with_news_gets_four_lines_and_three_buttons(world):
     [channel] = world.add(1, (Place.NEWS, Channel(100)))
     await world.check()
     (message,) = channel.sent
@@ -153,7 +154,7 @@ async def test_a_server_with_news_gets_three_lines_and_three_buttons(world):
     assert not embed.fields and "@" not in embed.description
 
     lines, footer, (join, mine, guide) = _message(channel)
-    assert lines == [FIRST, SECOND, SWITCHES] and footer is None
+    assert lines == [FIRST, SECOND, SWITCHES, COUNTED] and footer is None
     assert (join.label, join.custom_id) == ("참여하기", "mm:start:open")
     assert join.style is discord.ButtonStyle.primary
     assert (mine.label, mine.custom_id) == ("내 설정", "mm:me:home")
@@ -164,7 +165,7 @@ async def test_game_achievements_are_only_mentioned_while_they_are_open(world):
     world.config.game_achievements = False
     [channel] = world.add(1, (Place.NEWS, Channel(100)))
     await world.check()
-    line = _message(channel)[0][2]
+    [*_, line] = _message(channel)[0]
     assert line == (
         "전부터 참여한 분은 강화 소식과 파괴 소식이 처음에는 꺼져 있어요."
         " 내 설정의 참여에서 켤 수 있어요"
@@ -185,7 +186,7 @@ async def test_a_server_without_news_also_gets_the_channel_menu(world, places, l
     channels = world.add(1, *((p, Channel(100 + i)) for i, p in enumerate(places)))
     await world.check()
     lines, footer, (menu, *buttons) = _message(channels[0])
-    assert lines == [FIRST, SECOND, line]
+    assert lines == [FIRST, SECOND, line, COUNTED]
     assert menu.custom_id == "mm:server:news"
     assert footer == "소식 채널은 서버 관리 권한이 있는 분만 정할 수 있어요"
     assert [b.label for b in buttons] == ["참여하기", "내 설정", "사용법"]
@@ -201,7 +202,7 @@ async def test_a_server_that_chose_no_news_is_not_asked_again(world, place):
     [other] = world.add(2, (Place.NOTICE, Channel(200)))
     await world.check()
     lines, footer, buttons = _message(quiet)
-    assert lines == [FIRST, SECOND] and footer is None
+    assert lines == [FIRST, SECOND, COUNTED] and footer is None
     assert [b.label for b in buttons] == ["참여하기", "내 설정", "사용법"]
     assert _message(other)[0][2] == NO_NEWS  # 다른 서버는 그대로다
 
@@ -214,7 +215,7 @@ async def test_a_server_that_picked_a_channel_again_is_like_the_others(world):
         2, (Place.NEWS, Channel(200, "send_messages")), (Place.NOTICE, Channel(201))
     )
     await world.check()
-    assert _message(news)[0] == [FIRST, SECOND, SWITCHES]
+    assert _message(news)[0] == [FIRST, SECOND, SWITCHES, COUNTED]
     lines, _, (menu, *_) = _message(other)
     assert lines[2] == NO_NEWS and menu.custom_id == "mm:server:news"
 

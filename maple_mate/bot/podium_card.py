@@ -1,46 +1,53 @@
-"""시상대 카드 GIF — 단상 위를 걷는 캐릭터와 그 아래 순위 얼굴 칸 (순수 렌더, ADR-0033, #296).
+"""시상대 카드 — 금속 단상 위를 걷는 캐릭터와 그 아래 순위 얼굴 칸 (순수 렌더, ADR-0033, #296).
 
-넘긴 순서대로 왼쪽부터 세운다. 순위와 주황, 차이를 적는 글은 부르는 쪽이 정하고, 단상 높이는
-순위만 따른다.
+넘긴 순서대로 왼쪽부터 세운다. 단상의 높이와 금속은 순위만 따른다. 둘이면 앞선 사람이 크고 주황이며,
+차이가 가운데에 가장 크게 선다.
 """
 
 from __future__ import annotations
 
-import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PIL import Image
-
 from .canvas import (
     ACCENT,
-    DARK,
-    LINE,
+    METAL,
+    MUTED,
     NAME,
-    SCALE,
+    NEUTRAL,
+    PAD,
+    SIZE_BIG,
     SIZE_BODY,
+    SIZE_HERO,
+    SIZE_MOMENT,
     SIZE_NAME,
-    SIZE_SMALL,
-    SIZE_TITLE,
+    SIZE_NOTE,
     SIZE_VALUE,
-    STAND,
     TEXT,
     WIDTH,
     Canvas,
-    foot_y,
+    Tint,
     load_character,
+    span,
 )
-from .card_parts import name_tag, same_palette, same_size, title_row
-from .rank_card import CELL_HEIGHT, RankCell, draw_rank_cells
-from .tokens import PX
+from .card_parts import both_names, moving, name_row, name_tag, same_size, title_row
+from .rank_card import CELL_ROW, RankCell, draw_rank_cells
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_PAD, _GAP = PX["space-4"], PX["space-2"]
-_HEIGHTS = {1: 132, 2: 110, 3: 92, 4: 78, 5: 66}  # 순위 → 단상 높이
-_PAIR_HEIGHTS = (92, 70)  # 두 명일 때 앞선 사람과 다른 사람
-_NAMES = 88  # 바닥선에서 이름표와 그 아래 여백까지
-_BETWEEN = 12  # 단상 사이
-_PILL_ROOM = 166  # 두 명 사이의 차이 알약
+_FLOOR = 462  # 세 명부터의 바닥선
+_TOPS = {1: 254, 2: 298, 3: 322, 4: 334, 5: 344}  # 순위 → 단상의 위
+_DIGITS = {1: SIZE_HERO, 2: SIZE_MOMENT, 3: SIZE_MOMENT}  # 그 밖은 SIZE_BIG
+_SHINE = {1: 0.62, 2: 0.42, 3: 0.55}  # 금속빛의 세기. 그 밖은 0.2
+_PLAIN = (NAME, *NEUTRAL[1:])  # 4위부터의 숫자
+_GAP = 14  # 단상 사이
+_HEAD = 56  # 캐릭터가 넘지 않는 높이. 제목 줄 바로 아래
+_HALF = 46  # 캐릭터를 남길 좌우 폭(원본 px)
+# 두 명
+_PAIR_FLOOR, _PAIR_HEIGHT = 412, 508
+_PAIR_X, _PAIR_WIDTH = (168, 612), 252
+_AHEAD, _BEHIND, _EVEN = (262, 3.1), (340, 2.3), (300, 2.7)  # (단상의 위, 배율)
+_CENTER_ROOM = 240  # 가운데 차이의 폭
+_PAIR_ROOM = 272  # 이름의 폭
 
 
 @dataclass(frozen=True)
@@ -51,58 +58,18 @@ class Stand:
     owner: str  # 서버 별명. 없으면 빈 문자열
     value: str
     rank: int
-    tied: bool = False
-    accent: bool = False  # 단상과 별명을 주황으로 (1위)
-    mine: bool = False
-    sub: str = ""  # 단상 안 값 아래의 한 줄. 예: `1위와 7160만 차`
+    sub: str = ""  # 단상 안 값 아래의 한 줄. 예: `-1.1억`, `12번 중 5번 성공`
+    place: str = ""  # 둘이 설 때 이름 밑에 적는 순위. 예: `서버 2위`
     frames: Sequence[bytes] = ()
 
 
 @dataclass(frozen=True)
-class _Layout:
-    floor: int  # 바닥선
-    column: float  # 단상 폭
-    centers: Sequence[float]
-    room: int  # 이름표 폭
-    heights: Sequence[int]
+class _Spot:
+    """한 사람이 서는 자리."""
+
+    x: float
+    top: float
     zoom: float
-    half: int  # 캐릭터를 남길 좌우 폭(원본 px)
-    sizes: Sequence[int]  # 값의 글자 크기. 하나라도 넘치면 다음 크기로 모두 줄인다
-    margin: int  # 단상 안에서 값 옆에 남길 폭
-
-
-def _layout(stands: Sequence[Stand]) -> _Layout:
-    """네다섯 명은 `내 캐릭터 전투력` 만 쓴다."""
-    count = len(stands)
-    if count <= 2:
-        best = min(stand.rank for stand in stands)
-        return _Layout(
-            floor=412,
-            column=250,
-            centers=(170, 610) if count == 2 else (WIDTH / 2,),
-            room=290,
-            heights=[_PAIR_HEIGHTS[stand.rank != best] for stand in stands],
-            zoom=3.5,
-            half=48,
-            sizes=(SIZE_VALUE, SIZE_NAME),
-            margin=16,
-        )
-    three = count == 3
-    column = 228 if three else (WIDTH - _PAD * 2 - _BETWEEN * (count - 1)) / count
-    left = (WIDTH - count * column - (count - 1) * _BETWEEN) / 2
-    return _Layout(
-        floor=392,
-        column=column,
-        centers=[left + column / 2 + i * (column + _BETWEEN) for i in range(count)],
-        room=int(column),
-        heights=[_HEIGHTS[stand.rank] for stand in stands],
-        zoom=3 if three else 2.5,
-        half=44 if three else 48,
-        sizes=(SIZE_VALUE, SIZE_NAME)
-        if three
-        else (SIZE_NAME, SIZE_TITLE, SIZE_BODY, SIZE_SMALL),
-        margin=16 if three else 8,
-    )
 
 
 def render_podium(
@@ -111,125 +78,152 @@ def render_podium(
     title: str,
     cells: Sequence[RankCell] = (),
     gap: str = "",
+    gap_note: tuple[str, str] = ("", ""),
     frame_ms: int,
     **marks,
 ) -> bytes:
-    """1~5명과 얼굴 칸들 → GIF 바이트. 그림이 하나도 없으면 실루엣만 있는 한 장짜리.
+    """1~5명과 얼굴 칸들 → 계속 걷는 그림. 그림이 하나도 없으면 실루엣만 있는 멈춘 그림이다.
 
-    gap 은 두 명일 때 사이에 놓는 차이, marks 는 `title_row` 에 넘기는 표시다.
+    gap 은 두 명일 때 가운데에 놓는 차이, gap_note 는 그 밑의 (앞선 사람, 이어 적을 말), marks 는 `title_row` 에 넘기는 표시다.
     """
-    layout = _layout(stands)
-    figures = []  # 사람마다 (프레임들, 발 위치)
+    if len(stands) == 2:
+        base, spots = _pair(stands, gap, gap_note)
+    else:
+        base, spots = _podium(stands, cells)
+    walks = []  # 사람마다 (걷는 장들, 머리 끝과 발)
     for stand in stands:
-        images = [load_character(f) for f in stand.frames]
+        images = [load_character(frame) for frame in stand.frames]
         if not images or any(image is None for image in images):
-            figures.append(([], None))
-            continue
-        figures.append((images, max(foot_y(image, layout.half) for image in images)))
+            images = []
+        walks.append((images, span(images, _HALF) if images else None))
 
-    still = _draw_still(stands, layout, cells)
-    count = max((len(images) for images, _ in figures), default=0) or 1
     frames = []
-    for i in range(count):
-        c = Canvas(WIDTH, still.height // SCALE)
-        c.image.paste(still)
-        _draw_moving(c, stands, layout, figures, i)
-        if gap:
-            _draw_gap(c, gap, layout.floor)
+    for i in range(max(len(images) for images, _ in walks) or 1):
+        c = base.copy()
+        # 낮은 단상부터 그려 날개와 망토가 옆 단상의 값을 가리지 않게 한다.
+        for k in sorted(range(len(stands)), key=lambda k: -spots[k].top):
+            (images, reach), spot = walks[k], spots[k]
+            c.character(
+                images[i % len(images)] if images else None,
+                spot.x,
+                spot.top + 3,
+                zoom=spot.zoom,
+                room=spot.top - _HEAD,
+                half=_HALF,
+                reach=reach,
+            )
         title_row(c, title, **marks)  # 높은 장식이 글을 가리지 않게 맨 나중에
-        frames.append(c.image)
-    first, *rest = same_palette(frames)
-    out = io.BytesIO()
-    first.save(out, "GIF", save_all=True, append_images=rest, duration=frame_ms, loop=0)
-    return out.getvalue()
+        frames.append(c)
+    if len(frames) == 1:
+        return frames[0].still()
+    return moving([frame.image for frame in frames], [frame_ms] * len(frames))
 
 
-def _draw_still(
-    stands: Sequence[Stand], layout: _Layout, cells: Sequence[RankCell]
-) -> Image.Image:
-    """장마다 같은 것 — 바닥선, 이름표, 얼굴 칸. 칸은 한 줄에 셋, 모자란 줄은 가운데로 모은다."""
-    rows = [cells[i : i + 3] for i in range(0, len(cells), 3)]
-    bottom = layout.floor + _NAMES
-    height = bottom + (
-        len(rows) * (CELL_HEIGHT + _GAP) - _GAP + _PAD - 4 if rows else 0
-    )
-    c = Canvas(WIDTH, height)
-    c.box(_PAD, layout.floor, WIDTH - _PAD, layout.floor + 3, 1, LINE)
-    for stand, cx in zip(stands, layout.centers, strict=True):
-        name_tag(
-            c,
-            cx,
-            layout.floor + 14,
-            layout.room,
-            owner=stand.owner,
-            name=stand.name,
-            rank=f"{'공동 ' if stand.tied else ''}{stand.rank}위",
-            accent=stand.accent,
-            mine=stand.mine,
-            size=min(SIZE_NAME, _value_size(c, stands, layout)),
+def _podium(
+    stands: Sequence[Stand], cells: Sequence[RankCell]
+) -> tuple[Canvas, list[_Spot]]:
+    """한 명이나 세 명부터. 네다섯 명은 `내 캐릭터 전투력` 만 쓴다."""
+    many = max(3, len(stands))
+    column = (WIDTH - PAD * 2 - _GAP * (many - 1)) / many
+    middle = (len(stands) - 1) / 2
+    spots = [
+        _Spot(
+            WIDTH / 2 + (i - middle) * (column + _GAP),
+            _TOPS[stand.rank],
+            2.75 if many == 3 else 2.3,
         )
-    width = (WIDTH - _PAD * 2 - _GAP * 2) / 3
-    spots = []
-    for i, row in enumerate(rows):
-        x = (WIDTH - len(row) * width - (len(row) - 1) * _GAP) / 2
-        y = bottom - 4 + i * (CELL_HEIGHT + _GAP)
-        spots += [(x + j * (width + _GAP), y) for j in range(len(row))]
-    draw_rank_cells(c, cells, spots, width)
-    return c.image
+        for i, stand in enumerate(stands)
+    ]
+    bottom = _FLOOR + 56 + name_row(Canvas(1, 1), stands)
+    rows = -(-len(cells) // 3)
+    lights = ((WIDTH / 2, 130, 330, 0.2), (WIDTH / 2, 20, 520, 0.08))
+    c = Canvas(WIDTH, bottom + (rows * CELL_ROW + 10 if rows else 0), lights)
+    for stand, spot in zip(stands, spots, strict=True):
+        metal, shine = METAL.get(stand.rank, NEUTRAL), _SHINE.get(stand.rank, 0.2)
+        c.stage(spot.x, column, spot.top, _FLOOR, metal, shine)
+    c.hair(PAD, WIDTH - PAD, _FLOOR, 0.9)
 
-
-def _value_size(c: Canvas, stands: Sequence[Stand], layout: _Layout) -> int:
-    room = layout.column - layout.margin
-    return same_size(c, [stand.value for stand in stands], room, layout.sizes)
-
-
-def _draw_moving(
-    c: Canvas,
-    stands: Sequence[Stand],
-    layout: _Layout,
-    figures: Sequence[tuple],
-    frame: int,
-) -> None:
-    """캐릭터와 단상. 낮은 단상부터 그려 날개와 망토가 옆 단상의 값을 가리지 않게 한다."""
-    size = _value_size(c, stands, layout)
-    subs = [stand.sub for stand in stands]
-    sub_size = same_size(
-        c, subs, layout.column - 12, (SIZE_BODY, SIZE_SMALL), bold=False
-    )
-    for i in sorted(range(len(stands)), key=lambda i: (layout.heights[i], -i)):
-        stand, (images, foot), cx = stands[i], figures[i], layout.centers[i]
-        top = layout.floor - layout.heights[i]
-        c.character(
-            images[frame] if images else None,
-            cx,
-            top + 3,
-            zoom=layout.zoom,
-            half=layout.half,
-            height=int((top - 6) / layout.zoom),  # 높은 장식은 카드 안에서 자른다
-            bottom=foot,
-        )
-        c.box(
-            cx - layout.column / 2,
-            top,
-            cx + layout.column / 2,
-            layout.floor,
-            PX["radius-sm"],
-            ACCENT if stand.accent else STAND,
-            corners=(True, True, False, False),
-        )
-        middle = (top + layout.floor) / 2 + 1
-        y = middle - 14 if stand.sub else middle
-        color = DARK if stand.accent else NAME
-        c.text(cx, y, stand.value, size, color, bold=True, anchor="mm")
+    values = [stand.value for stand in stands]
+    sizes = (SIZE_VALUE, SIZE_NAME, SIZE_BODY, SIZE_NOTE)
+    size = same_size(c, values, column - 16, sizes, number=True)
+    for stand, spot in zip(stands, spots, strict=True):
+        digit = _DIGITS.get(stand.rank, SIZE_BIG)
+        shine = (NAME, *METAL[stand.rank][:2]) if stand.rank in METAL else _PLAIN
+        at = spot.x, spot.top + 20 + digit * 0.73
+        c.text(*at, str(stand.rank), digit, shine, bold=True, anchor="ms")
+        y = _FLOOR - (40 if stand.sub else 34)
+        c.number(spot.x, y, stand.value, size, NAME, unit=TEXT, anchor="ms")
         if stand.sub:
-            color = DARK if stand.accent else TEXT
-            c.text(cx, middle + 20, stand.sub, sub_size, color, anchor="mm")
+            sub = c.fit(stand.sub, SIZE_NOTE, False, column - 12)
+            c.text(spot.x, _FLOOR - 14, sub, SIZE_NOTE, TEXT, anchor="ms")
+        name_tag(c, spot.x, _FLOOR + 36, column, owner=stand.owner, name=stand.name)
+
+    width = (WIDTH - PAD * 2) / 3
+    places = []
+    for i in range(rows):
+        row = cells[i * 3 : i * 3 + 3]  # 모자란 줄은 가운데로 모은다
+        x = (WIDTH - len(row) * width) / 2
+        y = bottom + i * CELL_ROW + CELL_ROW / 2
+        places += [(x + j * width, y) for j in range(len(row))]
+    draw_rank_cells(c, cells, places, width)
+    return c, spots
 
 
-def _draw_gap(c: Canvas, gap: str, floor: int) -> None:
-    """두 단상 사이의 바닥에 놓는 차이."""
-    for size in (SIZE_TITLE, SIZE_BODY, SIZE_SMALL):
-        if c.pill_width(gap, size) <= _PILL_ROOM:
-            break
-    middle = floor - 36
-    c.pill(WIDTH / 2, middle - size / 2 - PX["space-2"], gap, size, DARK, ACCENT)
+def _pair(
+    stands: Sequence[Stand], gap: str, note: tuple[str, str]
+) -> tuple[Canvas, list[_Spot]]:
+    """둘. 앞선 사람만 높고 크고 주황이다. 공동 순위면 둘이 같다."""
+    best = min(stand.rank for stand in stands)
+    even = all(stand.rank == best for stand in stands)
+    ahead = [not even and stand.rank == best for stand in stands]
+    spots = [
+        _Spot(x, *(_EVEN if even else _AHEAD if first else _BEHIND))
+        for x, first in zip(_PAIR_X, ahead, strict=True)
+    ]
+    light = _PAIR_X[ahead.index(True)] if any(ahead) else WIDTH / 2
+    c = Canvas(WIDTH, _PAIR_HEIGHT, ((light, 120, 300, 0.24),))
+    if any(ahead):
+        c.glow(light, 200, 260, ACCENT[1], 0.1)
+    for spot, first in zip(spots, ahead, strict=True):
+        metal: Tint = ACCENT if first else NEUTRAL
+        shine = 0.34 if first else 0.16
+        c.stage(spot.x, _PAIR_WIDTH, spot.top, _PAIR_FLOOR, metal, shine)
+    c.hair(PAD, WIDTH - PAD, _PAIR_FLOOR, 0.9)
+
+    room = _PAIR_WIDTH - 24
+    for stand, spot, first in zip(stands, spots, ahead, strict=True):
+        sizes = (SIZE_BIG, SIZE_VALUE, SIZE_NAME) if first else (SIZE_VALUE, SIZE_NAME)
+        size = same_size(c, [stand.value], room, sizes, number=True)
+        middle = (spot.top + _PAIR_FLOOR) / 2 + (0 if stand.sub else 12)
+        color = NAME if first or even else TEXT
+        c.number(spot.x, middle, stand.value, size, color, unit=TEXT, anchor="ms")
+        if stand.sub:
+            sub = c.fit(stand.sub, SIZE_NOTE, False, room)
+            c.text(spot.x, middle + 25, sub, SIZE_NOTE, TEXT, anchor="ms")
+        _pair_name(c, stand, spot.x)
+    if gap:
+        size = same_size(c, [gap], _CENTER_ROOM, (SIZE_MOMENT, SIZE_BIG), number=True)
+        color = ACCENT[:2] if any(ahead) else NAME
+        at = WIDTH / 2, 176
+        c.number(*at, gap, size, color, unit=ACCENT[1], anchor="ms")
+    owner, more = note
+    if more:  # 넘치면 별명만 줄인다
+        owner = c.fit(owner, SIZE_BODY, False, 250 - c.width(more, SIZE_BODY, False))
+        c.text(WIDTH / 2, 214, owner + more, SIZE_BODY, TEXT, anchor="ms")
+    return c, spots
+
+
+def _pair_name(c: Canvas, stand: Stand, x: float) -> None:
+    """별명, 그 아래에 메달과 `서버 2위 · 핑크빈`."""
+    owner, name = both_names(c, stand.owner, stand.name)
+    owner = c.fit(owner, SIZE_NAME, True, _PAIR_ROOM)
+    c.text(x, _PAIR_FLOOR + 38, owner, SIZE_NAME, NAME, bold=True, anchor="ms")
+    mark = 30 if stand.rank in METAL else 0
+    rank = f"{stand.place} · " if name else stand.place
+    room = _PAIR_ROOM - mark - c.width(rank, SIZE_NOTE, False)
+    line = rank + (c.fit(name, SIZE_NOTE, False, room) if name else "")
+    left = x - (mark + c.width(line, SIZE_NOTE, False)) / 2
+    y = _PAIR_FLOOR + 70
+    if mark:
+        c.medal(left + 11, y - 6, 11, stand.rank)
+    c.text(left + mark, y, line, SIZE_NOTE, MUTED)

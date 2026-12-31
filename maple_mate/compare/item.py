@@ -278,7 +278,6 @@ async def wearer(ctx: Context, player: Player, worn: data.Worn, slot: str) -> We
         player.owner,
         None,
         gear,
-        mine=player.discord_user_id == ctx.me,
         empty=texts.CARD_OVERALL if overall else texts.CARD_NOT_WORN,
     )
 

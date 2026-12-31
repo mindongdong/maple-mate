@@ -430,6 +430,7 @@ class StarforceSummary:
     unmatched_items: tuple[
         str, ...
     ]  # 레벨 미상으로 제외된 10성+ 장비명(EXCLUDED/저레벨/저성 제외분은 불포함)
+    success_count: int = 0  # matched_count 가운데 별이 오른 시도 수
 
 
 def _sort_key(a: StarforceAttempt) -> tuple:
@@ -501,7 +502,7 @@ def aggregate_starforce(
 
     total_meso = 0.0
     expected = 0.0
-    matched_count = 0
+    matched_count = success_count = 0
     counted = 0  # 집계 대상(매칭+미상) 시도 수 — 제외분은 분모에서도 뺀다
     unmatched: list[str] = []
     luck_items: list[ClimbItem] = []
@@ -535,6 +536,7 @@ def aggregate_starforce(
         )
         total_meso += finished + unfinished
         matched_count += len(item_attempts)
+        success_count += sum(a.after_star > a.before_star for a in item_attempts)
         luck_items.append(
             ClimbItem(
                 level,
@@ -555,4 +557,5 @@ def aggregate_starforce(
         matched_count=matched_count,
         total_count=counted,
         unmatched_items=tuple(unmatched),
+        success_count=success_count,
     )

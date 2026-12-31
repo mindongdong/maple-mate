@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import discord
@@ -32,7 +33,6 @@ from maple_mate.bot.canvas import (
     ACCENT,
     IMG_BG,
     NAME,
-    PANEL,
     SCALE,
     SIZE_BODY,
     SIZE_TITLE,
@@ -105,27 +105,31 @@ def _picture(look: str) -> bytes:
     return (_CHARACTERS / f"{look}_A00_E02.png").read_bytes()
 
 
-def _stand(place: int, **kwargs) -> Stand:
+def _stand(place: int, /, **kwargs) -> Stand:
     """place = 순위. 1위가 아니면 1위와의 차이를 적는다."""
     name, owner, power, value, look, emotion = _FRIENDS[place - 1]
     frames = [
         (_CHARACTERS / f"{look}_A02.{i}_{emotion}.png").read_bytes()
         for i in range(FRAME_COUNT)
     ]
-    behind = {2: _behind("7160만 차"), 3: _behind("1억 5810만 차")}.get(place, "")
-    given = {"rank": place, "accent": place == 1, "sub": behind} | kwargs
+    behind = {2: "−7160만", 3: "−1.6억"}.get(place, "")
+    given = {
+        "rank": place,
+        "sub": behind,
+        "place": _at(kwargs.get("rank", place)),
+    } | kwargs
     given = {"value": power, "frames": frames} | given
     return Stand(name, owner, **given)
 
 
-def _behind(gap: str) -> str:
-    return texts.COMPARE_BEHIND.format(gap=gap)
+def _at(rank: int | str) -> str:
+    return texts.PAIR_PLACE.format(rank=rank)
 
 
 def _cell(place: int, **kwargs) -> RankCell:
     """뒤의 셋은 별명이 없어 캐릭터 이름이 나온다."""
     name, owner, power, _, look, _ = _FRIENDS[place - 1]
-    given = {"value": power, "rank": place, "accent": place == 1} | kwargs
+    given = {"value": power, "rank": place} | kwargs
     return RankCell(name=name, owner=owner, image=_picture(look), **given)
 
 
@@ -133,14 +137,15 @@ def _podium(*stands: Stand, title="전투력", **kwargs) -> bytes:
     return render_podium(stands, title=title, frame_ms=FRAME_MS, **kwargs)
 
 
-def _top(me: int = 0, **kwargs) -> bytes:
+def _top(**kwargs) -> bytes:
     """1·2·3위의 시상대."""
-    return _podium(*(_stand(i, mine=i == me) for i in (2, 1, 3)), **kwargs)
+    return _podium(*(_stand(i) for i in (2, 1, 3)), **kwargs)
 
 
 def _pair(behind: Stand, ahead: Stand, gap: str, **kwargs) -> bytes:
     """둘이면 차이를 사이에만 적는다."""
-    return _podium(replace(behind, sub=""), replace(ahead, sub=""), gap=gap, **kwargs)
+    given = {"gap_note": (ahead.owner, texts.PAIR_POWER.format(percent=17))} | kwargs
+    return _podium(replace(behind, sub=""), replace(ahead, sub=""), gap=gap, **given)
 
 
 def _spec(count: int, **kwargs) -> bytes:
@@ -148,7 +153,7 @@ def _spec(count: int, **kwargs) -> bytes:
     climbers = []
     for place in (1, 2, 3, 4, 6)[:count]:  # 5위의 그림은 걷는 장이 없다
         name, _, power, *_ = _FRIENDS[place - 1]
-        gap = {2: "7160만 차", 3: "1억 5810만 차"}.get(place, "")
+        gap = {2: "+7160만" if count == 2 else "−7160만", 3: "−1.6억"}.get(place, "")
         world = "챌린저스2" if place == 4 else ""
         frames = _stand(place).frames
         climbers.append(Climber(name, world, power, gap, frames))
@@ -156,23 +161,23 @@ def _spec(count: int, **kwargs) -> bytes:
 
 
 def _hardest_spec(count: int) -> bytes:
-    climbers = [Climber(LONG, "챌린저스2", BIG, f"{BIG} 차")] * count
+    climbers = [Climber(LONG, "챌린저스2", BIG, "−1234.5억")] * count
     return render_spec_card(climbers, frame_ms=FRAME_MS)
 
 
 def _racer(place: int, value: float = 0, **kwargs) -> Racer:
     name, owner, *_, look, _ = _FRIENDS[place - 1]
     value = value or 288.89 - place * 0.35
-    given = {"rank": f"{place}위", "accent": place == 1} | kwargs
+    given = {"rank": place} | kwargs
     return Racer(name, owner, int(value), value % 1, image=_picture(look), **given)
 
 
-def _level(*racers: Racer, **kwargs) -> bytes:
-    """뒤 → 앞. 나와 바로 위 친구 사이만 주황이다."""
+def _level(*racers: Racer, me: int = -1, **kwargs) -> bytes:
+    """뒤 → 앞. 나(me 번째)와 바로 위 친구 사이만 주황이다."""
     values = [racer.level + racer.ratio for racer in racers]
     gaps = [
-        (level.gap(ahead, behind), racer.mine)
-        for racer, behind, ahead in zip(racers, values, values[1:], strict=False)
+        (level.gap(ahead, behind), i == me)
+        for i, (behind, ahead) in enumerate(pairwise(values))
     ]
     return render_level(racers, gaps, **kwargs)
 
@@ -204,7 +209,7 @@ def _gap(
         replace(racer, image=(_CHARACTERS / f"{look}_A02.1_E01.png").read_bytes())
         for racer, look in (
             (_racer(4, behind), "arc"),
-            (_racer(3, ahead, accent=True), "thief"),
+            (_racer(3, ahead), "thief"),
         )
     ]
     return render_gap(*racers, title, before, level.gap(ahead, behind))
@@ -212,7 +217,7 @@ def _gap(
 
 def _long_racers() -> list[Racer]:
     return [
-        Racer(LONG, LONG * 2, lv, ratio, f"{rank}위", accent=rank == 118)
+        Racer(LONG, LONG * 2, lv, ratio, rank)
         for rank, lv, ratio in ((119, 199, 0.98), (118, 300, 0.03))
     ]
 
@@ -372,38 +377,35 @@ def _characters(count: int) -> bytes:
 
 
 def _hardest_podium(*ranks: int, **kwargs) -> bytes:
-    behind = _behind(f"{BIG} 차") if len(ranks) == 3 else ""
     stands = [
         Stand(
             LONG,
             LONG * 2,
             BIG,
             rank,
-            tied=True,
-            accent=rank == 1,
-            mine=i == 1,
-            sub=behind if rank > 1 else "",
+            sub="−1234.5억" if rank > 1 and len(ranks) == 3 else "",
+            place=_at(rank),
         )
-        for i, rank in enumerate(ranks)
+        for rank in ranks
     ]
     return _podium(*stands, **MARKS, **kwargs)
 
 
 def _long_cell(rank: int, value=BIG, **kwargs) -> RankCell:
-    given = {"tied": True, "accent": rank == 1, "mine": rank == 100} | kwargs
-    return RankCell(rank, LONG, LONG * 2, value, **given)
+    return RankCell(rank, LONG, LONG * 2, value, **kwargs)
 
 
 def _hardest_level(count: int) -> bytes:
     racers = [
-        Racer(LONG, LONG * 2, lv, ratio, f"공동 {rank}위", mine=rank == 118)
+        Racer(LONG, LONG * 2, lv, ratio, rank)
         for rank, lv, ratio in (
             (119, 199, 0.9951),
             (118, 199, 0.9999),
             (117, 300, 0.5),
         )
     ]
-    return _level(*racers[-count:], week="0.4레벨", **MARKS)
+    week = LONG * 3, "0.4레벨"
+    return _level(*racers[-count:], me=count - 2, week=week, **MARKS)
 
 
 def _hardest_characters() -> bytes:
@@ -412,11 +414,9 @@ def _hardest_characters() -> bytes:
 
 def _first_level_page() -> bytes:
     """전체 순위 레벨의 첫 쪽. 공동 2위는 단상 높이가 같다."""
-    tie = {"value": "Lv.288 33%", "rank": 2, "tied": True, "sub": _behind("0.8레벨 차")}
+    tie = {"value": "Lv.288 33%", "rank": 2, "sub": level.behind(289.12, 288.33)}
     stands = _stand(2, **tie), _stand(1, value="Lv.289 12%"), _stand(3, **tie)
-    cells = [
-        _cell(i, value=f"Lv.{291 - i} {i * 9}%", mine=i == 10) for i in range(4, 11)
-    ]
+    cells = [_cell(i, value=f"Lv.{291 - i} {i * 9}%") for i in range(4, 11)]
     title = "레벨 전체 순위"
     return _podium(*stands, title=title, cells=cells, count=10, challengers=True)
 
@@ -432,14 +432,18 @@ def _hardest_page(**marks) -> bytes:
     return render_rank_page("전투력 전체 순위", 120, cells, **marks)
 
 
+def _won(top: int, tries: int) -> data.Luck:
+    return data.Luck(100 - top, tries, tries * 2 // 5)
+
+
 def _tried(top: int, tries: int) -> dict:
-    """`상위 N%` 와 강화 횟수. 단상, 한 명 카드, 전체 순위 목록의 두 줄이다."""
-    got = data.Luck(100 - top, tries)
+    """`상위 N%` 와 성공 횟수. 단상, 한 명 카드, 전체 순위 목록의 두 줄이다."""
+    got = _won(top, tries)
     return {"value": luck.label(got), "sub": luck.sub(got)}
 
 
 def _luck_cell(top: int, tries: int) -> dict:
-    value, shorter = luck.cell(data.Luck(100 - top, tries))
+    value, shorter = luck.cell(_won(top, tries))
     return {"value": value, "shorter": shorter}
 
 
@@ -455,9 +459,7 @@ def _lucky(place: int, top: int, tries: int, **kwargs) -> Stand:
 def _hardest_luck() -> bytes:
     """양 끝의 값."""
     stands = [
-        Stand(
-            LONG, LONG, rank=rank, accent=rank == 1, mine=rank == 1, **_tried(top, 1000)
-        )
+        Stand(LONG, LONG, rank=rank, **_tried(top, 1000))
         for rank, top in ((2, 99), (1, 0), (3, 100))
     ]
     cells = [
@@ -522,7 +524,7 @@ _WEAPONS = {
 
 
 def _weapons(*places: int, **marks) -> bytes:
-    people = [_wearer(place, _WEAPONS[place], mine=place == 6) for place in places]
+    people = [_wearer(place, _WEAPONS[place]) for place in places]
     return render_items("무기", people, **marks)
 
 
@@ -534,7 +536,7 @@ def _emblems() -> bytes:
         3: ("실버 메이플리프 엠블렘", "emblem_silver", 0, _U, None, ("공12%",)),
         6: ("실버 메이플리프 엠블렘", "emblem_silver"),
     }
-    people = [_wearer(n, _gear(*gear), mine=n == 6) for n, gear in worn.items()]
+    people = [_wearer(n, _gear(*gear)) for n, gear in worn.items()]
     return render_items("엠블렘", people)
 
 
@@ -546,7 +548,7 @@ def _rings() -> bytes:
         3: _gear("마이스터링", "ring_gold", 17, _U, _E, (), ("주흔30%",)),
         6: _gear("실버블라썸 링", "ring_silver", 15, notes=("주흔30%",)),
     }
-    people = [_wearer(n, gear, mine=n == 6) for n, gear in worn.items()]
+    people = [_wearer(n, gear) for n, gear in worn.items()]
     return render_items("반지1", people)
 
 
@@ -565,7 +567,7 @@ def _medals() -> bytes:
         1: "선택받은 자의 아주 오래된 훈장, 긴 이름",
         6: "우르스 슬레이어",
     }
-    people = [_wearer(n, _gear(x, "medal"), mine=n == 6) for n, x in worn.items()]
+    people = [_wearer(n, _gear(x, "medal")) for n, x in worn.items()]
     return render_items("훈장", people)
 
 
@@ -583,7 +585,7 @@ def _hardest_items(**marks) -> bytes:
         ),
         _wearer(3, None),
         _wearer(4, _gear("에테르넬 시프햇", "hat_thief", 17, _U, _E, ("올12%",))),
-        Wearer("단풍이", LONG, None, _gear("모자", "helm", 0, _R), mine=True),
+        Wearer("단풍이", LONG, None, _gear("모자", "helm", 0, _R)),
     ]
     return render_items("포켓 아이템", people, **marks)
 
@@ -591,7 +593,7 @@ def _hardest_items(**marks) -> bytes:
 def _open(place: int, gear: Gear | None, *lines) -> tuple[Wearer, Detail]:
     """lines = 잠재, 에디셔널, 추옵(이름, 재료), 작. 6번이 나다."""
     potential, additional, *notes = (*lines, *((),) * (4 - len(lines)))
-    person = replace(_wearer(place, gear, mine=place == 6), image=None)
+    person = replace(_wearer(place, gear), image=None)
     return person, Detail(potential, additional, *(Note(*note) for note in notes))
 
 
@@ -883,23 +885,21 @@ def _moving_graph(count: int, period: int, **kwargs) -> bytes:
     """주간 글과 `/비교` 의 그래프 — 선이 한 번 그려지고 멈춘다. 셋째는 사흘 전에 왔고 넷째는 며칠이 비었다."""
     rows = [_exp(i, period=period) for i in range(1, count + 1)]
     rows[2] = _missing(rows[2], keep=3)
-    rows[3] = replace(_missing(rows[3], 2, 3, 4), mine=period == 30)
+    rows[3] = _missing(rows[3], 2, 3, 4)
     return Graph(rows, period=period, **kwargs).picture(motion=True)
 
 
-def _climbing_graph(count: int, me: int = 0) -> bytes:
+def _climbing_graph(count: int) -> bytes:
     """레벨이 비슷해 순위가 바뀐 서버."""
     climbed = {2: 2, 5: 2, 7: 1}
-    return _graph(
-        *(_exp(i, climbed=climbed.get(i, 0), mine=i == me) for i in range(1, count + 1))
-    )
+    return _graph(*(_exp(i, climbed=climbed.get(i, 0)) for i in range(1, count + 1)))
 
 
 def _second_graph_page() -> bytes:
-    """11위부터. 주황이 없다."""
-    rows = [_exp(i, mine=i == 18) for i in range(11, 21)]
+    """11위부터. 메달이 없다."""
+    rows = [_exp(i) for i in range(11, 21)]
     rows[1] = replace(rows[1], climbed=12)
-    rows[4:6] = [replace(row, rank=15, tied=True) for row in rows[4:6]]
+    rows[4:6] = [replace(row, rank=15) for row in rows[4:6]]
     return _graph(*rows)
 
 
@@ -923,20 +923,20 @@ def _fallen_graph() -> bytes:
 def _hardest_graph(count: int, **kwargs) -> bytes:
     """긴 이름, 그림 없음, 빠진 날, 그대로인 사람, 새 친구, 기록 없음, 하루뿐인 사람."""
     rows = [
-        _exp(1, name=LONG * 2, face=None, mine=True, tied=True),
-        _missing(_exp(2, name="가나다라마바", face=None, tied=True), 3, 4, 5),
+        _exp(1, name=LONG * 2, face=None),
+        _missing(_exp(2, name="가나다라마바", face=None), 3, 4, 5),
         _exp(3, name="MapleMate123", gain=0, challengers=count == 5),
         _missing(_exp(4), keep=2),
         _missing(_exp(5), keep=0),
         _missing(_exp(6), keep=1),
         *(_exp(i, name=LONG, step=9, gain=9) for i in range(7, 10)),
-        _exp(10, name=LONG, gain=30, mine=True),
+        _exp(10, name=LONG, gain=30),
     ]
     rows[1] = replace(rows[1], rank=1)
     return _graph(*rows[:count], stale=True, **kwargs)
 
 
-# 이름 → 그리는 함수. 카드는 PNG·GIF 바이트, 상태 화면은 임베드다. 새 카드는 여기에
+# 이름 → 그리는 함수. 카드는 WebP 바이트, 상태 화면은 임베드다. 새 카드는 여기에
 # 더하고 `--update` 한다.
 SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "한 명": lambda: _solo(caption=texts.SOLO_CAPTION),
@@ -945,57 +945,59 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "한 명, 긴 이름과 그림 없음": lambda: _solo(
         LONG, LONG * 2, BIG, None, detail="Lv.299 99%", **MARKS
     ),
-    "두 명": lambda: _pair(_stand(2, mine=True), _stand(1), "7160만 차"),
-    "두 명, 1위 없음": lambda: _pair(_stand(7), _stand(6, mine=True), "4600만 차"),
+    "두 명": lambda: _pair(_stand(2), _stand(1), "+7160만"),
+    "두 명, 1위 없음": lambda: _pair(_stand(7), _stand(6), "+4600만"),
     "두 명, 동률": lambda: _pair(
-        _stand(2, value="4억 8210만", rank=1, tied=True, accent=True, mine=True),
-        _stand(1, tied=True),
+        _stand(2, value="4억 8210만", rank=1, place=_at("공동 1")),
+        _stand(1, place=_at("공동 1")),
         texts.COMPARE_TIED,
+        gap_note=("", ""),
     ),
-    "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1, gap=f"{BIG} 차"),
-    "두 명, 레벨": lambda: _level(_racer(2, mine=True), _racer(1), stale=True),
-    "시상대, 내가 2위": lambda: _top(2),
+    "두 명, 긴 이름과 그림 없음": lambda: _hardest_podium(2, 1, gap=f"+{BIG}"),
+    "두 명, 레벨": lambda: _level(_racer(2), _racer(1), stale=True),
+    "두 명, 레벨 동률": lambda: _level(_racer(2, 288.54, rank=1), _racer(1, 288.54)),
+    "시상대, 내가 2위": lambda: _top(),
     # 누가 불러도 9명까지는 4위부터 모두가 나온다(#277)
-    "시상대, 다섯 명": lambda: _top(1, cells=[_cell(4), _cell(5)]),
-    "시상대, 내가 6위": lambda: _top(
-        cells=[_cell(5), _cell(6, mine=True), _cell(7)], **MARKS
-    ),
-    "시상대, 내가 4위": lambda: _top(cells=[_cell(4, mine=True)]),
-    "시상대, 아홉 명": lambda: _top(
-        cells=[_cell(i, mine=i == 6) for i in range(4, 10)]
-    ),
+    "시상대, 다섯 명": lambda: _top(cells=[_cell(4), _cell(5)]),
+    "시상대, 내가 6위": lambda: _top(cells=[_cell(5), _cell(6), _cell(7)], **MARKS),
+    "시상대, 내가 4위": lambda: _top(cells=[_cell(4)]),
+    "시상대, 아홉 명": lambda: _top(cells=[_cell(i) for i in range(4, 10)]),
     "시상대, 아홉 명 긴 이름과 그림 없음": lambda: _hardest_podium(
         2, 1, 3, cells=[_long_cell(i) for i in range(4, 10)]
     ),
     "시상대, 공동 1위": lambda: _podium(
-        _stand(2, value="4억 8210만", rank=1, tied=True, accent=True, sub=""),
-        _stand(1, tied=True),
+        _stand(2, value="4억 8210만", rank=1, sub=""),
+        _stand(1),
         _stand(3),
         challengers=True,
     ),
     "시상대, 공동 3위": lambda: _podium(
         _stand(2),
         _stand(1),
-        _stand(3, tied=True),
-        cells=[_cell(4, value="3억 2400만", rank=3, tied=True, mine=True), _cell(5)],
+        _stand(3),
+        cells=[_cell(4, value="3억 2400만", rank=3), _cell(5)],
     ),
     "시상대, 긴 이름과 그림 없음": lambda: _hardest_podium(
         2, 1, 3, cells=[_long_cell(rank) for rank in (99, 100, 101)]
     ),
     "강화 운, 세 명": lambda: _luck(
-        _lucky(2, 21, 34), _lucky(1, 8, 12), _lucky(3, 91, 128, mine=True)
+        _lucky(2, 21, 34), _lucky(1, 8, 12), _lucky(3, 91, 128)
     ),
     "강화 운, 두 명": lambda: _luck(
-        _lucky(2, 21, 5, rank=1, tied=True, accent=True),
-        _lucky(1, 21, 207, tied=True),
-        gap=texts.COMPARE_TIED,
+        _lucky(2, 42, 7),
+        _lucky(1, 8, 12),
+        gap="34%p",
+        gap_note=("서준", texts.PAIR_LUCK),
+    ),
+    "강화 운, 두 명 동률": lambda: _luck(
+        _lucky(2, 21, 5, rank=1), _lucky(1, 21, 207), gap=texts.COMPARE_TIED
     ),
     "강화 운, 내가 6위": lambda: _luck(
-        _lucky(2, 8, 5, rank=1, tied=True, accent=True),
-        _lucky(1, 8, 61, tied=True),
+        _lucky(2, 8, 5, rank=1),
+        _lucky(1, 8, 61),
         _lucky(3, 34, 12),
         cells=[
-            _cell(i, **_luck_cell(top, tries), mine=i == 6)
+            _cell(i, **_luck_cell(top, tries))
             for i, top, tries in ((5, 52, 7), (6, 61, 23), (7, 78, 128))
         ],
     ),
@@ -1004,7 +1006,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         _lucky(1, 0, 40),
         _lucky(3, 8, 5),
         cells=[
-            _cell(i, **_luck_cell(top, tries), mine=i == 5)
+            _cell(i, **_luck_cell(top, tries))
             for i, top, tries in (
                 (4, 9, 6),
                 (5, 42, 7),
@@ -1036,32 +1038,34 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "내 캐릭터 전투력, 네 명 긴 이름과 그림 없음": lambda: _hardest_spec(4),
     "내 캐릭터 전투력, 다섯 명 긴 이름과 그림 없음": lambda: _hardest_spec(5),
     "레벨, 1위 있음": lambda: _level(
-        _racer(3), _racer(2, mine=True), _racer(1), week="0.4레벨"
+        _racer(3), _racer(2), _racer(1), me=1, week=("지우", "0.4레벨")
     ),
-    "레벨, 1위 없음": lambda: _level(_racer(7), _racer(6, mine=True), _racer(5)),
+    "레벨, 1위 없음": lambda: _level(_racer(7), _racer(6), _racer(5), me=1),
     "레벨, 나 없음": lambda: _level(_racer(3), _racer(2), _racer(1), challengers=True),
     "레벨, 동률": lambda: _level(
         _racer(3),
-        _racer(2, 288.54, rank="공동 1위", accent=True, mine=True),
-        _racer(1, 288.54, rank="공동 1위"),
+        _racer(2, 288.54, rank=1),
+        _racer(1, 288.54, rank=1),
+        me=1,
     ),
     # % 가 같으면 둘째 자리까지 적는다. 세 사람의 레벨이 크게 다르다
     "레벨, 같은 퍼센트": lambda: _level(
         _racer(3, 270),
-        _racer(2, 288.5409, mine=True),
+        _racer(2, 288.5409),
         _racer(1, 288.5482),
+        me=1,
     ),
     "레벨, 긴 이름과 그림 없음": lambda: _hardest_level(3),
     "레벨, 두 명 긴 이름과 그림 없음": lambda: _hardest_level(2),
     "전체 순위, 첫 쪽": lambda: _top(
         title="전투력 전체 순위",
-        cells=[_cell(i, mine=i == 6) for i in range(4, 11)],
+        cells=[_cell(i) for i in range(4, 11)],
         count=10,
     ),
     "전체 순위, 레벨 첫 쪽": _first_level_page,
     "전체 순위, 첫 쪽 긴 이름과 그림 없음": _hardest_first_page,
     "전체 순위, 10명": lambda: render_rank_page(
-        "전투력 전체 순위", 10, [_cell(i, mine=i == 6) for i in range(1, 11)]
+        "전투력 전체 순위", 10, [_cell(i) for i in range(1, 11)]
     ),
     "전체 순위, 마지막 쪽": lambda: render_rank_page(
         "전투력 전체 순위", 13, [_cell(i, rank=i + 3) for i in (8, 9, 10)], stale=True
@@ -1085,8 +1089,6 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
                 i,
                 **_tried(top, tries),
                 rank=i + 10,
-                accent=False,
-                mine=i == 4,
             )
             for i, top, tries in (
                 (1, 8, 7),
@@ -1104,18 +1106,18 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         note=texts.LUCK_NOTE,
     ),
     "경험치 그래프, 한 명": lambda: _graph(_exp(1)),
-    "경험치 그래프, 두 명": lambda: _graph(_exp(1), _exp(2, mine=True)),
+    "경험치 그래프, 두 명": lambda: _graph(_exp(1), _exp(2)),
     "경험치 그래프, 세 명": lambda: _graph(
         *(_exp(i, period=7, gain=0.2 * i) for i in (1, 2, 3)), period=7
     ),
     "경험치 그래프, 다섯 명": lambda: _climbing_graph(5),
     "경험치 그래프, 여섯 명": lambda: _climbing_graph(6),
-    "경험치 그래프, 10명": lambda: _climbing_graph(10, me=5),
+    "경험치 그래프, 10명": lambda: _climbing_graph(10),
     "경험치 그래프, 11위부터": _second_graph_page,
     "경험치 그래프, 공동 순위": lambda: _graph(
         _exp(1, climbed=1),
-        _exp(2, tied=True),
-        replace(_exp(3), level=287, percent=51, rank=2, tied=True),
+        _exp(2),
+        replace(_exp(3), level=287, percent=51, rank=2),
         _exp(4, challengers=True),
     ),
     "경험치 그래프, 한 사람만 30레벨": lambda: _graph(
@@ -1177,14 +1179,14 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         motion=True,
         challengers=True,
     ),
-    "소식, 추격": lambda: _gap(287.5, 287.84, "0.8레벨 차"),
-    "소식, 거의 동률": lambda: _gap(287.5009, 287.503, "0.2레벨 차"),
-    "소식, 벌리기": lambda: _gap(287.5, 287.84, "0.1레벨 차", texts.NEWS_CARD_WIDEN),
+    "소식, 추격": lambda: _gap(287.5, 287.84, "0.8레벨"),
+    "소식, 거의 동률": lambda: _gap(287.5009, 287.503, "0.2레벨"),
+    "소식, 벌리기": lambda: _gap(287.5, 287.84, "0.1레벨", texts.NEWS_CARD_WIDEN),
     "소식, 벌리기 긴 이름과 그림 없음": lambda: render_gap(
         *_long_racers(),
         texts.NEWS_CARD_WIDEN,
-        "98.5레벨 차",
-        "100.5레벨 차",
+        "98.5레벨",
+        "100.5레벨",
         challengers=True,
     ),
     "일일 소식, 한 명": lambda: _daily("Lv.288"),
@@ -1375,13 +1377,13 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     ),
     # 사이트의 첫 화면(site/scripts/render_demo_shots.py). 1위의 별명만 지어낸 이름이다
     "사이트, 시상대": lambda: _podium(
-        _stand(2, mine=True), replace(_stand(1), owner="민지"), _stand(3)
+        _stand(2), replace(_stand(1), owner="민지"), _stand(3)
     ),
     # 소개 그림(scripts/promo_images.py)과 사이트. 위 시상대의 1·2위다
     "소개, 아이템": lambda: render_items(
         "무기",
         [
-            _wearer(2, _WEAPONS[2], mine=True),
+            _wearer(2, _WEAPONS[2]),
             replace(_wearer(1, _WEAPONS[1]), owner="민지"),
         ],
     ),
@@ -1393,8 +1395,8 @@ def _embed(embed: discord.Embed) -> Image.Image:
     lines = [*filter(None, [embed.title]), *embed.description.split("\n")]
     height = 32 + len(lines) * 30
     mate = embed.thumbnail.url
-    c = Canvas(WIDTH, max(height, 104) if mate else height, embed.color.to_rgb())
-    c.box(6, 0, WIDTH, c.image.height, 0, PANEL)
+    c = Canvas(WIDTH, max(height, 104) if mate else height, ())
+    c.box(0, 0, 6, c.height, 0, embed.color.to_rgb())
     for i, line in enumerate(lines):
         title = i == 0 and embed.title is not None
         c.text(
@@ -1422,8 +1424,10 @@ def _frames(sample: bytes | discord.Embed) -> list[Image.Image]:
 
 
 def snapshot(sample: bytes | discord.Embed) -> Image.Image:
-    """기준 이미지 — 논리 크기로 줄인 모든 프레임을 위에서 아래로 잇는다."""
-    frames = [frame.reduce(SCALE) for frame in _frames(sample)]
+    """기준 이미지 — 논리 크기로 줄인 그림. 움직이면 레포가 커지지 않게 그 반으로 줄인 모든 장을 위에서 아래로 잇는다."""
+    frames = _frames(sample)
+    small = SCALE if len(frames) == 1 else SCALE * 2
+    frames = [frame.reduce(small) for frame in frames]
     width, height = frames[0].size
     strip = Image.new("RGB", (width, height * len(frames)))
     for i, frame in enumerate(frames):
@@ -1449,7 +1453,7 @@ def compare(
     if changed.getbbox() is None:
         changed = difference.point(lambda v: 255 * (v > 0))
     marked = pictures[1].point(lambda v: v // 3)
-    marked.paste(ACCENT, mask=changed)
+    marked.paste(ACCENT[1], mask=changed)
     folder.mkdir(parents=True, exist_ok=True)
     joined = Image.new("RGB", (size[0] * 3, size[1]))
     for i, picture in enumerate([*pictures, marked]):
@@ -1475,7 +1479,7 @@ def sheet(samples: Mapping[str, bytes | discord.Embed]) -> Image.Image:
         column = bottoms.index(min(bottoms))
         placed.append((name, image, pad + column * (width + pad), bottoms[column]))
         bottoms[column] += head + image.height / SCALE**2 + pad
-    c = Canvas(pad + 3 * (width + pad), round(max(bottoms)), IMG_BG)
+    c = Canvas(pad + 3 * (width + pad), round(max(bottoms)), ())
     for name, image, x, y in placed:
         c.text(x, y, name, SIZE_TITLE, NAME, bold=True, anchor="la")
         c.image.paste(
@@ -1488,7 +1492,7 @@ def _emptied(folder: Path) -> Path:
     """없어진 예시의 그림이 남지 않게 비운 폴더."""
     folder.mkdir(parents=True, exist_ok=True)
     for path in folder.iterdir():
-        if path.suffix in {".png", ".gif"}:
+        if path.suffix in {".png", ".webp"}:
             path.unlink()
     return folder
 
@@ -1503,8 +1507,7 @@ def main(argv: list[str] | None = None) -> None:
         if isinstance(sample, discord.Embed):
             _embed(sample).save(out / f"{name}.png")
         else:
-            suffix = "gif" if sample.startswith(b"GIF") else "png"
-            (out / f"{name}.{suffix}").write_bytes(sample)
+            (out / f"{name}.webp").write_bytes(sample)
     sheet(drawn).save(out / "gallery.png")
     print(f"{len(drawn)}장과 gallery.png: {out}")
     if update:

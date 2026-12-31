@@ -81,12 +81,26 @@ def format_eok(value: str | int | None) -> str:
     return sign + " ".join(parts)
 
 
-def format_power_gap(ahead: int, behind: int) -> str:
-    """'7160만 차'. 카드에 적힌 두 수를 뺀 값과 같게 만 단위에서 뺀다."""
+def _shown_gap(ahead: int, behind: int) -> int:
+    """카드에 적힌 두 수를 뺀 값과 같게 만 단위에서 뺀다."""
+    return (ahead // 10**4 - behind // 10**4) * 10**4 or ahead - behind
+
+
+def format_power_lead(ahead: int, behind: int) -> str:
+    """두 사람 사이에 크게 적는 차이. `+7160만`, 같으면 `동률`."""
     if ahead == behind:
         return texts.COMPARE_TIED
-    shown = (ahead // 10**4 - behind // 10**4) * 10**4
-    return f"{format_eok(shown or ahead - behind)} 차"
+    return f"+{format_eok(_shown_gap(ahead, behind))}"
+
+
+def format_power_behind(ahead: int, behind: int) -> str:
+    """단상에 적는 1위와의 차이. 1억부터는 `−1.1억` 으로 짧게, 그 밑은 `−7160만`."""
+    if ahead == behind:
+        return texts.COMPARE_TIED
+    gap = _shown_gap(ahead, behind)
+    if gap < 10**8:
+        return f"−{format_eok(gap)}"
+    return f"−{gap / 10**8:.1f}".removesuffix(".0") + "억"
 
 
 # ── 주간(7일) 최고 전투력 (date 별 character/stat + 인메모리 캐시) ────────────────

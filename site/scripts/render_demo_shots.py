@@ -21,12 +21,12 @@ _OUT = _ROOT / "site/public/shots"
 
 # 파일 → 갤러리의 예시 이름
 SHOTS = {
-    "compare.gif": "사이트, 시상대",
-    "level.png": "레벨, 1위 있음",
-    "item.png": "소개, 아이템",
-    "news.png": "소식, 역전 걷는 그림 없음",
-    "characters.png": "캐릭터 목록, 3명",
-    "scheduler.png": "스케줄러 홈, 3명",
+    "compare.webp": "사이트, 시상대",
+    "level.webp": "레벨, 1위 있음",
+    "item.webp": "소개, 아이템",
+    "news.webp": "소식, 역전 걷는 그림 없음",
+    "characters.webp": "캐릭터 목록, 3명",
+    "scheduler.webp": "스케줄러 홈, 3명",
 }
 
 
@@ -34,7 +34,7 @@ def main() -> None:
     for name, sample in SHOTS.items():
         (_OUT / name).write_bytes(SAMPLES[sample]())
     # 움직임 줄이기를 켠 사람과 문서에는 첫 프레임을 보여 준다
-    with Image.open(_OUT / "compare.gif") as moving:
+    with Image.open(_OUT / "compare.webp") as moving:
         still = io.BytesIO()
         moving.convert("RGB").save(still, "PNG", optimize=True)
     (_OUT / "compare.png").write_bytes(still.getvalue())

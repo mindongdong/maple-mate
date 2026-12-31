@@ -260,11 +260,11 @@ async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives)
         nonlocal passed
         passed = seconds
         await asyncio.sleep(0.01)
-        return luck.Summary(8, 5)
+        return luck.Summary(8, 5, 2)
 
     monkeypatch.setattr(data, "summarize", summarize)
     value = (await _ask(server)).value
-    assert value == (data.Luck(92, 5) if arrives else Missing.UNAVAILABLE)
+    assert value == (data.Luck(92, 5, 2) if arrives else Missing.UNAVAILABLE)
 
 
 async def test_people_who_quit_are_not_read(server):

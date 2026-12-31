@@ -128,11 +128,6 @@ def store(monkeypatch) -> _Store:
 
 
 @pytest.fixture(autouse=True)
-def fresh_memory():
-    broadcast._outages.clear()
-
-
-@pytest.fixture(autouse=True)
 def no_daily_news(monkeypatch):
     """일일 소식은 `test_news_daily_job.py` 가 본다. 테스트를 돌리는 시각에 따라 끼어들지 않게 한다."""
 
@@ -145,18 +140,13 @@ def no_daily_news(monkeypatch):
 
 @pytest.fixture
 def built(monkeypatch) -> list:
-    """build_message 를 기록용으로 대체 — (이벤트, 장면, 밤사이?, 장애 뒤?)."""
+    """build_message 를 기록용으로 대체 — (이벤트, 장면)."""
     recorded: list = []
 
-    async def build_message(nexon, events, scene, *, overnight, recovered, motion):
-        recorded.append((events, scene, overnight, recovered))
-        name = f"{scene.realm.name}.png"
-        return Message(
-            scene.realm.value,
-            files=((name, b"x"),),
-            bundled=len(events) > 1,
-            silent=overnight,
-        )
+    async def build_message(nexon, event, scene, *, motion):
+        recorded.append((event, scene))
+        files = ((f"{scene.realm.name}.png", b"x"),)
+        return Message(scene.realm.value, as_of=scene.now, files=files)
 
     monkeypatch.setattr(broadcast, "build_message", build_message)
     return recorded
@@ -165,12 +155,12 @@ def built(monkeypatch) -> list:
 DEPS = SimpleNamespace(config=CONFIG, session_factory=object(), nexon=object())
 
 
-async def _check(guild=None, realm=Realm.MAIN, now=NOW):
+async def _check(guild=None, realm=Realm.MAIN, now=NOW) -> list[Message]:
     plan = await broadcast.plan_realm(DEPS, guild or _guild(), realm)
     if plan is None:
-        return None
+        return []
     check = broadcast.Check(now, await service.fetch_current(DEPS, plan.targets))
-    return await broadcast.check_realm(DEPS, 9, plan, check, recovered=False)
+    return await broadcast.check_realm(DEPS, 9, plan, check)
 
 
 # ── 확인 ────────────────────────────────────────────────────────────────────
@@ -178,24 +168,23 @@ async def _check(guild=None, realm=Realm.MAIN, now=NOW):
 
 async def test_first_check_is_silent_then_overtake_is_reported(store, built):
     store.progress = {"o1": 288.30, "o2": 288.20}
-    assert await _check() is None
+    assert await _check() == []
     assert set(store.entries) == {"o1", "o2"}
     store.progress["o2"] = 288.34
-    assert await _check() is not None
-    events, scene, overnight, _ = built[0]
-    assert [e.actor for e in events] == ["o2"]
+    assert len(await _check()) == 1
+    [(event, scene)] = built
+    assert event.actor == "o2"
     assert scene.caption == "67일 만에"
     assert scene.names == {"o1": "예린", "o2": "서준"}
-    assert overnight is False
     # 같은 값으로 다시 확인하면(봇 재시작 포함) 되풀이하지 않는다.
-    assert await _check() is None
+    assert await _check() == []
 
 
 @pytest.mark.parametrize("motion", [True, False])
 async def test_the_card_moves_only_when_it_is_on(store, monkeypatch, motion):
     asked = []
 
-    async def build_message(nexon, events, scene, **kwargs):
+    async def build_message(nexon, event, scene, **kwargs):
         asked.append(kwargs["motion"])
         return Message("소식")
 
@@ -203,7 +192,7 @@ async def test_the_card_moves_only_when_it_is_on(store, monkeypatch, motion):
     monkeypatch.setattr(DEPS, "config", SimpleNamespace(card_motion=motion))
     store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
     store.progress["o2"] = 288.4
-    assert await _check() is not None
+    assert len(await _check()) == 1
     assert asked == [motion]
 
 
@@ -228,7 +217,7 @@ async def test_the_line_under_an_overtake(monkeypatch, event, led, caption):
 
 async def test_alone_is_not_compared_or_fetched(store, built):
     store.members = [1]
-    assert await _check() is None
+    assert await _check() == []
     assert store.fetched == 0
 
 
@@ -255,29 +244,23 @@ async def test_stale_state_is_dropped_while_nobody_to_compare(store, built):
     await _check()
     assert store.entries == {} and store.pairs == {}
     store.members, store.progress["o1"] = [1, 3], 291.0
-    assert await _check() is None
+    assert await _check() == []
 
 
 async def test_a_day_starts_at_eight(store, built):
     # 자정 직후의 재역전은 같은 날로 보아 걸러진다("하루 만에"가 아니다).
     store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
-    assert await _check(now=NOW.replace(hour=23, minute=45)) is not None
+    assert len(await _check(now=NOW.replace(hour=23, minute=45))) == 1
     store.progress["o1"] = 288.4
     midnight = (NOW + timedelta(days=1)).replace(hour=0, minute=15)
-    assert await _check(now=midnight) is None
+    assert await _check(now=midnight) == []
 
 
 async def test_failed_character_keeps_its_state(store, built):
     store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
     store.progress = {"o2": 288.5}
-    assert await _check() is None
+    assert await _check() == []
     assert store.entries["o1"].progress == 288.3
-
-
-async def test_overnight_flag_only_on_the_first_check(store, built):
-    store.entries = {"o1": _entry(288.3), "o2": _entry(288.2)}
-    await _check(now=NOW.replace(hour=8, minute=0))
-    assert built[0][2] is True
 
 
 async def test_forecast(store, built, monkeypatch):
@@ -308,7 +291,7 @@ async def test_participant_without_a_key_is_left_out(store, built):
     # 키를 등록하면 다시 나온다. 그 첫 확인은 조용하다(지훈이 맨 앞으로 들어와도).
     store.keys.add(3)
     store.progress["o3"] = 290.0
-    assert await _check() is None
+    assert await _check() == []
     assert set(store.entries) == {"o1", "o2", "o3"}
 
 
@@ -316,7 +299,7 @@ async def test_a_level_up_waits_for_the_daily_news(store, built):
     store.entries = {"o1": _entry(288.9), "o2": _entry(284.9)}
     store.pairs = {("o1", "o2"): PairState("o1", 4.0)}
     store.progress = {"o1": 289.1, "o2": 285.1}
-    assert await _check(now=NOW.replace(hour=9, minute=45)) is None
+    assert await _check(now=NOW.replace(hour=9, minute=45)) == []
     assert store.entries["o1"].level == 289
 
 
@@ -325,12 +308,12 @@ async def test_an_older_level_from_nexon_is_not_news_twice(store, built):
     store.entries = {"o1": _entry(284.9), "o2": _entry(285.0)}
     store.pairs = {("o1", "o2"): PairState("o2", 0.1)}
     store.progress = {"o1": 285.1, "o2": 285.0}
-    assert await _check() is not None
+    assert len(await _check()) == 1
     store.progress["o1"] = 284.9
-    assert await _check(now=NOW + timedelta(days=1)) is None
+    assert await _check(now=NOW + timedelta(days=1)) == []
     assert store.entries["o1"].progress == 285.1
     store.progress["o1"] = 285.1
-    assert await _check(now=NOW + timedelta(days=1, minutes=15)) is None
+    assert await _check(now=NOW + timedelta(days=1, minutes=15)) == []
 
 
 # ── 잡 ──────────────────────────────────────────────────────────────────────
@@ -401,7 +384,7 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
 ):
     async def check_realm(deps, guild_id, plan, check, **kwargs):
         if plan.realm is Realm.MAIN:
-            return Message("본")
+            return [Message("본", as_of=NOW)]
         raise RuntimeError("boom")
 
     monkeypatch.setattr(broadcast, "check_realm", check_realm)
@@ -428,37 +411,52 @@ async def _run_job(store, guild=None):
     return dest.sent
 
 
-async def test_news_of_both_realms_is_one_message(store, built):
+async def test_news_of_each_realm_is_its_own_message(store, built):
     _both_realms(store)
     store.progress |= {"o2": 288.4, "o4": 281.4}
-    [sent] = await _run_job(store)
-    assert [e.title for e in sent["embeds"]] == ["본서버", "챌린저스"]
-    assert [f.filename for f in sent["files"]] == ["MAIN.png", "CHALLENGERS.png"]
+    main, challengers = await _run_job(store)
+    assert main["content"].startswith("**본서버**") and "embeds" not in main
+    assert challengers["content"].startswith("**챌린저스**")
+    assert [m["files"][0].filename for m in (main, challengers)] == [
+        "MAIN.png",
+        "CHALLENGERS.png",
+    ]
+    assert [m["silent"] for m in (main, challengers)] == [False, True]
 
 
-async def test_news_of_one_realm_is_in_the_content(store, built):
-    _both_realms(store)
-    store.progress["o2"] = 288.4
+async def test_one_that_cannot_be_made_does_not_stop_the_other(store, monkeypatch):
+    async def build_message(nexon, event, scene, *, motion):
+        if event.actor == "o2":
+            raise RuntimeError("boom")
+        return Message(event.actor, as_of=scene.now)
+
+    monkeypatch.setattr(broadcast, "build_message", build_message)
+    store.members = store.keys = {1, 2, 3}
+    store.entries = {
+        f"o{i}": _entry(p) for i, p in ((1, 288.3), (2, 288.2), (3, 288.1))
+    }
+    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 288.5}
     [sent] = await _run_job(store)
-    assert sent["content"] == "**본서버**" and "embeds" not in sent
-    assert sent["silent"] is False
+    assert sent["content"].startswith("**o3**")
 
 
 def _news(title, **kwargs) -> Message:
-    return Message(title, ("글",), NOW, ((f"{title}.png", b"x"),), **kwargs)
+    files = ((f"{title}.png", b"x"),)
+    return Message(title, ("글",), NOW, files=files, **kwargs)
 
 
-def test_one_piece_of_news_is_content_and_a_bundle_is_an_embed():
+def test_news_is_content_and_a_notice_is_an_embed():
     one = broadcast.payload([_news("한 건")])
-    assert one["content"].startswith("**한 건**\n글\n-# <t:") and "embeds" not in one
+    when = "2027년 1월 8일 오후 10:45 확인 · NEXON Open API"
+    assert one["content"] == f"**한 건**\n글\n-# {when}" and "embeds" not in one
     assert [file.filename for file in one["files"]] == ["한 건.png"]
-    bundle = broadcast.payload([_news("묶음", bundled=True)])
-    [embed] = bundle["embeds"]
-    assert (embed.title, embed.description) == ("묶음", "글")
-    assert embed.footer.text == "22:45 기준 · NEXON Open API"
-    assert embed.image.url == "attachment://묶음.png"
-    # 임베드를 끄면 묶음이 빈 메시지가 된다
-    assert not {"content", "suppress_embeds"} & bundle.keys()
+    notice = broadcast.payload([_news("안내", bundled=True)])
+    [embed] = notice["embeds"]
+    assert (embed.title, embed.description) == ("안내", "글")
+    assert embed.footer.text == when
+    assert embed.image.url == "attachment://안내.png"
+    # 임베드를 끄면 안내가 빈 메시지가 된다
+    assert not {"content", "suppress_embeds"} & notice.keys()
 
 
 def test_two_realms_show_both_cards():
@@ -478,54 +476,25 @@ def test_one_loud_piece_makes_the_message_loud(silent, expected):
     assert broadcast.payload(messages)["silent"] is expected
 
 
-async def test_news_after_an_outage_is_one_message(store, built):
+async def test_an_outage_only_delays_the_news(store, built):
     _both_realms(store)
     before = dict(store.entries)
     store.progress = {}
     for _ in range(2):
         assert await _run_job(store) == []
     assert store.entries == before
-    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3, "o4": 281.4}
-    [sent] = await _run_job(store)
-    assert len(sent["embeds"]) == 2 and [b[3] for b in built] == [True, True]
-    # 다음 소식부터는 다시 보통 소식이다.
-    store.pairs = {}
-    store.progress["o1"] = 288.5
-    assert len(await _run_job(store)) == 1
-    assert built[-1][3] is False
-
-
-async def test_partial_recovery_waits_for_the_rest_only_once(store, built):
-    _both_realms(store)
-    before = dict(store.entries)
-    store.progress = {}
-    await _run_job(store)
     store.progress = {"o1": 288.3, "o2": 288.4}  # 챌린저스는 아직이다
-    assert await _run_job(store) == []
-    assert store.entries == before  # 저장하면 두 메시지로 나뉜다
+    [main] = await _run_job(store)
+    assert "본서버" in main["content"]
     store.progress |= {"o3": 281.3, "o4": 281.4}
-    [sent] = await _run_job(store)
-    assert len(sent["embeds"]) == 2
-
-
-async def test_partial_recovery_does_not_wait_forever(store, built):
-    _both_realms(store)
-    store.progress = {}
-    await _run_job(store)
-    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
-    assert await _run_job(store) == []
-    store.progress = {}  # 다시 끊겨도 기다리는 것은 장애마다 한 번이다
-    assert await _run_job(store) == []
-    store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
-    [sent] = await _run_job(store)
-    assert [title for title, _ in news_in(sent)] == ["본서버"]
+    [challengers] = await _run_job(store)
+    assert "챌린저스" in challengers["content"]
 
 
 async def test_one_failed_friend_does_not_delay_the_news(store, built):
     _both_realms(store)
     store.progress = {"o1": 288.3, "o2": 288.4, "o3": 281.3}
     assert len(await _run_job(store)) == 1
-    assert built[0][3] is False
 
 
 # ── 여러 서버 (#130) ────────────────────────────────────────────────────────
@@ -620,8 +589,8 @@ def servers(store, monkeypatch) -> _Servers:
 
 async def test_same_overtake_goes_to_every_server_with_its_own_names(servers, built):
     assert await servers.run() == {9: 1, 10: 1}
-    assert [e.actor for events, *_ in built for e in events] == ["o2", "o2"]
-    assert [scene.names for _, scene, *_ in built] == [
+    assert [event.actor for event, _ in built] == ["o2", "o2"]
+    assert [scene.names for _, scene in built] == [
         {"o1": "예린", "o2": "서준"},
         {"o1": "탱커", "o2": "힐러"},
     ]
@@ -670,10 +639,10 @@ async def test_a_friend_appears_only_where_they_joined(servers, built):
     servers.joined[9] = [1, 2, 3]
     servers.entries[9, Realm.MAIN]["o3"] = _entry(287.0)
     servers.nexon.progress["o3"] = 288.9
-    assert await servers.run() == {9: 1, 10: 1}
-    (events, joined, *_), (other_events, other, *_) = built
-    assert "o3" in {e.actor for e in events} and "o3" in joined.roster
-    assert {e.actor for e in other_events} == {"o2"}
+    assert await servers.run() == {9: 2, 10: 1}
+    *mine, (event, other) = built
+    assert "o3" in {e.actor for e, _ in mine} and "o3" in mine[0][1].roster
+    assert event.actor == "o2"
     for shown in (other.names, other.current, other.roster):
         assert set(shown) == {"o1", "o2"}
     assert set(servers.entries[10, Realm.MAIN]) == {"o1", "o2"}
@@ -712,7 +681,7 @@ async def test_each_server_compares_with_its_own_last_values(servers, built):
     servers.pairs[9, Realm.MAIN] = {}
     before = len(built)
     await servers.run()
-    assert [scene.names["o1"] for _, scene, *_ in built[before:]] == ["탱커"]
+    assert [scene.names["o1"] for _, scene in built[before:]] == ["탱커"]
 
 
 @pytest.mark.parametrize(

@@ -7,12 +7,13 @@ import time
 import pytest
 
 from maple_mate.bot import texts
-from maple_mate.bot.canvas import ACCENT, TEXT
+from maple_mate.bot.canvas import ACCENT, BRONZE, GOLD, NAME, SILVER
 from maple_mate.compare import commands, ids, rank
 from maple_mate.compare.fields import power
 from maple_mate.registration.realm import Realm
 
 from .card_helpers import texts as drawn_texts
+from .card_helpers import tinted
 from .compare_helpers import Click, custom_ids, files, labels
 
 CHAL = Realm.CHALLENGERS
@@ -148,8 +149,6 @@ async def test_opens_where_i_am(server, cards):
     [(title, count, cells)] = cards
     assert (title, count) == ("전투력 전체 순위", 20)
     assert _names(cells) == [f"캐릭{i}" for i in range(11, 21)]
-    assert [cell.rank for cell in cells if cell.mine] == [14]
-    assert not any(cell.accent for cell in cells)
     assert custom_ids(click.result) == {
         texts.COMPARE_RANK_PREVIOUS: "mm:rank:power:main:1",
         texts.BACK: "mm:compare:power:main",
@@ -187,7 +186,7 @@ async def test_someone_else_sees_their_own_page_alone(server, cards):
     click = await _press(server, 17, "mm:rank:power:main:0", opened_by=2)
     assert click.steps == ["send", "edit"]
     assert click.log[0][1]["ephemeral"] is True
-    assert [cell.rank for cell in cards[0][2] if cell.mine] == [17]
+    assert "캐릭17" in _names(cards[0][2])
 
 
 async def test_without_a_character_there_the_first_page_opens(server, cards):
@@ -196,7 +195,7 @@ async def test_without_a_character_there_the_first_page_opens(server, cards):
     server.join(50, 1)
     await _press(server, 50, "mm:rank:power:chal:0")
     [(stands, cells, _)] = cards
-    assert not any(one.mine for one in (*stands, *cells))
+    assert _names(stands) == ["캐릭11", "캐릭12", "캐릭10"] and len(cells) == 7
 
 
 # ── 첫 쪽 ───────────────────────────────────────────────────────────────────
@@ -210,9 +209,7 @@ async def test_first_page_is_a_podium_and_cells(server, cards, me):
     assert (rest["title"], rest["count"]) == ("전투력 전체 순위", 11)
     assert _names(stands) == ["캐릭2", "캐릭1", "캐릭3"]
     assert _names(cells) == [f"캐릭{i}" for i in range(4, 11)]
-    assert [one.rank for one in (*stands, *cells) if one.accent] == [1]
-    assert [one.rank for one in (*stands, *cells) if one.mine] == [me]
-    subs = ["1위와 1억 차", "", "1위와 2억 차"]
+    subs = ["−1억", "", "−2억"]
     assert [stand.sub for stand in stands] == subs
     assert (stands[1].value, cells[0].value) == ("11억", "8억")
     assert (stands[1].owner, len(stands[1].frames)) == ("별명1", 4)
@@ -224,7 +221,7 @@ async def test_level_first_page(server, cards):
     [(stands, cells, _)] = cards
     assert stands[1].value == "Lv.289 65%"
     assert cells[0].value == "Lv.288 60%"
-    subs = ["1위와 0.4레벨 차", "", "1위와 0.7레벨 차"]
+    subs = ["−0.4레벨", "", "−0.7레벨"]
     assert [stand.sub for stand in stands] == subs
 
 
@@ -233,7 +230,7 @@ async def test_level_tie(server, cards):
     server.nexon.level["o3"] = server.nexon.level["o2"]
     await _press(server, 1, "mm:rank:level:main:0")
     [(stands, _, _)] = cards
-    assert [(s.rank, s.tied) for s in stands] == [(2, True), (1, False), (2, True)]
+    assert [s.rank for s in stands] == [2, 1, 2]
 
 
 async def test_ties_that_do_not_fit_go_to_the_cells(server, cards):
@@ -242,10 +239,10 @@ async def test_ties_that_do_not_fit_go_to_the_cells(server, cards):
     await _press(server, 5, "mm:rank:power:main:0")
     [(stands, cells, _)] = cards
     assert _names(stands) == ["캐릭2", "캐릭1", "캐릭3"]
-    assert [(c.name, c.rank, c.tied, c.mine) for c in cells[:3]] == [
-        ("캐릭4", 3, True, False),
-        ("캐릭5", 3, True, True),
-        ("캐릭6", 6, False, False),
+    assert [(c.name, c.rank) for c in cells[:3]] == [
+        ("캐릭4", 3),
+        ("캐릭5", 3),
+        ("캐릭6", 6),
     ]
 
 
@@ -263,14 +260,15 @@ async def test_few_values_stand_alone(server, cards, count):
 
 
 async def test_drawn_colors(server, monkeypatch):
-    """주황은 1위만, 나는 회색 표시."""
+    """단상의 숫자는 금·은·동이고 주황은 없다."""
     server.fill(10)
     seen = drawn_texts(monkeypatch)
     click = await _press(server, 6, "mm:rank:power:main:0")
     colors = {value: color for value, *_, color in seen}
-    assert files(click.result)[0].filename == "compare.gif"
-    assert colors["1위"] == ACCENT and colors["2위"] == colors["4"] == TEXT
-    assert "나" in colors and " (나)" not in colors
+    assert files(click.result)[0].filename == "compare.webp"
+    for number, metal in (("1", GOLD), ("2", SILVER), ("3", BRONZE)):
+        assert tinted(colors[number], (*metal, NAME))
+    assert not any(tinted(color, ACCENT) for color in colors.values())
     assert {"별명4", "별명10", "전투력 전체 순위", "10명"} <= {*colors}
 
 

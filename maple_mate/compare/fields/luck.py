@@ -77,7 +77,8 @@ async def build(ctx: Context) -> Screen:
             cells,
             title=LABEL,
             label=label,
-            gap=gap,
+            behind=behind,
+            lead=lead,
             sub=sub,
             cell=cell,
         )
@@ -130,28 +131,37 @@ def label(luck: data.Luck) -> str:
     return texts.LUCK_WORST if top == 100 else texts.LUCK_TOP.format(top=top)
 
 
-def _tries(luck: data.Luck) -> str:
-    if luck.tries > 999:
-        return texts.LUCK_TRIES_MANY
-    return texts.LUCK_TRIES_COUNT.format(count=luck.tries)
+def _count(value: int) -> str:
+    return f"{value}" if value <= 999 else "999+"
 
 
 def sub(luck: data.Luck) -> str:
-    """단상, 한 명 카드, 전체 순위 목록의 값 아래에 적는 강화 횟수."""
-    return texts.LUCK_TRIES.format(tries=_tries(luck))
+    """단상, 한 명 카드, 전체 순위 목록의 값 아래에 적는 성공 횟수."""
+    return texts.LUCK_WINS.format(tries=_count(luck.tries), wins=_count(luck.wins))
 
 
 def cell(luck: data.Luck) -> tuple[str, str]:
-    """시상대 밑의 좁은 칸에 적는 값과 횟수, 그리고 칸을 넘는 카드에서 대신 쓰는 `상위` 를 뺀 글.
+    """시상대 밑의 좁은 칸에 적는 값과 성공 횟수, 그리고 칸을 넘는 카드에서 대신 쓰는 `상위` 를 뺀 글.
 
     양 끝의 값은 `상위` 를 빼면 뜻이 흐려지고 횟수까지는 들어가지 않아 늘 값만 적는다.
     """
-    value, tries = label(luck), _tries(luck)
+    value = label(luck)
     if value in (texts.LUCK_BEST, texts.LUCK_WORST):
         return value, ""
-    return f"{value} · {tries}", f"{value.removeprefix('상위 ')} · {tries}"
+    wins = texts.LUCK_WINS_SHORT.format(
+        tries=_count(luck.tries), wins=_count(luck.wins)
+    )
+    return f"{value} · {wins}", f"{value.removeprefix('상위 ')} · {wins}"
 
 
-def gap(ahead: int, behind: int) -> str:
-    """운은 차이를 적지 않는다. 같을 때만 알린다."""
-    return texts.COMPARE_TIED if ahead == behind else ""
+def behind(ahead: int, other: int) -> str:
+    """시상대에는 차이 대신 성공 횟수를 적는다(`sub`)."""
+    return ""
+
+
+def lead(ahead: cast.Place, other: cast.Place) -> tuple[str, str]:
+    """`34%p` 와 `서준 님의 운이 더 좋아요`. 양 끝의 `1% 미만` 과 `99% 초과` 는 1과 99로 센다."""
+    if ahead.value == other.value:
+        return texts.COMPARE_TIED, ""
+    top, low = (min(max(place.value, 1), 99) for place in (ahead, other))
+    return f"{top - low}%p" if top > low else "", texts.PAIR_LUCK

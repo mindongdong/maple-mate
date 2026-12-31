@@ -20,6 +20,7 @@ from maple_mate.scheduler import fetch, home
 from maple_mate.scheduler.category_filter import BUCKET_GUILD
 from maple_mate.scheduler.service import Subscription
 
+from .card_helpers import tinted
 from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ALERT,
@@ -257,7 +258,7 @@ async def test_the_card_of_the_last_values(mine, press, clock):
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개", _STALE} <= set(words)
     assert {"핑크빈", "별사탕", "초록달팽이"} <= set(words)
-    assert sum(color == ACCENT for *_, color in mine.words) == 1
+    assert sum(tinted(color, ACCENT) for *_, color in mine.words) == 1
     assert screen["embed"].description == _MAINTENANCE
     assert screen["embed"].footer.text == "NEXON Open API"  # 시각은 알약에만
     assert _items(screen) == (None, [RETRY, SETTINGS])
@@ -277,8 +278,8 @@ async def test_the_last_values_look_the_same(mine, press, clock, left, count):
     clock(21, 4)
     _down(mine)
     screen = _changed(await press())
-    assert _words(mine) == [*usual, _STALE]
-    assert _picture(screen) == ("scheduler.png", "PNG")
+    assert sorted(_words(mine)) == sorted([*usual, _STALE])
+    assert _picture(screen) == ("scheduler.webp", 1)
     assert _items(screen) == (None, [RETRY, SETTINGS])
 
 
@@ -370,7 +371,7 @@ async def test_the_reason_comes_first(mine, press, clock):
     assert screen["embed"].description == (
         "별사탕은 지금 불러올 수 없어요\n알림이 꺼져 있어요 · 길드 숨김"
     )
-    assert screen["embed"].footer.text == "21:04 기준 · NEXON Open API"
+    assert screen["embed"].footer.text == "2026-12-28 21:04 기준 · NEXON Open API"
     assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
     menu, buttons = _items(screen)
     assert [ocid for _, ocid in menu] == ["bean", "snail"]

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import discord
@@ -267,12 +268,16 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
         f"내캐릭{i:02}" for i in range(11, 1, -1)
     ]
     consent = submitted.result
-    assert [f.filename for f in files(consent)] == ["characters.png"]
+    assert [f.filename for f in files(consent)] == ["characters.webp"]
     assert custom_ids(consent) == {
         "참여하기": start.JOIN_ID,
         "나중에": start.LATER_ID,
+        "공개되는 정보": None,
         "내 설정": "mm:me:home",
     }
+    [more] = [b for b in consent["view"].children if b.url]
+    assert more.label == "공개되는 정보"
+    assert more.url == "https://maplemate.site/privacy#out"
     assert account.joined == []
 
     joined = await _press(server, start.JOIN_ID)
@@ -280,37 +285,6 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     assert joined.steps == ["change", "edit", "followup"]
     assert [f.filename for f in files(joined.result)][0].startswith("compare.")
     assert custom_ids(joined.result)["전투력"] == "mm:compare:power:main"
-
-
-@pytest.mark.parametrize(
-    ("part", "words"),
-    [
-        # 무엇이: 처리방침의 `밖으로 나가는 것` 과 같다
-        ("비교", ["별명", "대표 캐릭터", "나도 친구를 볼 수"]),
-        ("비교", ["레벨", "경험치", "전투력", "별·추옵·작·잠재"]),
-        ("비교", ["계정 전체", "최근 7일 강화 운", "스타포스"]),
-        (
-            "소식",
-            [
-                "참여 인사",
-                "순위",
-                "레벨업과 유니온·전투력의 새 기록",
-                "강화 성공과 파괴",
-            ],
-        ),
-        ("소식", ["대표가 아닌", "레전드리는 몇 번 만에"]),
-        ("메이플 업적", ["보스 첫 격파와 1인 격파", "해방", "새로 이루면 알려요"]),
-        ("메이플 업적", ["내 메이플 계정에서", "전에 이룬 것은 올리지 않고"]),
-        ("메이플 업적", ["업적 소식을 켠 친구 중 몇 번째인지도"]),
-        ("메이플 업적", ["업적 소식은 내 설정에서 끌 수 있어요"]),
-        ("끄기", ["강화 운과", "강화 성공·파괴 소식", "내 설정에서 끌 수 있어요"]),
-    ],
-)
-async def test_consent_says_what_the_others_will_see(server, account, part, words):
-    server.has_key.add(ME)
-    consent = (await _press(server, start.OPEN_ID)).result
-    assert list(_fields(consent)) == ["비교", "소식", "메이플 업적", "끄기"]
-    assert [word for word in words if word not in _fields(consent)[part]] == []
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -326,15 +300,36 @@ async def test_who_did_not_read_about_achievements_joins_with_them_off(
     assert account.achievements is on
 
 
-async def test_consent_says_who_will_see_it(server, account):
+async def test_consent_is_what_who_and_how_to_stop(server, account):
+    """무엇이 누구에게 보이는지와 끄는 법만 남긴다. 나머지는 `공개되는 정보` 가 여는 처리방침에 있다."""
     server.has_key.add(ME)
     consent = (await _press(server, start.OPEN_ID)).result
-    assert consent["embed"].title == "이 서버의 비교와 소식에 참여할까요?"
-    assert consent["embed"].description == (
-        "채널에 올라오는 카드와 소식은 참여하지 않은 사람도 볼 수 있어요"
-    )
-    assert "등업" not in str(consent["embed"].to_dict())
-    assert consent["embed"].thumbnail.url is None  # 글이 길어 마스코트를 넣지 않는다
+    embed = consent["embed"]
+    assert embed.title == "이 서버에 내 메이플 기록을 함께 공개할까요?"
+    assert embed.description.split("\n") == [
+        "레벨, 전투력, 장비, 강화, 업적이 별명과 함께 채널에 올라와요."
+        " 채널을 보는 사람은 누구나 볼 수 있어요",
+        "언제든 내 설정에서 끄거나 그만둘 수 있어요",
+    ]
+    assert embed.fields == [] and embed.thumbnail.url is None
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["서버 별명", "캐릭터의 모습", "레벨과 경험치", "경험치 그래프", "유니온 레벨"],
+        ["전투력", "별, 추옵, 작, 잠재", "강화 운과 강화 횟수"],
+        ["성공, 파괴, 레전드리를 몇 번 만에"],
+        ["대표가 아닌 캐릭터", "계정의 모든 캐릭터를 합친 값"],
+        ["보스 첫 격파와 1인 격파", "해방", "이 서버에서 몇 번째인지"],
+        ["업적 소식을 꺼도", "이름 없이"],
+    ],
+)
+def test_the_privacy_page_has_everything_the_consent_leaves_out(words):
+    page = Path(__file__).resolve().parents[1] / "site/content/privacy.mdx"
+    text = page.read_text(encoding="utf-8")
+    out = text.split("[#out]")[1].split("\n## ")[0]
+    assert [word for word in words if word not in out] == []
 
 
 async def test_the_guide_has_every_step_to_get_a_key(server, account):

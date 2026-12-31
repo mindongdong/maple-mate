@@ -14,10 +14,17 @@ import pytest
 from PIL import Image
 
 from maple_mate.bot import canvas, tokens
+from maple_mate.bot.card_parts import moving
 from scripts import card_gallery
 from scripts.card_gallery import BASELINES, SAMPLES, compare, sheet, snapshot
 
-from .card_helpers import OLD_CARDS, text_boxes, texts
+from .card_helpers import OLD_CARDS, colors, text_boxes, texts
+
+_FONTS = {
+    "Pretendard-Bold": "2e91915fab54df71",
+    "Pretendard-Medium": "d39e50e4bb52b499",
+    "Pretendard-SemiBold": "c89bc43027dc7cde",
+}
 
 # 맥은 글꼴 파일이 다를 수 있어 견주지 않는다. CI 와 클라우드 세션은 항상 본다.
 linux_only = pytest.mark.skipif(
@@ -29,7 +36,7 @@ linux_only = pytest.mark.skipif(
 def drawn(request):
     """(이름, 결과, 그린 글, 글의 네모). 예시마다 한 번만 그려 아래 테스트가 함께 쓴다."""
     with pytest.MonkeyPatch.context() as patch:
-        written, boxes = texts(patch), text_boxes(patch)
+        written, boxes = texts(patch, parts=True), text_boxes(patch)
         sample = SAMPLES[request.param]()
     return request.param, sample, written, boxes
 
@@ -40,8 +47,8 @@ def test_sample_fits_the_budget(drawn):
         assert len(sample.description.split("\n")) <= 2
         return
     image = Image.open(io.BytesIO(sample))
-    assert image.width == 1560
-    assert len(sample) <= {"PNG": 300_000, "GIF": 1_000_000}[image.format]
+    assert image.width == 1560 and image.format == "WEBP"
+    assert len(sample) <= (1_000_000 if image.is_animated else 300_000)
 
 
 def test_text_uses_only_token_sizes_and_colors(drawn):
@@ -49,7 +56,8 @@ def test_text_uses_only_token_sizes_and_colors(drawn):
     assert bool(written) is isinstance(sample, bytes)
     sizes = {v for k, v in tokens.PX.items() if k.startswith("size-")}
     assert {size for *_, size, _ in written} <= sizes
-    assert {color for *_, color in written} <= set(tokens.COLOR.values())
+    shown = set().union(*(colors(fill) for *_, fill in written))
+    assert shown <= set(tokens.COLOR.values())
 
 
 def test_text_stays_inside_and_apart(drawn):
@@ -79,12 +87,11 @@ def test_every_baseline_has_a_sample():
 
 @linux_only
 def test_baselines_come_from_the_packaged_font():
-    """기준은 `fonts-nanum` 20200506-1 의 글꼴로 그렸다. 글꼴이 바뀌면 기준도 다시 만든다."""
-    fonts = [Path(font.path).read_bytes() for font in canvas._load_fonts(32)]
-    regular, bold = (hashlib.sha256(font).hexdigest() for font in fonts)
-    assert regular.startswith("48a28e97b34fc8e5") and bold.startswith(
-        "454eb3f503f37778"
-    )
+    """기준은 봇에 담은 프리텐다드로 그렸다. 글꼴이 바뀌면 기준도 다시 만든다."""
+    folder = Path(canvas.__file__).parent / "assets/fonts"
+    fonts = sorted(folder.glob("*.otf"))
+    found = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in fonts}
+    assert found == _FONTS
 
 
 # ── 대조 ────────────────────────────────────────────────────────────────────
@@ -100,7 +107,9 @@ def test_same_picture_passes(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("color", [canvas.ACCENT, tuple(v + 1 for v in canvas.PANEL)])
+@pytest.mark.parametrize(
+    "color", [canvas.ACCENT[1], tuple(v + 1 for v in canvas.PANEL)]
+)
 def test_one_changed_pixel_is_reported(tmp_path, color):
     changed = _plain()
     changed.putpixel((7, 9), color)
@@ -117,21 +126,21 @@ def test_changed_size_is_reported(tmp_path):
     assert (tmp_path / "커진 카드.png").exists()
 
 
-def _gif(*colors) -> bytes:
+def _moving(*colors) -> bytes:
     frames = [_plain() for _ in colors]
     for frame, color in zip(frames, colors, strict=True):
         frame.paste(color, (0, 0, 20, 20))
-    out = io.BytesIO()
-    frames[0].save(out, "GIF", save_all=True, append_images=frames[1:])
-    return out.getvalue()
+    return moving(frames, [80] * len(frames))
 
 
 def test_snapshot_keeps_every_frame():
-    """GIF 는 한 프레임만 달라져도 잡힌다."""
-    colors = [canvas.LINE, canvas.NAME, canvas.ACCENT]
-    image = snapshot(_gif(*colors)).convert("RGB")
-    assert image.size == (20, 45)
-    assert [image.getpixel((2, y)) for y in (2, 17, 32)] == colors
+    """움직이는 그림은 한 장만 달라져도 잡힌다."""
+    shown = [canvas.LINE, canvas.NAME, canvas.ACCENT[1]]
+    image = snapshot(_moving(*shown)).convert("RGB")
+    assert image.size == (10, 24)
+    for y, color in zip((1, 9, 17), shown, strict=True):
+        got = image.getpixel((1, y))
+        assert max(abs(a - b) for a, b in zip(got, color, strict=True)) < 12
 
 
 # ── 빠진 카드 ───────────────────────────────────────────────────────────────
@@ -161,17 +170,17 @@ def test_sheet_grows_with_samples():
 
 def test_command_writes_every_card(tmp_path, monkeypatch):
     """명령 하나로 카드마다 원본 하나와 한 장짜리가 나오고, `--update` 만 기준을 바꾼다."""
-    gif = _gif(canvas.NAME, canvas.ACCENT)
+    walk = _moving(canvas.NAME, canvas.ACCENT[1])
     names = ("한 명", "빈 상태")
-    samples = {n: SAMPLES[n] for n in names} | {"움직이는 카드": lambda: gif}
+    samples = {n: SAMPLES[n] for n in names} | {"움직이는 카드": lambda: walk}
     monkeypatch.setattr(card_gallery, "SAMPLES", samples)
     monkeypatch.setattr(card_gallery, "OUT", tmp_path / "out")
     monkeypatch.setattr(card_gallery, "BASELINES", tmp_path / "cards")
     (tmp_path / "out").mkdir()
-    (tmp_path / "out/없어진 카드.gif").touch()
+    (tmp_path / "out/없어진 카드.webp").touch()
     card_gallery.main([])
     files = {path.name for path in (tmp_path / "out").iterdir()}
-    assert files == {"한 명.png", "움직이는 카드.gif", "빈 상태.png", "gallery.png"}
+    assert files == {"한 명.webp", "움직이는 카드.webp", "빈 상태.png", "gallery.png"}
     assert not (tmp_path / "cards").exists()
 
     (tmp_path / "cards").mkdir()

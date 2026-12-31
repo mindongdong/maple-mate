@@ -2,7 +2,7 @@
 
 `RENEWAL_NOTICE=1` 일 때만 올린다. 표시는 `notice_state` 의 한 줄이다. 봇이 처음 켜질 때 넣고, 올리기 직전에
 닫는다. 그래서 다시 켜거나 두 봇이 함께 떠도 두 번 가지 않는다. 올리는 도중 꺼지면 남은 서버에는 가지 않는다.
-0.2.0 베타 동안은 꺼 두고 1.0.0 을 낸 뒤 켠다(#364). 한 번만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다.
+0.2.0 베타 동안은 꺼 두고 1.0.0 을 낸 뒤 켠다(#364). 한 번만 쓰는 코드라 원래 표를 지울 때(2027-01-24 뒤) 함께 지운다. 그때 `told` 를 읽는 곳은 늘 참으로 바꾼다.
 """
 
 from __future__ import annotations
@@ -94,6 +94,15 @@ async def start(deps: Deps) -> None:
         await _opened(deps.session_factory)
     except Exception:
         log.exception("리뉴얼 안내의 표시를 넣지 못함")
+
+
+async def told(session_factory: SessionFactory) -> bool:
+    """안내를 올렸는지. 그 뒤부터 업적 소식을 끈 참여자의 업적도 순서를 세려고 묻는다."""
+    async with session_factory() as session:
+        mark = await session.scalar(
+            select(NoticeState.last_identifier).where(NoticeState.category == _KEY)
+        )
+    return mark == _SENT
 
 
 def settled() -> bool:
@@ -243,9 +252,10 @@ def _message(
     view.add_item(start_button(texts.START_JOIN))
     view.add_item(settings_button())
     view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL))
+    counted = texts.RENEWAL_COUNTED if achievements else None
     embed = make_embed(
         texts.RENEWAL_TITLE,
-        f"{texts.RENEWAL}\n{last}" if last else texts.RENEWAL,
+        "\n".join(filter(None, (texts.RENEWAL, last, counted))),
         footer=texts.WELCOME_MANAGER_ONLY if asking else None,
     )
     return {"embed": embed, "view": view}

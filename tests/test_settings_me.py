@@ -402,7 +402,7 @@ async def test_characters_show_the_picture_and_two_menus(mine):
     assert [how for how, _ in opened.log] == ["change", "edit"]
     assert texts.START_LOADING in opened.log[0][1]["embed"].description
     assert opened.text == "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
-    assert [f.filename for f in opened.log[-1][1]["attachments"]] == ["characters.png"]
+    assert [f.filename for f in opened.log[-1][1]["attachments"]] == ["characters.webp"]
     first, shown, *_ = opened.items
     assert first.placeholder == "대표 캐릭터 바꾸기"
     assert [o.value for o in first.options] == ["auto", "o1", "o2"]
@@ -715,8 +715,8 @@ async def test_the_scheduler_alert_needs_a_key(mine):
 
 # 동의 화면을 보지 않고 전부터 참여한 사람도 켜기 전에 읽는다
 TOLD = (
-    "업적 소식을 켜면 새로 이룬 메이플 업적과, 켠 친구 중 몇 번째인지가 채널에 올라와요."
-    " 몇 번째인지는 전에 이룬 것도 세요"
+    "업적 소식을 켜면 새로 이룬 메이플 업적과 이 서버에서 몇 번째인지가 채널에 올라와요\n"
+    "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 
 

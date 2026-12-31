@@ -27,7 +27,7 @@ function Hero() {
           <a href={`/shots/${file}`}>
             <picture>
               <source media="(prefers-reduced-motion: reduce)" srcSet={`/shots/${file}`} />
-              <img src="/shots/compare.gif" alt={alt} {...size} />
+              <img src="/shots/compare.webp" alt={alt} {...size} />
             </picture>
           </a>
           <figcaption>

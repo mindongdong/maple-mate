@@ -194,6 +194,5 @@ def _message(
     lines += [*status.missing_lines(result.missing), *result.notes]
     embed = status.notice("\n".join(lines[:_LINES]))
     embed.set_footer(text=append_source(format_footer(result.as_of, datetime.now(KST))))
-    suffix = "gif" if result.picture.startswith(b"GIF") else "png"
-    file = discord.File(io.BytesIO(result.picture), f"compare.{suffix}")
+    file = discord.File(io.BytesIO(result.picture), "compare.webp")
     return {"embed": embed, "attachments": [file], "view": view}

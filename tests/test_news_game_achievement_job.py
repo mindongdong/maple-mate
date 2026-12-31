@@ -19,17 +19,23 @@ from maple_mate.news.broadcast import find_achieved
 from maple_mate.news.game_achievements import ACHIEVEMENTS, Saved
 from maple_mate.news.rules import CARDS_PER_DAY
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
+from maple_mate.onboarding import renewal_notice
 from maple_mate.registration.service import Target
 
 from .news_helpers import news_in
-from .test_news_enhance_job import NIGHT, QUARTER, SECRET, _World
+from .test_news_enhance_job import NIGHT, NOTHING, QUARTER, SECRET, _World
 from .test_news_headcount import DAY, TEN, _Town
 
 OLD, SEREN, WILL = "숙적", "대적자! 대적자! 대적자!", "꿈 깨"
 
 
 class _Achieving:
-    """소식 잡의 가짜 세상에 업적을 더한다. on = 서버 → 업적 소식을 켠 사람."""
+    """소식 잡의 가짜 세상에 업적을 더한다.
+
+    on = 서버 → 업적 소식을 켠 사람. noticed = 끈 사람의 업적도 묻는다고 알렸는지.
+    """
+
+    noticed = False
 
     def achieve(self, monkeypatch, on: dict[int, set[int]]) -> None:
         self.on = on
@@ -43,7 +49,11 @@ class _Achieving:
         self.nexon.user_achievement = self._achievement
 
         async def achievement_members(sf, guild_id):
-            return set(self.on.get(guild_id, ()))
+            on = self.on.get(guild_id, set())
+            return {uid: uid in on for uid in on | {*self.switches.get(guild_id, ())}}
+
+        async def told(sf):
+            return self.noticed
 
         async def load_achievements(sf, user_ids):
             return {u: self.saved[u] for u in user_ids if u in self.saved}
@@ -65,6 +75,7 @@ class _Achieving:
         for name, fake in list(locals().items()):
             if callable(fake) and hasattr(service, name):
                 monkeypatch.setattr(service, name, fake)
+        monkeypatch.setattr(renewal_notice, "told", told)
         monkeypatch.setattr(broadcast, "find_achieved", find)
         broadcast._achieved_today.clear()
 
@@ -156,6 +167,19 @@ async def test_nobody_asks_for_someone_who_turned_it_off_everywhere(world):
     world.on[9] = {1, 2}
     world.done[1][0].append(SEREN)
     assert await world.look(now + QUARTER) == {}
+
+
+async def test_after_the_notice_whoever_turned_it_off_is_asked_too(world):
+    """몇 번째인지 세려고 묻는다. 켠 서버가 없으면 소식은 없고, 다시 켜도 지난 것은 나오지 않는다."""
+    now = await world.started()
+    world.noticed, world.on = True, {9: {2}, 10: set()}
+    world.done[1][0].append(SEREN)
+    await world.look(now)
+    assert world.nexon.calls["achievement", 1] == 1
+    assert world.saved.keys() == {1, 2} and world.told == NOTHING
+    world.on[9] = {1, 2}
+    await world.look(now + QUARTER)
+    assert world.told == NOTHING
 
 
 async def test_someone_who_left_the_server_is_not_asked(world):
@@ -257,7 +281,7 @@ async def test_switched_off_nobody_is_asked_and_nothing_is_kept(world, caplog):
 
 LIMBO, KALOS = "느림보 처치 완료", "지나가도 될까요?"  # 노멀 림보, 노멀 칼로스 첫 격파
 SWOO, LUCID = "어케했스우?", "루시드는 츤츤"  # 하드 스우 1인 격파, 노멀 루시드 첫 격파
-AMONG = texts.NEWS_GAME_AMONG
+AMONG = "이 서버에서"
 
 
 class _Party(_Achieving, _Town):
@@ -322,7 +346,7 @@ async def test_a_legendary_comes_now_and_the_rest_at_ten_once(party):
     assert len(message["files"]) == 1 and message["silent"] is False
     assert await town.news(now + QUARTER) == []
 
-    assert await town.news(TEN) == ["민지 님 하드 스우 1인 격파!"]
+    assert await town.news(TEN) == ["민지 님이 하드 스우 1인 격파에 성공했어요"]
     assert town.text() in texts.NEWS_GAME_CHEERS
     assert town.sent[9][-1]["view"].children[0].custom_id == "mm:compare:power:main"
     assert await town.news(TEN + QUARTER) == await town.news(TEN + DAY) == []
@@ -367,26 +391,27 @@ async def test_different_achievements_and_solo_kills_do_not_share(party):
     town.did(1, SEREN)
     town.did(2, SEREN)
     town.did(3, LIMBO)
-    [title] = await town.news(now)
-    assert title == "지우 님이 노멀 림보를 처음 잡았어요"  # 목록의 뒤가 먼저다
-    text = town.text()
-    assert "**업적** 민지 님 하드 세렌 1인 격파" in text
-    assert "**업적** 하늘 님 하드 세렌 1인 격파" in text
-    [(card, (winner, *_))] = town.cards_drawn
-    assert card == "render_achievement" and winner.name == "지우"
+    assert await town.news(now) == [
+        "지우 님이 노멀 림보를 처음 잡았어요",  # 목록의 뒤가 먼저다
+        "민지 님이 하드 세렌 1인 격파에 성공했어요",
+        "하늘 님이 하드 세렌 1인 격파에 성공했어요",
+    ]
+    assert {card for card, _ in town.cards_drawn} == {"render_achievement"}
 
 
 async def test_many_at_once_from_one_person(party):
-    """오래 쉬었다 온 사람. 큰 것은 한 메시지에, 나머지는 하나도 빠지지 않고 일일 소식에."""
+    """오래 쉬었다 온 사람. 큰 것은 한 건씩, 나머지는 하나도 빠지지 않고 일일 소식에."""
     town = party(1)
     now = await town.started()
     town.did(1, SEREN, KALOS, LIMBO, SWOO, LUCID)
-    [title] = await town.news(now)
-    assert title == "민지 님이 노멀 림보를 처음 잡았어요"
-    assert town.text().count("**업적** 민지 님") == 2
+    assert await town.news(now) == [
+        "민지 님이 노멀 림보를 처음 잡았어요",
+        "민지 님이 노멀 칼로스를 처음 잡았어요",
+        "민지 님이 하드 세렌 1인 격파에 성공했어요",
+    ]
     assert town.lines() == [("o1", "루시드는츤츤"), ("o1", "어케했스우")]
     assert await town.news(TEN) == ["민지 님이 새 기록을 2개나 세웠어요"]
-    [_, (card, (_, feats))] = town.cards_drawn
+    [*_, (card, (_, feats))] = town.cards_drawn
     assert card == "render_achievement_day"
     assert {*feats} == {
         ("노멀 루시드 첫 격파", LUCID),
@@ -412,9 +437,9 @@ async def test_more_than_three_lines_a_person_are_counted(party):
 
 
 @pytest.mark.parametrize(
-    ("before", "word"), [(0, "가장 먼저"), (1, "두 번째로"), (2, "세 번째로"), (3, "")]
+    ("before", "word"), [(0, "첫 번째"), (1, "두 번째"), (2, "세 번째"), (3, "")]
 )
-async def test_the_place_counts_friends_who_turned_it_on(party, before, word):
+async def test_the_place_counts_the_friends_here(party, before, word):
     town = party(5)
     for uid in range(2, 2 + before):
         town.did(uid, SEREN)
@@ -422,28 +447,41 @@ async def test_the_place_counts_friends_who_turned_it_on(party, before, word):
     town.did(1, SEREN)
     await town.news(now)
     if word:
-        assert town.text() == f"{AMONG} {word} 해냈어요"
+        assert town.text() == f"{AMONG} {word}예요"
     else:
         assert town.text() in texts.NEWS_GAME_CHEERS
     assert "5" not in town.text() and "명" not in town.text()
 
 
-async def test_whoever_turned_it_off_is_neither_counted_nor_shown(party):
+async def test_whoever_turned_it_off_is_counted_without_a_name(party):
     town = party(4)
+    town.noticed = True
     town.did(4, SEREN)
-    now = await town.started()
     town.on[9].discard(4)
+    now = await town.started()
     town.did(1, SEREN)
-    await town.news(now)
-    assert town.text() == f"{AMONG} 가장 먼저 해냈어요"
+    assert len(await town.news(now)) == 1
+    assert town.text() == f"{AMONG} 두 번째예요"
 
 
-@pytest.mark.parametrize("why", ["둘만 켰다", "한 명은 기준 전이다"])
-async def test_no_place_when_it_could_be_wrong_or_tell_too_much(party, why):
+async def test_together_with_someone_who_turned_it_off_nobody_is_first(party):
     town = party(4)
-    if why == "둘만 켰다":
-        town.on[9] = {1, 2}
-    else:
+    town.noticed = True
+    town.on[9].discard(4)
+    now = await town.started()
+    town.did(1, SEREN)
+    town.did(4, SEREN)
+    assert await town.news(now) == ["민지 님이 하드 세렌 1인 격파에 성공했어요"]
+    assert town.text() in texts.NEWS_GAME_CHEERS
+
+
+@pytest.mark.parametrize("why", ["둘뿐이다", "한 명은 기준 전이다", "알리기 전이다"])
+async def test_no_place_when_it_could_be_wrong_or_tell_too_much(party, why):
+    """둘뿐이면 끈 사람이 누구인지 드러난다. 알리기 전에는 끈 사람의 업적을 모른다."""
+    town = party(2 if why == "둘뿐이다" else 4)
+    town.noticed = why != "알리기 전이다"
+    town.on[9].discard(2)
+    if why == "한 명은 기준 전이다":
         town.nexon.broken = {
             4: NexonAPIError("x", "x", error_class=ErrorClass.NEXON_API)
         }
@@ -459,7 +497,7 @@ async def test_the_same_night_nobody_is_told_to_be_second(party):
     now = await town.started()
     town.did(1, KALOS)
     await town.news(now)
-    assert town.text() == f"{AMONG} 가장 먼저 해냈어요"
+    assert town.text() == f"{AMONG} 첫 번째예요"
     town.did(2, KALOS)
     await town.news(now + QUARTER)
     assert town.text() in texts.NEWS_GAME_CHEERS
@@ -469,7 +507,7 @@ async def test_the_same_night_nobody_is_told_to_be_second(party):
     assert town.text() in texts.NEWS_GAME_CHEERS
     town.did(4, SEREN)  # 다음 날의 다른 업적
     await town.news(TEN + QUARTER)
-    assert town.text() == f"{AMONG} 가장 먼저 해냈어요"
+    assert town.text() == f"{AMONG} 첫 번째예요"
 
 
 async def test_the_next_day_the_second_one_is_second(party):
@@ -479,7 +517,7 @@ async def test_the_next_day_the_second_one_is_second(party):
     await town.news(now)
     town.did(2, KALOS)
     await town.news(TEN)
-    assert town.text() == f"{AMONG} 두 번째로 해냈어요"
+    assert town.text() == f"{AMONG} 두 번째예요"
 
 
 async def test_together_nobody_is_first(party):
@@ -487,10 +525,8 @@ async def test_together_nobody_is_first(party):
     now = await town.started()
     town.did(1, SEREN)
     town.did(2, SEREN)
-    await town.news(now)
-    assert AMONG not in town.text()
-    [(_, args)] = town.cards_drawn
-    assert args[0].name == "민지"
+    assert len(await town.news(now)) == 2
+    assert AMONG not in str([news_in(message) for message in town.sent[9]])
 
 
 # ── 두 월드와 두 서버 ───────────────────────────────────────────────────────
@@ -516,10 +552,10 @@ async def test_someone_with_only_a_challenger_is_in_that_world(party):
         "챌린저스 민지 님이 노멀 림보를 처음 잡았어요",
     ]
     ids = town.sent[9][-1]["view"].children[0].custom_id
-    assert ids == "mm:compare:power:main"
+    assert ids == "mm:compare:power:chal"
     # 10시 전에 본서버 캐릭터가 생기면 본서버의 일일 소식에 선다
     town.characters[1].append(Target(None, 1, "새캐", "main", "스카니아"))
-    assert await town.news(TEN) == ["민지 님 하드 스우 1인 격파!"]
+    assert await town.news(TEN) == ["민지 님이 하드 스우 1인 격파에 성공했어요"]
 
 
 async def test_each_server_hears_it_once_and_by_its_own_switch(world):
@@ -572,7 +608,7 @@ async def test_whoever_stops_before_ten_is_not_in_the_daily(party, gone):
     town.did(2, LUCID)
     assert await town.news(now) == [] and len(town.lines()) == 2
     gone(town)
-    assert await town.news(TEN) == ["하늘 님 노멀 루시드 첫 격파!"]
+    assert await town.news(TEN) == ["하늘 님이 노멀 루시드를 처음 잡았어요"]
     assert town.pending == []
     town.on[9].add(1)  # 다시 켜도 지난 것은 나오지 않는다
     town.names[9][1] = "민지"
@@ -596,7 +632,7 @@ async def test_an_achievement_no_longer_listed_is_thrown_away(party, monkeypatch
     await town.news(now)
     listed = {i: a for i, a in broadcast.BY_ID.items() if a.name != SWOO}
     monkeypatch.setattr(broadcast, "BY_ID", listed)
-    assert await town.news(TEN) == ["민지 님 노멀 루시드 첫 격파!"]
+    assert await town.news(TEN) == ["민지 님이 노멀 루시드를 처음 잡았어요"]
 
 
 async def test_a_new_representative_takes_the_line(party):
@@ -606,7 +642,7 @@ async def test_a_new_representative_takes_the_line(party):
     town.did(1, SWOO)
     await town.news(now)
     town.characters[1].reverse()
-    assert await town.news(TEN) == ["민지 님 하드 스우 1인 격파!"]
+    assert await town.news(TEN) == ["민지 님이 하드 스우 1인 격파에 성공했어요"]
 
 
 async def test_the_same_achievement_twice_in_one_day_is_one_line(party):
@@ -616,7 +652,7 @@ async def test_the_same_achievement_twice_in_one_day_is_one_line(party):
     town.did(1, SWOO)
     await town.news(now)
     town.pending *= 2
-    assert await town.news(TEN) == ["민지 님 하드 스우 1인 격파!"]
+    assert await town.news(TEN) == ["민지 님이 하드 스우 1인 격파에 성공했어요"]
 
 
 # ── 하루 상한과 묶음 ────────────────────────────────────────────────────────
@@ -655,30 +691,32 @@ async def test_achievements_use_the_same_five_cards(party):
     assert await town.news(now) == []
 
 
-async def test_after_races_and_before_enhancing(party):
+async def test_after_races_when_seen_together(party):
     town = party(2)
     now = await town.started()
     town.nexon.level["o2"] = 251.0
     town.did(1, SEREN)
     town.success(1, now)
-    [title] = await town.news(now)
-    assert title == "하늘 님이 민지 님의 경험치를 앞질렀어요"
-    text = town.text()
-    assert text.index("**업적**") < text.index("**22성 성공**")
+    assert await town.news(now) == [
+        "민지 님이 22성에 성공했어요",  # 일어난 시각을 안다
+        "하늘 님이 민지 님의 경험치를 앞질렀어요",
+        "민지 님이 하드 세렌 1인 격파에 성공했어요",
+    ]
 
 
-async def test_the_night_is_one_quiet_message(party):
+async def test_the_night_is_quiet(party):
     town = party(2)
     await town.started()
     town.did(1, SEREN)
     town.did(2, LIMBO)
     morning = TEN.replace(hour=8)
-    assert await town.news(morning) == ["밤사이 소식 2건"]
-    assert town.text().split("\n") == [
-        "**업적** 하늘 님 노멀 림보 첫 격파",
-        "**업적** 민지 님 하드 세렌 1인 격파",
+    assert await town.news(morning) == [
+        "하늘 님이 노멀 림보를 처음 잡았어요",
+        "민지 님이 하드 세렌 1인 격파에 성공했어요",
     ]
-    assert town.sent[9][-1]["silent"] is True
+    assert all(message["silent"] for message in town.sent[9])
+    when = "2027년 1월 9일 오전 8:00 확인"
+    assert when in town.sent[9][-1]["content"]
 
 
 async def test_no_card_still_says_the_name_in_the_game(party, monkeypatch):

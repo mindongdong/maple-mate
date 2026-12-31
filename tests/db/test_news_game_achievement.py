@@ -125,7 +125,8 @@ def test_switches_are_per_server_and_only_for_participants(user_db):
     def members(guild):
         return bot(user_db, lambda sf: service.achievement_members(sf, guild))
 
-    assert members(GUILD) == {ME} and members(OTHER_GUILD) == set()
+    # 소식을 끈 사람도 몇 번째인지 셀 때는 든다
+    assert members(GUILD) == {ME: True} and members(OTHER_GUILD) == {ME: False}
 
 
 def test_saved_states_come_back_and_leave_when_nobody_looks(user_db):

@@ -7,70 +7,60 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from . import texts
 from .canvas import (
     ACCENT,
-    LINE,
     MUTED,
     NAME,
+    PAD,
     SIZE_BODY,
+    SIZE_HERO,
     SIZE_MOMENT,
     SIZE_NAME,
+    SIZE_NOTE,
     SIZE_TITLE,
     SIZE_VALUE,
     TEXT,
-    TILE,
     WIDTH,
     Canvas,
-    fade_sides,
     load_character,
 )
 from .card_parts import (
+    MOMENT_END,
     MOMENT_HEIGHT,
     MOMENT_ROOM,
     MOMENT_X,
+    both_names,
     exp_bar,
+    hop_in_turn,
     hop_once,
-    moment_card,
+    moment_name,
+    moment_stage,
+    name_row,
     name_tag,
-    play_once,
     same_size,
     title_row,
 )
-from .tokens import PX, RGB
+from .tokens import RGB
 
 MAX_STARS = 10  # 넘친 사람은 부르는 쪽이 글로 적는다
 FRIEND = "{name}"  # `Deed.text` 에서 상대 이름이 들어갈 자리
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_GAP, _SPACE, _PAD = PX["space-2"], PX["space-3"], PX["space-4"]
 _SIZES = (SIZE_VALUE, SIZE_NAME, SIZE_TITLE)  # 한 일의 글자. 칸을 넘으면 줄인다
-_BIG_LINE, _LINE = 46, 32  # 큰 글 한 줄과 나머지 한 줄의 높이
+_BIG_LINE, _LINE = 44, 30  # 큰 글 한 줄과 나머지 한 줄의 높이
 # 한 명
-_LEVEL_NAME, _LEVEL_Y, _BAR_Y, _BAR, _ENDS_Y = 90, 104, 194, 14, 218
-_REACHED_GAP = 10
 _FILLED = (0.55, 0.68, 0.84, 1, 1, 1, 1, 1, 1, 1)  # 장마다 막대가 찬 정도
-# 두세 명: 인원 → (가운데 x, 바닥선 y, 배율, 글의 폭)
-_LAYOUT = {
-    2: ((210, 570), 326, 3.5, 330),
-    3: ((140, 390, 640), 290, 3, 236),
-}
-_HALF, _TALL = 42, 78  # 캐릭터의 남길 좌우 폭과 키(원본 px)
-_NAMES, _DEEDS = 14, 76  # 바닥선에서 이름표와 한 일까지
-_HOP = 24  # 뛰는 높이
-_HOPS = (
-    _HOP // 2,
-    _HOP,
-    _HOP // 2,
-    0,
-)  # 한 사람이 뛰는 네 장. 앞사람이 내려선 다음에 뛴다
-_FIRST_MS, _HOP_MS = 300, 90
+# 두세 명: 인원 → (가운데 x, 배율, 글의 폭)
+_LAYOUT = {2: ((210, 570), 3, 330), 3: ((142, 390, 638), 2.8, 236)}
+_FLOOR = 306
 # 네 명부터
-_TOP, _FACE = 64, 56
-_TEXT_X = 78  # 칸의 왼쪽 끝에서 글까지
+_TOP, _ROW = 74, 76
+_COLUMNS = 28  # 두 줄 사이
+_TEXT_X = 70  # 줄의 왼쪽 끝에서 글까지
 _ONE_A_LINE = 5  # 이 인원까지 한 줄에 한 명
-_ROW, _CELL = 72, 76  # 한 줄에 한 명일 때와 두 명일 때의 높이
 _ROW_NAME = 150  # 한 일이 길어도 이름에 남기는 폭. 이름이 짧으면 그만큼만
 _ROW_FRIEND = 120  # 상대 이름이 이보다 짧아져야 하면 뒤의 일을 `외 N건` 으로 넘긴다
 
@@ -115,7 +105,7 @@ def render_daily(
 ) -> bytes:
     """stars 는 싣는 순서대로 1~10명, total 은 카드에 못 실은 사람까지 센 수(비우면 stars 의 수).
 
-    세 명까지는 한 번 움직이고 멈추는 GIF, 네 명부터와 rows(인원과 상관없이 얼굴 줄)는 PNG 다.
+    세 명까지는 한 번 움직이고 멈춘다. 네 명부터와 rows(인원과 상관없이 얼굴 줄)는 움직이지 않는다.
     """
     if rows or len(stars) not in (1, *_LAYOUT):
         return _rows(stars, total or len(stars), badge)
@@ -175,116 +165,99 @@ def _least(c: Canvas, deed: Deed, size: int) -> float:
 
 
 def _solo(star: Star, badge: str | None, motion: bool) -> bytes:
+    c = moment_stage(ACCENT[1], 0.09)
     first, *others = star.deeds
     if first.reached and not others:
-        level = first.level
-        top = _LEVEL_Y if level else (MOMENT_HEIGHT - SIZE_NAME - SIZE_MOMENT) / 2 + 29
-        c = moment_card(star.name, star.character, badge, y=top - 14)
-        _reached(c, top, str(first))
+        level, down = first.level, 0 if first.level else 24
+        moment_name(c, star.name, star.character, 92 + down, badge)
         if not level:
+            _reached(c, 160 + down, str(first))
             return hop_once(c, star.image, star.jump, motion=motion)
-        end = WIDTH - _PAD
-        c.text(MOMENT_X, _ENDS_Y, f"Lv.{level - 1}", SIZE_BODY, MUTED, anchor="la")
-        c.text(end, _ENDS_Y, f"Lv.{level}", SIZE_BODY, MUTED, anchor="ra")
+        at = MOMENT_X - 2, 176
+        c.number(*at, f"Lv.{level}", SIZE_HERO, ACCENT[:2], unit=TEXT)
+        c.text(MOMENT_X, 246, str(level - 1), SIZE_NOTE, MUTED)
+        reached = f"{level} {texts.DAILY_REACHED}"
+        c.text(MOMENT_END, 246, reached, SIZE_NOTE, TEXT, anchor="rs")
 
         def fill(c: Canvas, step: int) -> None:
-            exp_bar(c, MOMENT_X, end, _BAR_Y, _FILLED[step], ACCENT, height=_BAR)
+            exp_bar(c, MOMENT_X, MOMENT_END, 208, _FILLED[step], ACCENT, height=6)
 
         return hop_once(c, star.image, star.jump, fill, motion=motion)
 
     height = len(star.deeds) * _BIG_LINE + (_LINE if star.more else 0)
-    top = (MOMENT_HEIGHT - SIZE_NAME - height) / 2 + 30
-    c = moment_card(star.name, star.character, badge, y=top - 12)
+    y = (MOMENT_HEIGHT - 40 - height) / 2 + 22
+    moment_name(c, star.name, star.character, y, badge)
+    y += 4
     size = same_size(c, [str(deed) for deed in star.deeds], MOMENT_ROOM, _SIZES)
     for i, deed in enumerate(star.deeds):
-        y = top + _BIG_LINE * (i + 0.5)
-        color = NAME if i else ACCENT
+        y += _BIG_LINE
         text = _short(c, deed, size, MOMENT_ROOM)
-        c.text(MOMENT_X, y, text, size, color, bold=True, anchor="lm")
+        c.text(MOMENT_X, y, text, size, NAME if i else ACCENT[:2], bold=True)
     if star.more:
         rest = texts.DAILY_FEATS_REST.format(count=star.more)
-        y = top + _BIG_LINE * len(star.deeds) + _LINE / 2
-        c.text(MOMENT_X, y, rest, SIZE_TITLE, TEXT, bold=True, anchor="lm")
+        c.text(MOMENT_X, y + _LINE + 2, rest, SIZE_BODY, TEXT)
     return hop_once(c, star.image, star.jump, motion=motion)
 
 
 def _reached(c: Canvas, y: float, text: str) -> None:
-    """`Lv.288 달성!`. 앞의 값만 크다."""
+    """`전투력 3억 달성`. 앞의 값만 크다."""
     word = texts.DAILY_REACHED
-    room = MOMENT_ROOM - _REACHED_GAP - c.width(word, SIZE_NAME, True)
+    room = MOMENT_ROOM - 10 - c.width(word, SIZE_NAME, True)
     size = same_size(c, [text], room, (SIZE_MOMENT, *_SIZES))
-    base = y + SIZE_MOMENT - 4
-    text = c.fit(text, size, True, int(room))
-    c.text(MOMENT_X - 2, base, text, size, ACCENT, bold=True, anchor="ls")
-    x = MOMENT_X + c.width(text, size, True) + _REACHED_GAP
-    c.text(x, base, word, SIZE_NAME, ACCENT, bold=True, anchor="ls")
+    text = c.fit(text, size, True, room)
+    c.text(MOMENT_X - 2, y, text, size, ACCENT[:2], bold=True)
+    x = MOMENT_X + c.width(text, size, True) + 10
+    c.text(x, y, word, SIZE_NAME, NAME, bold=True)
 
 
 # ── 두세 명 ─────────────────────────────────────────────────────────────────
 
 
-def _lines(c: Canvas, star: Star, room: int) -> list[tuple[str, int, RGB, int]]:
+def _lines(c: Canvas, star: Star, room: float) -> list[tuple[str, int, RGB, int]]:
     """이름표 아래의 (글, 크기, 색, 줄 높이). 첫 일만 크다."""
     lines = []
     for i, deed in enumerate(star.deeds):
-        sizes = (SIZE_TITLE,) if i else _SIZES
+        sizes = (SIZE_BODY,) if i else _SIZES
         size = same_size(c, [str(deed)], room, sizes)
         before, _, after = deed.text.partition(FRIEND)
         if deed.friend and before and c.width(str(deed), size, True) > room:
             # 한 줄에 다 들어가지 않으면 상대 이름 앞에서 줄을 바꾼다
-            lines.append((before.strip(), SIZE_TITLE, TEXT, _LINE))
+            lines.append((before.strip(), SIZE_BODY, TEXT, _LINE))
             deed = replace(deed, text=FRIEND + after)
             size = same_size(c, [str(deed)], room, sizes)
         color, height = (TEXT, _LINE) if i else (NAME, _BIG_LINE)
         lines.append((_short(c, deed, size, room), size, color, height))
     if star.more:
         rest = texts.DAILY_FEATS_REST.format(count=star.more)
-        lines.append((rest, SIZE_TITLE, TEXT, _LINE))
+        lines.append((rest, SIZE_BODY, TEXT, _LINE))
     return lines
 
 
 def _together(stars: Sequence[Star], badge: str | None, motion: bool) -> bytes:
-    centers, floor, zoom, room = _LAYOUT[len(stars)]
+    centers, zoom, room = _LAYOUT[len(stars)]
     ruler = Canvas(1, 1)
     written = [_lines(ruler, star, room) for star in stars]
+    row = name_row(ruler, [_Named(star.name, star.character) for star in stars])
     tall = max(sum(height for *_, height in lines) for lines in written)
-    base = Canvas(WIDTH, floor + _DEEDS + tall + _SPACE)
-    title_row(base, texts.DAILY_TITLE, challengers=bool(badge))
-    base.box(_PAD, floor - 1, WIDTH - _PAD, floor + 2, 1, LINE)
+    c = Canvas(WIDTH, _FLOOR + 60 + row + tall + 16, ((WIDTH / 2, 130, 420, 0.18),))
+    title_row(c, texts.DAILY_TITLE, challengers=bool(badge))
+    c.hair(PAD, WIDTH - PAD, _FLOOR, 1)
     for star, x, lines in zip(stars, centers, written, strict=True):
-        name_tag(base, x, floor + _NAMES, room, owner=star.name, name=star.character)
-        y = floor + _DEEDS
+        name_tag(c, x, _FLOOR + 42, room, owner=star.name, name=star.character)
+        y = _FLOOR + 48 + row
         for text, size, color, height in lines:
-            base.text(x, y + height / 2 - 4, text, size, color, bold=True, anchor="mm")
             y += height
+            c.text(x, y, text, size, color, bold=size > SIZE_BODY, anchor="ms")
+    people = [
+        (x, star.image, star.jump) for x, star in zip(centers, stars, strict=True)
+    ]
+    room = _FLOOR - 70
+    return hop_in_turn(c, people, _FLOOR + 1, zoom=zoom, room=room, motion=motion)
 
-    bodies = []
-    for star in stars:
-        still, jump = load_character(star.image), load_character(star.jump)
-        moves = motion and None not in (still, jump)
-        still = still or jump
-        bodies.append(
-            (still and fade_sides(still, _HALF), moves and fade_sides(jump, _HALF))
-        )
-    motion = any(jump for _, jump in bodies)
-    frames = []
-    for step in range(-1, len(_HOPS) * len(stars)) if motion else [-1]:
-        c = Canvas(WIDTH, base.image.height // 2)
-        c.image.paste(base.image)
-        turn, hop = divmod(step, len(_HOPS))
-        for i, (x, (still, jump)) in enumerate(zip(centers, bodies, strict=True)):
-            up = _HOPS[hop] if jump and i == turn else 0
-            c.character(
-                jump if up else still,
-                x,
-                floor - up,
-                zoom=zoom,
-                half=_HALF,
-                height=_TALL,
-            )
-        frames.append(c.image)
-    ms = [_FIRST_MS, *[_HOP_MS] * (len(frames) - 1)]
-    return play_once(frames, ms, motion=motion)
+
+class _Named(NamedTuple):
+    owner: str
+    name: str
 
 
 # ── 네 명부터 ───────────────────────────────────────────────────────────────
@@ -294,49 +267,46 @@ def _rows(stars: Sequence[Star], total: int, badge: str | None) -> bytes:
     """다섯 명까지 한 줄에 한 명, 여섯 명부터 두 명. 왼쪽 줄을 위에서 아래로 먼저 채운다."""
     two = len(stars) > _ONE_A_LINE
     high = (len(stars) + 1) // 2 if two else len(stars)
-    height = _CELL if two else _ROW
-    width = (WIDTH - _PAD * 2 - _GAP) / 2 if two else WIDTH - _PAD * 2
-    c = Canvas(WIDTH, _TOP + high * (height + _GAP) - _GAP + _PAD)
+    width = (WIDTH - PAD * 2 - (_COLUMNS if two else 0)) / (2 if two else 1)
+    c = Canvas(WIDTH, _TOP + high * _ROW + 16, ((WIDTH / 2, 60, 420, 0.14),))
     count = total if total > max(_LAYOUT) else 0
     title_row(c, texts.DAILY_TITLE, challengers=bool(badge), count=count)
     for i, star in enumerate(stars):
         column, row = divmod(i, high)
-        x, y = _PAD + column * (width + _GAP), _TOP + row * (height + _GAP)
-        c.box(x, y, x + width, y + height, PX["radius-md"], TILE)
-        inset = (height - _FACE) / 2
-        c.face(load_character(star.image), x + inset, y + inset, _FACE)
-        (_cell if two else _row)(c, star, x + _TEXT_X, x + width, y, height)
-    return c.png()
+        x, y = PAD + column * (width + _COLUMNS), _TOP + row * _ROW
+        if row:
+            c.hair(x, x + width, y)
+        middle = y + _ROW / 2
+        c.face(load_character(star.image), x + 28, middle, 26)
+        (_cell if two else _row)(c, star, x + _TEXT_X, x + width, middle)
+    return c.still()
 
 
-def _name(c: Canvas, star: Star, limit: float) -> str:
-    name = c.printable(star.name) or star.character
-    return c.fit(name, SIZE_NAME, True, int(limit))
+def _name(c: Canvas, star: Star, size: int, limit: float) -> str:
+    return c.fit(both_names(c, star.name, star.character)[0], size, True, limit)
 
 
-def _row(c: Canvas, star: Star, left, right, y, height) -> None:
+def _row(c: Canvas, star: Star, left: float, right: float, middle: float) -> None:
     """이름은 왼쪽, 한 일은 오른쪽 끝."""
-    right, middle = right - _SPACE, y + height / 2
-    room = right - left - _SPACE
-    kept = c.width(_name(c, star, _ROW_NAME), SIZE_NAME, True)
+    room = right - left - 16
+    kept = c.width(_name(c, star, SIZE_NAME, _ROW_NAME), SIZE_NAME, True)
     deeds = " ".join(filter(None, _joined(c, star, SIZE_TITLE, room - kept)))
-    c.text(right, middle, deeds, SIZE_TITLE, TEXT, bold=True, anchor="rm")
-    name = _name(c, star, room - c.width(deeds, SIZE_TITLE, True))
-    c.text(left, middle, name, SIZE_NAME, NAME, bold=True, anchor="lm")
+    c.text(right, middle + 8, deeds, SIZE_TITLE, TEXT, bold=True, anchor="rs")
+    name = _name(c, star, SIZE_NAME, room - c.width(deeds, SIZE_TITLE, True))
+    c.text(left, middle + 9, name, SIZE_NAME, NAME, bold=True)
 
 
-def _cell(c: Canvas, star: Star, left, right, y, height) -> None:
+def _cell(c: Canvas, star: Star, left: float, right: float, middle: float) -> None:
     """이름 아래에 한 일. 상대가 있는 일은 길어서 `외 N건` 을 이름 줄의 오른쪽 끝에 둔다."""
-    right -= _GAP
     room = right - left
     deeds = [replace(deed, text=deed.brief or deed.text) for deed in star.deeds]
     star, apart = replace(star, deeds=deeds), bool(deeds[0].friend)
     done, rest = _joined(c, star, SIZE_BODY, room, apart=apart)
     if rest and apart:
-        c.text(right, y + 26, rest, SIZE_BODY, TEXT, bold=True, anchor="rm")
-        room -= c.width(rest, SIZE_BODY, True) + _GAP
+        c.text(right, middle - 4, rest, SIZE_NOTE, TEXT, anchor="rs")
+        room -= c.width(rest, SIZE_NOTE, False) + 8
     elif rest:
         done = f"{done} {rest}"
-    name = _name(c, star, room)
-    c.text(left, y + 26, name, SIZE_NAME, NAME, bold=True, anchor="lm")
-    c.text(left, y + 56, done, SIZE_BODY, TEXT, bold=True, anchor="lm")
+    name = _name(c, star, SIZE_NOTE, room)
+    c.text(left, middle - 4, name, SIZE_NOTE, MUTED, bold=True)
+    c.text(left, middle + 22, done, SIZE_BODY, NAME, bold=True)

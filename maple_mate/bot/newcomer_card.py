@@ -8,35 +8,32 @@ from . import texts
 from .canvas import (
     ACCENT,
     NAME,
+    SIZE_BIG,
     SIZE_MOMENT,
+    SIZE_NAME,
     SIZE_TITLE,
     SIZE_VALUE,
     TEXT,
-    WIDTH,
     Canvas,
-    foot_y,
     load_character,
+    span,
 )
 from .card_parts import (
     MOMENT_CX,
-    MOMENT_HEIGHT,
     MOMENT_ROOM,
     MOMENT_X,
+    both_names,
     corner_badge,
     moment_body,
+    moment_stage,
     play_once,
     same_size,
 )
 
-# ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_NAME_Y = 146  # 별명의 가운데
-_LABEL_Y, _DETAIL_Y = _NAME_Y - 52, _NAME_Y + 58  # 그 위와 아래 글의 가운데
-_FEET = 44  # 발의 자리를 재는 좌우 폭(원본 px)
-
-_START, _STEPS = 30, 8  # 걷기 시작하는 x, 걷는 장 수
-_HOP = 24
+_START, _STEPS = 40, 8  # 걷기 시작하는 x, 걷는 장 수
+_HOP = 22
 _HOPS = (0, _HOP - 8, _HOP, _HOP - 8)
-_MS = (200, *[120] * 7, 160, 80, 90, 80, 0)
+_MS = (200, *[120] * 7, 160, 80, 90, 80, 80)
 
 
 def render_newcomer(
@@ -50,46 +47,38 @@ def render_newcomer(
     badge: str | None = None,
     motion: bool,
 ) -> bytes:
-    """name = 서버 별명, image = 멈춘 뒤의 그림. 약 1.5초의 GIF 이고, 걷거나 뛰는 그림이 없으면 마지막 장의 PNG 다."""
-    base = Canvas(WIDTH, MOMENT_HEIGHT)
+    """name = 서버 별명, image = 멈춘 뒤의 그림. 약 1.5초이고, 걷거나 뛰는 그림이 없으면 마지막 장만 보낸다."""
+    base = moment_stage(ACCENT[1], 0.08)
     if badge:
         corner_badge(base, badge)
-    character = base.printable(character)
-    name = base.printable(name) or character
-    base.text(
-        MOMENT_X,
-        _LABEL_Y,
-        texts.NEWCOMER_CARD,
-        SIZE_TITLE,
-        ACCENT,
-        bold=True,
-        anchor="lm",
-    )
-    size = same_size(base, [name], MOMENT_ROOM, (SIZE_MOMENT, SIZE_VALUE))
+    name, character = both_names(base, name, character)
+    word = texts.NEWCOMER_CARD
+    base.text(MOMENT_X, 108, word, SIZE_TITLE, ACCENT[1], bold=True)
+    sizes = (SIZE_MOMENT, SIZE_BIG, SIZE_VALUE, SIZE_NAME)
+    size = same_size(base, [name], MOMENT_ROOM, sizes)
     shown = base.fit(name, size, True, MOMENT_ROOM)
-    base.text(MOMENT_X - 2, _NAME_Y, shown, size, NAME, bold=True, anchor="lm")
+    base.text(MOMENT_X - 2, 178, shown, size, NAME, bold=True)
     detail = f"Lv.{level}"
-    if character != name:
+    if character:
         detail = f" · {detail}"
         room = MOMENT_ROOM - base.width(detail, SIZE_TITLE, False)
-        detail = base.fit(character, SIZE_TITLE, False, int(room)) + detail
-    base.text(MOMENT_X, _DETAIL_Y, detail, SIZE_TITLE, TEXT, anchor="lm")
+        detail = base.fit(character, SIZE_TITLE, False, room) + detail
+    base.text(MOMENT_X, 220, detail, SIZE_TITLE, TEXT)
 
-    def frame(body, up: int = 0, **place):
-        c = Canvas(WIDTH, MOMENT_HEIGHT)
-        c.image.paste(base.image)
+    def frame(body, up: int = 0, **place) -> Canvas:
+        c = base.copy()
         moment_body(c, body, up, **place)
-        return c.image
+        return c
 
     standing, jumping = load_character(image), load_character(jump)
     walking = [load_character(step) for step in walk]
     motion = motion and bool(walking) and None not in (standing, jumping, *walking)
     frames = []
     if motion:
-        foot = max(foot_y(step, _FEET) for step in walking)
+        reach = span(walking, 44)
         for i in range(_STEPS):
             x = _START + (MOMENT_CX - _START) * i / _STEPS
-            frames.append(frame(walking[i % len(walking)], x=x, foot=foot))
+            frames.append(frame(walking[i % len(walking)], x=x, reach=reach))
         frames += [frame(jumping if up else standing, up) for up in _HOPS]
     frames.append(frame(standing))
     return play_once(frames, _MS[-len(frames) :], motion=motion)

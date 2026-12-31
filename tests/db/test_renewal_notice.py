@@ -81,7 +81,9 @@ def test_the_first_start_is_kept_through_restarts_and_the_send(user_db, noon):
         await notice.start(_deps(sf))
         await notice.run(server, _deps(sf))
 
+    assert not bot(user_db, notice.told)
     bot(user_db, again)
+    assert bot(user_db, notice.told)  # 이때부터 업적 소식을 끈 사람도 센다
     assert fetch(user_db, _ROW) == [("sent", first)]
     assert len(server.channel.sent) == 1
 

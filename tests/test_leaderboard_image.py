@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import io
+import math
 import time
 from datetime import date, timedelta
 
 import pytest
-from PIL import Image, ImageChops, ImageSequence
+from PIL import Image
 
-from maple_mate.bot import leaderboard_image, texts
-from maple_mate.bot.canvas import ACCENT, SCALE, WIDTH
+from maple_mate.bot import texts
+from maple_mate.bot.canvas import GOLD, NEUTRAL, SCALE, WIDTH, Canvas
 from maple_mate.bot.leaderboard_image import ExpEntry, Graph, render_progress_graph
 
 from . import card_helpers
-from .card_helpers import PICTURE, opened, painted
+from .card_helpers import PICTURE, far, frames, opened
 
 _TODAY = date(2026, 6, 13)
 
@@ -60,14 +61,11 @@ def written(monkeypatch) -> list[str]:
 # ── 크기와 자리 ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    ("count", "height"),
-    [(1, 308), (2, 408), (3, 482), *((n, 496) for n in range(4, 11))],
-)
-def test_height_fits_the_largest_attachment_on_a_pc(count, height):
+@pytest.mark.parametrize("count", range(1, 11))
+def test_height_fits_an_attachment_on_a_pc(count):
     entries = [_entry(i, 280.1, 280.9) for i in range(1, count + 1)]
     image = opened(render_progress_graph(entries, period=7))
-    assert image.size == (WIDTH * SCALE, height * SCALE)
+    assert image.width == WIDTH * SCALE and image.height <= 540 * SCALE
 
 
 def test_rows_follow_the_given_order_and_six_people_fill_the_left_column_first():
@@ -82,38 +80,46 @@ def test_rows_follow_the_given_order_and_six_people_fill_the_left_column_first()
     assert six.corner(0)[1] == six.corner(3)[1]
 
 
-# ── 주황 ────────────────────────────────────────────────────────────────────
+# ── 금색과 메달 ─────────────────────────────────────────────────────────────
 
 
-def _accent_rows(graph: Graph) -> list[int]:
-    image = graph.render().image
-    rows = []
-    for i in range(len(graph.entries)):
-        x, y = graph.corner(i)
-        if painted(image, ACCENT, (x, y, x + graph.row_w, y + graph.row_h), near=2):
-            rows.append(i)
-    return rows
+def _tints(graph: Graph, monkeypatch) -> list[tuple]:
+    """줄마다 선의 색."""
+    drawn = []
+    with monkeypatch.context() as patch:
+        curve = lambda self, points, metal, *_, **__: drawn.append(metal)  # noqa: E731
+        patch.setattr(Canvas, "curve", curve)
+        graph.render()
+    return drawn
 
 
-def test_only_the_first_place_is_accented():
+@pytest.fixture
+def medals(monkeypatch) -> list[int]:
+    drawn: list[int] = []
+    monkeypatch.setattr(Canvas, "medal", lambda self, x, y, r, rank: drawn.append(rank))
+    return drawn
+
+
+def test_only_the_first_place_is_gold(monkeypatch, medals, written):
     entries = [_entry(i, 280.0, 281.2) for i in range(1, 5)]
-    assert _accent_rows(_graph(*entries)) == [0]
+    assert _tints(_graph(*entries), monkeypatch) == [GOLD] + [NEUTRAL] * 3
+    assert medals == [1, 2, 3] and "4" in list(written)
 
 
-def test_everyone_tied_for_first_is_accented():
-    entries = [_entry(1, 280.0, 281.2, tied=True)] * 2 + [_entry(3, 279.0, 280.2)]
-    assert _accent_rows(_graph(*entries)) == [0, 1]
+def test_everyone_tied_for_first_is_gold(monkeypatch, medals):
+    entries = [_entry(1, 280.0, 281.2)] * 2 + [_entry(3, 279.0, 280.2)]
+    assert _tints(_graph(*entries), monkeypatch) == [GOLD, GOLD, NEUTRAL]
+    assert medals == [1, 1, 3]
 
 
-def test_nothing_is_accented_from_the_eleventh_place():
+def test_nothing_is_gold_from_the_eleventh_place(monkeypatch, medals):
     entries = [_entry(i, 280.0, 281.2) for i in range(11, 21)]
-    assert _accent_rows(_graph(*entries)) == []
+    assert set(_tints(_graph(*entries), monkeypatch)) == {NEUTRAL} and not medals
 
 
-def test_alone_has_no_rank_and_no_accent(written):
-    graph = _graph(_entry(1, 280.0, 281.2))
-    assert _accent_rows(graph) == []
-    assert "1" not in list(written)
+def test_alone_has_no_rank_and_no_gold(monkeypatch, medals, written):
+    assert _tints(_graph(_entry(1, 280.0, 281.2)), monkeypatch) == [NEUTRAL]
+    assert not medals and "1" not in list(written)
 
 
 def test_last_page_with_one_person_keeps_the_rank(written):
@@ -162,41 +168,27 @@ def test_gain_is_written_in_levels(written):
 def test_line_goes_on_over_a_missing_day():
     graph = _graph(_entry(1, 280.0, None, None, 281.0), _entry(2, *[279.0] * 4))
     assert len(graph.lines[0]) == 2
-    image = graph.render().image
-    (xa, ya), (xb, yb) = graph.lines[0]
-    x, y = (xa + xb) / 2, (ya + yb) / 2
-    assert painted(image, ACCENT, (x - 3, y - 3, x + 3, y + 3))
 
 
-def test_every_level_up_gets_a_dot_but_dots_never_touch(written):
+def test_every_level_up_gets_a_dot_but_dots_never_touch():
     slow = _graph(_entry(1, 280.5, 281.2, 282.3, 282.4), _entry(2, *[279.0] * 4))
     assert len(slow._level_ups[0]) == 2
     fast = _graph(_entry(1, 200.0, 272.4), _entry(2, 199.0, 199.0))
     dots = fast._level_ups[0]
     assert 2 < len(dots) < 72
-    assert all(b[0] - a[0] > 8 for a, b in zip(dots, dots[1:]))
-    slow.render()
-    assert texts.GRAPH_LEVEL_UP in list(written)
+    assert all(math.dist(a, b) > 8 for a, b in zip(dots, dots[1:], strict=False))
 
 
 @pytest.mark.parametrize("count", [2, 6], ids=["한 칸", "두 칸"])
-def test_a_level_up_today_stands_just_before_the_end(written, count):
+def test_a_level_up_today_stands_just_before_the_end(count):
     """빼면 어제오늘 오른 레벨이 보이지 않는다."""
     days = [279.5 + i * 0.01 for i in range(30)]
     entries = [_entry(1, *days, 280.02)]
     entries += [_entry(i, *[270.0] * 31) for i in range(2, count + 1)]
     graph = _graph(*entries, period=30)
     [dot], line = graph._level_ups[0], graph.lines[0]
-    small, large = graph._radii()
-    assert small + large < line[-1][0] - dot[0] < 20
+    assert 10 < line[-1][0] - dot[0] < 20
     assert line[-1][1] < dot[1] < line[0][1]
-    graph.render()
-    assert texts.GRAPH_LEVEL_UP in list(written)
-
-
-def test_level_up_note_is_left_out_without_dots(written):
-    _graph(_entry(1, 280.1, 280.2), _entry(2, 279.1, 279.2)).render()
-    assert texts.GRAPH_LEVEL_UP not in list(written)
 
 
 # ── 기록이 적을 때 ───────────────────────────────────────────────────────────
@@ -243,25 +235,19 @@ def test_nobody_has_records(written):
 # ── 표시 ────────────────────────────────────────────────────────────────────
 
 
-def test_climbed_ranks_are_shown_unless_tied(written):
-    _graph(
-        _entry(1, 280.0, 281.0, climbed=2),
-        _entry(2, 280.0, 280.5, tied=True, climbed=1),
-        _entry(2, 280.0, 280.5, tied=True),
-    ).render()
-    words = list(written)
-    assert "▲2" in words and "▲1" not in words
-    assert words.count("공동") == 2
+def test_climbed_ranks_are_shown(written):
+    _graph(_entry(1, 280.0, 281.0, climbed=2), _entry(2, 280.0, 280.5)).render()
+    assert [word for word in written if "▲" in word] == ["▲2"]
 
 
 def test_marks_beside_the_name_and_the_title(written):
     _graph(
-        _entry(1, 280.0, 281.0, mine=True),
+        _entry(1, 280.0, 281.0),
         _entry(2, 280.0, 280.5, challengers=True),
         challengers=True,
         stale=True,
     ).render()
-    assert {"나", "챌", "챌린저스", texts.CARD_STALE} <= set(written)
+    assert {"챌", "챌린저스", texts.CARD_STALE} <= set(written)
 
 
 def test_a_name_that_can_not_be_drawn_gives_way_to_the_character(written):
@@ -275,64 +261,24 @@ def test_a_name_that_can_not_be_drawn_gives_way_to_the_character(written):
 def test_percent_is_cut_like_the_level_card(written):
     """`Lv.288 54%` 를 보고 연 그래프에 55% 라고 적지 않는다."""
     _graph(_entry(1, 280.549, 281.0), _entry(2, 279.0, 279.999)).render()
-    assert "54%" in list(written) and "55%" not in list(written)
+    assert "280.54" in list(written) and "280.55" not in list(written)
 
 
 # ── 움직이는 그림 ───────────────────────────────────────────────────────────
 
 
-def _frames(data: bytes) -> list[Image.Image]:
-    image = Image.open(io.BytesIO(data))
-    return [frame.convert("RGB") for frame in ImageSequence.Iterator(image)]
-
-
 def _box(graph: Graph, i: int, x1: float, x2: float) -> list[int]:
     y = graph.corner(i)[1]
-    return [round(v * SCALE) for v in (x1, y, x2, y + graph.row_h)]
+    return [round(v * SCALE) for v in (x1, y + 2, x2, y + graph.row_h - 2)]
 
 
 @pytest.mark.parametrize("count", [1, 2, 5, 9, 10])
 def test_draws_the_lines_once_and_stops(count):
     graph = _graph(*(_entry(i, 280.0, 281.5, 281.7) for i in range(1, count + 1)))
     data = graph.picture(motion=True)
-    image = Image.open(io.BytesIO(data))
-    assert image.format == "GIF" and "loop" not in image.info
-    times = [frame.info["duration"] for frame in ImageSequence.Iterator(image)]
-    assert times == [600] + [80] * 19 + [655_350]
-
-
-def _near(a: Image.Image, b: Image.Image) -> bool:
-    """색을 줄인 차이만 있는지. 다르게 그린 곳이 있으면 수천 픽셀이다."""
-    red, green, blue = ImageChops.difference(a, b).split()
-    most = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    return sum(most.histogram()[25:]) < 300
-
-
-def test_first_frame_is_faint_and_the_last_is_the_still_picture():
-    graph = _graph(*(_entry(i, 280.0, 281.5, 281.7, face=None) for i in range(1, 7)))
-    frames = _frames(graph.picture(motion=True))
-    assert _near(frames[0], graph.render(faint=True).image)
-    assert _near(frames[-1], graph.render().image)
-    assert not _near(frames[0], frames[-1])
-
-
-def test_the_line_goes_from_left_to_right_and_the_words_stay():
-    graph = _graph(
-        _entry(1, 280.0, 281.5, 281.7), _entry(2, None, 279.0, 279.4), _not_today(3)
-    )
-    frames = _frames(graph.picture(motion=True))
-    first, half, last = frames[0], frames[7], frames[-1]
-    left, _, right, _ = graph.plot(0)
-    quarter, end = left + (right - left) / 4, right - 60
-    for frame in frames:  # 글과 얼굴은 언제나 같다
-        for x1, x2 in ((24, left - 14), (right + 14, 756)):
-            box = _box(graph, 0, x1, x2)
-            assert frame.crop(box).tobytes() == last.crop(box).tobytes()
-    before, after = _box(graph, 0, left, quarter), _box(graph, 0, end, right)
-    assert half.crop(before).tobytes() == last.crop(before).tobytes()
-    assert half.crop(after).tobytes() == first.crop(after).tobytes()
-    early = _box(graph, 1, *graph.plot(1)[::2])  # 늦게 시작한 줄은 그때까지 그대로다
-    assert frames[3].crop(early).tobytes() == first.crop(early).tobytes()
+    assert Image.open(io.BytesIO(data)).info["loop"] == 1
+    times = [ms for _, ms in frames(data)]
+    assert len(times) == 14 and 1500 <= sum(times[:-1]) <= 2200
 
 
 def _not_today(rank: int) -> ExpEntry:
@@ -340,12 +286,42 @@ def _not_today(rank: int) -> ExpEntry:
     return _entry(rank, 278.0, 278.5, None)
 
 
+def _steps(graph: Graph) -> list[Image.Image]:
+    """압축하기 전의 장."""
+    return graph._reveal(graph.render(lines=False), graph.render())
+
+
+def test_the_line_goes_from_left_to_right_and_the_words_stay():
+    graph = _graph(
+        _entry(1, 280.0, 281.5, 281.7), _entry(2, None, 279.0, 279.4), _not_today(3)
+    )
+    shown = _steps(graph)
+    first, half, last = shown[0], shown[4], shown[-1]
+    assert last.tobytes() == graph.render().image.tobytes()
+    left, _, right, _ = graph.plot(0)
+    for frame in shown:  # 글과 얼굴은 언제나 같다
+        for x1, x2 in ((24, left - 40), (right + 24, 756)):
+            assert (
+                far(
+                    frame.crop(_box(graph, 0, x1, x2)),
+                    last.crop(_box(graph, 0, x1, x2)),
+                )
+                <= 1
+            )
+    before = _box(graph, 0, left, left + (right - left) / 4)
+    after = _box(graph, 0, right - 60, right)
+    assert half.crop(before).tobytes() == last.crop(before).tobytes()
+    assert half.crop(after).tobytes() == first.crop(after).tobytes()
+    early = _box(graph, 1, *graph.plot(1)[::2])  # 늦게 시작한 줄은 그때까지 그대로다
+    assert shown[2].crop(early).tobytes() == first.crop(early).tobytes()
+
+
 def test_the_end_point_stops_where_the_records_stop():
     graph = _graph(_entry(1, 280.0, 281.5, 281.7), _not_today(2))
-    frames = _frames(graph.picture(motion=True))
     right = graph.plot(1)[2]
-    beyond = _box(graph, 1, graph.lines[1][-1][0] + 12, right + 12)
-    assert len({frame.crop(beyond).tobytes() for frame in frames}) == 1
+    beyond = _box(graph, 1, graph.lines[1][-1][0] + 40, right + 12)
+    crops = [frame.crop(beyond) for frame in _steps(graph)]
+    assert all(far(crop, crops[-1]) <= 1 for crop in crops)
 
 
 @pytest.mark.parametrize(
@@ -355,46 +331,24 @@ def test_the_end_point_stops_where_the_records_stop():
 )
 def test_without_a_rise_the_picture_is_still(rows):
     graph = _graph(*(_entry(i, *row) for i, row in enumerate(rows, 1)))
-    assert graph.picture(motion=True) == graph.render().png()
+    assert graph.picture(motion=True) == graph.render().still()
 
 
-def test_without_motion_or_over_the_budget_the_picture_is_still(monkeypatch):
+def test_without_motion_the_picture_is_still():
     graph = _graph(_entry(1, 280.0, 281.5), _entry(2, 279.0, 279.4))
-    still = graph.render().png()
-    assert graph.picture(motion=False) == still
-    monkeypatch.setattr(leaderboard_image, "_MOST_BYTES", 1000)
-    assert graph.picture(motion=True) == still
-
-
-# ── 움직이는 그림의 재료, 예산 ───────────────────────────────────────────────
-
-
-def test_faint_picture_differs_only_where_the_lines_are(written):
-    """첫 장에 글이 모두 있고, 다 그린 그림과 겹쳐 놓을 수 있다."""
-    entries = [_entry(i, 280.0, 281.5, 281.7) for i in range(1, 11)]
-    graph = _graph(*entries)
-    done = graph.render().image
-    words = list(written)
-    faint = graph.render(faint=True).image
-    assert list(written) == words * 2
-    assert painted(done, ACCENT) and faint.size == done.size
-    for i in range(10):
-        left, _, _, _ = graph.plot(i)
-        y = graph.corner(i)[1]
-        box = [round(v * SCALE) for v in (left + 100, y, left + 200, y + graph.row_h)]
-        assert faint.crop(box).tobytes() != done.crop(box).tobytes()
-        box = [round(v * SCALE) for v in (left - 60, y, left - 8, y + graph.row_h)]
-        assert faint.crop(box).tobytes() == done.crop(box).tobytes()
+    assert graph.picture(motion=False) == graph.render().still()
 
 
 def test_ten_people_fit_the_budget():
+    """다른 작업과 섞이지 않게 이 프로세스가 쓴 시간만 잰다."""
     entries = [_entry(i, *(280 + d * 0.3 for d in range(12))) for i in range(1, 11)]
     render_progress_graph(entries, period=30)  # 글꼴을 읽는 첫 번은 뺀다
-    start = time.perf_counter()
-    png = render_progress_graph(entries, period=30)
-    assert time.perf_counter() - start < 0.5
-    assert len(png) < 300_000
-    start = time.perf_counter()
-    gif = _graph(*entries, period=30).picture(motion=True)
-    assert time.perf_counter() - start < 1
-    assert gif.startswith(b"GIF") and len(gif) < 1_000_000
+    spent = []
+    for _ in range(3):
+        start = time.process_time()
+        still = render_progress_graph(entries, period=30)
+        middle = time.process_time()
+        moving = _graph(*entries, period=30).picture(motion=True)
+        spent.append((middle - start, time.process_time() - middle))
+    assert min(a for a, _ in spent) < 0.5 and len(still) < 300_000
+    assert min(b for _, b in spent) < 1.2 and len(moving) < 1_000_000

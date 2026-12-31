@@ -27,6 +27,7 @@ from maple_mate.scheduler.category_filter import (
 from maple_mate.scheduler.service import Subscription
 
 from . import card_helpers
+from .card_helpers import tinted
 from .test_scheduler_fetch import Nexon, error
 from .test_scheduler_open import APP_ID, ME, Press
 
@@ -199,10 +200,10 @@ def _words(mine) -> list[str]:
     return [word for word, *_ in mine.words]
 
 
-def _picture(message: dict) -> tuple[str, str]:
-    """(첨부의 이름, 그림의 종류)."""
+def _picture(message: dict) -> tuple[str, int]:
+    """(첨부의 이름, 그림의 장 수). 한 장이면 움직이지 않는다."""
     [card] = message.get("attachments") or [message["file"]]
-    return card.filename, Image.open(io.BytesIO(card.fp.read())).format
+    return card.filename, Image.open(io.BytesIO(card.fp.read())).n_frames
 
 
 def _changed(clicked: Press) -> dict:
@@ -220,14 +221,14 @@ def _states(mine) -> int:
 
 async def test_home_is_one_card_with_every_character(mine, press):
     screen = _changed(await press())
-    assert _picture(screen) == ("scheduler.png", "PNG")
+    assert _picture(screen) == ("scheduler.webp", 1)
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개"} <= set(words)
     names = [word for word in words if word in {"핑크빈", "별사탕", "초록달팽이"}]
     assert names == ["핑크빈", "별사탕", "초록달팽이"]  # 저장된 순서와 다르다
-    assert {"3개 남음", "주간·월간 5개", "다 끝낸 캐릭터 1"} <= set(words)
+    assert {"3개", "주간·월간 5개", "다 끝냄"} <= set(words)
     # 적을 것이 기준 시각뿐이면 임베드 없이 작은 글 한 줄이다
-    assert screen["content"] == "-# 21:00 기준 · NEXON Open API"
+    assert screen["content"] == "-# 2026-12-28 21:00 기준 · NEXON Open API"
     assert screen["embed"] is None
     menu, buttons = _items(screen)
     assert menu == [
@@ -262,17 +263,19 @@ async def test_faces_cheer_when_everything_is_done(mine, press):
 async def test_all_done(mine, press):
     mine.characters = [("snail", "초록달팽이")]
     screen = _changed(await press())
-    assert [w for w, *_, color in mine.words if color == ACCENT] == ["다 끝냈어요"]
-    assert _picture(screen) == ("scheduler.gif", "GIF")
+    assert {w for w, *_, color in mine.words if tinted(color, ACCENT)} == {
+        "다 끝냈어요"
+    }
+    assert _picture(screen) == ("scheduler.webp", 9)
     assert _items(screen) == (None, [REFRESH, SETTINGS])  # 고를 것이 없다
     [face] = [url for kind, url in mine.nexon.calls if kind == "image"]
     assert "action=A00" in face and "emotion=E09" in face
 
 
 async def test_no_motion_when_it_is_turned_off(mine, press):
-    """`CARD_MOTION=0` 이면 마지막 장의 PNG 다."""
+    """`CARD_MOTION=0` 이면 마지막 장이다."""
     mine.characters, mine.motion = [("snail", "초록달팽이")], False
-    assert _picture(_changed(await press())) == ("scheduler.png", "PNG")
+    assert _picture(_changed(await press())) == ("scheduler.webp", 1)
 
 
 async def test_everyone_finished(mine, press):
@@ -280,7 +283,7 @@ async def test_everyone_finished(mine, press):
     screen = _changed(await press())
     names = {name for _, name in mine.characters}
     assert {"다 끝냈어요", "12월 28일 월요일 · 완료 15개", *names} <= set(_words(mine))
-    assert _picture(screen) == ("scheduler.gif", "GIF")
+    assert _picture(screen) == ("scheduler.webp", 13)
     assert _items(screen) == (None, [REFRESH, SETTINGS])
 
 
@@ -334,7 +337,7 @@ async def test_a_wednesday_counts_the_weekly_bosses(mine, press):
     """자정이 지나 목요일이 되면 받아 둔 값을 쓰지 않고 새 날짜로 센다."""
     mine.at = WEDNESDAY.replace(hour=23, minute=59, second=59)
     await press()
-    assert {"11개 남음", "주간·월간 3개", "6개 남음"} <= set(_words(mine))
+    assert {"11개 남음", "주간·월간 3개", "6개"} <= set(_words(mine))
     mine.at = MONDAY.replace(day=31, hour=0)
     await press()
     assert _states(mine) == 6
@@ -391,7 +394,7 @@ async def test_hidden_buckets_are_not_counted(mine, press):
     mine.subscription = Subscription(ME, 21, frozenset({BUCKET_GUILD}))
     screen = _changed(await press())
     words = _words(mine)
-    assert words.count("2개 남음") == 2  # 합계와 핑크빈
+    assert "2개 남음" in words and "2개" in words  # 합계와 핑크빈
     assert "별사탕" not in words
     assert not any("주간·월간" in word for word in words)
     assert screen["embed"].description == "길드 숨김"
@@ -547,11 +550,11 @@ async def test_a_day_that_changes_while_asking(mine, press):
     mine.nexon.scheduler_character_state = slow
     screen = _changed(await press())
     assert {"11개 남음", "주간·월간 3개"} <= set(_words(mine))  # 수요일의 수
-    assert screen["content"].startswith("-# 2026-12-30 기준")
+    assert screen["content"].startswith("-# 2026-12-30 23:59 기준")
     screen = _changed(await press("mm:sch:char", value="bean"))
     assert _states(mine) == 6  # 10초가 안 지났어도 새 날의 값을 받는다
     assert "3개 남음" in _words(mine)
-    assert screen["content"].startswith("-# 00:00 기준")
+    assert screen["content"].startswith("-# 2026-12-31 00:00 기준")
 
 
 # ── 오지 않는 알림 (#283) ───────────────────────────────────────────────────

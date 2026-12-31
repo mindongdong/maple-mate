@@ -11,7 +11,8 @@ from maple_mate.character.service import (
     fetch_combat_power_on,
     fetch_weekly_max_power,
     format_eok,
-    format_power_gap,
+    format_power_behind,
+    format_power_lead,
 )
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 
@@ -35,17 +36,21 @@ def test_extract_combat_power_missing_returns_none():
 
 
 @pytest.mark.parametrize(
-    ("ahead", "behind", "gap"),
+    ("ahead", "behind", "lead", "short"),
     [
-        (482_100_000, 410_500_000, "7160만 차"),
-        (482_100_000, 410_509_999, "7160만 차"),  # 카드에 적힌 두 수를 뺀 값이다
-        (482_100_000, 324_000_000, "1억 5810만 차"),
-        (410_509_999, 410_500_000, "9999 차"),
-        (410_500_000, 410_500_000, "동률"),
+        (482_100_000, 410_500_000, "+7160만", "−7160만"),
+        # 카드에 적힌 두 수를 뺀 값이다
+        (482_100_000, 410_509_999, "+7160만", "−7160만"),
+        (482_100_000, 324_000_000, "+1억 5810만", "−1.6억"),
+        (524_000_000, 324_000_000, "+2억", "−2억"),
+        (410_509_999, 410_500_000, "+9999", "−9999"),
+        (410_500_000, 410_500_000, "동률", "동률"),
     ],
 )
-def test_format_power_gap(ahead, behind, gap):
-    assert format_power_gap(ahead, behind) == gap
+def test_power_gaps(ahead, behind, lead, short):
+    """둘이면 앞선 만큼을 다 적고, 단상에는 1억부터 한 자리로 짧게 적는다."""
+    assert format_power_lead(ahead, behind) == lead
+    assert format_power_behind(ahead, behind) == short
 
 
 def test_format_eok():

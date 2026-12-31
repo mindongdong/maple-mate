@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import replace
 from datetime import timedelta
 
@@ -10,7 +11,7 @@ import discord
 import pytest
 
 from maple_mate.bot import texts
-from maple_mate.bot.canvas import MUTED, SIZE_BODY, SIZE_HERO, SIZE_NAME, SIZE_TITLE
+from maple_mate.bot.canvas import MUTED, SIZE_NAME, SIZE_TITLE, SIZE_VALUE
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.item_brag_card import render_brag
 from maple_mate.bot.item_compare_card import Gear, Wearer
@@ -260,15 +261,17 @@ async def test_the_card_goes_to_the_channel_and_i_am_told(town, cards):
     [post] = _posts(click)
     title, end = post["content"].split("\n")
     assert title == "**별명2 님이 모자를 자랑해요**"
-    assert end.startswith("-# <t:") and end.endswith("NEXON Open API")
+    assert re.match(r"-# \d{4}년 .+ \d+:\d\d 기준 · ", end) and end.endswith(
+        "NEXON Open API"
+    )
     assert "embed" not in post
-    assert [file.filename for file in post["files"]] == ["brag.png"]
+    assert [file.filename for file in post["files"]] == ["brag.webp"]
     [button] = post["view"].children
     assert (button.label, button.custom_id) == ("내 것과 비교", _news(feat="b"))
     assert button.style is discord.ButtonStyle.primary
     assert _said(click) == texts.BRAG_POSTED and not click.result["view"].children
     [(person, challengers)] = cards
-    assert (person.owner, person.mine, challengers) == ("별명2", False, False)
+    assert (person.owner, challengers) == ("별명2", False)
     assert (person.gear.name, person.gear.star) == (HAT, 22)
     assert person.image and person.gear.icon
     assert town.counted == {"brag": 1}
@@ -278,8 +281,8 @@ async def test_nothing_else_of_mine_is_on_the_card(town, monkeypatch):
     """미리 적은 것(별명, 캐릭터, 장비)뿐이다. `(나)` 도 남의 이름도 없다."""
     drawn = drawn_texts(monkeypatch)
     [post] = _posts(await _press(town, 2))
-    assert opened(post["files"][0].fp.read()).size == (1560, 552)
-    words = {"별명2", HAT, "22성", "잠재", "에디셔널", "레전드리", "-"}
+    assert opened(post["files"][0].fp.read()).size == (1560, 640)
+    words = {"별명2", HAT, "★ 22", "에디셔널", "레전드리", "-"}
     assert {word for word, *_ in drawn} == words
 
 
@@ -500,9 +503,9 @@ async def test_a_friend_sees_theirs_beside_mine(town, cards, rows):
     assert click.steps == ["send", "edit"] and click.log[0][1]["ephemeral"] is True
     [(slot, people)] = rows
     assert slot == "모자"
-    assert [(p.owner, p.mine, p.gear.star) for p in people] == [
-        ("별명2", False, 22),
-        ("별명3", True, 17),
+    assert [(p.owner, p.gear.star) for p in people] == [
+        ("별명2", 22),
+        ("별명3", 17),
     ]
     assert _said(click) == "별명2 님이 자랑한 모자예요"
     # 받은 값으로 만든 카드라 소식처럼 장비를 새로 받지 않는다. 얼굴의 주소는 이미 있다
@@ -604,29 +607,25 @@ def _card(
     """그린 글 → (크기, 색). 높이도 본다."""
     drawn = drawn_texts(monkeypatch)
     card = render_brag(Wearer("돌의정령", owner, None, gear), **marks)
-    assert opened(card).size == (1560, 552) and len(card) <= 300_000
+    assert opened(card).size == (1560, 640) and len(card) <= 300_000
     return {word: (size, color) for word, _, _, size, color in drawn}
 
 
 def test_the_card_has_the_whole_name_and_three_lines(monkeypatch):
     written = _card(monkeypatch)
     assert written["지우"][0] == SIZE_NAME
-    assert written["아케인셰이드 투핸드소드"][0] == SIZE_TITLE  # 줄 화면에서는 줄인다
-    assert written["보뎀58% 공42%"][0] == SIZE_HERO
-    assert {"22성", "레전드리", "유니크", "1추 보뎀20% · 주흔15%"} <= written.keys()
-    assert min(size for size, _ in written.values()) >= SIZE_BODY
+    assert written["아케인셰이드 투핸드소드"][0] == SIZE_TITLE
+    assert written["보뎀58%"][0] == written["공42%"][0] == SIZE_VALUE
+    assert {"★ 22", "레전드리", "유니크", "1추 보뎀20% · 주흔15%"} <= written.keys()
 
 
-def test_each_grade_has_its_name_above(monkeypatch):
-    """등급 둘이 무엇인지 글로 가른다(#354)."""
+def test_the_second_grade_says_it_is_additional(monkeypatch):
+    """나란한 두 등급 가운데 어느 쪽이 에디셔널인지 글로 가른다(#354)."""
     boxes = text_boxes(monkeypatch)
     written = _card(monkeypatch, replace(BEST, additional="레전드리"))
-    assert written["잠재"] == written["에디셔널"] == (SIZE_BODY, MUTED)
-    at = [(word, box) for word, box, _ in boxes]
-    names = [box for word, box in at if word in ("잠재", "에디셔널")]
-    grades = [box for word, box in at if word == "레전드리"]
-    for name, grade in zip(names, grades, strict=True):
-        assert name[0] == pytest.approx(grade[0], abs=4) and name[3] < grade[1]
+    assert written["에디셔널"][1] == MUTED
+    at = [(box[0], word) for word, box, _ in boxes if word in ("에디셔널", "레전드리")]
+    assert [word for _, word in sorted(at)] == ["레전드리", "에디셔널", "레전드리"]
 
 
 def test_a_special_ring_and_a_medal(monkeypatch):
@@ -644,12 +643,12 @@ def test_a_name_that_can_not_be_drawn_is_the_character(monkeypatch):
     assert "돌의정령" in _card(monkeypatch, owner="🎀🎀")
 
 
-def test_a_long_name_stops_before_the_badge(monkeypatch):
+def test_a_long_name_is_under_the_badge(monkeypatch):
     boxes = text_boxes(monkeypatch)
     _card(monkeypatch, owner="W" * 32, challengers=True)
     [name] = [box for word, box, _ in boxes if word.startswith("WW")]
     [badge] = [box for word, box, _ in boxes if word == "챌린저스"]
-    assert name[2] < badge[0]
+    assert badge[3] < name[1]
 
 
 async def test_it_comes_within_the_budget(town):

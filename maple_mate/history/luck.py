@@ -39,6 +39,7 @@ MIN_TRIES = 5
 class Summary(NamedTuple):
     top: int  # 화면에 적는 `상위 N%`. 0 은 `1% 미만`, 100 은 `99% 초과`
     tries: int  # 운을 낸 시도 수. 10성 이상이고 장비 레벨을 아는 것만 센다
+    wins: int  # 그 가운데 별이 오른 수
 
 
 async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary | None:
@@ -66,7 +67,7 @@ async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary
         )
     if luck.luck_score is None:
         return None
-    return Summary(top_percent(luck.luck_score), luck.matched_count)
+    return Summary(top_percent(luck.luck_score), luck.matched_count, luck.success_count)
 
 
 def top_percent(score: float) -> int:

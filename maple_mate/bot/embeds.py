@@ -1,7 +1,7 @@
 """출력 헬퍼 (빌드 단위 #6, design §7).
 
 - 임베드 통일(`make_embed`)
-- 데이터 기준 시점 푸터(`format_footer`) — 지난날짜=YYYY-MM-DD 기준 / 오늘(KST)=HH:MM 기준
+- 데이터 기준 시점 푸터(`format_footer`) — 지난날짜=YYYY-MM-DD 기준 HH:MM 기준
 - defer 헬퍼(`defer`)
 
 `format_footer` 는 순수함수라 단위테스트 대상. 나머지는 discord.py 래핑.
@@ -46,21 +46,24 @@ def append_source(footer: str | None) -> str:
 
 
 def format_footer(reference: date | datetime, now: datetime) -> str:
-    """데이터 기준 시점 푸터 문자열.
+    """데이터 기준 시점 푸터 문자열. 날짜와 시각을 늘 함께 적는다.
 
-    - reference 가 (KST) 오늘이면 'HH:MM 기준' (datetime 이면 그 시각, date 면 now 의 시각).
-    - 그 외(지난 날짜)면 'YYYY-MM-DD 기준' (어느 날짜 스냅샷인지 명시 — 유니온 등 D-1 명시 조회).
+    reference 가 date 면 오늘은 now 의 시각을 쓰고, 지난 날짜는 시각을 몰라 날짜만 적는다
+    (어느 날짜 스냅샷인지 명시 — 유니온 등 D-1 명시 조회).
     """
-    now_kst = now.astimezone(KST)
-    if isinstance(reference, datetime):
-        ref_kst = reference.astimezone(KST)
-        if ref_kst.date() == now_kst.date():
-            return f"{ref_kst:%H:%M} 기준"
-        return f"{ref_kst.date().isoformat()} 기준"
-    # date
-    if reference == now_kst.date():
-        return f"{now_kst:%H:%M} 기준"
-    return f"{reference.isoformat()} 기준"
+    if not isinstance(reference, datetime):
+        now = now.astimezone(KST)
+        if reference != now.date():
+            return f"{reference.isoformat()} 기준"
+        reference = now
+    return f"{reference.astimezone(KST):%Y-%m-%d %H:%M} 기준"
+
+
+def format_moment(at: datetime) -> str:
+    """소식의 시각. 디스코드의 표기를 따른다: `2026년 12월 31일 오후 8:05`."""
+    at = at.astimezone(KST)
+    half = "오전" if at.hour < 12 else "오후"
+    return f"{at.year}년 {at.month}월 {at.day}일 {half} {at.hour % 12 or 12}:{at:%M}"
 
 
 def make_embed(

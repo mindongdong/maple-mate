@@ -99,9 +99,8 @@ async def show(ctx: Context, values: list[str]) -> Notice | None:
 async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> None:
     """소식과 같은 모양의 글. 디스코드의 답이라 봇 권한이 더 필요하지 않다."""
     worn, name = loaded.values[me], item.SLOTS[slot]
-    public = replace(ctx, public=True)  # `(나)` 를 적지 않는다
     face, person = await asyncio.gather(
-        _cheering(ctx, me), item.wearer(public, me, worn, slot)
+        _cheering(ctx, me), item.wearer(ctx, me, worn, slot)
     )
     picture = await asyncio.to_thread(
         render_brag,
@@ -111,7 +110,12 @@ async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> Non
     title = texts.BRAG.format(
         who=item.who([me.owner]), part=with_object(item.part(name))
     )
-    message = Message(title, as_of=loaded.as_of, files=(("brag.png", picture),))
+    message = Message(
+        title,
+        as_of=loaded.as_of,
+        mark=texts.NEWS_AS_OF,
+        files=(("brag.webp", picture),),
+    )
     view = discord.ui.View()
     gear_id = ids.gear_id(
         ctx.world, me.discord_user_id, "b", me.ocid, worn.slots[name].item_name

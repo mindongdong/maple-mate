@@ -27,7 +27,7 @@ from ..bot.achievement_card import (
 )
 from ..bot.canvas import Canvas, load_character
 from ..bot.daily_card import FRIEND, MAX_STARS, Deed, Star, render_daily
-from ..bot.embeds import append_source, format_footer, make_embed
+from ..bot.embeds import append_source, format_moment, make_embed
 from ..bot.enhance_card import (
     EnhanceStar,
     render_destroy,
@@ -35,7 +35,7 @@ from ..bot.enhance_card import (
     render_success,
 )
 from ..bot.level_card import Racer
-from ..bot.names import safe_name
+from ..bot.names import safe_name, with_is
 from ..bot.news_card import Passing, render_gap, render_overtake
 from ..character.motion import pose_image, walk_frames
 from ..character.service import format_eok
@@ -51,7 +51,6 @@ from .service import Current
 
 log = logging.getLogger(__name__)
 
-MAX_EVENTS = 5  # 한 메시지에 담는 소식 수. 넘치면 '외 N건'
 _MAX_DAILY_NAMES = 5  # 일일 소식의 글에 적는 사람 수. 넘치면 '외 N명'
 _MAX_TOLD = 3  # 그 밑에 업적과 역전을 적는 줄 수. 넘치면 마지막 줄은 '모두 N명'
 _MAX_FEATS = 3  # 일일 소식에서 한 사람에 적는 일. 넘치면 '외 N건'
@@ -69,14 +68,9 @@ _POSES: dict[Kind, tuple[tuple[str, str], tuple[str, str]]] = {
     Kind.WIDEN: (("A02.1", "E01"), ("A07", "E03")),
 }
 
-_LABELS = {
-    Kind.OVERTAKE: "역전",
-    Kind.RECLAIM: "다시 역전",
-    Kind.APPROACH: "추격",
-    Kind.WIDEN: "벌리기",
-}
 _HEADLINES = {
     Kind.OVERTAKE: texts.NEWS_OVERTAKE,
+    Kind.RECLAIM: texts.NEWS_RECLAIM,
     Kind.APPROACH: texts.NEWS_APPROACH,
     Kind.WIDEN: texts.NEWS_WIDEN,
 }
@@ -97,11 +91,6 @@ _ENHANCE_CHEERS = {
     FeatKind.LEGEND: texts.NEWS_LEGEND_CHEERS,
     FeatKind.DESTROY: texts.NEWS_DESTROY_CHEERS,
 }
-_ENHANCE_LABELS = {
-    FeatKind.STAR: texts.NEWS_STAR_LABEL,
-    FeatKind.LEGEND: texts.NEWS_LEGEND_LABEL,
-    FeatKind.DESTROY: texts.NEWS_DESTROY_LABEL,
-}
 # 서 있는 자세와 뛰는 자세. 파괴는 움직이지 않는다
 _ENHANCE_HAPPY = (("A10", "E22"), ("A06", "E22"))
 _ENHANCE_SAD = (("A33", "E23"),)
@@ -118,8 +107,8 @@ _FEATS: dict[str, Callable[[int], str]] = {
     "level": lambda value: f"Lv.{value}",
     "power": lambda value: f"전투력 {format_eok(value)}",
     "union": lambda value: f"유니온 {value:,}",
-    FeatKind.STAR.value: lambda value: texts.NEWS_STAR_LABEL.format(star=value),
-    FeatKind.LEGEND.value: lambda value: texts.NEWS_LEGEND_LABEL,
+    FeatKind.STAR.value: lambda value: texts.NEWS_STAR_CARD.format(star=value),
+    FeatKind.LEGEND.value: lambda value: texts.NEWS_LEGEND_CARD,
     FeatKind.DESTROY.value: lambda value: texts.NEWS_DESTROY_CARD.format(star=value),
 }
 # 상대가 있는 일. 전투력 역전(#285)과 하루 상한을 넘친 순위 소식(#128)
@@ -132,13 +121,25 @@ _RACES = {
 }
 
 
+# (서버, 종류) → 바로 앞에 쓴 제목. 재시작하면 잊는다
+_last_titles: dict[tuple[int, str], str] = {}
+
+
+def pick_title(guild_id: int, kind: str, titles: Sequence[str]) -> str:
+    """titles 에서 이 서버가 바로 앞에 쓴 것을 뺀 하나."""
+    last = _last_titles.get((guild_id, kind))
+    title = random.choice([title for title in titles if title != last])
+    _last_titles[guild_id, kind] = title
+    return title
+
+
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 @dataclass(frozen=True)
 class Message:
-    """한 realm 의 소식 1개. 모양은 보낼 때 정한다 — 두 realm 이 함께 실릴지 그때 안다(`broadcast.payload`).
+    """소식 1개. 모양은 보낼 때 정한다 — 일일 소식은 두 realm 이 함께 실릴지 그때 안다(`broadcast.payload`).
 
     title·lines 에 넣는 별명과 아이템 이름은 `safe_name` 을 거친 것이다.
     """
@@ -146,35 +147,35 @@ class Message:
     title: str
     lines: tuple[str, ...] = ()
     as_of: datetime | None = None  # 넥슨의 값이 없는 글은 None
+    mark: str = texts.NEWS_CONFIRMED  # 시각 뒤의 말. 일어난 때를 알면 빈 글
     # 채널마다 새 File 이 필요해 바이트로 들고 있는다
     files: tuple[tuple[str, bytes], ...] = ()
     compare: str | None = None  # `비교하기` 가 여는 화면의 custom_id
-    bundled: bool = (
-        False  # 임베드로 보낸다 — 소식이 두 건 이상이거나 소식이 아닌 안내(#286)
-    )
+    bundled: bool = False  # 임베드로 보낸다 — 소식이 아닌 안내(#286)
     silent: bool = False  # 알림 소리 없이
-    item: str | None = None  # `내 것과 비교` 의 custom_id. 맨 앞 소식의 아이템이다
+    item: str | None = None  # `내 것과 비교` 의 custom_id
     graph: str | None = None  # 주간 경험치 그래프의 `30일 보기` 의 custom_id
-    cheer: bool = False  # `축하하기` 를 붙일 소식인지. 묶음이면 붙지 않는다(#304)
+    cheer: bool = False  # `축하하기` 를 붙일 소식인지(#304)
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]
 
+    @property
+    def footer(self) -> str:
+        """`2026년 12월 31일 오전 8:00 확인 · NEXON Open API`. 넥슨의 값이 없으면 빈 글."""
+        if self.as_of is None:
+            return ""
+        return append_source(f"{format_moment(self.as_of)} {self.mark}".rstrip())
+
     def to_content(self) -> str:
-        """본문 글. 첫 줄은 굵게, 끝에 작은 기준 줄."""
-        end = ""
-        if self.as_of is not None:
-            as_of = texts.NEWS_AS_OF.format(at=int(self.as_of.timestamp()))
-            end = f"\n-# {append_source(as_of)}"
+        """본문 글. 첫 줄은 굵게, 끝에 작은 시각 줄."""
+        end = f"\n-# {self.footer}" if self.footer else ""
         text = "\n".join([f"**{_cut(self.title, _TITLE_LIMIT)}**", *self.lines])
         return _cut(text, _CONTENT_LIMIT - len(end)) + end
 
     def to_embed(self) -> discord.Embed:
-        footer = None
-        if self.as_of is not None:
-            footer = append_source(format_footer(self.as_of, self.as_of))
         title = _cut(self.title, _TITLE_LIMIT)
-        embed = make_embed(title, "\n".join(self.lines), footer=footer)
+        embed = make_embed(title, "\n".join(self.lines), footer=self.footer or None)
         if self.files:
             embed.set_image(url=f"attachment://{self.files[0][0]}")
         return embed
@@ -189,8 +190,9 @@ class Scene:
     current: Mapping[str, Current]
     roster: Mapping[str, Entry]  # 조회에 실패한 사람까지 포함한 순위 기준
     now: datetime
-    # 맨 앞 소식에만 쓰는 덧붙임. 자료가 없으면 비운다.
-    caption: str = ""  # 카드의 `역전!` 아래 한 줄("67일 만에")
+    guild_id: int = 0
+    # 소식 하나에 쓰는 덧붙임. 자료가 없으면 비운다.
+    caption: str = ""  # 카드의 `역전` 아래 한 줄("67일 만에")
     forecast: str = ""  # 추격 본문 앞 한 문장("이 속도면 …"). 마침표는 이을 때 찍는다
 
 
@@ -229,19 +231,11 @@ class Enhanced:
             did = "a" if feat.additional else "p"
         return gear_id(self.realm, self.user_id, did, self.ocid, feat.item)
 
-    @property
-    def title(self) -> str:
+    def title(self, guild_id: int) -> str:
         """아이템은 아래 줄에 둔다 — 이름에 조사가 붙지 않고, 휴대폰에서 제목이 한 줄이다."""
-        title = _ENHANCE_TITLES[self.feat.kind]
+        kind = self.feat.kind
+        title = pick_title(guild_id, kind.value, _ENHANCE_TITLES[kind])
         return title.format(name=safe_name(self.name), star=self.feat.star)
-
-    @property
-    def line(self) -> str:
-        label = _ENHANCE_LABELS[self.feat.kind].format(star=self.feat.star)
-        line = texts.NEWS_ENHANCE_LINE.format(name=safe_name(self.name), item=self.item)
-        if self.tries:
-            line += texts.NEWS_LINE_TRIES.format(tries=self.tries)
-        return f"**{label}** {line}"
 
     @property
     def tries(self) -> str:
@@ -283,30 +277,33 @@ class Achieved:
     item: Achievement
     realm: Realm
     people: tuple[Achiever, ...]
-    place: int = 0  # 업적 소식을 켠 친구 중 몇 번째인지. 말하지 않으면 0
+    place: int = 0  # 이 서버에서 몇 번째인지. 말하지 않으면 0
 
     @property
     def names(self) -> str:
         return ", ".join(safe_name(person.name) for person in self.people)
 
-    @property
-    def title(self) -> str:
-        return texts.NEWS_GAME.format(name=self.names, said=self.item.said)
+    def _placed(self, form: str) -> str:
+        if not self.place:
+            return ""
+        return form.format(place=texts.NEWS_GAME_PLACES[self.place - 1])
 
     @property
     def place_word(self) -> str:
-        return texts.NEWS_GAME_PLACES[self.place - 1] if self.place else ""
+        """카드의 끝줄."""
+        return self._placed(texts.NEWS_GAME_PLACE_CARD)
 
     @property
     def second(self) -> str:
-        if self.place:
-            return texts.NEWS_GAME_PLACE.format(place=self.place_word)
-        return random.choice(texts.NEWS_GAME_CHEERS)
+        said = self._placed(texts.NEWS_GAME_PLACE)
+        return said or random.choice(texts.NEWS_GAME_CHEERS)
 
-    @property
-    def line(self) -> str:
-        line = texts.NEWS_ENHANCE_LINE.format(name=self.names, item=self.item.feat)
-        return f"**{texts.NEWS_GAME_LABEL}** {line}"
+
+def _game_title(guild_id: int, names: str, item: Achievement) -> str:
+    title = pick_title(guild_id, GAME, texts.NEWS_GAME)
+    return title.format(
+        name=names, said=item.said, feat=item.feat, feat_is=with_is(item.feat)
+    )
 
 
 def _game_name(item: Achievement) -> str:
@@ -327,12 +324,6 @@ def format_gap(gap: float) -> str:
     return f"{text.removesuffix('.0')}레벨"
 
 
-def gap_label(gap: float) -> str:
-    """'0.8레벨 차' — 사실상 같으면 '거의 동률'."""
-    text = format_gap(gap)
-    return f"{text} 차" if text.endswith("레벨") else text
-
-
 def percent(entry: Entry) -> int:
     return min(int((entry.progress - entry.level) * 100 + 1e-6), 99)
 
@@ -341,22 +332,26 @@ def level_label(entry: Entry) -> str:
     return f"Lv.{entry.level} ({percent(entry)}%)"
 
 
-def headline(event: Event, names: Mapping[str, str]) -> str:
-    actor = names[event.actor]
-    if event.kind is Kind.RECLAIM:
-        return texts.NEWS_RECLAIM.format(actor=actor, days=day_word(event.days))
-    others = " · ".join(names[o] for o in event.others)
-    return _HEADLINES[event.kind].format(actor=actor, others=others)
+def headline(event: Event, scene: Scene) -> str:
+    names = {ocid: safe_name(name) for ocid, name in scene.names.items()}
+    title = pick_title(scene.guild_id, event.kind.value, _HEADLINES[event.kind])
+    return title.format(
+        actor=names[event.actor],
+        others=" · ".join(names[ocid] for ocid in event.others),
+        place=ranking(scene.roster).index(event.actor) + 1,
+        days=day_word(event.days),
+        gap=format_gap(event.gap),
+    )
 
 
 def _body(event: Event, scene: Scene) -> str:
-    """맨 앞 소식 아래에 덧붙이는 말."""
+    """제목 아래에 덧붙이는 말."""
     other = safe_name(scene.names[event.others[0]])
     cheer = random.choice(_CHEERS[event.kind]).format(other=other)
     return f"{scene.forecast}. {cheer}" if scene.forecast else cheer
 
 
-def _racer(ocid: str, scene: Scene, image: bytes, *, accent: bool) -> Racer:
+def _racer(ocid: str, scene: Scene, image: bytes) -> Racer:
     entry = scene.roster[ocid]
     place = ranking(scene.roster).index(ocid) + 1
     return Racer(
@@ -364,8 +359,7 @@ def _racer(ocid: str, scene: Scene, image: bytes, *, accent: bool) -> Racer:
         scene.names[ocid],
         entry.level,
         entry.progress - entry.level,
-        rank=f"{place}위",
-        accent=accent,
+        rank=place,
         image=image,
     )
 
@@ -415,8 +409,7 @@ async def _event_card(
         log.warning("소식 카드 그림 %d/%d장 없음 — 글로 보냄", lost, len(images))
         return None
     behind, ahead = (
-        _racer(ocid, scene, image, accent=ocid == pair[1])
-        for ocid, image in zip(pair, images, strict=True)
+        _racer(ocid, scene, image) for ocid, image in zip(pair, images, strict=True)
     )
     challengers = scene.realm is Realm.CHALLENGERS
     if overtook:
@@ -434,7 +427,7 @@ async def _event_card(
         Kind.APPROACH: texts.NEWS_CARD_APPROACH,
         Kind.WIDEN: texts.NEWS_CARD_WIDEN,
     }[event.kind]
-    gaps = gap_label(event.previous_gap), gap_label(event.gap)
+    gaps = format_gap(event.previous_gap), format_gap(event.gap)
     return await _render(
         render_gap, behind, ahead, title, *gaps, challengers=challengers
     )
@@ -493,78 +486,50 @@ def _cheers(news: Event | Enhanced | Achieved) -> bool:
     return isinstance(news, Achieved) or news.kind in (Kind.OVERTAKE, Kind.RECLAIM)
 
 
-def _file_name(realm: Realm, card: bytes) -> str:
-    """첨부 이름. 두 월드의 소식이 한 메시지에 실려도 그림이 섞이지 않게 월드마다 다르다."""
-    kind = "gif" if card.startswith(b"GIF") else "png"
-    return f"news-{realm.name.lower()}.{kind}"
-
-
 def _files(realm: Realm, card: bytes | None) -> tuple[tuple[str, bytes], ...]:
-    return () if card is None else ((_file_name(realm, card), card),)
+    """첨부. 일일 소식은 두 월드의 그림이 한 메시지에 실려도 섞이지 않게 이름이 월드마다 다르다."""
+    return () if card is None else ((f"news-{realm.name.lower()}.webp", card),)
 
 
 async def build_message(
     nexon: NexonClient,
-    events: Sequence[Event | Enhanced | Achieved],
+    news: Event | Enhanced | Achieved,
     scene: Scene,
     *,
-    overnight: bool,
-    recovered: bool = False,  # 넥슨 장애가 끝난 뒤의 첫 소식
-    motion: bool = True,  # `Config.card_motion`. 끄면 움직이는 카드도 PNG 로
+    motion: bool = True,  # `Config.card_motion`. 끄면 움직이는 카드도 멈춘 그림으로
 ) -> Message:
-    """소식 1건 이상 → 메시지 1개. 맨 앞 소식만 카드로 그리고 나머지는 한 줄씩 쓴다."""
-    escaped = {o: safe_name(n) for o, n in scene.names.items()}
-    top = events[0]
-
-    def line(event: Event | Enhanced | Achieved) -> str:
-        if isinstance(event, Enhanced | Achieved):
-            return event.line
-        return f"**{_LABELS[event.kind]}** {headline(event, escaped)}"
-
-    shown = events[:MAX_EVENTS]
-    if (overnight or recovered) and len(events) > 1:
-        text = texts.NEWS_RECOVERED if recovered else texts.NEWS_OVERNIGHT
-        title = text.format(count=len(events))
-        lines = [line(e) for e in shown]
-    else:
-        if isinstance(top, Enhanced):
-            title = top.title
-            lines = [top.item, top.second]
-        elif isinstance(top, Achieved):
-            title, lines = top.title, [top.second]
-        else:
-            title = headline(top, escaped)
-            lines = [_body(top, scene)]
-        if len(shown) > 1:
-            lines += ["", *(line(e) for e in shown[1:])]
-    if len(events) > MAX_EVENTS:
-        lines.append(f"외 {len(events) - MAX_EVENTS}건")
-
-    if isinstance(top, Enhanced):
-        card = await _enhance_card(nexon, top, motion=motion)
+    """소식 1건 → 메시지 1개. 강화는 일어난 시각을, 나머지는 봇이 확인한 시각을 적는다."""
+    if isinstance(news, Enhanced):
+        title, lines = news.title(scene.guild_id), [news.item, news.second]
+        card = await _enhance_card(nexon, news, motion=motion)
         compare = compare_id("luck", None)
-    elif isinstance(top, Achieved):
-        card = await _achieved_card(nexon, top, motion=motion)
+    elif isinstance(news, Achieved):
+        title = _game_title(scene.guild_id, news.names, news.item)
+        lines = [news.second]
+        card = await _achieved_card(nexon, news, motion=motion)
         compare = compare_id("power", scene.realm)
-        if card is None and title == top.title:
-            lines.insert(0, _game_name(top.item))
+        if card is None:
+            lines.insert(0, _game_name(news.item))
     else:
-        card = await _event_card(nexon, top, scene, motion=motion)
+        title, lines = headline(news, scene), [_body(news, scene)]
+        card = await _event_card(nexon, news, scene, motion=motion)
         compare = compare_id("level", scene.realm)
         if card is None:  # 그림 없이도 두 사람의 수치는 보여 준다
-            pair = (top.actor, top.others[0])
-            numbers = (f"{escaped[o]} {level_label(scene.roster[o])}" for o in pair)
-            lines.insert(1, " · ".join(numbers))
+            numbers = (
+                f"{safe_name(scene.names[o])} {level_label(scene.roster[o])}"
+                for o in (news.actor, news.others[0])
+            )
+            lines.append(" · ".join(numbers))
+    happened = news.feat.at if isinstance(news, Enhanced) else None
     return Message(
         realm_title(title, scene.realm),
         tuple(lines),
-        scene.now,
-        _files(scene.realm, card),
-        compare,
-        bundled=len(events) > 1,
-        silent=overnight,
-        item=top.item_id if isinstance(top, Enhanced) else None,
-        cheer=_cheers(top),
+        happened or scene.now,
+        "" if happened else texts.NEWS_CONFIRMED,
+        files=_files(scene.realm, card),
+        compare=compare,
+        item=news.item_id if isinstance(news, Enhanced) else None,
+        cheer=_cheers(news),
     )
 
 
@@ -739,8 +704,9 @@ async def build_daily(
     people: Sequence[Person],
     now: datetime,
     *,
+    guild_id: int = 0,
     place: int | None = None,
-    motion: bool = True,  # `Config.card_motion`. 끄면 움직이는 카드도 PNG 로
+    motion: bool = True,  # `Config.card_motion`. 끄면 움직이는 카드도 멈춘 그림으로
 ) -> Message:
     """새 기록을 세운 사람들 → 메시지 1개. place = 한 명이 한 가지를 이뤘을 때 친구 중 몇 번째인지.
 
@@ -757,17 +723,19 @@ async def build_daily(
     if spilled:
         title = texts.DAILY_SPILLED.format(count=len(people))
     elif len(people) > 1:
-        title = texts.DAILY_MANY.format(count=len(people))
+        title = pick_title(guild_id, "many", texts.DAILY_MANY)
+        title = title.format(count=len(people))
     elif len(top.feats) > 1:
         title = texts.DAILY_ONE_MANY.format(name=names[0], count=len(top.feats))
     elif overtook:
-        title = texts.DAILY_POWER_OVERTAKE.format(
-            name=names[0], who=top.who(top.feats[0])
-        )
+        title = pick_title(guild_id, POWER_OVERTAKE, texts.DAILY_POWER_OVERTAKE)
+        title = title.format(name=names[0], who=top.who(top.feats[0]))
     elif achieved:
-        title = texts.DAILY_GAME.format(name=names[0], feat=achieved.feat)
+        title = _game_title(guild_id, names[0], achieved)
     else:
-        title = texts.DAILY_ONE.format(name=names[0], feat=top.line())
+        title = pick_title(guild_id, "one", texts.DAILY_ONE)
+        feat = top.line()
+        title = title.format(name=names[0], feat=feat, feat_is=with_is(feat))
 
     rest = len(people) - _MAX_DAILY_NAMES
     if len(people) > 1:  # 디스코드 검색에 걸리게 이름을 적는다
@@ -805,8 +773,8 @@ async def build_daily(
         realm_title(title, realm),
         tuple(lines),
         now,
-        _files(realm, card),
-        compare_id(field, realm),
+        files=_files(realm, card),
+        compare=compare_id(field, realm),
         silent=True,
         cheer=not spilled,
     )

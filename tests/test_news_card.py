@@ -7,22 +7,24 @@ import time
 from dataclasses import replace
 
 import pytest
-from PIL import Image, ImageDraw, ImageSequence
+from PIL import Image, ImageDraw
 
-from maple_mate.bot.canvas import (
-    ACCENT,
-    MUTED,
-    NAME,
-    SIZE_MOMENT,
-    SIZE_NAME,
-    SIZE_TITLE,
-    SIZE_VALUE,
-    TEXT,
-)
-from maple_mate.bot.level_card import Racer
+from maple_mate.bot import texts as texts_
+from maple_mate.bot.canvas import ACCENT, PAD
+from maple_mate.bot.level_card import PAIR_X, Racer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
 
-from .card_helpers import PICTURE, opened, painted, texts
+from .card_helpers import (
+    PICTURE,
+    bodies,
+    colors,
+    far,
+    frames,
+    opened,
+    painted,
+    text_boxes,
+    texts,
+)
 
 RED, GREEN, BLUE = (220, 40, 40), (40, 200, 60), (60, 80, 230)
 _STAGE = (0, 50, 780, 280)  # 캐릭터가 서는 곳
@@ -39,8 +41,8 @@ def _body(color, width: int = 40) -> bytes:
     return out.getvalue()
 
 
-BEHIND = Racer("돌의정령", "지우", 288, 0.19, "2위", image=_body(BLUE))
-AHEAD = Racer("핑크빈", "서준", 288, 0.54, "1위", accent=True, image=_body(RED))
+BEHIND = Racer("돌의정령", "지우", 288, 0.19, 2, image=_body(BLUE))
+AHEAD = Racer("핑크빈", "서준", 288, 0.54, 1, image=_body(RED))
 PASSING = Passing(_body(GREEN), [_body(RED)] * 4, _body(RED))
 
 
@@ -49,69 +51,54 @@ def _overtake(behind=BEHIND, ahead=AHEAD, passing=PASSING, **kwargs) -> bytes:
     return render_overtake(behind, ahead, passing, **given)
 
 
-def _frames(data: bytes) -> list[Image.Image]:
-    picture = Image.open(io.BytesIO(data))
-    return [frame.convert("RGB") for frame in ImageSequence.Iterator(picture)]
-
-
-def _left(image: Image.Image, color) -> float | None:
-    found = painted(image, color, _STAGE)
-    return found and found[0]
+def _seen(image: Image.Image, color) -> tuple[float, ...] | None:
+    """color 로 칠한 캐릭터가 선 자리. 압축하며 색이 조금 달라진다."""
+    return painted(image, color, _STAGE, near=24)
 
 
 # ── 역전 ────────────────────────────────────────────────────────────────────
 
 
 def test_it_stops_within_two_seconds():
-    started = time.perf_counter()
+    started = time.process_time()
     data = _overtake()
-    assert time.perf_counter() - started < 3  # 기준은 1초. 느린 CI 를 보고 넉넉히
+    assert time.process_time() - started < 2  # 기준은 1초. 느린 CI 를 보고 넉넉히
     picture = Image.open(io.BytesIO(data))
-    assert picture.format == "GIF" and "loop" not in picture.info
-    assert picture.size == (1560, 892) and picture.n_frames == 12
-    times = [frame.info["duration"] for frame in ImageSequence.Iterator(picture)]
-    assert times[-1] == 655_350 and sum(times[:-1]) < 2000
+    assert picture.format == "WEBP" and picture.info["loop"] == 1
+    assert picture.width == 1560 and picture.n_frames == 12
+    assert sum(ms for _, ms in frames(data)[:-1]) < 2000
 
 
-def test_the_winner_walks_past_and_ends_on_the_right():
-    frames = _frames(_overtake())
-    winner = [_left(frame, RED) for frame in frames]
-    assert winner[:8] == sorted(winner[:8]) and winner[0] == 0
-    left, _, right, bottom = painted(frames[-1], RED, _STAGE)
-    assert (left + right) / 2 == pytest.approx(610, abs=1) and bottom == 280
-    # 폴짝 뛰는 세 장만 발이 뜬다
-    floor = [painted(f, RED, (0, 50, 780, 283))[3] for f in frames]
-    assert floor[8:] == pytest.approx([268, 258, 268, 283], abs=1)
+def test_the_winner_walks_past_hops_once_and_ends_on_the_right(monkeypatch):
+    drawn = bodies(monkeypatch)
+    _overtake()
+    lost, won = drawn[::2], drawn[1::2]
+    places = [x for _, x, _ in won]
+    assert places[:9] == sorted(set(places)) and places[0] == 0
+    assert {x for _, x, _ in lost} == {PAIR_X[0]} and places[-1] == PAIR_X[1]
+    ups = [up for *_, up in won]
+    assert ups[:8] == [0] * 8 and all(ups[8:11]) and ups[11] == 0
 
 
 def test_the_other_one_changes_only_after_being_passed():
-    frames = _frames(_overtake())
-    smiling = [_left(frame, GREEN) is not None for frame in frames]
-    crying = [_left(frame, BLUE) is not None for frame in frames]
-    assert smiling == [True] * 2 + [False] * 10
-    assert crying == [False] * 2 + [True] * 10
-    left, _, right, _ = painted(frames[-1], BLUE, _STAGE)
-    assert (left + right) / 2 == pytest.approx(170, abs=1)
+    shown = [frame for frame, _ in frames(_overtake())]
+    smiling = [_seen(frame, GREEN) is not None for frame in shown]
+    crying = [_seen(frame, BLUE) is not None for frame in shown]
+    assert smiling.index(False) > 0 and smiling == sorted(smiling, reverse=True)
+    assert crying == [not smile for smile in smiling]
 
 
 def test_words_are_the_same_from_the_first_frame_to_the_last(monkeypatch):
     drawn = texts(monkeypatch)
-    first, *_, last = _frames(_overtake(again=True, note="사흘 만에"))
-    big = [value for value, *_, size, _ in drawn if size == SIZE_MOMENT]
-    assert big == ["역전!"] * 12
-    written = {(value, size, color) for value, _, _, size, color in drawn}
-    assert written >= {
-        ("레벨", SIZE_TITLE, NAME),
-        ("다시", SIZE_NAME, ACCENT),
-        ("역전!", SIZE_MOMENT, ACCENT),
-        ("사흘 만에", SIZE_TITLE, TEXT),
-        ("지우", SIZE_NAME, NAME),
-        ("서준", SIZE_NAME, ACCENT),
-        ("Lv.288", SIZE_VALUE, NAME),
-    }
-    # 이름표부터 아래, 제목 줄, 가운데 글은 두 장에서 같다
-    for box in ((0, 580, 1560, 892), (0, 0, 1560, 90), (640, 140, 920, 440)):
-        assert first.crop(box).tobytes() == last.crop(box).tobytes()
+    (first, _), *_, (last, _) = frames(_overtake(again=True, note="사흘 만에"))
+    written = [value for value, *_ in drawn]
+    for word in ("다시", "역전", "사흘 만에"):
+        assert written.count(word) == 12
+    assert {"레벨", "지우", "서준", "돌의정령", "핑크빈"} <= set(written)
+    size = {value: size for value, *_, size, _ in drawn}
+    assert size["역전"] == max(size.values())
+    names = (0, 590, 1560, first.height)
+    assert far(first.crop(names), last.crop(names)) < 60
 
 
 def test_again_is_written_only_when_taking_it_back(monkeypatch):
@@ -132,74 +119,71 @@ def test_again_is_written_only_when_taking_it_back(monkeypatch):
 )
 def test_without_a_moving_picture_the_last_frame_is_left(passing):
     data = _overtake(passing=passing)
-    assert data.startswith(b"\x89PNG")
-    assert opened(data).tobytes() == opened(_overtake(motion=False)).tobytes()
+    assert data == _overtake(motion=False) and len(frames(data)) == 1
     image = opened(data)
-    assert _left(image, BLUE) and _left(image, RED) > 400 and not _left(image, GREEN)
+    assert _seen(image, BLUE) and _seen(image, RED)[0] > 400
+    assert not _seen(image, GREEN)
 
 
 def test_a_wide_picture_does_not_leave_a_cut_edge():
     """날개처럼 넓은 그림은 양 끝이 점점 옅어진다."""
     wide = replace(AHEAD, image=_body(RED, width=200))
-    image = opened(_overtake(ahead=wide, motion=False))
-    left, _, right, _ = painted(image, RED, _STAGE)
-    assert 430 < left < 470 and 750 < right <= 780
+    left, _, right, _ = _seen(opened(_overtake(ahead=wide, motion=False)), RED)
+    assert 432 + 6 < left < 480 and 740 < right <= 780
 
 
 # ── 추격과 벌리기 ───────────────────────────────────────────────────────────
 
 
+def _gap(behind=BEHIND, ahead=AHEAD, now="0.3레벨", **marks) -> bytes:
+    return render_gap(behind, ahead, "추격", "0.8레벨", now, **marks)
+
+
 def test_gap_card_writes_before_and_now(monkeypatch):
     drawn = texts(monkeypatch)
-    data = render_gap(BEHIND, AHEAD, "레벨 · 추격", "0.8레벨 차", "0.3레벨 차")
-    assert data.startswith(b"\x89PNG") and opened(data).size == (1560, 892)
-    middle = [(v, size, color) for v, x, _, size, color in drawn if x == 390]
-    shown = [one for one in middle if one[2] in (MUTED, ACCENT, TEXT)]
-    assert shown == [
-        ("0.8레벨 차", SIZE_TITLE, MUTED),
-        ("0.3", SIZE_MOMENT, ACCENT),
-        ("레벨 차", SIZE_TITLE, TEXT),
-    ]
-    assert painted(opened(data), MUTED, (370, 118, 410, 134))  # 아래로 향한 세모
+    assert len(frames(_gap())) == 1
+    at = {value: (y, size) for value, _, y, size, _ in drawn}
+    assert at["0.8레벨"][0] < at["0.3레벨"][0]
+    assert at["0.3레벨"][1] == max(size for _, size in at.values())
+    assert {"레벨", "추격"} <= set(at)
 
 
 def test_nearly_tied_is_only_words(monkeypatch):
     drawn = texts(monkeypatch)
     behind, ahead = replace(BEHIND, ratio=0.5009), replace(AHEAD, ratio=0.503)
-    render_gap(behind, ahead, "레벨 · 추격", "0.2레벨 차", "거의 동률")
-    written = {(value, size) for value, *_, size, _ in drawn}
-    assert ("거의 동률", SIZE_VALUE) in written
-    assert SIZE_MOMENT not in {size for _, size in written}
-    shown = {value.strip() for value, _ in written}
+    _gap(behind, ahead, texts_.COMPARE_TIED)
+    shown = {value.strip() for value, *_ in drawn}
+    assert texts_.COMPARE_TIED in shown and texts_.CARD_GAP not in shown
     assert {"50.09%", "50.30%"} <= shown  # 같은 % 로 보이지 않는다
 
 
 # ── 이름과 표시 ─────────────────────────────────────────────────────────────
 
 
-def test_only_the_one_ahead_is_orange():
-    image = opened(
-        render_gap(BEHIND, AHEAD, "레벨 · 벌리기", "0.1레벨 차", "0.3레벨 차")
-    )
-    left, *_ = painted(image, ACCENT, (0, 290, 780, 446))
-    assert left > 460
+def test_only_the_gap_is_orange(monkeypatch):
+    drawn = texts(monkeypatch)
+    _gap()
+    assert {v for v, *_, fill in drawn if colors(fill) & set(ACCENT)} == {"0.3레벨"}
 
 
 def test_challengers_sits_beside_the_title(monkeypatch):
     drawn = texts(monkeypatch)
     _overtake(challengers=True, motion=False)
     [(x, y)] = [(x, y) for value, x, y, *_ in drawn if value == "챌린저스"]
-    assert x < 200 and y < 40
+    [title] = [y for value, _, y, *_ in drawn if value == "레벨"]
+    assert x < 200 and y == pytest.approx(title, abs=1)
 
 
 def test_long_names_stay_on_their_own_side(monkeypatch):
-    drawn = texts(monkeypatch)
-    long = {"name": "WWMMWWMMWWMM", "owner": _WIDE, "rank": "119위", "image": None}
+    drawn = text_boxes(monkeypatch)
+    long = {"name": "WWMMWWMMWWMM", "owner": _WIDE, "rank": 119, "image": None}
     _overtake(replace(BEHIND, **long), replace(AHEAD, **long), None)
-    assert sum(value.startswith("WWW") and "…" in value for value, *_ in drawn) == 2
+    names = [(box[0] / 2, box[2] / 2) for v, box, _ in drawn if v.startswith("WWW")]
+    assert len(names) == 2
+    assert names[0][1] < 390 < names[1][0] and names[1][1] <= 780 - PAD
 
 
 def test_invisible_owner_falls_back_to_the_character(monkeypatch):
     drawn = texts(monkeypatch)
     _overtake(replace(BEHIND, owner="\u3164\u3164"), motion=False)
-    assert "돌의정령" in {value for value, *_, size, _ in drawn if size == SIZE_NAME}
+    assert [value for value, *_ in drawn].count("돌의정령") == 1

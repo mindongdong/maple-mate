@@ -11,56 +11,39 @@ from dataclasses import dataclass
 from . import texts
 from .canvas import (
     ACCENT,
-    LINE,
+    GOLD,
     MUTED,
     NAME,
-    SCALE,
+    PAD,
+    SIZE_BIG,
     SIZE_BODY,
-    SIZE_MOMENT,
     SIZE_NAME,
-    SIZE_SMALL,
-    SIZE_TITLE,
+    SIZE_NOTE,
     SIZE_VALUE,
     TEXT,
-    TILE,
     WIDTH,
     Canvas,
-    fade_sides,
-    load_character,
 )
 from .card_parts import (
+    MOMENT_END,
+    MOMENT_HEIGHT,
     MOMENT_ROOM,
     MOMENT_X,
     corner_badge,
+    hop_in_turn,
     hop_once,
-    moment_card,
-    play_once,
+    moment_name,
+    moment_stage,
     same_size,
 )
-from .tokens import PX, RGB
 
 MAX_TOGETHER = 3  # 넘친 사람은 부르는 쪽이 글로 적는다
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_PAD = PX["space-4"]
-_BIG_SIZES = (SIZE_MOMENT, SIZE_VALUE)
-# 별명의 밑선에서 큰 글, 한 일, 게임 안의 이름까지
-_NAME_Y, _BIG = 52, 14
-_HOW, _GAME = 84, 134
-_LOWER = 36  # 몇 번째인지의 칸이 없으면 글을 이만큼 내린다
-_TILE_Y = 222
-_TILE_W, _TILE_H = 206, 70
-
-_FLOOR, _TOGETHER_HEIGHT = 322, 386
-_CENTERS = {2: (230, 550), 3: (150, 390, 630)}
-_NAME_ROOM = {2: 300, 3: 220}
-_ZOOM, _HALF, _TALL = 2.5, 44, 78
-_HOP = 18
-_HOPS = (
-    _HOP // 2,
-    _HOP,
-    _HOP // 2,
-)  # 한 사람이 뛰는 세 장. 한 장 쉬고 다음 사람이 뛴다
+_SIZES = (SIZE_BIG, SIZE_VALUE, SIZE_NAME)
+_FLOOR, _TOGETHER_HEIGHT = 340, 406
+_CENTERS = {2: (260, 520), 3: (150, 390, 630)}
+_NAME_ROOM = {2: 250, 3: 220}
 
 
 @dataclass(frozen=True)
@@ -77,14 +60,14 @@ def _shown(winner: Winner) -> str:
     return Canvas(1, 1).printable(winner.name) or winner.character
 
 
-def _game_name(c: Canvas, x: float, y: float, name: str, room: float) -> None:
+def _game_name(
+    c: Canvas, x: float, y: float, name: str, room: float, anchor: str = "ls"
+) -> None:
     """`업적 ‘대적자! 대적자! 대적자!’`. 길면 이름만 줄이고 닫는 따옴표는 남긴다."""
-    label, quoted = texts.NEWS_GAME_NAME.split("‘", 1)
-    left = room - c.width(label + quoted.format(name="‘"), SIZE_BODY, False)
-    name = "‘" + quoted.format(name=c.fit(name, SIZE_BODY, False, int(left)))
-    c.text(x, y, label, SIZE_BODY, MUTED, anchor="la")
-    x += c.width(label, SIZE_BODY, False)
-    c.text(x, y, name, SIZE_BODY, TEXT, anchor="la")
+    left = room - c.width(texts.NEWS_GAME_NAME.format(name=""), SIZE_NOTE, False)
+    name = c.fit(name, SIZE_NOTE, False, left)
+    line = texts.NEWS_GAME_NAME.format(name=name)
+    c.text(x, y, line, SIZE_NOTE, MUTED, anchor=anchor)
 
 
 def render_achievement(
@@ -97,22 +80,17 @@ def render_achievement(
     badge: str | None = None,
     motion: bool,
 ) -> bytes:
-    """what = `하드 세렌`, how = `1인 격파`, place = `가장 먼저`. 한 번 폴짝 뛰고 멈춘다."""
-    base = _NAME_Y + (0 if place else _LOWER)
+    """what = `하드 세렌`, how = `1인 격파`, place = `이 서버에서 첫 번째`. 한 번 폴짝 뛰고 멈춘다."""
+    down = 0 if place else 14
     name = _shown(winner)
-    c = moment_card(name, name, badge, y=base)
-    size = same_size(c, [what], MOMENT_ROOM, _BIG_SIZES)
-    y = base + _BIG + (SIZE_MOMENT - size) * 0.6
-    c.text(MOMENT_X - 2, y, what, size, NAME, bold=True, anchor="la")
-    how = f"{how}!"
-    c.text(MOMENT_X, base + _HOW, how, SIZE_VALUE, ACCENT, bold=True, anchor="la")
-    _game_name(c, MOMENT_X, base + _GAME, game_name, MOMENT_ROOM)
-    if place:
-        right, bottom = MOMENT_X + _TILE_W, _TILE_Y + _TILE_H
-        c.box(MOMENT_X, _TILE_Y, right, bottom, PX["radius-md"], TILE)
-        label, x = texts.NEWS_GAME_AMONG, MOMENT_X + PX["space-3"]
-        c.text(x, _TILE_Y + 11, label, SIZE_SMALL, MUTED, anchor="la")
-        c.text(x, _TILE_Y + 35, place, SIZE_TITLE, NAME, bold=True, anchor="la")
+    c = moment_stage(GOLD[1], 0.14)
+    moment_name(c, name, name, 84 + down, badge)
+    size = same_size(c, [what], MOMENT_ROOM, _SIZES)
+    c.text(MOMENT_X - 1, 134 + down, what, size, NAME, bold=True)
+    c.text(MOMENT_X, 180 + down, how, SIZE_VALUE, GOLD[:2], bold=True)
+    c.hair(MOMENT_X, MOMENT_END, 212 + down, 0.7)
+    _game_name(c, MOMENT_X, 248 + down, game_name, MOMENT_ROOM)
+    c.text(MOMENT_X, 280, place, SIZE_BODY, GOLD[1])
     return hop_once(c, winner.image, winner.jump, motion=motion)
 
 
@@ -126,38 +104,29 @@ def render_achievement_together(
     motion: bool,
 ) -> bytes:
     """같은 확인에서 같은 업적을 이룬 두세 명. 왼쪽부터 한 번씩 폴짝 뛴다."""
-    base = Canvas(WIDTH, _TOGETHER_HEIGHT)
-    room = (corner_badge(base, badge) if badge else WIDTH - _PAD) - _PAD
-    size = same_size(base, [f"{what} {how}!"], room, _BIG_SIZES)
-    base.text(_PAD, 16, what, size, NAME, bold=True, anchor="la")
-    x = _PAD + base.width(f"{what} ", size, True)
-    base.text(x, 16, f"{how}!", size, ACCENT, bold=True, anchor="la")
-    _game_name(base, _PAD, 28 + size, game_name, WIDTH - _PAD * 2)
-    base.box(_PAD, _FLOOR - 1, WIDTH - _PAD, _FLOOR + 2, 1, LINE)
-
-    people = []
-    for x, winner in zip(_CENTERS[len(winners)], winners, strict=True):
-        name = base.fit(_shown(winner), SIZE_NAME, True, _NAME_ROOM[len(winners)])
-        base.text(x, _FLOOR + 14, name, SIZE_NAME, NAME, bold=True)
-        images = [load_character(image) for image in (winner.image, winner.jump)]
-        still, jump = (image and fade_sides(image, _HALF) for image in images)
-        people.append((x, still or jump, jump or still))
-
-    def frame(step: int):
-        c = Canvas(WIDTH, base.image.height // SCALE)
-        c.image.paste(base.image)
-        for i, (x, still, jump) in enumerate(people):
-            turn = step - 1 - i * (len(_HOPS) + 1)
-            up = _HOPS[turn] if still and 0 <= turn < len(_HOPS) else 0
-            image = jump if up else still
-            c.character(image, x, _FLOOR - up, zoom=_ZOOM, half=_HALF, height=_TALL)
-        return c.image
-
-    if not motion or not any(still for _, still, _ in people):
-        return play_once([frame(0)], [0], motion=False)
-    count = len(people) * (len(_HOPS) + 1) + 1
-    ms = [200, *[70] * (count - 1)]
-    return play_once([frame(i) for i in range(count)], ms, motion=True)
+    c = Canvas(WIDTH, _TOGETHER_HEIGHT, ((WIDTH / 2, 200, 380, 0.2),))
+    c.glow(WIDTH / 2, 240, 260, GOLD[1], 0.1)
+    down = 34 if badge else 0
+    if badge:
+        corner_badge(c, badge)
+    size = same_size(c, [f"{what} {how}"], WIDTH - PAD * 2, _SIZES)
+    x = (WIDTH - c.width(f"{what} {how}", size, True)) / 2
+    c.text(x, 66 + down, what, size, NAME, bold=True)
+    x += c.width(f"{what} ", size, True)
+    c.text(x, 66 + down, how, size, GOLD[:2], bold=True)
+    at = WIDTH / 2, 98 + down
+    _game_name(c, *at, game_name, WIDTH - PAD * 2, "ms")
+    c.hair(PAD, WIDTH - PAD, _FLOOR, 1)
+    count = len(winners)
+    for x, winner in zip(_CENTERS[count], winners, strict=True):
+        name = c.fit(_shown(winner), SIZE_NAME, True, _NAME_ROOM[count])
+        c.text(x, _FLOOR + 42, name, SIZE_NAME, NAME, bold=True, anchor="ms")
+    people = [
+        (x, winner.image, winner.jump)
+        for x, winner in zip(_CENTERS[count], winners, strict=True)
+    ]
+    room = _FLOOR - 116 - down
+    return hop_in_turn(c, people, _FLOOR + 1, zoom=2.7, room=room, motion=motion)
 
 
 def render_achievement_day(
@@ -174,20 +143,19 @@ def render_achievement_day(
     """
     if len(feats) > 2:
         feats = [(label, "") for label, _ in feats]
-    steps = [82 if game_name else 52 for _, game_name in feats]
-    tall = SIZE_NAME + 20 + sum(steps) + (SIZE_BODY if rest else 0)
-    top = (316 - tall) / 2
+    steps = [80 if game_name else 48 for _, game_name in feats]
+    tall = 44 + sum(steps) + (24 if rest else 0)
+    y = (MOMENT_HEIGHT - tall) / 2 + 22
     name = _shown(winner)
-    c = moment_card(name, name, badge, y=top + SIZE_NAME - 4)
-    y = top + SIZE_NAME + 20
-    colors: list[RGB] = [ACCENT, *[NAME] * len(feats)]
-    for (label, game_name), step, color in zip(feats, steps, colors, strict=False):
+    c = moment_stage(GOLD[1], 0.14)
+    moment_name(c, name, name, y, badge)
+    y += 48
+    for i, ((label, game_name), step) in enumerate(zip(feats, steps, strict=True)):
         size = same_size(c, [label], MOMENT_ROOM, (SIZE_VALUE, SIZE_NAME))
         label = c.fit(label, size, True, MOMENT_ROOM)
-        c.text(MOMENT_X, y, label, size, color, bold=True, anchor="la")
+        c.text(MOMENT_X, y, label, size, NAME if i else ACCENT[:2], bold=True)
         if game_name:
-            _game_name(c, MOMENT_X, y + 46, game_name, MOMENT_ROOM)
+            _game_name(c, MOMENT_X, y + 32, game_name, MOMENT_ROOM)
         y += step
-    if rest:
-        c.text(MOMENT_X, y, rest, SIZE_BODY, TEXT, anchor="la")
+    c.text(MOMENT_X, y - 8, rest, SIZE_BODY, TEXT)
     return hop_once(c, winner.image, winner.jump, motion=motion)

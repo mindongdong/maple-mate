@@ -13,14 +13,13 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from maple_mate.bot.canvas import (
-    IMG_BG,
     MUTED,
     NAME,
     SCALE,
     SIZE_BODY,
-    SIZE_HERO,
     SIZE_NAME,
     SIZE_NOTE,
+    SIZE_VALUE,
     TEXT,
     Canvas,
 )
@@ -75,7 +74,7 @@ PROMOS = {
 def _card(sample: str) -> Image.Image:
     """폭을 맞춘 카드. 걷는 카드는 첫 프레임, 한 번 움직이고 멈추는 카드는 멈춘 마지막 프레임이다."""
     image = Image.open(io.BytesIO(SAMPLES[sample]()))
-    if image.format == "GIF" and "loop" not in image.info:
+    if image.info.get("loop") == 1:
         image.seek(image.n_frames - 1)
     image = image.convert("RGB")
     width = _CARD_WIDTH * SCALE
@@ -84,11 +83,13 @@ def _card(sample: str) -> Image.Image:
 
 
 def draw(promo: Promo) -> bytes:
-    c = Canvas(_WIDTH, -(-promo.height // SCALE), IMG_BG)
+    c = Canvas(
+        _WIDTH, -(-promo.height // SCALE), ((CARD_X + _CARD_WIDTH / 2, 160, 420, 0.3),)
+    )
     c.image = c.image.crop((0, 0, _WIDTH * SCALE, promo.height))
     c.draw = ImageDraw.Draw(c.image)
 
-    y = PX["space-4"]
+    y = PX["space-3"] + PX["space-2"]
     side = 48
     mascot = Image.open(_MASCOT).convert("RGBA")
     mascot = mascot.resize((side * SCALE,) * 2, Image.Resampling.LANCZOS)
@@ -96,17 +97,17 @@ def draw(promo: Promo) -> bytes:
     x = _LEFT + side + PX["space-2"]
     c.text(x, y + side / 2, "메이트", SIZE_NAME, NAME, bold=True, anchor="lm")
 
-    y = 88
+    y = 80
     for line in promo.title:
-        c.text(_LEFT, y, line, SIZE_HERO, NAME, bold=True, anchor="la")
-        y += SIZE_HERO + PX["space-2"]
+        c.text(_LEFT, y, line, SIZE_VALUE, NAME, bold=True, anchor="la")
+        y += SIZE_VALUE + PX["space-2"]
     y += PX["space-2"]
     for line in promo.note:
         c.text(_LEFT, y, line, SIZE_BODY, TEXT, anchor="la")
         y += SIZE_BODY + PX["space-2"]
-    y = promo.height / SCALE - PX["space-4"]
+    y = promo.height / SCALE - PX["space-3"] - PX["space-2"]
     for line in reversed(_CREDIT):
-        c.text(_LEFT, y, line, SIZE_NOTE, MUTED, anchor="ld")
+        c.text(_LEFT, y, line, SIZE_NOTE, MUTED, anchor="ls")
         y -= SIZE_NOTE + PX["space-1"]
 
     cards = [_card(sample) for sample in promo.cards]
@@ -117,11 +118,11 @@ def draw(promo: Promo) -> bytes:
         mask = Image.new("L", image.size, 0)
         corner = (0, 0, image.width - 1, image.height - 1)
         ImageDraw.Draw(mask).rounded_rectangle(
-            corner, PX["radius-lg"] * SCALE, fill=255
+            corner, PX["radius-md"] * SCALE, fill=255
         )
         c.image.paste(image, (CARD_X * SCALE, top), mask)
         top += image.height + gap
-    out = io.BytesIO()  # `Canvas.png` 는 200색으로 줄여 카드의 등급 색이 달라진다
+    out = io.BytesIO()
     c.image.save(out, "PNG", optimize=True)
     return out.getvalue()
 

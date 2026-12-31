@@ -106,6 +106,7 @@ class Level:
 class Luck:
     value: int  # 100 − `상위 N%` 의 N. 클수록 운이 좋다
     tries: int  # 운을 낸 강화 횟수
+    wins: int  # 그 가운데 성공한 횟수
     image_url: str | None = None  # 카드에 설 사람만 `with_images` 가 채운다
 
 
@@ -470,7 +471,7 @@ async def _luck(deps: Deps, player: Player) -> Luck | Missing:
         return Missing.NO_HISTORY
     if summary.tries < MIN_TRIES:
         return Missing.FEW_TRIES
-    return Luck(100 - summary.top, summary.tries)
+    return Luck(100 - summary.top, summary.tries, summary.wins)
 
 
 async def _worn(deps: Deps, ocid: str) -> Worn | Missing:

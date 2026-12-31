@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import commands as reg_commands
@@ -168,8 +170,8 @@ async def test_nexon_trouble_never_blocks_the_list(monkeypatch, error):
 
     monkeypatch.setattr(reg_commands, "_LOOK_TIMEOUT", 0.01)
     deps = SimpleNamespace(nexon=SimpleNamespace(character_basic=down))
-    png = await reg_commands.render_list(deps, [_info("o1", "본캐", 280, True)], {})
-    assert png.startswith(b"\x89PNG")
+    card = await reg_commands.render_list(deps, [_info("o1", "본캐", 280, True)], {})
+    assert Image.open(io.BytesIO(card)).format == "WEBP"
 
 
 async def test_list_tiles_show_live_level_and_each_realm_representative(monkeypatch):

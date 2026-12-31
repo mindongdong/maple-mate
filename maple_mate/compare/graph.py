@@ -94,9 +94,7 @@ async def _entries(
             rank=place.rank,
             points=points[i],
             face=face,
-            tied=place.tied,
             climbed=climbed[i],
-            mine=place.player.discord_user_id == ctx.me,
         )
         for i, (place, face) in enumerate(zip(shown, faces, strict=True), start)
     ]
