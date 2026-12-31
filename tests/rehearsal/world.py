@@ -20,7 +20,7 @@ from ..db.test_permissions import Nexon
 from ..permission_table import CHANNEL, FRIEND, GUILD, ME
 
 APP, BOT, OPS_CHANNEL = 900, 901, 902
-APP_KEY = "app_key"
+APP_KEY, WRONG_KEY = "app_key", "wrong_app_key"
 HOOK = "/hook/secret-token"
 _ALL = str((1 << 50) - 1)
 _NOW = "2026-12-29T00:00:00+00:00"
@@ -178,7 +178,8 @@ class World:
 
     async def _nexon(self, request: web.Request) -> web.Response:
         key = request.headers.get("x-nxopen-api-key", "")
-        if key == APP_KEY and (code := self.app_key_error):
+        code = "OPENAPI00005" if key == WRONG_KEY else self.app_key_error
+        if code and key in (APP_KEY, WRONG_KEY):
             body = {"error": {"name": code, "message": f"bad {key}"}}
             self.nexon_calls.append((key, 400))
             return _json(body, status=400)

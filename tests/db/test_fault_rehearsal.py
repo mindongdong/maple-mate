@@ -2,12 +2,13 @@
 
 봇은 운영과 같은 명령(`Dockerfile` 의 CMD)으로 띄운 진짜 프로세스이고, 밖의 감시는 `ops/watch.py` 그대로다.
 디스코드, 넥슨, DB 사이의 통로만 가짜다(`tests/rehearsal`). 기다리는 시간은 줄였다. `REHEARSAL_REAL_TIME=1` 을
-주면 봇의 감시가 운영과 같은 1분 간격으로 돈다(약 15분).
+주면 봇의 감시가 운영과 같은 1분 간격으로 돌고 DB 를 5분 넘게 끊는다(약 40분).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -27,10 +28,10 @@ import sqlalchemy as sa
 from maple_mate.bot import texts
 from maple_mate.database import core
 from maple_mate.nexon.client import KST
-from ops import deploy_guard, watch
+from ops import deploy_guard, incident, watch
 
 from ..permission_table import CHANNEL, FRIEND, GUILD, ME
-from ..rehearsal.world import APP_KEY, HOOK, OPS_CHANNEL, Pipe, World
+from ..rehearsal.world import APP_KEY, HOOK, OPS_CHANNEL, WRONG_KEY, Pipe, World
 from .helpers import ROOT, fetch, insert, on_db
 from .test_accounts import MASTER, add_characters, add_profile, join
 
@@ -39,6 +40,14 @@ pytestmark = [pytest.mark.db, pytest.mark.slow]
 REAL_TIME = os.environ.get("REHEARSAL_REAL_TIME") == "1"
 SOON = 200 if REAL_TIME else 30
 QUIET = 130 if REAL_TIME else 4  # 감시가 두 번은 더 도는 시간
+OUTAGE = 330 if REAL_TIME else 4  # 뜰 때 DB 를 기다리는 5분을 넘긴다(database/wait.py)
+DEPLOY = json.loads((ROOT / "railway.json").read_text())["deploy"]
+# Railway 의 ON_FAILURE 흉내. 실패로 끝나면 다시 켜고, 횟수를 다 쓰면 멈춘다. 쉬는 시간은 모르므로 없다
+RAILWAY = """n=0
+until "$@"; do
+  [ $n -lt "$TIMES" ] || exit 1
+  n=$((n + 1)); echo "Railway 흉내: 다시 켬"
+done"""
 
 
 class Rehearsal:
@@ -61,18 +70,24 @@ class Rehearsal:
 
     # ── 봇 ──────────────────────────────────────────────────────────
 
-    def start(self) -> None:
-        """운영 이미지의 명령 그대로. 마지막 모듈만 가짜 세상으로 가는 입구로 바꾼다."""
+    def start(self, app_key: str = APP_KEY, *, railway: bool = False) -> None:
+        """운영 이미지의 명령 그대로. 마지막 모듈만 가짜 세상으로 가는 입구로 바꾼다.
+
+        railway 가 참이면 끝난 봇을 `railway.json` 대로 다시 켠다.
+        """
         line = re.search(r"^CMD (\[.*\])$", (ROOT / "Dockerfile").read_text(), re.M)
         *shell, command = json.loads(line[1])
         bot = " -m maple_mate"
         assert command.endswith(bot)
-        command = command.removesuffix(bot) + " -m tests.rehearsal.bot"
+        command = [*shell, command.removesuffix(bot) + " -m tests.rehearsal.bot"]
+        if railway:
+            assert DEPLOY["restartPolicyType"] == "ON_FAILURE"
+            command = ["sh", "-c", RAILWAY, "railway", *command]
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG")}
         through = self.db.set(host="127.0.0.1", port=self.world.db.port)
         env = keep | {
             "DISCORD_BOT_TOKEN": "fake.discord.token",
-            "NEXON_APP_KEY": APP_KEY,
+            "NEXON_APP_KEY": app_key,
             "NEXON_THROTTLE": "0.02",
             "FERNET_MASTER_KEY": MASTER,
             "OPERATOR_TOKEN": "fake-operator-token",
@@ -80,13 +95,14 @@ class Rehearsal:
             "DATABASE_URL": through.render_as_string(hide_password=False),
             "COMPARE_WARM": "0",
             "PORT": str(self.port),
+            "TIMES": str(DEPLOY["restartPolicyMaxRetries"]),
             "REHEARSAL_DISCORD": self.world.url,
             "REHEARSAL_NEXON": self.world.url,
             "REHEARSAL_REAL_TIME": "1" if REAL_TIME else "0",
         }
         self.bot_log = open(self.tmp / "bot.log", "ab")
         self.shell = subprocess.Popen(
-            [*shell, command],
+            command,
             cwd=ROOT,
             env=env,
             stdout=self.bot_log,
@@ -95,9 +111,9 @@ class Rehearsal:
         )
         self.note("봇을 띄움")
 
-    def up(self) -> None:
-        self.start()
-        self.sees("ok")
+    def up(self, app_key: str = APP_KEY, *, railway: bool = False) -> dict:
+        self.start(app_key, railway=railway)
+        return self.sees("ok")
 
     def pid(self) -> int:
         """봇의 파이썬 프로세스. 셸과 uv 는 그 부모다."""
@@ -107,13 +123,17 @@ class Rehearsal:
                 return int(pid)
         raise AssertionError("봇 프로세스가 없다")
 
-    def kill(self) -> int:
-        """봇 프로세스만 강제로 끝낸다. 컨테이너가 끝나는 코드(셸의 종료 코드)를 돌려준다."""
+    def kill(self) -> None:
+        """봇 프로세스만 강제로 끝낸다."""
         os.kill(self.pid(), signal.SIGKILL)
         self.note("봇 강제 종료")
-        return self.exit_code()
+
+    def restarts(self) -> int:
+        """Railway 흉내가 다시 켠 횟수."""
+        return self.bot_said("Railway 흉내: 다시 켬")
 
     def exit_code(self) -> int:
+        """컨테이너가 끝나는 코드(셸의 종료 코드)."""
         code = self.shell.wait(60)
         self.note(f"컨테이너가 코드 {code}로 끝남")
         return code
@@ -167,6 +187,13 @@ class Rehearsal:
         self.note(f"Watch 실행: {new or '글 없음'}")
         return new
 
+    def outage(self) -> None:
+        """고장 난 채로 둔다. 이미 알린 고장이라 `Watch` 는 되풀이하지 않는다."""
+        end = time.monotonic() + OUTAGE
+        while time.monotonic() < end:
+            time.sleep(60 if REAL_TIME else 2)
+            assert self.watch() == ""
+
     def restarts_asked(self) -> int:
         """`Watch` 가 다시 켜기를 부른 횟수."""
         return self.output.read_text().count("restart=true")
@@ -192,8 +219,10 @@ class Rehearsal:
         return (self.tmp / "bot.log").read_text(errors="replace").count(words)
 
     def close(self) -> None:
-        if self.shell is not None and self.shell.poll() is None:
-            os.killpg(self.shell.pid, signal.SIGKILL)
+        if self.shell is not None:
+            # 셸이 먼저 끝나도 그 아래의 봇이 남아 있을 수 있다
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.shell.pid, signal.SIGKILL)
             self.shell.wait(10)
         self.world.close()
 
@@ -217,7 +246,7 @@ def stage(user_db, tmp_path, monkeypatch, capsys):
     try:
         yield stage
         told = "\n".join(stage.alerts(OPS_CHANNEL) + stage.alerts("watch"))
-        for private in ("닉a", "별명", str(ME), str(FRIEND), APP_KEY, "127.0.0.1"):
+        for private in ("닉a", "별명", str(ME), str(FRIEND), "app_key", "127.0.0.1"):
             assert private not in told
     finally:
         stage.close()
@@ -230,8 +259,10 @@ def test_killed_bot(stage):
     stage.up()
     assert stage.watch() == ""
 
-    assert stage.kill() != 0  # Railway 는 실패로 끝난 컨테이너만 다시 켠다
+    stage.kill()
+    assert stage.exit_code() != 0  # Railway 는 실패로 끝난 컨테이너만 다시 켠다
     assert stage.watch() == "**문제 발생**\n- 봇: 응답 없음"
+    assert incident.look(stage.health_url) == {"response": "silent"}
     assert (stage.watch(), stage.restarts_asked()) == ("", 0)
     assert (stage.watch(), stage.restarts_asked()) == ("", 1)
     assert (stage.watch(), stage.restarts_asked()) == ("", 1)
@@ -263,6 +294,7 @@ def test_rejected_app_key(stage):
     stage.told("**문제 발생**\n- 넥슨: 앱 키 거절")
     # 봇이 스스로 알리는 고장이다. 다시 켜거나 배포를 되돌리지 않는다
     assert (stage.watch(), deploy_guard.watch(stage.health_url)) == ("", "")
+    assert incident.look(stage.health_url) == {"nexon": "rejected"}
     assert fetch(stage.url, "SELECT key_invalid_at FROM user_profile") == [(None,)] * 2
 
     stage.world.app_key_error = None
@@ -273,6 +305,25 @@ def test_rejected_app_key(stage):
     time.sleep(QUIET)
     assert len(stage.alerts(OPS_CHANNEL)) == 2
     assert stage.pid() == pid
+
+
+def test_wrong_app_key_from_the_start(stage):
+    """앱 키를 잘못 넣고 배포했다가 고쳐서 다시 배포한다. 앞의 봇이 잊혀 복구 글은 없다."""
+    assert stage.up(WRONG_KEY)["nexon"]["state"] == "unknown"
+    asked = stage.compare()
+    assert (asked.public, asked.private.text) == ([], texts.COMPARE_UNAVAILABLE)
+    assert stage.sees("degraded")["nexon"]["state"] == "rejected"
+    stage.told("**문제 발생**\n- 넥슨: 앱 키 거절")
+    assert (stage.watch(), deploy_guard.watch(stage.health_url)) == ("", "")
+
+    stage.kill()
+    stage.exit_code()
+    stage.up()
+    assert stage.compare().public
+    stage.until(lambda: stage.health()["nexon"]["state"] == "ok", "nexon: ok")
+    time.sleep(QUIET)
+    assert len(stage.alerts(OPS_CHANNEL)) == 1
+    assert fetch(stage.url, "SELECT key_invalid_at FROM user_profile") == [(None,)] * 2
 
 
 def test_db_refuses(stage):
@@ -288,7 +339,8 @@ def test_db_refuses(stage):
     stage.told("**문제 발생**\n- DB: 조회 실패")
     assert stage.watch() == "**문제 발생**\n- DB: 조회 실패"
     assert deploy_guard.watch(stage.health_url) == ""
-    time.sleep(QUIET)
+    assert incident.look(stage.health_url)["db"] == "error"
+    stage.outage()
 
     stage.world.call(stage.world.db.start)
     stage.note("DB 가 다시 켜짐")
@@ -350,19 +402,27 @@ def test_a_silent_db_is_given_up(user_db, monkeypatch, then):
     assert asyncio.run(go()) < 5
 
 
-def test_db_is_gone_when_the_bot_starts(stage):
-    """끝나지 않고 기다리다가, DB 가 돌아오면 저절로 이어서 뜬다(#266). 재시작 횟수를 쓰지 않는다."""
+def test_railway_restarts_the_bot(stage):
+    """끝난 봇이 저절로 다시 뜬다. DB 가 꺼진 동안 끝나도 기다리다가 이어서 떠 재시작 횟수를 아낀다(#266)."""
+    stage.up(railway=True)
+    stage.kill()
+    stage.sees("ok")
+    assert (stage.restarts(), stage.watch()) == (1, "")
+
     stage.world.call(stage.world.db.cut)
-    stage.start()
+    stage.note("DB 가 꺼짐")
+    stage.kill()
     waiting = "DB에 붙지 못함(ConnectionRefusedError)"
     stage.until(lambda: stage.bot_said(waiting) >= 2, "봇이 DB 를 기다림")
     assert stage.watch() == "**문제 발생**\n- 봇: 응답 없음"
-    assert stage.shell.poll() is None
+    stage.outage()
+    used = stage.restarts()
+    assert used == (3 if REAL_TIME else 2)  # 5분을 넘길 때마다 한 번 더 쓴다
 
     stage.world.call(stage.world.db.start)
     stage.note("DB 가 다시 켜짐")
     stage.sees("ok")
-    assert stage.shell.poll() is None
+    assert stage.restarts() == used
     assert [stage.watch(), stage.watch()] == ["", "**복구됨**\n- 봇"]
     assert stage.compare().public
 
