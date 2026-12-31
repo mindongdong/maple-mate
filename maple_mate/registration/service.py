@@ -78,7 +78,7 @@ _FORGET_LOCK = (374, 0)
 KEY_CHANGED = date(1970, 1, 1)  # 같은 계정의 새 키인지 새 목록으로 아직 보지 못했다
 OTHER_ACCOUNT = date(1970, 1, 2)  # 다른 계정의 키로 바꾸기 전의 캐릭터다. 보이지 않는다
 EMPTY_ONCE = date(1970, 1, 3)  # KEY_CHANGED 에서 매일 갱신이 빈 목록을 한 번 받았다
-_NOT_LEFT = UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT)
+NOT_LEFT = UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT)
 
 
 # ── 결과 DTO ────────────────────────────────────────────────────────────────
@@ -187,7 +187,8 @@ async def register_key(
                     .where(
                         UserCharacter.discord_user_id == discord_user_id,
                         UserCharacter.pinned.is_(False),
-                        _NOT_LEFT,
+                        UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT),
+                        UserCharacter.missed_on.is_distinct_from(EMPTY_ONCE),
                     )
                     .values(missed_on=KEY_CHANGED)
                 )
@@ -302,7 +303,7 @@ async def _load_user_characters(
 ) -> list[UserCharacter]:
     """본인의 캐릭터. 뺀 캐릭터는 `with_excluded` 일 때만 들고, 앞 계정의 캐릭터는 들지 않는다."""
     stmt = select(UserCharacter).where(
-        UserCharacter.discord_user_id == discord_user_id, _NOT_LEFT
+        UserCharacter.discord_user_id == discord_user_id, NOT_LEFT
     )
     if not with_excluded:
         stmt = stmt.where(UserCharacter.excluded.is_(False))
@@ -440,7 +441,7 @@ async def show_characters(
         profile = await session.get(UserProfile, discord_user_id, with_for_update=True)
         mine = await session.scalars(
             select(UserCharacter)
-            .where(UserCharacter.discord_user_id == discord_user_id, _NOT_LEFT)
+            .where(UserCharacter.discord_user_id == discord_user_id, NOT_LEFT)
             .with_for_update()
         )
         menu = {c.ocid: c for c in mine if c.ocid in offered}
@@ -770,7 +771,7 @@ async def _representatives(
                 .where(
                     UserCharacter.discord_user_id.in_(users),
                     UserCharacter.excluded.is_(False),
-                    _NOT_LEFT,
+                    NOT_LEFT,
                 )
             )
         ).all()
@@ -874,7 +875,7 @@ async def get_all_character_targets(
 
     매일 10시 잡이 쓴다. 여러 서버에 있어도 유저당 한 번이다.
     """
-    stmt = select(UserCharacter).where(UserCharacter.excluded.is_(False))
+    stmt = select(UserCharacter).where(UserCharacter.excluded.is_(False), NOT_LEFT)
     async with session_factory() as session:
         chars = (await session.execute(stmt)).scalars().all()
     return _all_character_targets(chars)

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import gc
 import logging
+import resource
 from types import SimpleNamespace
 
 import httpx
@@ -122,6 +123,12 @@ async def test_closed_connection_is_released_at_once(data):
 
 
 async def test_many_open_connections_do_not_stop_answers():
+    # 양쪽 소켓이 한 프로세스에 있어 열린 파일이 1,200개를 넘는다.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < 2048:
+        pytest.skip("열린 파일 한도가 낮다")
+    if soft != resource.RLIM_INFINITY and soft < 2048:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (2048, hard))
     async with _serving() as port:
         waiting = [await asyncio.open_connection("127.0.0.1", port) for _ in range(600)]
         answer = await _send(port, GET + b"Connection: close\r\n\r\n")

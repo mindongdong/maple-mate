@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 
 from maple_mate.history.service import get_users_history_targets
+from maple_mate.news.service import owners
 from maple_mate.nexon.client import NexonClient
 from maple_mate.registration import auto_sync, service
 from maple_mate.registration.auto_sync import (
@@ -649,6 +650,32 @@ def test_an_unsure_list_waits_for_the_next_one(user_db, day, answer):
     day(4)
     sync(user_db, nexon)
     assert saved(user_db).keys() == {"b1"}
+
+
+def test_changing_between_empty_accounts_still_lets_the_old_one_go(user_db, day):
+    """빈 계정의 키로 거듭 바꿔도 앞 계정의 대표가 이어지지 않는다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(2))
+    register(user_db, nexon)
+    _pick(user_db, "a00")
+    for number, name in ((2, "one"), (3, "two"), (4, "three")):
+        _change_key(user_db, nexon, name, [])
+        day(number)
+        sync(user_db, nexon)
+    assert _representative(user_db) is None and saved(user_db) == {}
+
+
+def test_a_character_of_the_account_i_left_is_used_nowhere(user_db):
+    """가린 캐릭터는 경험치도 모으지 않고 강화 소식의 주인도 아니다."""
+    add_profile(user_db, ME)
+    nexon = Nexon(u101=account(2))
+    register(user_db, nexon)
+    _change_key(user_db, nexon, "mine", [character("b1", 250)])
+    assert ocids(0, 1) <= saved(user_db).keys()
+    targets = bot(user_db, service.get_all_character_targets)
+    assert {target.ocid for target in targets} == {"b1"}
+    found = bot(user_db, lambda sf: owners(sf, [ME], ["a00", "a01", "b1"]))
+    assert found == {"b1": ME}
 
 
 @pytest.mark.parametrize("empty", [False, True], ids=["캐릭터가 있는 계정", "빈 계정"])
