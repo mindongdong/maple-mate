@@ -243,9 +243,26 @@ docker stop restore-test
 
    `--replace`는 지금 있는 테이블을 모두 지우고 넣는다. 한 트랜잭션이라 도중에 실패하면 원래대로 남는다.
 6. 끝에 나온 마이그레이션 버전과 건수를 본다.
-7. 그 버전에 맞는 봇을 켠다. 이관 전 백업이면 이전 배포를 켠다. 리뉴얼 봇을 켜면 다시 이관된다.
-8. 백업 뒤에 비밀을 교체했으면 [비밀 교체 절차](secret-rotation.md)를 다시 본다.
-9. 다음 날 백업이 생겼는지 본다.
+7. 봇을 켜기 전에 무엇까지 보냈는지의 표시를 지금으로 맞춘다. 하지 않으면 백업 뒤에 나간 공지가 모든 채널에 또 나간다. 비밀번호와 `<…>`는 5번과 같이 넣는다.
+
+   ```bash
+   export PGPASSWORD
+   docker run --rm -e PGHOST=host.docker.internal -e PGPORT=<포트> -e PGUSER=<사용자> -e PGPASSWORD -e PGDATABASE=<DB 이름> \
+     db-backup psql -X -c "DELETE FROM notice_state WHERE category IN ('notice', 'notice-update')"
+   unset PGPASSWORD
+   ```
+
+   공지는 표시가 없으면 지금 올라와 있는 것까지 본 것으로 치고 그 뒤의 것만 보낸다. 이번 주 썬데이가 이미 나갔으면 같은 명령의 `-c`에 아래 줄을 넣어 한 번 더 실행한다.
+
+   ```sql
+   INSERT INTO notice_state (category, last_identifier) VALUES ('sunday', to_char(now() AT TIME ZONE 'Asia/Seoul', 'IYYY') || '-W' || to_char(now() AT TIME ZONE 'Asia/Seoul', 'IW')) ON CONFLICT (category) DO UPDATE SET last_identifier = EXCLUDED.last_identifier
+   ```
+
+   [첫날 안내](release-1.0.0.md#기존-서버에-첫날-안내를-한-번-올린다)가 나간 뒤면 `RENEWAL_NOTICE`도 지운다.
+8. 그 버전에 맞는 봇을 켠다. 이관 전 백업이면 이전 배포를 켠다. 리뉴얼 봇을 켜면 다시 이관된다.
+9. 유저에게 백업 시각을 알린다. 그 뒤에 지운 정보, 취소한 참여, 끈 알림과 강화 운은 되살아났으니 다시 해야 한다.
+10. 백업 뒤에 비밀을 교체했으면 [비밀 교체 절차](secret-rotation.md)를 다시 본다.
+11. 다음 날 백업이 생겼는지 본다.
 
 ## 비용
 
