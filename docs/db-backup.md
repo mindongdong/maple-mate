@@ -45,7 +45,7 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    | Restart Policy | `Never` |
    | Healthcheck Path, 공개 도메인 | 비워 둔다 |
 
-4. **빌드 확인:** 대기 중인 변경이 `db-backup`과 `backup-bucket`뿐인지 보고 `Deploy`를 누른다. 봇이나 `maple-mate-db`가 섞여 있으면 멈춘다. 빌드 로그가 `postgres:18`에서 시작해야 한다. 아니면 3번의 Root Directory를 다시 본다.
+4. **빌드 확인:** 대기 중인 변경이 `db-backup`과 `backup-bucket`뿐인지 보고 `Deploy`를 누른다. 봇이나 `maple-mate-db`가 섞여 있으면 멈춘다. [배포 문서의 설정 4번](release-1.0.0.md#베타-전에-꼭)에서 함께 누를 때만 다르다. 빌드 로그가 `postgres:18`에서 시작해야 한다. 아니면 3번의 Root Directory를 다시 본다.
 5. **변수:** `Variables`에 아래 11개를 그대로 넣는다. 값이 아니라 참조라서 비밀번호나 키를 옮겨 적을 일이 없다. `DATABASE_URL`은 만들지 않는다. 넣은 뒤 4번처럼 변경 목록을 보고 `Deploy`를 누른다.
 
    ```
@@ -133,9 +133,19 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
 
 ## 매일 백업 없이 뜨기
 
-`db-backup` 서비스가 없어도 된다. 맥미니의 도커가 운영 DB를 읽어 파일로 받는다. 배포 전날 [CLI 준비](#켜기)(7번)와 `docker build -t db-backup ops/backup`까지 해 둔다.
+`db-backup` 서비스가 없어도 된다. 맥미니의 도커가 운영 DB를 읽어 파일로 받는다. 운영 DB에는 쓰지 않는다.
 
-1. 봇을 멈춘 **뒤** 소유자의 터미널에서 `railway connect maple-mate-db --tunnel-only`로 임시 주소를 연다. 비밀번호가 화면에 나오므로 에이전트 세션에서는 하지 않는다.
+### 미리 한 번
+
+배포 전날까지 봇이 켜진 채로 해 본다. 도커와 임시 주소가 맥미니에서 되는지 봇을 멈추기 전에 안다.
+
+1. [켜기](#켜기) 7번의 CLI를 설치하고, 최신 `renewal`을 받은 레포 폴더에서 `docker build -t db-backup ops/backup`을 한다.
+2. 아래 [뜨기](#뜨기)를 1번부터 4번까지 한다. 봇이 켜져 있어 뜨는 사이에 바뀐 테이블은 한두 줄 다를 수 있다. 다시 해도 같은 테이블이 다르면 총괄에게 테이블 이름만 알린다.
+3. 끝나면 이번에 만든 파일을 지운다: `rm ~/maple-mate-backups/"${FILE:?}"*`
+
+### 뜨기
+
+1. 봇을 멈춘 **뒤** 레포 폴더의 소유자 터미널에서 `railway login`, `railway link`를 하고 `railway connect maple-mate-db --tunnel-only`로 임시 주소를 연다. 앞서 `railway logout`을 했으면 로그인이 풀려 있다. 비밀번호가 화면에 나오므로 에이전트 세션에서는 하지 않는다.
 2. 레포 폴더의 다른 터미널에서 뜬다. `<…>`는 1번 화면의 값이다. `read` 줄은 따로 실행하고 비밀번호를 붙여 넣는다. 화면에는 보이지 않는다.
 
    ```bash
@@ -153,11 +163,20 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
    ```
 
    종료 코드가 0이어야 한다. `.txt`에는 운영 DB의 마이그레이션 버전과 테이블마다 건수, 내용 지문이 있다.
-3. 같은 터미널에서 [복구 연습](#복구-연습)을 한다. `restore.sh` 줄의 끝에 아래를 붙이면 운영 DB와 견준다. `같다`가 나와야 main에 병합한다. Postgres 버전 줄만 다르면 같은 것으로 본다.
+3. 같은 터미널에서 새 DB에 넣어 운영 DB와 견준다. [복구 연습](#복구-연습)과 같은 명령에 견주기를 더한 것이다. Postgres 버전은 달라도 되므로 테이블의 줄만 본다. 마이그레이션 버전도 `alembic_version` 줄로 견준다.
 
    ```bash
-   | tail -n +2 | diff ~/maple-mate-backups/"$FILE.txt" - && echo 같다
+   docker run -d --rm --name restore-test -e POSTGRES_PASSWORD=restore postgres:18
+   sleep 10
+   docker run --rm -u root --network container:restore-test -v ~/maple-mate-backups:/work:ro \
+     -e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=restore -e PGDATABASE=postgres \
+     db-backup bash restore.sh "/work/$FILE" > ~/maple-mate-backups/"$FILE.restored"
+   docker stop restore-test
+   rows() { grep -E '^ [a-z_]+ +\|' ~/maple-mate-backups/"$FILE.$1"; }
+   rows txt > /dev/null && diff <(rows txt) <(rows restored) && echo 같다
    ```
+
+   `같다`가 나와야 main에 병합한다. 다르면 다른 테이블의 줄이 나온다.
 4. 1번의 임시 주소를 `Ctrl+C`로 닫고 `railway logout`을 한다. 파일은 [파일 다루기](#맥미니에-받아-두기)대로 둔다.
 
 ### 함께 바꿀 처리방침
@@ -168,14 +187,14 @@ Railway 화면에서 한 번 한다. 봇 서비스는 건드리지 않는다. �
 | --- | --- | --- |
 | 밖으로 나가는 것 | 메이트와 데이터베이스, 백업은 호스팅 서비스 Railway에서 돌아가요. | 메이트와 데이터베이스는 호스팅 서비스 Railway에서 돌아가요. |
 | 보관 기간 | `데이터베이스는 매일 백업하고`로 시작하는 문단 전체 | 리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2027년 1월 24일까지 따로 보관해요. 그 전에 저장한 것은 지워도 이 백업에는 그때까지 남아요. 더 앞서 뜬 Railway의 백업 하나는 2027년 1월 12일에 사라져요. 백업의 API 키는 암호문이고, 푸는 키는 백업에 들어 있지 않아요. |
-| 지우는 방법 | `지워도 [백업](#period)에는 보통 7일,` | `리뉴얼 전에 저장한 것은 지워도 [백업](#period)에 2027년 1월 24일까지,` |
+| 지우는 방법 | `지워도 [백업](#period)에는`으로 시작하는 줄 전체 | `지워도 [메모리와 실행 로그](#store-memory)에 한동안 남아 있을 수 있어요. 리뉴얼 전에 저장한 것은 [백업](#period)에도 2027년 1월 24일까지 남아요.` |
 
 `tests/test_privacy_page.py`의 `test_backups_keep_what_the_page_says`도 함께 바꾼다. 본문을 아래 세 줄로 둔다.
 
 ```python
 assert "매일 백업" not in _PAGE
 assert "운영자의 컴퓨터에 2027년 1월 24일까지" in _section("period")
-assert "[백업](#period)에 2027년 1월 24일까지" in _section("delete")
+assert "[백업](#period)에도 2027년 1월 24일까지" in _section("delete")
 ```
 
 ## 복구 연습

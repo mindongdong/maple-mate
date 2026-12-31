@@ -32,28 +32,28 @@ flowchart LR
 
 ### 베타 전에 꼭
 
-하지 않으면 배포가 막히거나 유저 데이터가 위험한 것만 있다. 약 25분이고, 1번에서 앱을 새로 등록하면 더 걸린다.
+하지 않으면 배포가 막히거나, 유저 데이터가 위험하거나, 처리방침과 초대 링크가 틀린 채 나가는 것만 있다. 약 40분이고, 1번에서 앱을 새로 등록하면 더 걸린다.
 
 | 번호 | 화면 | 할 것과 값 | 끝난 모습 |
 | --- | --- | --- | --- |
 | 1. 넥슨 앱 키 (#112) | 넥슨 Open API → `My Applications` → `Application List` → 메이트 앱 → `Application Details` | 단계를 본다. **서비스 단계**(초당 500회)면 2번으로 간다. **개발 단계**(초당 5회)면 `Register Application`에서 서비스 단계 앱을 새로 등록한다. 서비스 이름, 개발 환경, URL(`https://maplemate.site`), 소개, 대표 이미지를 넣는다. **새 키가 나온다.** 시간이 걸릴 수 있어 가장 먼저 한다 | 쓰는 키가 서비스 단계 앱의 키다 |
-| 2. 호출 간격 (#152) | Railway → 봇 서비스 → `Variables` | `NEXON_THROTTLE`이 `0.02`인지 본다. 없으면 `New Variable`로 넣는다. 1번에서 키가 새로 나왔으면 `NEXON_APP_KEY`도 함께 바꾼다. 서비스 단계가 아니면 `0.02`를 넣지 않는다 | `0.02`. 아니면 6명 이상 서버의 첫 `/비교`가 안내만 나온다 |
+| 2. 호출 간격 (#152) | Railway → 봇 서비스 → `Variables` | 변수를 만지기 전에 `FERNET_MASTER_KEY`를 Railway 밖의 안전한 곳에도 하나 둔다. 잃으면 저장된 키를 모두 쓸 수 없다. 그다음 `NEXON_THROTTLE`이 `0.02`인지 본다. 없으면 `New Variable`로 넣는다. 1번에서 키가 새로 나왔으면 `NEXON_APP_KEY`도 함께 바꾼다. 서비스 단계가 아니면 `0.02`를 넣지 않는다 | `0.02`. 아니면 6명 이상 서버의 첫 `/비교`가 안내만 나온다 |
 | 3. 봇 서비스 (#137) | Railway → 봇 서비스 → `Settings` | `Wait for CI`를 켠다. 스위치가 보이지 않으면 Railway GitHub 앱의 새 권한을 먼저 수락한다. 같은 화면에서 `Healthcheck Path`가 `/health`, 재시작 정책이 `On Failure` 10번, 레플리카 1개, Serverless 꺼짐, 빌드 `Dockerfile`인지 보고 다르면 고친다. 1월 1일부터 `railway.json`이 읽히지 않을 수 있다. 잠겨 있는 칸은 `railway.json`이 넣은 값이니 그대로 둔다 | `Wait for CI` 켜짐 |
-| 4. 변경 적용 | Railway 프로젝트 화면의 대기 중인 변경 | 변경 목록에 2·3번만 있는지 보고 `Deploy`. 봇이 한 번 다시 켜진다 | 봇이 온라인 |
+| 4. 변경 적용 | Railway 프로젝트 화면의 대기 중인 변경 | 변경 목록에 2·3번만 있는지 보고 `Deploy`. 봇이 한 번 다시 켜진다. 매일 백업용으로 넣어 둔 `db-backup`과 `backup-bucket`이 함께 있으면, `db-backup`의 변수에 `PGOPTIONS`가 있을 때만 함께 누른다. 새로 생기는 것뿐이라 봇과 DB는 그대로고, 04:40마다 읽기 전용으로 백업한다. 누른 뒤 총괄에게 알리고 [켜기](db-backup.md#켜기) 6번부터 잇는다. `PGOPTIONS`가 없으면 이 둘만 목록에서 지우고 누른다. 나중에 켜기 1번부터 하면 된다. **그 밖의 변경이 보이면 누르지 않고 총괄에게 알린다** | 봇이 온라인 |
 | 5. 인텐트 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Bot` → `Privileged Gateway Intents` | `Server Members Intent`만 켠다. **끄면 봇이 뜨지 않는다.** 나머지 둘은 끈다 | 하나만 켜짐 |
 | 6. DB 빈 공간 (#152) | Railway → `maple-mate-db` → `Metrics` → `Volume Usage` | 이관하는 동안 지금 DB 크기의 약 60%가 더 든다([이관 시험](#이관-시험)) | 500MB 가운데 300MB 아래. 넘으면 총괄에게 알리고 배포하지 않는다 |
-| 7. 배포 직전 백업 준비 (#159) | 맥미니 | 도커를 켜고 [매일 백업 없이 뜨기](db-backup.md#매일-백업-없이-뜨기)의 준비 두 가지(Railway CLI, 이미지 빌드)를 한다. `db-backup` 서비스를 켜 두었으면 그것을 쓴다 | `docker images`에 `db-backup` |
+| 7. 배포 직전 백업 준비 (#159) | 맥미니 | 도커를 켜고 [미리 한 번](db-backup.md#미리-한-번)을 한다. Railway CLI와 이미지를 준비하고, **봇이 켜진 채 한 번 떠서 견줘 본다.** 운영 DB는 읽기만 한다. `db-backup` 서비스를 켜 두었으면 그것으로 [받아 본다](db-backup.md#맥미니에-받아-두기) | `같다`. 봇이 켜져 있어 테이블 한둘만 다른 것도 된다 |
+| 8. 사이트 (#134, #146) | Vercel → 프로젝트 → `Environment Variables` | `NEXT_PUBLIC_INVITE_URL`이 `https://discord.com/oauth2/authorize?client_id=<봇 ID>&scope=bot%20applications.commands&permissions=52224`, `NEXT_PUBLIC_SITE_URL`이 `https://maplemate.site`. 고쳐도 베타 배포 때 새로 빌드되므로 따로 다시 배포하지 않는다 | `client_id`와 `permissions=52224`가 있다 |
+| 9. 사이트의 운영 브랜치 (#134) | Vercel → `Project Settings` → `Environments` → `Production` → `Branch Tracking` / `Domains` | 브랜치 `main`, 도메인 `maplemate.site` | 왼쪽과 같다 |
 
 ### 1.0.0 전에
 
-베타에서 하지 않아도 유저 데이터, 키, 봇은 안전하다. 약 25분이고 15·16번은 따로다.
+베타에서 하지 않아도 유저 데이터, 키, 봇은 안전하다. 약 20분이고 15·16번은 따로다.
 
 | 번호 | 화면 | 할 것과 값 | 끝난 모습 |
 | --- | --- | --- | --- |
-| 8. DB 공개 주소와 비밀 (#144, #145) | Railway → `maple-mate-db` → `Settings` / 봇 → `Variables` | DB에 공개 주소(TCP Proxy)가 없다. `OPERATOR_TOKEN`은 무작위 32자 이상이다. 예전 배포처 Render와 개인 컴퓨터의 `.env`에 운영 비밀이 남아 있으면 지운다. `FERNET_MASTER_KEY`는 Railway 밖의 안전한 곳에도 하나 둔다 | 왼쪽과 같다 |
-| 9. 봇 권한 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Installation` | `Installation Contexts`의 `User Install`과 `Guild Install`이 모두 켜짐. `Default Install Settings`의 `Guild Install`은 범위 `applications.commands`, `bot`과 권한 4개 `View Channels`, `Send Messages`, `Embed Links`, `Attach Files`. `User Install`은 범위 `applications.commands`만 | 왼쪽과 같다 |
-| 10. 사이트 (#134, #146) | Vercel → 프로젝트 → `Environment Variables` | `NEXT_PUBLIC_INVITE_URL`이 `https://discord.com/oauth2/authorize?client_id=<봇 ID>&scope=bot%20applications.commands&permissions=52224`, `NEXT_PUBLIC_SITE_URL`이 `https://maplemate.site`. 고쳐도 1.0.0 배포 때 새로 빌드되므로 따로 다시 배포하지 않는다 | `client_id`와 `permissions=52224`가 있다 |
-| 11. 사이트의 운영 브랜치 (#134) | Vercel → `Project Settings` → `Environments` → `Production` → `Branch Tracking` / `Domains` | 브랜치 `main`, 도메인 `maplemate.site` | 왼쪽과 같다 |
+| 10. DB 공개 주소와 비밀 (#144, #145) | Railway → `maple-mate-db` → `Settings` / 봇 → `Variables` | DB에 공개 주소(TCP Proxy)가 없다. `OPERATOR_TOKEN`은 무작위 32자 이상이다. 예전 배포처 Render와 개인 컴퓨터의 `.env`에 운영 비밀이 남아 있으면 지운다 | 왼쪽과 같다 |
+| 11. 봇 권한 (#146) | 디스코드 개발자 포털 → 메이트 앱 → `Installation` | `Installation Contexts`의 `User Install`과 `Guild Install`이 모두 켜짐. `Default Install Settings`의 `Guild Install`은 범위 `applications.commands`, `bot`과 권한 4개 `View Channels`, `Send Messages`, `Embed Links`, `Attach Files`. `User Install`은 범위 `applications.commands`만 | 왼쪽과 같다 |
 | 12. 취약점 알림 (#147) | GitHub 레포 → `Settings` → `Security and quality` 아래 `Advanced Security` | `Dependency graph`, `Dependabot alerts`, `Dependabot security updates`를 이 순서로 켠다 | 셋 다 켜짐 |
 | 13. CI 토큰 (#147) | GitHub 레포 → `Settings` → `Actions` → `General` → `Workflow permissions` | 읽기 전용(`Read repository contents and packages permissions`)을 고르고 `Save`. `Allow GitHub Actions to create and approve pull requests`는 끈다 | 읽기 전용 |
 | 14. Railway 커넥터 (#136) | claude.ai → `Customize` → `Connectors` → `Railway` | `Disconnect` 뒤 다시 연결하고, Railway 동의 화면에서 maple-mate 프로젝트만 고른다. `Tool permissions`에서 전부 `Blocked`로 두고 [부르는 도구](STATE.md#부르는-도구) 표의 13개만 `Always allow`로 바꾼다 | 13개만 허용 |
@@ -79,7 +79,7 @@ flowchart LR
 | 정할 것 | 권하는 답 | 답이 없으면 |
 | --- | --- | --- |
 | **베타 전** | | |
-| 처리방침: 문의와 삭제 요청을 받을 연락처 (#135) | 메일 주소 하나. 운영 디스코드 서버는 1.0.0 뒤에 생긴다 | 배포하지 않는다 |
+| 처리방침: 문의와 삭제 요청을 받을 연락처 (#135) | 메일 주소 하나. 운영 디스코드 서버는 1.0.0 뒤에 생긴다. [베타 릴리즈 글](release-notes-0.2.0.md)의 문의도 이 연락처로 온다 | 배포하지 않는다 |
 | 처리방침: Railway의 지역과 로그 보관 기간 (#135) | 지역은 봇과 DB 서비스의 `Settings`에서 본다. 네 곳 모두 국외(미국 둘, 네덜란드, 싱가포르)라 국외 이전을 적는다. 로그는 Hobby 플랜이면 7일이다 | 배포하지 않는다 |
 | 처리방침: 만 14세 미만 (#135) | "만 14세 미만은 쓸 수 없어요" 한 줄 | 배포하지 않는다 |
 | 처리방침: 바뀐 날 | 0.2.0 베타를 배포하는 날 | 총괄이 병합하기 전에 넣는다 |
@@ -250,7 +250,7 @@ gh release create v0.2.0 --target <머지 커밋의 전체 SHA> --title "v0.2.0 
 | 1 | 총괄 | 버전을 1.0.0으로 올리는 PR을 `renewal`에 머지한다. 베타의 고침이 모두 `renewal`에 있고 `git diff v0.2.0 HEAD -- maple_mate/alembic`이 비었는지 본다 | 비었고, `migration-gate`까지 CI가 모두 초록 |
 | 2 | 총괄 | `renewal`에서 `main`으로 가는 PR을 머지 커밋으로 병합한다 | `main`의 CI가 초록이고 배포가 `Active` |
 | 3 | 총괄 | 아래 명령으로 릴리즈를 만든다 | `v1.0.0` 태그 |
-| 4 | 소유자 | [첫날 안내](#기존-서버에-첫날-안내를-한-번-올린다)를 켠다 | 소유자 서버의 채널에 한 장 |
+| 4 | 소유자 | 올리기로 했으면 [첫날 안내](#기존-서버에-첫날-안내를-한-번-올린다)를 켠다 | 소유자 서버의 채널에 한 장 |
 
 ```bash
 gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 --generate-notes --notes-file docs/release-notes-1.0.0.md
@@ -265,7 +265,7 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 | 바로 | `https://<봇 주소>/health` | `status`, `db`, `discord`가 `ok`. `nexon.state`는 처음에 `unknown`일 수 있다 |
 | 바로 (베타만) | 배포 로그 | `Running upgrade a3f8c6d1e520 -> b4d9e2c7a615`부터 `c7e4a1d9b562`까지 여덟 줄 |
 | 첫 소식 확인 뒤 (08:00~00:45, 15분마다) | 로그의 `리뉴얼 안내: 올릴 서버 N곳` | 베타에서는 끝에 `(꺼짐)`이 있다 |
-| 1시간 안 | 사이트의 명령 쪽과 처리방침 | 새 글이고, 처리방침의 바뀐 날이 베타 배포일이다. 아니면 [1번의 11](#1-설정)을 먼저 본다 |
+| 1시간 안 | 사이트의 명령 쪽과 처리방침 | 새 글이고, 처리방침의 바뀐 날이 베타 배포일이다. 아니면 [1번의 9](#1-설정)를 먼저 본다 |
 | 봇이 켜진 지 1시간이 지난 첫 소식 확인 뒤 (08:00~00:45, 15분마다) | 옛 참여 현황판이 있던 채널과 로그의 `옛 현황판 삭제 실패` | 1시간 안에는 남아 있던 현황판이 사라졌다. 로그에 그 줄이 있으면 15분 뒤의 확인에서 다시 지우는지 본다. 권한이 없어 지우지 못한 것은 그 서버에서 손으로 지운다 |
 | 다음 날 08:20 뒤 | `/health`의 `jobs` | `late`가 없다. `db_backup`은 매일 백업을 켰으면 `ok`, 아니면 `waiting` |
 | 배포 뒤 첫 10:00 뒤 | 로그의 `주간 경험치 그래프: 발송 0`(월요일이 아닐 때) | 참여자의 대표 캐릭터마다 30일 치를 처음 채워 한 사람에 7~8번 더 부른다. 다음 날부터는 새로 참여한 사람만이다 |
@@ -278,7 +278,9 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 
 ## 7. 되돌리기
 
-아래는 리뉴얼 앞의 봇으로 돌아가는 순서다. 1.0.0에서 새로 생긴 문제면 DB가 같으니 바로 앞의 0.2.x 배포로 `Rollback`만 한다.
+아래는 리뉴얼 앞의 봇으로 돌아가는 순서다.
+
+**1.0.0만 되돌릴 때:** 1.0.0에서 새로 생긴 문제면 DB가 같으니 내리지 않고 바로 앞의 0.2.x 배포로 `Rollback`한다. 이어서 총괄이 `main`의 1.0.0 병합도 되돌린다(`git revert -m 1 <1.0.0의 머지 커밋>`). 그러지 않으면 다음 배포에 1.0.0이 다시 뜬다. 고쳐서 다시 낼 때는 이 커밋부터 되돌린다.
 
 | 일어난 일 | 하는 일 |
 | --- | --- |
@@ -317,7 +319,7 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
    | 때 | 방법 |
    | --- | --- |
    | 베타를 내느라 봇을 멈춘 지 72시간 안 | [5번의 2](#020-베타)에서 적어 둔 커밋의 배포를 찾아 `⋮` → `Rollback`. **0.2.1 같은 고침이 나갔으면 바로 앞의 배포는 0.2.0이다.** 그것을 고르면 내린 DB를 다시 이관한다 |
-   | 72시간이 지났거나 메뉴에 `Rollback`이 없다 | 총괄이 5번의 커밋을 `main`에 병합한다. CI 뒤에 이전 봇이 배포된다. Hobby 플랜은 내려간 배포의 이미지를 72시간만 보관한다 |
+   | 72시간이 지났거나 메뉴에 `Rollback`이 없다 | 총괄이 아래 5번에서 만든 되돌리는 커밋을 `main`에 병합한다. CI 뒤에 이전 봇이 배포된다. Hobby 플랜은 내려간 배포의 이미지를 72시간만 보관한다 |
    | 아직 `main`에 병합하기 전 | `Cmd+K` → `Deploy Latest Commit` |
 
 5. **총괄이 할 일:** `Rollback`을 썼어도 `main`을 베타 앞으로 되돌리는 커밋을 올린다. 그러지 않으면 다음 병합이나 다시 배포 때 리뉴얼이 또 뜨고 다시 이관된다. 사이트도 이 커밋으로 돌아간다. 1번을 하는 동안 PR을 만들어 CI까지 봐 두고, **병합은 3번 뒤에 한다.** 고침이 여러 번 나갔어도 한 번에 된다.
@@ -334,7 +336,7 @@ gh release create v1.0.0 --target <머지 커밋의 전체 SHA> --title v1.0.0 -
 
 첫날 안내(#275)가 이미 나갔으면 글은 채널에 남고, 이전 봇에서는 그 버튼이 답하지 않는다. 다시 배포해도 또 올라가지 않는다. 나가기 전에 되돌렸으면 `RENEWAL_NOTICE`를 지운다. 백업에서 DB를 되살릴 때도 먼저 지운다. 남아 있으면 안내가 한 번 더 나간다.
 
-되돌린 뒤 다시 배포하면 이관도 처음부터 다시 된다. 다만 키 통합 안내 DM은 이미 한 바퀴 돌았으면 다시 가지 않고, 본인이 메이트를 쓸 때 본인만 보이게 나온다. 넥슨이 쓸 수 없는 키라고 답한 사람에게는 키 안내 DM이 다음 08:20에 한 번 더 간다. 남아 있는 참여 현황판은 다시 배포한 봇이 켜진 지 1시간 뒤부터 지운다.
+되돌린 뒤 다시 배포하면 이관도 처음부터 다시 된다. **강화 운을 끈 사람도 다시 켜진 채로 시작한다.** 강화·파괴·업적 소식은 모두 꺼진 채다. 키 통합 안내 DM은 이미 한 바퀴 돌았으면 다시 가지 않고, 본인이 메이트를 쓸 때 본인만 보이게 나온다. 넥슨이 쓸 수 없는 키라고 답한 사람에게는 키 안내 DM이 다음 08:20에 한 번 더 간다. 남아 있는 참여 현황판은 다시 배포한 봇이 켜진 지 1시간 뒤부터 지운다.
 
 ## 이관 시험
 
