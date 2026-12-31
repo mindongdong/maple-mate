@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 
 from maple_mate.bot.canvas import (
@@ -48,7 +50,8 @@ def test_a_row_says_who_what_and_three_lines(monkeypatch):
     drawn = _words(monkeypatch, _wearer())
     written = {value: (size, color) for value, *_, size, color in drawn}
     assert written["민지"] == (SIZE_NAME, NAME)
-    assert written["아케인셰이드…"] == (SIZE_TITLE, MUTED)
+    # 이름은 글자를 줄이지 않고 두 줄로 다 적는다(#377)
+    assert written["아케인셰이드"] == written["투핸드소드"] == (SIZE_TITLE, MUTED)
     assert written["22성"] == (SIZE_TITLE, NAME)
     assert written["레전드리"] == (SIZE_TITLE, GRADE_COLORS["레전드리"])
     assert written["유니크"] == (SIZE_TITLE, GRADE_COLORS["유니크"])
@@ -127,13 +130,38 @@ def test_what_does_not_fit_is_cut_from_the_back(monkeypatch):
         ("쿨감 14초", "보뎀100%", "크뎀 100%"),
         ("HP+14,200 공+107", "공10.3 STR13.2작"),
     )
-    drawn = _words(monkeypatch, _wearer(wide, owner="주말에는메이플하는친구"))
+    long = Gear("선택받은 자의 아주 오래된 전설의 영웅 무기", None, 22)
+    drawn = _words(
+        monkeypatch, _wearer(wide, owner="주말에는메이플하는친구"), _wearer(long)
+    )
     written = {value: size for value, *_, size, _ in drawn}
-    assert "에테르넬…" in written
+    assert "에테르넬 :" in written and "나이트헬름" in written
+    assert "선택받은 자의" in written
+    [second] = [value for value in written if value.startswith("아주")]
+    assert second.endswith("…")
     assert written["쿨감 14초 보뎀100%"] == SIZE_NAME
     assert "HP+14,200 공+107" in written
     [owner] = [value for value in written if value.startswith("주말에는")]
     assert owner.endswith("…") and written[owner] == SIZE_TITLE
+
+
+@pytest.mark.parametrize(
+    ("name", "lines"),
+    [
+        ("황혼의 벨트", ["황혼의 벨트"]),
+        ("에테르넬 시프슈즈", ["에테르넬", "시프슈즈"]),
+        ("붉은 노을빛의 마도서", ["붉은 노을빛의", "마도서"]),
+    ],
+)
+def test_the_item_name_stays_in_the_row(monkeypatch, name, lines):
+    boxes = text_boxes(monkeypatch)
+    render_items("신발", [_wearer(Gear(name, None, 17, "유니크"), mine=True)])
+    box = {value: found for value, found, _ in boxes}
+    column = ["민지", *lines]
+    for above, below in pairwise(column):
+        assert box[above][3] <= box[below][1]
+    assert box["민지"][1] >= (60 + 4) * 2 and box[lines[-1]][3] <= (60 + 98 - 4) * 2
+    assert all(box[value][2] <= 320 * 2 for value in column)  # 장비 그림의 왼쪽
 
 
 def test_a_nickname_that_can_not_be_drawn_gives_the_character(monkeypatch):

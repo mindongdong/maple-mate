@@ -46,8 +46,7 @@ class RankCell:
     tied: bool = False
     accent: bool = False  # 순위 숫자를 주황으로 (1위)
     mine: bool = False
-    shorter: str = ""  # 한 칸이라도 value 가 넘치는 카드에서 대신 쓰는 글
-    sub: str = ""  # 넓은 칸의 값 아래에 적는 작은 글 (강화 횟수)
+    sub: str = ""  # 값 아래에 적는 작은 글 (강화 횟수)
 
 
 def draw_rank_cells(
@@ -60,26 +59,20 @@ def draw_rank_cells(
 ) -> None:
     """한 카드의 얼굴 칸 모두. spots = 칸마다 왼쪽 위.
 
-    값의 꼴과 글자 크기는 모든 칸을 보고 하나로 정한다. 칸마다 고르면 한 카드에 섞인다(#354).
+    값의 글자 크기는 모든 칸을 보고 하나로 정한다. 칸마다 고르면 한 카드에 섞인다(#354).
     """
     room = _VALUE if wide else width - _LEFT - _GAP
     sizes = (SIZE_TITLE, SIZE_BODY) if wide else (SIZE_BODY, SIZE_SMALL)
     if wide and any(cell.sub for cell in cells):  # 별명의 자리를 줄이지 않는다
         sizes = (SIZE_BODY,)
-    values = [cell.value for cell in cells]
-    if any(
-        cell.shorter and c.width(cell.value, sizes[-1], wide) > room for cell in cells
-    ):
-        values = [cell.shorter or cell.value for cell in cells]
-    size = same_size(c, values, room, sizes, bold=wide)
-    for cell, value, (x, y) in zip(cells, values, spots, strict=True):
-        _draw_cell(c, cell, value, size, x, y, width, wide=wide)
+    size = same_size(c, [cell.value for cell in cells], room, sizes, bold=wide)
+    for cell, (x, y) in zip(cells, spots, strict=True):
+        _draw_cell(c, cell, size, x, y, width, wide=wide)
 
 
 def _draw_cell(
     c: Canvas,
     cell: RankCell,
-    value: str,
     value_size: int,
     x: float,
     y: float,
@@ -89,7 +82,8 @@ def _draw_cell(
 ) -> None:
     """좁은 칸은 별명 아래에 값, 넓은 칸(wide)은 별명 아래에 캐릭터 이름이고 값은 오른쪽 끝이다.
 
-    넓은 칸에 sub 가 있으면 값과 두 줄로 쓴다. 줄의 높이는 별명, 캐릭터 이름과 같다(#357).
+    sub 는 어느 칸에서나 값 아래에 적는다. 넓은 칸의 줄은 별명, 캐릭터 이름과 높이가 같다(#357). 좁은 칸은
+    별명, 값, sub 의 세 줄이라 별명을 작게 쓴다(#377).
     """
     c.box(x, y, x + width, y + CELL_HEIGHT, PX["radius-md"], TILE)
     color, center = ACCENT if cell.accent else TEXT, x + 21
@@ -105,10 +99,14 @@ def _draw_cell(
     name = c.printable(cell.name)
     owner = c.printable(cell.owner) or name
     if not wide:
-        _draw_owner(c, owner, cell.mine, left, y + 32, right - left)
-        value = c.fit(value, value_size, False, int(right - left))
-        c.text(left, y + 58, value, value_size, TEXT, anchor="ls")
+        name_y, value_y = (24, 45) if cell.sub else (32, 58)
+        sizes = (SIZE_BODY,) if cell.sub else (SIZE_TITLE, SIZE_BODY)
+        _draw_owner(c, owner, cell.mine, left, y + name_y, right - left, sizes)
+        value = c.fit(cell.value, value_size, False, int(right - left))
+        c.text(left, y + value_y, value, value_size, TEXT, anchor="ls")
+        c.text(left, y + 65, cell.sub, SIZE_SMALL, MUTED, anchor="ls")
         return
+    value = cell.value
     right -= 4
     if cell.sub:
         c.text(right, y + 32, value, value_size, NAME, bold=True, anchor="rs")
@@ -127,12 +125,18 @@ def _draw_cell(
 
 
 def _draw_owner(
-    c: Canvas, owner: str, mine: bool, x: float, base_y: float, room: float
+    c: Canvas,
+    owner: str,
+    mine: bool,
+    x: float,
+    base_y: float,
+    room: float,
+    sizes: Sequence[int] = (SIZE_TITLE, SIZE_BODY),
 ) -> None:
     """별명과 바로 뒤의 `나` 알약. 넘치면 글자를 줄이고, 그래도 넘치면 말줄임표로 줄인다."""
     width, height = _ME
     room -= width + 6 if mine else 0
-    size = same_size(c, [owner], room, (SIZE_TITLE, SIZE_BODY))
+    size = same_size(c, [owner], room, sizes)
     owner = c.fit(owner, size, True, int(room))
     c.text(x, base_y, owner, size, NAME, bold=True, anchor="ls")
     if mine:

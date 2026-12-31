@@ -105,11 +105,11 @@ async def test_seven_people_are_all_on_the_card(server, lucky, cards):
     lucky |= {uid: (uid * 10, uid + 4) for uid in range(1, 8)}
     click = await _press(server, 5)
     [(_, cells, _)] = cards
-    assert [(c.rank, c.name, c.owner, c.value, c.mine) for c in cells] == [
-        (4, "캐릭4", "별명4", "상위 40% · 8번", False),
-        (5, "캐릭5", "별명5", "상위 50% · 9번", True),
-        (6, "캐릭6", "별명6", "상위 60% · 10번", False),
-        (7, "캐릭7", "별명7", "상위 70% · 11번", False),
+    assert [(c.rank, c.name, c.owner, c.value, c.sub, c.mine) for c in cells] == [
+        (4, "캐릭4", "별명4", "상위 40%", "강화 8번", False),
+        (5, "캐릭5", "별명5", "상위 50%", "강화 9번", True),
+        (6, "캐릭6", "별명6", "상위 60%", "강화 10번", False),
+        (7, "캐릭7", "별명7", "상위 70%", "강화 11번", False),
     ]
     assert all(c.image for c in cells)
     # 아이템은 시상대의 셋과 나를 비교한다.
@@ -126,7 +126,7 @@ async def test_same_percent_shares_the_rank(server, lucky, cards):
         ("상위 1% 미만", 1, True, True),
         ("상위 99%", 3, False, False),
     ]
-    assert (cell.value, cell.shorter, cell.rank) == ("상위 99% 초과", "", 4)
+    assert (cell.value, cell.sub, cell.rank) == ("상위 99% 초과", "강화 999번", 4)
 
 
 async def test_drawn_words(server, lucky, monkeypatch):
@@ -259,7 +259,7 @@ async def test_ranking(server, lucky, cards):
     assert (title, count) == ("강화 운 전체 순위", 11)
     assert marks == {"challengers": False, "note": texts.LUCK_NOTE, "stale": False}
     assert (cell.name, cell.mine) == ("캐릭11", True)
-    assert (cell.value, cell.sub, cell.shorter) == ("상위 55%", "강화 15번", "")
+    assert (cell.value, cell.sub) == ("상위 55%", "강화 15번")
     assert cell.image
     assert "별명12 님은 이 기간에" in second.result["embed"].description
     assert custom_ids(second.result) == {
@@ -277,7 +277,7 @@ async def test_ranking(server, lucky, cards):
     ]
     assert [s.sub for s in stands] == ["강화 6번", "강화 5번", "강화 7번"]
     assert [c.rank for c in cells] == [*range(4, 11)]
-    assert (cells[0].value, cells[0].sub) == ("상위 20% · 8번", "")
+    assert (cells[0].value, cells[0].sub) == ("상위 20%", "강화 8번")
     assert (rest["title"], rest["note"]) == ("강화 운 전체 순위", texts.LUCK_NOTE)
     assert custom_ids(first.result)[texts.COMPARE_RANK_NEXT] == "mm:rank:luck:-:2"
 

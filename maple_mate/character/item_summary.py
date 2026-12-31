@@ -76,6 +76,7 @@ _GRADES = {"레어", "에픽", "유니크", "레전드리"}
 # 끝에 `$` 를 붙이지 않는다 — 예전 쿨감 줄은 뒤에 괄호 설명이 붙었다. 콜론도 예전 문장에만 있다.
 _OPTION = re.compile(r"^(.+?)\s*:?\s*([+-])\s*(\d+(?:\.\d+)?)\s*(%|초)?")
 _PER_LEVEL = re.compile(r"(\d+)레벨 ?당 (STR|DEX|INT|LUK|공격력|마력)")
+_CAP = "(최대 300레벨)"  # 레벨당 오르는 줄의 뒤에 붙는다. 300 이 가장 높은 레벨이라 빼도 뜻이 같다
 
 
 @dataclass(frozen=True)
@@ -404,7 +405,8 @@ def _read(text: str) -> _Option | None:
         kind = "방무"
     else:
         kind = {"메소 획득량": "메획", "아이템 드롭률": "아획"}.get(name, name)
-    return _Option(kind, sign, number, unit, found.end() == len(text))
+    rest = text[found.end() :].strip()
+    return _Option(kind, sign, number, unit, not rest or bool(per and rest == _CAP))
 
 
 def _lines(raw: dict, prefix: str) -> tuple[str, ...]:

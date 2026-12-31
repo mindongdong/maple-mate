@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..leaderboard.models import UserExpSnapshot
+from ..leaderboard.service import progress
 from ..news.models import NewsMember
 from ..news.service import is_member
 from ..registration.realm import Realm
@@ -89,4 +90,4 @@ async def progress_on(
         row = found.one_or_none()
     if row is None or row[1] is None:
         return None
-    return row[0] + row[1] / 100
+    return progress(*row)
