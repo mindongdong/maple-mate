@@ -242,6 +242,8 @@ def test_workflow_token_and_actions():
     assert FLOW["concurrency"]["cancel-in-progress"] is False
     (job,) = FLOW["jobs"].values()
     assert "permissions" not in job
+    # 배포 기록을 남기면 `Deploy watch`가 그때마다 불린다
+    assert job["environment"] == {"name": "ops", "deployment": False}
     checkout, run = job["steps"]
     assert checkout["with"]["persist-credentials"] is False
     assert "${{" not in run["run"]
