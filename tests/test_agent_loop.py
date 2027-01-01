@@ -454,6 +454,7 @@ def test_waits_for_the_owner():
         {"filename": "railway.json", "patch": "+1"},
         {"filename": "railway.toml", "patch": "+1"},
         {"filename": "CLAUDE.local.md", "patch": "+1"},
+        {"filename": "render.yaml", "patch": "+1"},
         {"filename": "pyproject.toml", "patch": "+1"},
         {"filename": "site/package.json", "patch": "+1"},
         {"filename": ".dockerignore", "patch": "-1"},

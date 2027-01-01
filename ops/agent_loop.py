@@ -465,7 +465,7 @@ OWNER_FILES = {
     ".gitignore",
 }
 # 레포에 없지만 생기면 배포 설정으로 읽힌다
-OWNER_IF_ADDED = {"railway.toml"}
+OWNER_IF_ADDED = {"railway.toml", "render.yaml"}
 OWNER_FILE = re.compile(
     rf"(^|[ /])({'|'.join(map(re.escape, sorted(OWNER_FILES | OWNER_IF_ADDED)))})( |$)",
     re.I,
