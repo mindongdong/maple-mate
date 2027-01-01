@@ -119,7 +119,6 @@ async def test_opens_in_the_same_message_with_thirty_days(server, drawn):
     assert (shown.period, shown.challengers, shown.stale) == (30, False, False)
     assert [e.name for e in shown.entries] == ["별명1", "별명2", "별명3"]
     assert [e.character for e in shown.entries] == ["캐릭1", "캐릭2", "캐릭3"]
-    assert [e.mine for e in shown.entries] == [False, True, False]
     assert [(e.level, e.percent) for e in shown.entries][0] == (289, 65)
     today = datetime.now(KST).date()
     assert shown.entries[0].points[-1] == (today, 289.65)  # 레벨 카드와 같은 지금 값
@@ -132,7 +131,7 @@ async def test_opens_in_the_same_message_with_thirty_days(server, drawn):
         BACK: "mm:compare:level:main",
     }
     picture = _picture(click)
-    assert picture.format == "GIF" and "loop" not in picture.info
+    assert picture.n_frames > 1 and picture.info["loop"] == 1
     assert server.counted["graph_view"] == 1
 
 
@@ -149,7 +148,7 @@ async def test_a_still_picture_without_motion(server):
     _remember(server)
     server.deps.config.card_motion = False
     click = await _press(server, 1, "mm:graph:main:30:0")
-    assert _picture(click).format == "PNG"
+    assert _picture(click).n_frames == 1
 
 
 async def test_the_past_comes_only_from_the_records(server, drawn):
@@ -161,7 +160,7 @@ async def test_the_past_comes_only_from_the_records(server, drawn):
     assert server.nexon.total == before
     [shown] = drawn
     assert shown.collecting and shown.lines == [[]] * 10
-    assert _picture(click).format == "PNG"
+    assert _picture(click).n_frames == 1
 
 
 async def test_a_new_friend_and_a_missing_week(server, drawn):
@@ -178,7 +177,7 @@ async def test_a_new_friend_and_a_missing_week(server, drawn):
     assert 2 <= len(second) < len(third) < len(first)
     assert first[0][0] == third[0][0] < second[0][0]  # 새 친구는 오른쪽에서 시작한다
     assert [e.climbed for e in drawn[0].entries] == [0, 0, 0]
-    assert _picture(click).format == "GIF"
+    assert _picture(click).n_frames > 1
 
 
 async def test_climbs_count_everyone_not_only_the_page(server, drawn):
@@ -207,7 +206,6 @@ async def test_opens_on_my_page(server, drawn, count, me, turns, ranks):
     server.fill(count)
     click = await _press(server, me, "mm:graph:main:30:0")
     assert [e.rank for e in drawn[0].entries] == [*ranks]
-    assert [e.rank for e in drawn[0].entries if e.mine] == [me]
     assert _rows(click) == [["7일", "30일", BACK], turns]
 
 
@@ -227,7 +225,7 @@ async def test_someone_else_gets_their_own_page_alone(server, drawn):
     mine = custom_ids((await _press(server, 2, "mm:graph:main:30:0")).result)
     click = await _press(server, 17, mine["7일"], opened_by=2)
     assert click.steps == ["send", "edit"] and click.log[0][1]["ephemeral"]
-    assert [e.rank for e in drawn[-1].entries if e.mine] == [17]
+    assert [e.rank for e in drawn[-1].entries] == [*range(11, 21)]
 
 
 async def test_the_weekly_post_opens_for_me_alone(server, drawn):
@@ -261,7 +259,6 @@ async def test_worlds(server, drawn):
     shown = drawn[-1]
     assert shown.challengers and shown.period == 7
     assert [e.name for e in shown.entries] == ["별명2", "별명1"]
-    assert not any(e.mine for e in shown.entries)  # 내 캐릭터가 없는 월드
     assert custom_ids(chal.result)["본서버"] == "mm:graph:main:7:0"
     assert custom_ids(chal.result)[BACK] == "mm:compare:level:chal"
 

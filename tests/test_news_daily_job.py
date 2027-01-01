@@ -168,7 +168,6 @@ class _World:
         monkeypatch.setattr(broadcast, "find_achieved", nothing_achieved)
         monkeypatch.setattr(broadcast.compare_data, "refresh", power)
         monkeypatch.setattr(registration.error_log, "record", record)
-        broadcast._outages.clear()
 
     def _guild(self, guild_id):
         names = self.names[guild_id]
@@ -230,8 +229,8 @@ async def test_everything_new_is_one_message(world):
     world.power["o1"] = 520_000_000
     assert await world.run(TEN) == ["친구 2명이 새 기록을 세웠어요"]
     [message] = world.sent[9]
-    as_of = int(TEN.timestamp())
-    assert message["content"].endswith(f"\n-# <t:{as_of}:R> 기준 · NEXON Open API")
+    when = "2027년 1월 8일 오전 10:00 확인"
+    assert message["content"].endswith(f"\n-# {when} · NEXON Open API")
     assert "embeds" not in message and message["silent"] is True
     ids = [b.custom_id for b in message["view"].children]
     assert ids == ["mm:compare:level:main", "mm:news:cheer", "mm:me:home"]

@@ -37,7 +37,7 @@ _CS_KEYS = _CS_TOKEN_KEY, _CS_REPO_KEY, _CS_CHANNEL_KEY = (
     "CS_REPO",
     "CS_CHANNEL_ID",
 )
-# 한 번 움직이고 멈추는 카드. 0 이면 마지막 장의 PNG 로 보낸다(#295).
+# 한 번 움직이고 멈추는 카드. 0 이면 마지막 장만 보낸다(#295).
 _CARD_MOTION_KEY = "CARD_MOTION"
 # 메이플 업적 소식. 0 이면 조회, 저장, 소식, 동의 화면의 업적이 모두 없다(#309).
 _GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
@@ -82,7 +82,7 @@ class Config:
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
-    card_motion: bool  # 한 번 움직이는 카드를 GIF 로 보내는지. 기본은 켬
+    card_motion: bool  # 카드를 움직이는지. 끄면 모두 멈춘 그림이다. 기본은 켬
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
     renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
     cs: Cs | None = None  # 없으면 문의를 받지 않는다

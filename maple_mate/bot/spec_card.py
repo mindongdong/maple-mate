@@ -1,6 +1,6 @@
-"""내 캐릭터 전투력 카드 GIF — 전투력 순위대로 왼쪽부터 선 단상 (순수 렌더, ADR-0033).
+"""내 캐릭터 전투력 카드 — 전투력 순위대로 왼쪽부터 선 단상 (순수 렌더, ADR-0033).
 
-1위 단상만 주황색이다. 그리기는 `podium_card` 가 한다.
+그리기는 `podium_card` 가 한다.
 """
 
 from __future__ import annotations
@@ -23,19 +23,18 @@ class Climber:
     frames: Sequence[bytes] = ()
 
 
-def render_spec_card(climbers: Sequence[Climber], *, frame_ms: int) -> bytes:
-    """순위순 1~5명 → GIF 바이트. 1위와의 차이는 세 명까지만 적는다."""
-    pair = len(climbers) == 2
+def render_spec_card(
+    climbers: Sequence[Climber], *, frame_ms: int, motion: bool = True
+) -> bytes:
+    """순위순 1~5명. 1위와의 차이는 세 명까지만 적는다."""
     stands = [
         Stand(
             name=climber.world,
             owner=climber.name,  # 모두 내 캐릭터라 별명 자리에 캐릭터 이름을 쓴다
             value=climber.power_text,
             rank=i + 1,
-            accent=i == 0,
-            sub=texts.COMPARE_BEHIND.format(gap=climber.gap)
-            if climber.gap and len(climbers) == 3
-            else "",
+            place=f"{i + 1}위",
+            sub=climber.gap if len(climbers) == 3 else "",
             frames=climber.frames,
         )
         for i, climber in enumerate(climbers)
@@ -43,6 +42,7 @@ def render_spec_card(climbers: Sequence[Climber], *, frame_ms: int) -> bytes:
     return render_podium(
         stands,
         title=texts.CARD_POWER,
-        gap=climbers[1].gap if pair else "",
+        gap=climbers[1].gap if len(climbers) == 2 else "",
         frame_ms=frame_ms,
+        motion=motion,
     )

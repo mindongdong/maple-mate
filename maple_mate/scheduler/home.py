@@ -41,7 +41,7 @@ class Screen:
 
     embed: discord.Embed | None = None  # 카드 밑의 안내나 그림 없는 화면
     buttons: Sequence[discord.ui.Item] = ()
-    picture: bytes | None = None  # PNG 나 GIF
+    picture: bytes | None = None
     content: str | None = None  # 카드 위의 글
     today: int | None = None  # 홈에서 마감이 오늘인 수. 새로 받은 카드가 아니면 None
     later: int = 0  # 그 밖에 남은 수
@@ -71,8 +71,7 @@ class Screen:
         }
 
     def _file(self) -> discord.File:
-        kind = "gif" if self.picture.startswith(b"GIF") else "png"
-        return discord.File(io.BytesIO(self.picture), f"scheduler.{kind}")
+        return discord.File(io.BytesIO(self.picture), "scheduler.webp")
 
 
 def _view(buttons: Sequence[discord.ui.Item]) -> discord.ui.View:

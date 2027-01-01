@@ -16,7 +16,7 @@ from scripts import promo_images
 from scripts.card_gallery import compare, snapshot
 from scripts.promo_images import CARD_X, OUT, PROMOS
 
-from .card_helpers import text_boxes, texts
+from .card_helpers import colors, text_boxes, texts
 
 ROOT = Path(__file__).resolve().parents[1]
 COPY = (OUT / "copy.md").read_text(encoding="utf-8")
@@ -86,7 +86,7 @@ def test_nexon_is_credited():
 def drawn(request):
     """(파일, 결과, 그린 글, 글의 네모)."""
     with pytest.MonkeyPatch.context() as patch:
-        written, boxes = texts(patch), text_boxes(patch)
+        written, boxes = texts(patch, parts=True), text_boxes(patch)
         image = promo_images.draw(PROMOS[request.param])
     return request.param, image, written, boxes
 
@@ -115,15 +115,17 @@ def test_words_are_ours_and_credited(drawn):
     assert "NEXON Open API" in whole and "넥슨과 관계없는" in whole
     sizes = {v for k, v in tokens.PX.items() if k.startswith("size-")}
     assert {size for *_, size, _ in written} <= sizes
-    assert {color for *_, color in written} <= set(tokens.COLOR.values())
+    used = {color for *_, fill in written for color in colors(fill)}
+    assert used <= set(tokens.COLOR.values())
 
 
 def test_words_stay_beside_the_cards(drawn):
-    *_, boxes = drawn
+    name, *_, boxes = drawn
     ours = [box for _, box, (width, _) in boxes if width == 1200]
     assert ours
+    height = PROMOS[name].height
     for x1, y1, x2, y2 in ours:
-        assert 0 <= x1 and x2 < CARD_X * SCALE and 0 <= y1 and y2 <= 630
+        assert 0 <= x1 and x2 < CARD_X * SCALE and 0 <= y1 and y2 <= height
     for a, b in combinations(ours, 2):
         assert a[3] <= b[1] or b[3] <= a[1]
 

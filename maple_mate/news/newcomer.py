@@ -27,11 +27,11 @@ from ..registration.participants import participant_ids
 from ..registration.realm import Realm
 from . import service
 from .broadcast import _send
-from .messages import Message
+from .messages import Message, pick_title
 
 log = logging.getLogger(__name__)
 
-_FILE = "first-pair.gif"
+_FILE = "first-pair.webp"
 _CARD_LIMIT = 5.0  # 새 친구 카드를 기다리는 시간(초, 임시값). 넘으면 글만 올린다
 _SMILE = "E02"  # 걷기, 점프, 서기가 모두 웃는 얼굴이다 (DESIGN.md 의 `자세와 표정`)
 # 키를 삭제하면 환영한 기록도 지워진다. 지우고 다시 참여하기를 되풀이해도 채널에는 하루 한 번만 올린다.
@@ -65,15 +65,16 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
     ):  # 첫 비교 카드는 서버에 한 번뿐이라 그날 다시 온 사람이어도 올린다
         return
 
-    title = texts.NEWCOMER.format(name=safe_name(interaction.user.display_name))
+    title = pick_title(guild_id, "newcomer", texts.NEWCOMER)
+    title = title.format(name=safe_name(interaction.user.display_name))
     if pair is None:
         as_of, files = await _hello(deps, interaction)
         message = Message(
             title,
             (texts.NEWCOMER_LINE,),
             as_of,
-            files,
-            ids.compare_id("power", None),
+            files=files,
+            compare=ids.compare_id("power", None),
             cheer=True,
         )
     else:
@@ -82,8 +83,8 @@ async def _greet(deps: Deps, interaction: discord.Interaction) -> None:
             title,
             (texts.NEWCOMER_PAIR,),
             screen.as_of,
-            ((_FILE, screen.picture),),
-            ids.compare_id("power", world),
+            files=((_FILE, screen.picture),),
+            compare=ids.compare_id("power", world),
             cheer=True,
         )
     await _send(interaction.client, deps, channels, [message])
@@ -120,8 +121,8 @@ async def _open_channel(deps: Deps, interaction: discord.Interaction) -> None:
         texts.NEWS_OPENED,
         (who, texts.NEWS_OPENED_PAIR) if screen else (who,),
         screen and screen.as_of,
-        ((_FILE, screen.picture),) if screen else (),
-        ids.compare_id("power", world),
+        files=((_FILE, screen.picture),) if screen else (),
+        compare=ids.compare_id("power", world),
         bundled=True,
     )
     # 그리는 사이 채널을 또 바꿨을 수 있다
@@ -143,8 +144,7 @@ async def _hello(
     if found is None:
         return None, ()
     as_of, card = found
-    kind = "gif" if card.startswith(b"GIF") else "png"
-    return as_of, ((f"newcomer.{kind}", card),)
+    return as_of, (("newcomer.webp", card),)
 
 
 async def _own_card(

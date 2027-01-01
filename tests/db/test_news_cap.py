@@ -379,4 +379,4 @@ def test_coming_back_before_ten_does_not_bring_back_what_was_caught(
 
     bot(town.url, change)
     [daily] = town.run(ELEVEN.replace(hour=10) + DAY)
-    assert daily.startswith(f"별명{ME} 님 ") and f"별명{FRIEND}" not in daily
+    assert daily.startswith(f"별명{ME} 님") and f"별명{FRIEND}" not in daily

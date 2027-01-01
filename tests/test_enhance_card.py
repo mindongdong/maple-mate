@@ -2,45 +2,42 @@
 
 from __future__ import annotations
 
-import io
 import time
 
 import pytest
-from PIL import Image, ImageSequence
 
 from maple_mate.bot.canvas import (
     ACCENT,
-    DARK,
-    GRADE_COLORS,
+    DESTROY,
+    GOLD,
+    LEGEND,
     LINE,
-    MUTED,
-    NAME,
-    PANEL,
-    SIZE_BODY,
-    SIZE_MOMENT,
-    SIZE_NAME,
-    SIZE_TITLE,
-    STAND,
-    TEXT,
     WIDTH,
     Canvas,
 )
+from maple_mate.bot.card_parts import MOMENT_END, MOMENT_X
 from maple_mate.bot.enhance_card import (
     EnhanceStar,
     render_destroy,
     render_legend,
     render_success,
 )
-from maple_mate.bot.tokens import COLOR
 
-from .card_helpers import PICTURE, opened, painted, texts
+from .card_helpers import (
+    PICTURE,
+    bodies,
+    colors,
+    far,
+    frames,
+    opened,
+    text_boxes,
+    texts,
+    tinted,
+)
 
-GOLD, GREEN, RED = COLOR["starforce"], COLOR["potential"], COLOR["destroy"]
-UNIQUE, LEGEND = GRADE_COLORS["유니크"], GRADE_COLORS["레전드리"]
 TAIL = "\u00a0·\u00a0에디셔널"
 _LONG = "W" * 32
 _ITEM = "이름이 아주아주 길어서 카드의 한 줄에는 다 들어가지 않는 장비"
-_AFTER = (427, 170, 543, 208)  # 레전드리 칸
 
 
 def _star(**kwargs) -> EnhanceStar:
@@ -65,11 +62,6 @@ def _all(**kwargs) -> dict[str, bytes]:
     }
 
 
-def _frames(data: bytes) -> list[Image.Image]:
-    picture = Image.open(io.BytesIO(data))
-    return [frame.convert("RGB") for frame in ImageSequence.Iterator(picture)]
-
-
 @pytest.fixture
 def stars(monkeypatch) -> list[tuple]:
     """그린 별을 (x, y, 반지름, 색) 으로 모은다."""
@@ -84,111 +76,111 @@ def stars(monkeypatch) -> list[tuple]:
     return drawn
 
 
-def test_each_kind_says_what_happened_in_big_words(monkeypatch):
-    """색을 못 보는 사람도 큰 글과 가운데 그림으로 구분한다."""
+@pytest.mark.parametrize(
+    ("kind", "big", "metal"),
+    [
+        ("성공", "22성 성공", GOLD),
+        ("레전드리", "레전드리", LEGEND),
+        ("파괴", "21성에서 파괴", DESTROY),
+    ],
+)
+def test_each_kind_says_what_happened_in_big_words(monkeypatch, kind, big, metal):
+    """색을 못 보는 사람도 큰 글로 구분한다."""
     drawn = texts(monkeypatch)
-    for data in _all().values():
-        assert opened(data).size == (1560, 632)
-    big = [(text, color) for text, _, _, size, color in drawn if size == SIZE_MOMENT]
-    assert big == [("★ 22성", GOLD), ("레전드리!", GREEN), ("21성에서 파괴", RED)]
+    data = {
+        "성공": lambda: render_success(_star(), 22, motion=False),
+        "레전드리": lambda: render_legend(_star(), TAIL, motion=False),
+        "파괴": lambda: render_destroy(_star(), 21),
+    }[kind]()
+    assert opened(data).size == (1560, 640)
+    size = {text: (size, fill) for text, *_, size, fill in drawn}
+    assert big in size
+    if kind == "레전드리":  # 등급 이름으로도 한 번 더 적는다
+        size[big] = next((s, fill) for text, *_, s, fill in drawn if text == big)
+    assert size[big][0] == max(used for used, _ in size.values())
+    assert tinted(size[big][1], metal)
 
 
 def test_what_is_written(monkeypatch):
     drawn = texts(monkeypatch)
     render_success(_star(), 22, motion=False)
-    assert [(text, size, color) for text, _, _, size, color in drawn] == [
-        ("민지", SIZE_NAME, NAME),
-        ("단풍이", SIZE_BODY, MUTED),
-        ("★ 22성", SIZE_MOMENT, GOLD),
-        ("앱솔랩스 케이프", SIZE_TITLE, TEXT),
+    assert [text for text, *_ in drawn] == [
+        "민지",
+        "단풍이",
+        "22성 성공",
+        "앱솔랩스 케이프",
     ]
 
 
-@pytest.mark.parametrize("count", [20, 22, 25, 30])
+@pytest.mark.parametrize("count", [1, 20, 22, 25, 30])
 def test_as_many_stars_as_the_news_says(stars, count):
-    data = render_success(_star(), count, motion=False)
-    shown = {(x, y) for x, y, _, color in stars if color == GOLD}
-    assert len(shown) == count and len({y for _, y in shown}) == 2
-    assert all(r == 12 for *_, r, _ in stars)
-    left, top, right, bottom = painted(opened(data), GOLD, (280, 160, WIDTH, 240))
-    assert 299 <= left and right <= WIDTH - 24 and 163 <= top and bottom <= 221
+    render_success(_star(), count, motion=False)
+    assert len(stars) == count and len({y for _, y, *_ in stars}) == 1
+    assert not any(color == LINE for *_, color in stars)
+    assert stars[-1][3] == GOLD[0]  # 방금 붙은 별이 가장 밝다
+    assert all(MOMENT_X - 3 <= x - r and x + r <= MOMENT_END for x, _, r, _ in stars)
+    places = sorted(x for x, *_ in stars)
+    radius = stars[0][2]
+    assert all(b - a > radius * 2 for a, b in zip(places, places[1:], strict=False))
 
 
 @pytest.mark.parametrize("count", [20, 21, 29])
-def test_destroyed_stars_are_all_out_and_red_is_only_the_big_words(stars, count):
-    image = opened(render_destroy(_star(image=None), count))
-    assert len({(x, y) for x, y, *_ in stars}) == len(stars) == count
-    assert {color for *_, color in stars} == {STAND}
-    left, top, right, bottom = painted(image, RED)
-    assert left >= 296 and right <= WIDTH - 24 and 80 < top and bottom < 150
+def test_destroyed_stars_are_all_out(stars, count):
+    render_destroy(_star(image=None), count)
+    assert len(stars) == count and {color for *_, color in stars} == {LINE}
 
 
 def test_destroy_does_not_move():
-    assert _all()["파괴"].startswith(b"\x89PNG")
+    assert len(frames(_all()["파괴"])) == 1
 
 
 @pytest.mark.parametrize("kind", ["성공", "레전드리"])
-def test_moves_once_and_stops(kind):
-    data = _all()[kind]
-    picture = Image.open(io.BytesIO(data))
-    times = [frame.info["duration"] for frame in ImageSequence.Iterator(picture)]
-    assert picture.format == "GIF" and b"NETSCAPE" not in data
-    assert 800 <= sum(times[:-1]) <= 1100 and times[-1] > 600_000
+def test_hops_once_and_stops(monkeypatch, kind):
+    star, drawn = _star(), bodies(monkeypatch)
+    if kind == "성공":
+        data = render_success(star, 22, motion=True)
+    else:
+        data = render_legend(star, TAIL, motion=True)
+    ups = [up for *_, up in drawn]
+    assert ups[0] == ups[-1] == 0 and max(ups) == 20
+    shown = frames(data)
+    assert 800 <= sum(ms for _, ms in shown[:-1]) <= 1100
     assert len(data) <= 1_000_000
+    # 글은 첫 장부터 있다
+    first, last = shown[0][0], shown[-1][0]
+    names = (700, 80, 1512, 380)
+    assert far(first.crop(names), last.crop(names)) < 60
 
 
-@pytest.mark.parametrize("kind", ["성공", "레전드리"])
-def test_words_are_there_from_the_first_frame(kind):
-    """움직이는 것은 캐릭터와 마지막 별, 레전드리 칸뿐이다."""
-    first, *_, last = _frames(_all()[kind])
-    for box in ((300, 40, 756, 160), (300, 240, 756, 300), (300, 170, 400, 208)):
-        area = [v * 2 for v in box]
-        assert first.crop(area).tobytes() == last.crop(area).tobytes()
-        assert painted(first, PANEL, box) is not None
-
-
-def test_the_last_star_lights_up():
-    first, *_, last = _frames(_all()["성공"])
-    box = (470, 194, 496, 222)  # 스물두 번째 별
-    assert painted(first, LINE, box) and not painted(first, GOLD, box)
-    assert painted(last, GOLD, box) and not painted(last, LINE, box, near=2)
-
-
-def test_the_legendary_box_fills_from_the_left():
-    frames = _frames(_all()["레전드리"])
-    middle = (430, 203, 540, 204)  # 글자 아래의 한 줄
-    filled = [painted(frame, LEGEND, middle) for frame in frames]
-    widths = [box[2] - box[0] if box else 0 for box in filled]
-    assert widths[0] == 0 and widths == sorted(widths) and widths[-1] == 110
-    # 찬 곳의 글자는 어둡고 아직인 곳은 초록이라 늘 읽힌다
-    assert painted(frames[0], LEGEND, (445, 175, 525, 203))
-    assert painted(frames[-1], DARK, (445, 175, 525, 203))
-    assert painted(frames[0], UNIQUE, (300, 170, 392, 208)) == (300, 170, 392, 208)
+def test_the_last_star_lights_up(stars):
+    render_success(_star(), 22, motion=True)
+    moving = stars[21:]  # 앞의 스물한 개는 바탕에 한 번만 그린다
+    assert [color for *_, color in moving] == [LINE, LINE, *[GOLD[0]] * 8]
+    radius = [r for _, _, r, _ in moving]
+    assert max(radius) > radius[-1] == pytest.approx(stars[0][2])
 
 
 def test_tries_have_a_place_and_are_empty_by_default(monkeypatch):
     drawn = texts(monkeypatch)
     render_legend(_star(), TAIL, motion=False)
-    before = [text for text, *_ in drawn]
+    before = [text for text, *_ in drawn if text]
     drawn.clear()
     render_legend(_star(), TAIL, tries="14번 만에", motion=False)
-    [added] = [row for row in drawn if row[0] not in before]
-    assert added == ("14번 만에", 560, 189, SIZE_TITLE, TEXT)
+    assert [text for text, *_ in drawn if text not in before] == ["14번 만에"]
 
 
 def test_motion_off_or_one_missing_picture_is_the_last_frame():
     off = render_success(_star(), 22, motion=False)
-    assert off.startswith(b"\x89PNG") and len(off) <= 300_000
-    assert painted(opened(off), LINE, (300, 160, 500, 222), near=2) is None
+    assert len(frames(off)) == 1 and len(off) <= 300_000
     for missing in ({"jump": None}, {"image": None}, {"jump": b"broken"}):
-        data = render_success(_star(**missing), 22, motion=True)
-        assert opened(data).tobytes() == opened(off).tobytes()
+        assert render_success(_star(**missing), 22, motion=True) == off
 
 
-def test_no_picture_is_a_still_silhouette():
+def test_no_picture_is_a_still_silhouette(monkeypatch):
+    drawn = bodies(monkeypatch)
     for data in _all(image=None, jump=None).values():
-        assert data.startswith(b"\x89PNG")
-        assert painted(opened(data), COLOR["silhouette"], (0, 60, 296, 296))
+        assert len(frames(data)) == 1
+    assert [image for image, *_ in drawn] == [None] * 3
 
 
 @pytest.mark.parametrize("name", ["단풍이", "🔥🔥", "단풍이 🔥"])
@@ -196,34 +188,25 @@ def test_the_same_name_is_written_once(monkeypatch, name):
     drawn = texts(monkeypatch)
     render_success(_star(name=name), 22, motion=False)
     assert [text for text, *_ in drawn].count("단풍이") == 1
-    assert drawn[0][0] == "단풍이" and drawn[0][3] == SIZE_NAME
 
 
 @pytest.mark.parametrize("badge", [None, "챌린저스"])
 def test_long_names_stay_in_their_place(monkeypatch, badge):
-    drawn = texts(monkeypatch)
+    boxes, drawn = text_boxes(monkeypatch), texts(monkeypatch)
     _all(name=_LONG, character=_LONG, item=_ITEM, badge=badge)
-    c = Canvas(1, 1)
-    pill = WIDTH - 24 - c.pill_width("챌린저스", SIZE_BODY)
-    names = [row for row in drawn if row[0].startswith("WWW")]
-    assert len(names) == 3 and all(text.endswith("…") for text, *_ in names)
-    for text, x, _, size, _ in names:
-        assert x + c.width(text, size, True) <= (pill if badge else WIDTH - 24)
+    assert all(box[2] <= (WIDTH - 24) * 2 for _, box, _ in boxes)
+    names = [text for text, *_ in drawn if text.startswith("WWW")]
+    assert len(names) == 3 and all(text.endswith("…") for text in names)
     items = [text for text, *_ in drawn if text.startswith("이름이")]
     assert items[0].endswith("…") and items[1].endswith("…" + TAIL)
     assert len(items) == 3
     assert ("챌린저스" in [text for text, *_ in drawn]) is bool(badge)
 
 
-def test_a_short_character_name_fills_what_is_left(monkeypatch):
+def test_nobody_is_orange(monkeypatch):
     drawn = texts(monkeypatch)
-    render_success(_star(name="가" * 13, character="단풍이"), 22, motion=False)
-    assert [text for text, *_ in drawn][:2] == ["가" * 13, "단풍이"]
-
-
-def test_nobody_is_orange():
-    for data in _all(image=None, jump=None).values():
-        assert painted(opened(data), ACCENT) is None
+    _all(image=None, jump=None)
+    assert not any(colors(fill) & set(ACCENT) for *_, fill in drawn)
 
 
 def test_drawing_fits_the_budget():

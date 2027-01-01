@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..news.models import (
+    COUNTED_KEY,
     FIRST_PAIR_KEY,
     GRAPH_KEY,
     NEWS_OFF_KEY,
@@ -129,7 +130,7 @@ async def forget(
                     delete(table).where(table.guild_id == guild_id)
                 )
                 deleted += result.rowcount
-            keys = (FIRST_PAIR_KEY, GRAPH_KEY, NEWS_OFF_KEY)
+            keys = (FIRST_PAIR_KEY, GRAPH_KEY, NEWS_OFF_KEY, COUNTED_KEY)
             marks = [f"{key}{guild_id}" for key in keys]
             result = await session.execute(
                 delete(NoticeState).where(NoticeState.category.in_(marks))

@@ -105,7 +105,7 @@ def test_every_picture_is_used_and_every_used_picture_exists():
         re.findall(r"file: '([^']+)', width: (\d+, height: \d+)", TEXTS["lib/shots.ts"])
     )
     files = {path.name for path in SHOTS.iterdir()}
-    assert files == set(listed) | {"compare.gif"}
+    assert files == set(listed) | {"compare.webp"}
     assert files == set(DRAWN) | {"compare.png", "invite-1.png", "invite-2.png"}
     for name, size in listed.items():
         with Image.open(SHOTS / name) as image:

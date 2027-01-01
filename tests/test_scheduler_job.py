@@ -40,7 +40,7 @@ from .test_scheduler_home import (  # noqa: F401
 )
 
 FRIEND = ME + 1
-AS_OF = "-# 21:00 기준 · NEXON Open API"
+AS_OF = "-# 2026-12-28 21:00 기준 · NEXON Open API"
 MIDNIGHT = int(datetime(2026, 12, 29, tzinfo=KST).timestamp())
 
 
@@ -50,11 +50,11 @@ def _left(count: int) -> list[str]:
     return [said, f"-# 일일 초기화 <t:{MIDNIGHT}:R>"]
 
 
-def _said(sent: dict) -> list[str]:
+def _said(sent: dict, sent_on: int = 28) -> list[str]:
     """기준 시각을 뺀 글."""
     lines = sent["content"].split("\n")
     if "embed" not in sent:
-        assert lines.pop() == AS_OF
+        assert lines.pop() == AS_OF.replace("28", str(sent_on))
     return lines
 
 
@@ -117,7 +117,7 @@ async def test_one_dm_that_looks_like_the_home(mine, job, press):
     [(user_id, sent)] = await job()
     assert user_id == ME
     assert sent["content"].split("\n") == [*_left(5), AS_OF]
-    assert _picture(sent) == ("scheduler.png", "PNG")
+    assert _picture(sent) == ("scheduler.webp", 1)
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개"} <= set(words)
     menu, buttons = _items(sent)
@@ -142,7 +142,7 @@ async def test_all_done_is_one_dm(mine, job):
     [(_, sent)] = await job()
     assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
     assert "다 끝냈어요" in _words(mine)
-    assert _picture(sent) == ("scheduler.gif", "GIF")
+    assert _picture(sent) == ("scheduler.webp", 13)
     assert _items(sent) == (None, [REFRESH, SETTINGS])
 
 
@@ -159,7 +159,7 @@ async def test_only_the_week_left_is_one_dm_too(mine, job):
 async def test_a_wednesday_counts_the_weekly_bosses(mine, job):
     mine.at = WEDNESDAY
     [(_, sent)] = await job()
-    assert _said(sent) == _left(11)
+    assert _said(sent, 30) == _left(11)
 
 
 async def test_the_line_above_goes_away_when_the_message_changes(mine, job, press):

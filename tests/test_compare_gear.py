@@ -111,9 +111,9 @@ async def test_a_friend_sees_the_one_in_the_news_and_me(town, cards):
     assert click.log[0][1]["ephemeral"] is True
     [(slot, people, marks)] = cards
     assert (slot, marks) == ("모자", set())
-    assert [(p.owner, p.mine, p.gear.star) for p in people] == [
-        ("별명2", False, 22),
-        ("별명3", True, 17),
+    assert [(p.owner, p.gear.star) for p in people] == [
+        ("별명2", 22),
+        ("별명3", 17),
     ]
     assert _said(click) == ["별명2 님이 22성에 성공한 모자예요"]
 
@@ -397,7 +397,6 @@ async def test_the_hero_sees_the_top_three_without_new_powers(server, cards):
     before = server.nexon.calls.copy()
     click = await _press(server, 5, _id(5), posted=0.5)
     assert _names(cards[0]) == ["별명1", "별명2", "별명3", "별명5"]
-    assert [person.mine for person in cards[0][1]] == [False] * 3 + [True]
     assert server.nexon.calls - before == {"o5": 1}
     assert _said(click) == ["별명5 님이 22성에 성공한 모자예요", texts.BRAG_BEFORE]
     assert custom_ids(click.result)["자세히"].endswith(":1.2.3.5:hat")

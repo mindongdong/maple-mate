@@ -1041,18 +1041,16 @@ async def _history(
 
 async def achievement_members(
     session_factory: SessionFactory, guild_id: int
-) -> set[int]:
-    """이 서버에서 업적 소식을 켠 참여자. 다른 사람의 키로는 업적을 묻지 않는다."""
+) -> dict[int, bool]:
+    """이 서버의 참여자 → 업적 소식을 켰는지. 다른 사람의 키로는 업적을 묻지 않는다."""
     async with session_factory() as session:
-        return set(
-            await session.scalars(
-                select(NewsMember.discord_user_id).where(
-                    NewsMember.guild_id == guild_id,
-                    NewsMember.discord_user_id.in_(participants(guild_id)),
-                    NewsMember.achievement_news,
-                )
+        rows = await session.execute(
+            select(NewsMember.discord_user_id, NewsMember.achievement_news).where(
+                NewsMember.guild_id == guild_id,
+                NewsMember.discord_user_id.in_(participants(guild_id)),
             )
         )
+        return {uid: on for uid, on in rows}
 
 
 async def load_achievements(

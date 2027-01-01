@@ -53,32 +53,16 @@ START_OTHER_ACCOUNT = (
 )
 START_RELOAD = "다시 불러오기"
 START_OTHER_KEY = "다른 키 입력"
-START_CONSENT_TITLE = "이 서버의 비교와 소식에 참여할까요?"
-START_CONSENT = "채널에 올라오는 카드와 소식은 참여하지 않은 사람도 볼 수 있어요"
-# (작은 제목, 글). 채널에 새로 나오는 것이 생기면 처리방침의 `밖으로 나가는 것` 과 함께 고친다
-START_CONSENT_PARTS = (
-    (
-        "비교",
-        "카드에 내 별명과 대표 캐릭터가 나오고, 나도 친구를 볼 수 있어요\n"
-        "레벨과 경험치, 전투력, 장비(별·추옵·작·잠재), 계정 전체의 최근 7일 강화 운(스타포스)을 비교해요",
-    ),
-    (
-        "소식",
-        "참여 인사, 순위가 바뀐 순간, 레벨업과 유니온·전투력의 새 기록, 매주의 경험치 그래프, 강화 성공과 파괴를 알려요\n"
-        "강화는 대표가 아닌 캐릭터도 나오고, 레전드리는 몇 번 만에 띄웠는지도 알려요",
-    ),
-    (
-        "끄기",
-        "강화 운과 강화 성공·파괴 소식은 내 설정에서 끌 수 있어요",
-    ),
-)
-# `끄기` 앞에 넣는다. 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 나오지 않는다 (#309)
-START_CONSENT_ACHIEVEMENT = (
-    "메이플 업적",
-    "내 메이플 계정에서 보스 첫 격파와 1인 격파, 해방 같은 업적을 새로 이루면 알려요\n"
-    "업적 소식을 켠 친구 중 몇 번째인지도 함께 알려요\n"
-    "전에 이룬 것은 올리지 않고, 업적 소식은 내 설정에서 끌 수 있어요",
-)
+START_CONSENT_TITLE = "이 서버에 내 메이플 기록을 함께 공개할까요?"
+# 채널에 새로 나오는 것이 생기면 처리방침의 `밖으로 나가는 것` 과 함께 고친다.
+# 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 업적은 말하지 않는다 (#309)
+START_CONSENT = {
+    on: f"레벨, 전투력, 장비, {what} 별명과 함께 채널에 올라와요."
+    " 채널을 보는 사람은 누구나 볼 수 있어요\n"
+    "언제든 내 설정에서 끄거나 그만둘 수 있어요"
+    for on, what in ((True, "강화, 업적이"), (False, "강화가"))
+}
+START_CONSENT_MORE = "공개되는 정보"
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
 START_TOP_LEVELS = "레벨이 높은 캐릭터부터 가져왔어요"
 START_JOIN = "참여하기"
@@ -125,6 +109,11 @@ RENEWAL_SWITCHES = {
     False: "전부터 참여한 분은 강화 소식과 파괴 소식이 처음에는 꺼져 있어요."
     " 내 설정의 참여에서 켤 수 있어요",
 }
+# 업적 소식을 닫지 않았으면 끝에 넣는다. 이 안내를 올린 뒤부터 끈 사람의 업적도 묻는다
+RENEWAL_COUNTED = (
+    "앞으로는 업적 소식을 끈 참여자의 업적도 조회해요."
+    " 이 서버에서 몇 번째인지 셀 때만 쓰고 이름은 나오지 않아요"
+)
 RENEWAL_NO_NEWS = "소식을 올릴 채널을 고르면 친구들의 소식이 올라와요"
 
 # ── 서버 설정 (#110, #111) ────────────────────────────────────────────────────────
@@ -213,7 +202,6 @@ ME_NOT_FOUND = "넥슨에서 기록을 찾을 수 없어요"
 # 경험치 그래프 (#268)
 GRAPH_TITLE = "경험치 그래프"
 GRAPH_DAYS = "지난 {days}일"
-GRAPH_LEVEL_UP = "레벨업"
 GRAPH_GAIN = "+{gain:.2f}레벨"
 GRAPH_NO_POINTS = "아직 기록이 없어요"
 GRAPH_FIRST_DAY = "기록을 모으고 있어요. 내일부터 선이 그려져요"
@@ -249,8 +237,8 @@ ME_JOIN_PAUSED = (
 )
 # 업적이 적힌 동의 화면을 보지 않고 참여한 사람도 켜기 전에 읽는다. 업적 소식을 닫으면 나오지 않는다 (#348)
 ME_JOIN_ACHIEVEMENT = (
-    "업적 소식을 켜면 새로 이룬 메이플 업적과, 켠 친구 중 몇 번째인지가 채널에 올라와요."
-    " 몇 번째인지는 전에 이룬 것도 세요"
+    "업적 소식을 켜면 새로 이룬 메이플 업적과 이 서버에서 몇 번째인지가 채널에 올라와요\n"
+    "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
 ME_JOIN_SWITCHES = {
@@ -287,9 +275,14 @@ COMPARE_UNAVAILABLE = "지금은 넥슨에서 기록을 불러올 수 없어요"
 COMPARE_MAINTENANCE = "지금은 넥슨 점검 중이라 새로 불러올 수 없어요"
 CARD_POWER = "전투력"
 CARD_STALE = "지금 값이 아니에요"
+CARD_GAP = "차이"  # 두 사람 사이의 큰 숫자 밑에
 COMPARE_MY_WEEK = "{name} 님은 7일 동안 {gain} 올랐어요"
 COMPARE_TIED = "동률"
-COMPARE_BEHIND = "1위와 {gap}"
+PAIR_PLACE = "서버 {rank}위"  # 둘이 선 카드의 이름 밑
+# 둘이 선 카드의 차이 밑. 앞선 사람의 별명에 이어 적는다
+PAIR_POWER = " 님이 {percent}% 높아요"
+PAIR_AHEAD = " 님이 앞서 있어요"
+PAIR_LUCK = " 님의 운이 더 좋아요"
 COMPARE_ONLY_ME = "방금 올린 카드가 있어 이번에는 나만 볼 수 있게 열었어요"
 COMPARE_CLOSED = "이 채널에는 글을 쓸 수 없어서 나만 볼 수 있게 열었어요"
 
@@ -328,9 +321,8 @@ LUCK_NOBODY = "최근 7일 동안 강화 기록이 없어요"
 LUCK_FEW_TRIES = "최근 7일 동안 10성 이상 강화를 5번 이상 한 친구가 없어요"
 LUCK_OFF = "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
 LUCK_ALL_OFF = "강화 운에 나오는 친구가 없어요"
-LUCK_TRIES = "강화 {tries}"
-LUCK_TRIES_COUNT = "{count}번"
-LUCK_TRIES_MANY = "999번+"
+LUCK_WINS = "{tries}번 중 {wins}번 성공"
+LUCK_WINS_SHORT = "{tries}번 중 {wins}번"  # 좁은 칸
 
 # ── /비교: 아이템 (#118) ────────────────────────────────────────────────────
 
@@ -372,11 +364,12 @@ SCHEDULER_ALERT_SETTINGS = "알림 설정"
 SCHEDULER_LOADING = "오늘 남은 것을 불러오고 있어요"
 SCHEDULER_TITLE = "오늘의 스케줄러"
 SCHEDULER_LEFT = "{count}개 남음"
+SCHEDULER_COUNT = "{count}개"  # 카드의 한 줄. 남은 수라는 것은 머리에 적는다
 SCHEDULER_TODAY_DONE = "오늘은 끝"
 SCHEDULER_LATER = "주간·월간 {count}개"
 SCHEDULER_DONE = "다 끝냈어요"
 SCHEDULER_COMPLETED = "완료 {count}개"
-SCHEDULER_DONE_CHARACTERS = "다 끝낸 캐릭터 {count}"
+SCHEDULER_DONE_CHARACTERS = "다 끝냄"
 SCHEDULER_HIDDEN = "{buckets} 숨김"
 SCHEDULER_ALERT_OFF = "알림이 꺼져 있어요"
 SCHEDULER_TURN_ON_ALERT = "알림 켜기"
@@ -431,14 +424,30 @@ MISSING_CHARACTERS = "{name} 외 {count}개는"
 
 # ── 소식의 제목 ─────────────────────────────────────────────────────────────
 
-NEWS_OVERTAKE = "{actor} 님이 {others} 님의 경험치를 앞질렀어요"
-NEWS_RECLAIM = "{actor} 님이 {days} 만에 자리를 되찾았어요"
-NEWS_APPROACH = "{actor} 님이 {others} 님을 바짝 따라붙었어요"
-NEWS_WIDEN = "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요"
-NEWS_OVERNIGHT = "밤사이 소식 {count}건"
-NEWS_RECOVERED = "그동안의 소식 {count}건"
-# 본문의 맨 끝 줄. 디스코드가 읽는 때에 맞춰 "3분 전 기준" 으로 바꿔 보여 준다
-NEWS_AS_OF = "<t:{at}:R> 기준"
+# 종류마다 셋을 돌려 쓰고, 그 서버에서 바로 앞에 쓴 것은 피한다(`news.messages.pick_title`)
+NEWS_OVERTAKE = (
+    "{actor} 님이 {others} 님의 경험치를 앞질렀어요",
+    "{actor} 님이 {others} 님을 제치고 {place}위에 올랐어요",
+    "경험치 역전! {actor} 님이 {others} 님 앞에 섰어요",
+)
+NEWS_RECLAIM = (
+    "{actor} 님이 {days} 만에 자리를 되찾았어요",
+    "{actor} 님, {days} 만에 다시 앞으로!",
+    "{days} 만의 재역전, 이번에는 {actor} 님이에요",
+)
+NEWS_APPROACH = (
+    "{actor} 님이 {others} 님을 바짝 따라붙었어요",
+    "{actor} 님이 {others} 님 바로 뒤까지 왔어요",
+    "{others} 님, {actor} 님이 코앞이에요",
+)
+NEWS_WIDEN = (
+    "{actor} 님이 {others} 님과 경험치 차이를 벌렸어요",
+    "{actor} 님이 더 멀리 앞서가요. {others} 님과 {gap} 차이예요",
+    "{actor} 님, {others} 님과 한 걸음 더 멀어졌어요",
+)
+# 맨 끝 줄의 시각 뒤에 붙는 말. 넥슨이 일어난 시각을 주는 강화 소식에는 붙지 않는다
+NEWS_CONFIRMED = "확인"
+NEWS_AS_OF = "기준"
 
 # ── 소식의 본문. 응원은 종류마다 3가지를 돌려 쓴다. other = 뒤처지거나 쫓기는 사람 ──
 
@@ -466,20 +475,29 @@ NEWS_FORECAST = "이 속도면 {days}쯤 뒤에 역전이에요"
 
 # ── 순위 소식 카드 (#299) ───────────────────────────────────────────────────
 
-NEWS_CARD_OVERTAKE = "역전!"
-NEWS_CARD_AGAIN = "다시"  # `역전!` 위에
+NEWS_CARD_OVERTAKE = "역전"
+NEWS_CARD_AGAIN = "다시"  # `역전` 위에
 NEWS_CARD_AFTER = "{days} 만에"  # 그 아래에
 NEWS_CARD_PLACE = "이제 {place}위"
-NEWS_CARD_APPROACH = "레벨 · 추격"
-NEWS_CARD_WIDEN = "레벨 · 벌리기"
+NEWS_CARD_APPROACH = "추격"
+NEWS_CARD_WIDEN = "벌리기"
 
 # ── 일일 소식 (#126). feat = "Lv.288", "전투력 5억", "유니온 10,000" ─────────
 
 DAILY_TITLE = "오늘의 소식"  # 카드의 제목
-DAILY_REACHED = "달성!"
-DAILY_ONE = "{name} 님 {feat} 달성!"
+DAILY_REACHED = "달성"
+# feat_is = "Lv.288이에요", "전투력 5억이에요"
+DAILY_ONE = (
+    "{name} 님 {feat} 달성!",
+    "{name} 님이 {feat}에 도착했어요",
+    "축하해요! {name} 님이 이제 {feat_is}",
+)
 DAILY_ONE_MANY = "{name} 님이 새 기록을 {count}개나 세웠어요"
-DAILY_MANY = "친구 {count}명이 새 기록을 세웠어요"
+DAILY_MANY = (
+    "친구 {count}명이 새 기록을 세웠어요",
+    "오늘의 주인공은 {count}명이에요",
+    "{count}명이 한 걸음 더 나아갔어요",
+)
 DAILY_PLACES = (
     "함께하는 친구 중 가장 먼저 도착했어요",
     "함께하는 친구 중 두 번째예요",
@@ -493,7 +511,11 @@ DAILY_CHEERS = (
     "오늘도 멋진 하루였어요",
 )
 # 한 사람이 전투력 역전 하나만 이룬 날 (#285). who = "지우 님", "지우 님 외 1명". other = 앞지른 상대
-DAILY_POWER_OVERTAKE = "{name} 님이 {who}의 전투력을 앞질렀어요"
+DAILY_POWER_OVERTAKE = (
+    "{name} 님이 {who}의 전투력을 앞질렀어요",
+    "{name} 님의 전투력이 {who}을 넘었어요",
+    "전투력 역전! {name} 님이 {who} 앞에 섰어요",
+)
 DAILY_POWER_CHEERS = (
     "{other} 님, 다시 따라잡을 수 있어요!",
     "{other} 님의 반격을 기다릴게요",
@@ -509,7 +531,11 @@ DAILY_ALSO = "역전이나 업적은 모두 {count}명이에요"
 
 # ── 새 친구 환영 (#175) ─────────────────────────────────────────────────────
 
-NEWCOMER = "{name} 님이 참여했어요"
+NEWCOMER = (
+    "{name} 님이 참여했어요",
+    "어서 와요, {name} 님!",
+    "새 친구 {name} 님이 왔어요",
+)
 NEWCOMER_CARD = "새 친구"
 NEWCOMER_LINE = "반가워요!"
 NEWCOMER_PAIR = "반가워요! 이제 둘이 비교할 수 있어요"
@@ -544,9 +570,21 @@ DAILY_FEATS_REST = "외 {count}건"
 
 # ── 강화 소식 (#125). item = "앱솔랩스 케이프", "아케인셰이드 완드 · 잠재" ─────
 
-NEWS_STAR = "{name} 님이 {star}성에 성공했어요"
-NEWS_LEGEND = "{name} 님이 레전드리를 띄웠어요"
-NEWS_DESTROY = "{name} 님의 {star}성이 파괴됐어요"
+NEWS_STAR = (
+    "{name} 님이 {star}성에 성공했어요",
+    "{name} 님의 장비에 {star}번째 별이 붙었어요",
+    "{star}성 성공! {name} 님이 해냈어요",
+)
+NEWS_LEGEND = (
+    "{name} 님이 레전드리를 띄웠어요",
+    "{name} 님에게 레전드리가 찾아왔어요",
+    "레전드리 등장! 주인공은 {name} 님이에요",
+)
+NEWS_DESTROY = (
+    "{name} 님의 {star}성이 파괴됐어요",
+    "아쉬워요. {name} 님의 {star}성이 파괴됐어요",
+    "{star}성에서 멈췄어요. {name} 님의 장비가 파괴됐어요",
+)
 NEWS_STAR_CHEERS = (
     "별이 하나 더 반짝여요. 축하해요!",
     "오늘은 별이 편을 들어 줬어요",
@@ -571,19 +609,13 @@ NEWS_TRIES_ONCE = "한 번에"
 NEWS_LEGEND_ROLLS = "유니크에서 {tries} 올렸어요"
 # 언제 유니크가 됐는지 모를 때. 기록에서 본 만큼만 말한다
 NEWS_LEGEND_SEEN = "최근 7일 기록에서 {count:,}번 돌린 끝에 올렸어요"
-# 카드의 첫 줄
-NEWS_STAR_CARD = "★ {star}성"
-NEWS_LEGEND_CARD = "레전드리!"
+# 카드의 큰 글
+NEWS_STAR_CARD = "{star}성 성공"
+NEWS_LEGEND_CARD = "레전드리"
 NEWS_DESTROY_CARD = "{star}성에서 파괴"
-# 여러 건일 때의 한 줄. 앞이 굵은 이름, 뒤가 내용
-NEWS_STAR_LABEL = "{star}성 성공"
-NEWS_LEGEND_LABEL = "레전드리"
-NEWS_DESTROY_LABEL = "{star}성 파괴"
-NEWS_ENHANCE_LINE = "{name} 님 {item}"
 # 줄바꿈 없는 빈칸. 휴대폰에서 `· 잠재` 만 다음 줄로 떨어지지 않는다
 NEWS_POTENTIAL = "\u00a0·\u00a0잠재"
 NEWS_ADDITIONAL = "\u00a0·\u00a0에디셔널"
-NEWS_LINE_TRIES = "\u00a0·\u00a0{tries}"
 NEWS_GEAR = "내 것과 비교"
 NEWS_COMPARE = "비교하기"
 
@@ -635,22 +667,25 @@ NEWS_CHEER_NOT_JOINED = "이 서버에 참여한 친구만 축하할 수 있어�
 NEWS_CHEER_FULL = "축하는 열 명까지 남길 수 있어요"
 NEWS_CHEER_FAILED = "지금은 표시할 수 없어요. 잠시 뒤에 다시 눌러 주세요"
 
-# ── 메이플 업적 소식 (#310). said = "하드 세렌 1인 격파에 성공했어요", feat = "하드 스우 1인 격파" ──
+# ── 메이플 업적 소식 (#310). said = "하드 세렌 1인 격파에 성공했어요" ──
 
-NEWS_GAME = "{name} 님이 {said}"
+# feat = "하드 세렌 1인 격파", feat_is = "하드 세렌 1인 격파예요"
+NEWS_GAME = (
+    "{name} 님이 {said}",
+    "{name} 님, {feat}!",
+    "해냈어요! {name} 님의 {feat_is}",
+)
 # 넥슨에 하루 이틀 늦게 들어와도 맞는 말만 쓴다
 NEWS_GAME_CHEERS = (
     "멋지게 해냈어요. 축하해요!",
     "기다리던 순간이 왔어요. 축하해요!",
     "함께 축하해 주세요!",
 )
-# 카드의 칸과 글. 인원수는 적지 않는다. 채널 인원보다 적으면 누가 껐는지 짐작하게 된다
-NEWS_GAME_AMONG = "업적 소식을 켠 친구 중"
-NEWS_GAME_PLACES = ("가장 먼저", "두 번째로", "세 번째로")
-NEWS_GAME_PLACE = f"{NEWS_GAME_AMONG} {{place}} 해냈어요"
+# 카드의 칸과 글. 업적 소식을 끈 친구도 이름 없이 센다
+NEWS_GAME_PLACES = ("첫 번째", "두 번째", "세 번째")
+NEWS_GAME_PLACE_CARD = "이 서버에서 {place}"
+NEWS_GAME_PLACE = f"{NEWS_GAME_PLACE_CARD}예요"
 NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
-NEWS_GAME_LABEL = "업적"  # 여러 건일 때의 굵은 이름
-DAILY_GAME = "{name} 님 {feat}!"
 
 # 운영 요약에 나오는 글. 금요일 마지막 회차까지 보내지 못한 주에 한 번 (#380)
 SUNDAY_MISSING = "이번 주 썬데이를 아직 보내지 못했어요"

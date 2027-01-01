@@ -660,11 +660,12 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     assert len(row["detail"]) == 500  # 운영 요약 임베드 필드 상한(1,024자) 보호
 
 
-async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch):
+@pytest.mark.parametrize("moves", [True, False])
+async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch, moves):
     captured = {}
 
-    def fake_render(climbers, *, frame_ms):
-        captured["climbers"] = climbers
+    def fake_render(climbers, *, frame_ms, motion):
+        captured["climbers"], captured["motion"] = climbers, motion
         return b"GIF"
 
     async def fake_walk(nexon, image_url, emotion):
@@ -684,21 +685,22 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
         outcome("높음", BestPower(200000000, estimated=True)),
     ]
     embed, file = await char_commands.build_spec_comparison(
-        SimpleNamespace(nexon=object()),
+        SimpleNamespace(nexon=object(), config=SimpleNamespace(card_motion=moves)),
         outcomes,
         outcomes,
         footer="최신 기준",
         caption=lambda t: f"@{t.nickname}",
     )
+    assert captured["motion"] is moves
     climbers = captured["climbers"]
     assert [(c.name, c.world, c.power_text, c.gap) for c in climbers] == [
         ("높음", "@높음", "2억", ""),
         # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
-        ("낮음", "@낮음", "1억", "1억 차"),
+        ("낮음", "@낮음", "1억", "−1억"),
         ("미상", "@미상", "—", ""),
     ]
     assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
-    assert file.filename == "spec.gif" and embed.image.url is None
+    assert file.filename == "spec.webp" and embed.image.url is None
     assert embed.description is None and embed.footer.text == "최신 기준"
 
 

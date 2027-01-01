@@ -425,8 +425,8 @@ def _labels(*news: Message) -> list[str]:
     return [b.label for b in broadcast.payload(news)["view"].children]
 
 
-async def _news(*events) -> Message:
-    return await build_message(_Nexon(), list(events), _scene(), overnight=False)
+async def _news(event) -> Message:
+    return await build_message(_Nexon(), event, _scene())
 
 
 @pytest.mark.parametrize(
@@ -441,8 +441,7 @@ async def _news(*events) -> Message:
 async def test_only_good_news_is_cheered(event, cheers):
     alone = await _news(event)
     assert ("축하하기" in _labels(alone)) is cheers
-    # 묶음과 두 월드가 함께인 소식은 누구를 축하하는지 알 수 없다
-    assert "축하하기" not in _labels(await _news(event, _enhanced()))
+    # 두 월드가 함께인 일일 소식은 누구를 축하하는지 알 수 없다
     assert "축하하기" not in _labels(alone, alone)
 
 

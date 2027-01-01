@@ -236,7 +236,6 @@ class _World:
         monkeypatch.setattr(broadcast, "find_achieved", nothing_achieved)
         monkeypatch.setattr(broadcast.daily, "due", lambda now, last: False)
         monkeypatch.setattr(registration.error_log, "record", record)
-        broadcast._outages.clear()
 
     # ── 디스코드 ──
 
@@ -403,6 +402,9 @@ async def test_success_is_sent_at_the_next_check_and_only_once(world):
     [message] = world.sent[9]
     [(_, text)] = news_in(message)
     assert text.splitlines()[0] == CAPE
+    # 확인한 때가 아니라 넥슨의 기록에 적힌 때다
+    when = "2027년 1월 8일 오후 9:05"
+    assert message["content"].endswith(f"\n-# {when} · NEXON Open API")
     assert _buttons(message) == {
         "내 것과 비교": gear_id(Realm.MAIN, 1, "s22", "o1", CAPE),
         "비교하기": LUCK,
@@ -410,7 +412,7 @@ async def test_success_is_sent_at_the_next_check_and_only_once(world):
         "내 설정": SETTINGS,
     }
     assert message["allowed_mentions"].users is False
-    assert [f.filename for f in message["files"]] == ["news-main.png"]
+    assert [f.filename for f in message["files"]] == ["news-main.webp"]
     for step in range(1, 4):
         assert await world.run(now + step * QUARTER) == NOTHING
 
@@ -421,7 +423,6 @@ async def test_a_failed_send_or_a_restart_does_not_repeat_it(world):
     world.failing = {9}
     assert await world.run(now) == NOTHING
     world.failing = set()
-    broadcast._outages.clear()
     world.cache.clear()
     assert await world.run(now + QUARTER) == NOTHING
 
@@ -435,14 +436,35 @@ async def test_a_late_cube_is_not_missed(world):
     assert sent == {9: ["민지 님이 레전드리를 띄웠어요"], 10: []}
 
 
-async def test_night_is_one_message(world):
+async def test_night_news_comes_one_by_one_in_time_order(world):
+    """새벽을 쉰 8시에 일어난 순서대로, 소리 없이 한 건씩 올린다. 순위는 8시에 확인한 것이라 끝이다."""
     last = NIGHT.replace(hour=0, minute=45) + timedelta(days=1)
     assert await world.run(last) == NOTHING
-    for minute, uid in ((50, 1), (55, 2)):
-        world.star(uid, 21, 22, at=last.replace(minute=minute))
+    world.star(1, 21, 0, "파괴", at=last.replace(hour=2, minute=14), item="해머")
+    world.star(2, 21, 22, at=last.replace(minute=50))
     world.star(1, 21, 21, "실패(유지)", at=last.replace(hour=3))
+    world.overtake()
     morning = last.replace(hour=8, minute=0)
-    assert await world.run(morning) == {9: ["밤사이 소식 2건"], 10: []}
+    sent = await world.run(morning)
+    assert sent == {
+        9: [
+            "하늘 님이 22성에 성공했어요",
+            "민지 님의 21성이 파괴됐어요",
+            "하늘 님이 민지 님의 경험치를 앞질렀어요",
+        ],
+        10: [],
+    }
+    messages = world.sent[9]
+    assert [m["silent"] for m in messages] == [True] * 3
+    ends = [m["content"].splitlines()[-1] for m in messages]
+    day = "-# 2027년 1월 9일 오전"
+    assert ends == [
+        f"{day} 12:50 · NEXON Open API",
+        f"{day} 2:14 · NEXON Open API",
+        f"{day} 8:00 확인 · NEXON Open API",
+    ]
+    cheers = ["축하하기" in _buttons(m) for m in messages]
+    assert cheers == [True, False, True]
 
 
 async def test_midnight_is_not_a_gap(world):
@@ -479,7 +501,7 @@ async def test_each_server_keeps_its_own_switches(world, nine, ten):
     await world.run(NIGHT + QUARTER)
     for guild_id, on in ((9, nine), (10, ten)):
         messages = world.sent[guild_id]
-        assert len(messages) == int(on.enhance or on.destroy)
+        assert len(messages) == 2 * on.enhance + on.destroy
         text = "".join(str(news_in(m)) for m in messages)
         shown = [word in text for word in ("성공", "레전드리", "파괴")]
         assert shown == [on.enhance, on.enhance, on.destroy]
@@ -555,22 +577,25 @@ async def test_marks_wait_for_a_server_whose_members_did_not_load(world):
 # ── 순위 소식과 함께 ────────────────────────────────────────────────────────
 
 
-async def test_an_overtake_is_the_card_and_the_rest_are_lines(world):
+async def test_news_of_one_check_is_a_message_each(world):
+    """낮에 여러 건이 겹쳐도 한 건씩이고, 소리는 첫 건만 난다."""
     now = await _started(world)
     world.overtake()
     at = NIGHT + timedelta(minutes=5)
     world.star(1, 21, 12, "파괴", at=at, item="파프니르 해머")
     world.star(1, 21, 22, at=at)
-    [title] = (await world.run(now))[9]
-    assert title == "하늘 님이 민지 님의 경험치를 앞질렀어요"
-    [message] = world.sent[9]
-    [(_, text)] = news_in(message)
-    assert text.splitlines()[-2:] == [
-        f"**22성 성공** 민지 님 {CAPE}",
-        "**21성 파괴** 민지 님 파프니르 해머",
+    assert (await world.run(now))[9] == [
+        STAR,
+        "민지 님의 21성이 파괴됐어요",
+        "하늘 님이 민지 님의 경험치를 앞질렀어요",
     ]
-    ids = [b.custom_id for b in message["view"].children]
-    assert ids == ["mm:compare:level:main", SETTINGS]
+    messages = world.sent[9]
+    assert [m["silent"] for m in messages] == [False, True, True]
+    assert [next(iter(_buttons(m))) for m in messages] == [
+        "내 것과 비교",
+        "비교하기",
+        "비교하기",
+    ]
 
 
 async def test_enhance_news_does_not_wait_for_an_outage(world):
@@ -598,7 +623,7 @@ async def test_trouble_with_enhance_news_does_not_stop_the_race(world, monkeypat
     assert "앞질렀어요" in title
 
 
-async def test_both_worlds_are_one_message_with_the_right_character(world):
+async def test_each_world_uses_its_own_character(world):
     chal = Target(None, 2, "예티", "c2", "챌린저스3")
     world.characters[2].append(chal)
     now = await _started(world)
@@ -609,12 +634,11 @@ async def test_both_worlds_are_one_message_with_the_right_character(world):
         STAR,
         "챌린저스 하늘 님이 20성에 성공했어요",
     ]
-    [message] = world.sent[9]
-    names = [f.filename for f in message["files"]]
-    assert names == ["news-main.png", "news-challengers.png"]
-    # 버튼은 맨 앞 소식의 것이다
-    [_, _, world_code, *_] = _buttons(message)["내 것과 비교"].split(":")
-    assert world_code == "main"
+    main, challengers = world.sent[9]
+    names = [f.filename for m in (main, challengers) for f in m["files"]]
+    assert names == ["news-main.webp", "news-challengers.webp"]
+    assert _buttons(main)["내 것과 비교"].split(":")[2] == "main"
+    assert "내 것과 비교" not in _buttons(challengers)  # 그 월드에는 견줄 친구가 없다
     # 이미 조회한 캐릭터의 그림은 다시 묻지 않는다
     assert (world.nexon.calls["basic", "o1"], world.nexon.calls["basic", "c2"]) == (
         0,
@@ -625,7 +649,7 @@ async def test_both_worlds_are_one_message_with_the_right_character(world):
 # ── 내 것과 비교 (#292) ─────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("why", ["부캐", "파괴", "혼자", "순위 소식", "뒤의 소식"])
+@pytest.mark.parametrize("why", ["부캐", "파괴", "혼자", "순위 소식"])
 async def test_news_without_a_gear_to_compare_has_no_button(world, why):
     if why == "부캐":
         world.characters[1].append(Target(None, 1, "부캐", "o9", "스카니아"))
@@ -633,7 +657,7 @@ async def test_news_without_a_gear_to_compare_has_no_button(world, why):
         world.switches[9].pop(2)
     now = await _started(world)
     at = NIGHT + timedelta(minutes=5)
-    if why in ("순위 소식", "뒤의 소식"):
+    if why == "순위 소식":
         world.overtake()
     if why == "파괴":
         world.star(1, 21, 0, "파괴", at=at)
@@ -641,7 +665,7 @@ async def test_news_without_a_gear_to_compare_has_no_button(world, why):
         world.star(1, 21, 22, at=at, who="부캐" if why == "부캐" else None)
     await world.run(now)
     [message] = world.sent[9]
-    cheer = [] if why in ("파괴", "뒤의 소식") else ["축하하기"]
+    cheer = [] if why == "파괴" else ["축하하기"]
     assert list(_buttons(message)) == ["비교하기", *cheer, "내 설정"]
 
 
@@ -738,12 +762,12 @@ async def test_a_day_we_could_not_get_is_not_counted_around(
     error = NexonAPIError(code, f"bad key {_key(1)}")
     world.nexon.lost["2027-01-06"] = 1.0 if why == "늦음" else error
     now = await _started(world)
-    [title] = (await world.run(now))[9]
-    assert title == "민지 님이 레전드리를 띄웠어요"
-    [(_, text)] = news_in(world.sent[9][0])
-    _, cheer, _, other = text.splitlines()
-    assert cheer in texts.NEWS_LEGEND_CHEERS
-    assert "하늘 님" in other and other.endswith("한 번에")  # 다른 사람의 것은 그대로다
+    mine, other = (await world.run(now))[9]
+    assert mine == "민지 님이 레전드리를 띄웠어요"
+    assert _cheered(world.sent[9][0])
+    # 다른 사람의 것은 그대로다
+    assert other == "하늘 님이 레전드리를 띄웠어요"
+    assert _second(world.sent[9][1]) == "유니크에서 한 번에 올렸어요"
     assert "레전드리의 앞 기록 조회 실패" in caplog.text
     for word in (SECRET, "암호문:", "계정:", *NAMES.values(), WAND, "옵션", "캐릭1"):
         assert word not in caplog.text
@@ -839,10 +863,10 @@ async def hats(world) -> _World:
 
 
 async def _said(world, now=NIGHT + QUARTER) -> str:
-    """이번 확인에 나간 맨 앞 소식의 아이템 아래의 말. 응원이면 `응원`."""
+    """이번 확인에 나간 민지의 소식에서 아이템 아래의 말. 응원이면 `응원`."""
     sent = len(world.sent[9])
     await world.run(now)
-    [message] = world.sent[9][sent:]
+    [message] = [m for m in world.sent[9][sent:] if "민지 님이" in m["content"]]
     second = news_in(message)[0][1].splitlines()[1]
     return "응원" if second in texts.NEWS_STAR_CHEERS else second
 
@@ -992,7 +1016,21 @@ async def _records_are_lost(world):
 async def test_one_doubt_is_enough_to_cheer_instead(hats, logged, change, why):
     await change(hats)
     assert await _said(hats) == "응원"
-    assert _why(logged) == f"{why}=1"
+    # 함께 해낸 친구도 소식이 된다. 그 친구의 장비는 아직 옛 값이다
+    assert _why(logged) == ("3=1 · 6=1" if change is _together else f"{why}=1")
+
+
+async def test_a_spare_is_noticed_after_other_news_of_the_same_person(hats):
+    """먼저 만든 소식이 장비 값을 새로 받아도, 낀 것이 전부터 22성이었던 것을 안다 (PR 382 검토)."""
+    hats.wear(1, ("모자", HAT, 22), ("망토", CAPE, 22))
+    await _a_spare_of_the_same_name(hats)
+    hats.wear(1, ("모자", HAT, 22), ("망토", CAPE, 23))
+    hats.star(1, 22, 23, at=AT, item=CAPE)
+    await hats.run(NIGHT + QUARTER)
+    assert len(hats.sent[9]) == 2
+    said = [news_in(m)[0][1].splitlines()[:2] for m in hats.sent[9]]
+    assert said[0] == [CAPE, ONLY.replace("모자", "망토").replace("22", "23")]
+    assert said[1][0] == HAT and said[1][1] in texts.NEWS_STAR_CHEERS
 
 
 async def test_both_who_made_it_together_get_a_cheer(hats, logged):
@@ -1070,49 +1108,22 @@ async def test_someone_who_just_left_is_not_counted(hats, monkeypatch):
     assert await _said(hats) == ONLY
 
 
-async def test_a_bundle_has_no_such_line(hats, logged):
-    """밤사이 묶음과 장애 뒤의 묶음. 한 건이면 묶음이 아니라 적는다."""
-    hats.star(2, 21, 0, "파괴", at=AT, item=CAPE)
-    await hats.run(NIGHT.replace(hour=8, minute=0) + timedelta(days=1))
-    [message] = hats.sent[9]
-    assert "22성 이상은" not in str(news_in(message))
-    assert _why(logged) == "1=1"
-
-
-async def test_one_thing_overnight_is_not_a_bundle(hats):
+async def test_night_news_has_the_line_too(hats):
     assert await _said(hats, NIGHT.replace(hour=8) + timedelta(days=1)) == ONLY
 
 
-async def test_a_bundle_after_an_outage_has_no_such_line(hats, logged):
-    hats.nexon.logs["starforce"].clear()
-    level, hats.nexon.level = hats.nexon.level, {}
-    await hats.run(NIGHT + QUARTER)
-    hats.nexon.level = level
-    hats.star(1, 21, 22, at=AT + QUARTER, item=HAT)
-    hats.star(2, 21, 0, "파괴", at=AT + QUARTER, item=CAPE)
-    await hats.run(NIGHT + 2 * QUARTER)
-    assert _why(logged) == "1=1"
-
-
-async def test_only_the_first_news_has_the_line(hats):
-    """여러 건이어도 묶음 제목이 아니면 맨 앞의 것에 적는다."""
+async def test_other_news_of_the_same_check_does_not_matter(hats, logged):
+    """한 건씩 올리므로 순위 소식이나 파괴가 함께 있어도 적는다."""
+    hats.overtake()
     hats.star(2, 21, 0, "파괴", at=AT, item=CAPE)
     assert await _said(hats) == ONLY
-    [message] = hats.sent[9]
-    assert news_in(message)[0][1].count("이것뿐") == 1
-
-
-async def test_an_overtake_first_means_no_line_and_no_call(hats, logged):
-    hats.overtake()
-    await hats.run(NIGHT + QUARTER)
-    assert "이것뿐" not in str(news_in(hats.sent[9][0]))
-    assert not hats.nexon.calls["gear", "o1"]
-    assert not [m for m in logged.messages if m.startswith("하나뿐")]
+    assert "이것뿐" not in "".join(m["content"] for m in hats.sent[9][1:])
+    assert _why(logged) == "0=1"
 
 
 @pytest.mark.parametrize("what", ["파괴", "레전드리"])
 async def test_only_a_success_is_judged(hats, logged, what):
-    """파괴와 레전드리가 맨 앞이면 하나뿐인지 묻지 않는다."""
+    """파괴와 레전드리는 하나뿐인지 묻지 않는다."""
     hats.nexon.logs["starforce"].clear()
     if what == "파괴":
         hats.star(1, 21, 0, what, at=AT, item=HAT)
@@ -1221,10 +1232,10 @@ async def test_one_broken_key_costs_only_that_person(world, caplog, monkeypatch)
     assert "OPENAPI00005" in caplog.text and "TimeoutError" in caplog.text
     # 표시가 그대로라 풀리면 다음 확인에서 나온다
     world.nexon.broken, world.nexon.stuck = {}, set()
-    [title] = (await world.run(now + QUARTER))[9]
-    assert title == "하늘 님이 22성에 성공했어요"
-    [(_, text)] = news_in(world.sent[9][-1])
-    assert "**22성 성공** 지우 님" in text
+    assert (await world.run(now + QUARTER))[9] == [
+        "하늘 님이 22성에 성공했어요",
+        "지우 님이 22성에 성공했어요",
+    ]
     # 키도, 누가 무엇을 했는지도 로그에 없다
     for word in (SECRET, "암호문:", "계정:", *NAMES.values(), CAPE, "캐릭1"):
         assert word not in caplog.text

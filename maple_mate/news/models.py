@@ -67,6 +67,8 @@ FIRST_PAIR_KEY = "first-pair:"
 GRAPH_KEY = "exp-graph:"
 # 뒤에 서버 ID 가 붙고, 행이 있으면 관리자가 소식을 껐다. 채널을 고르라고 다시 권하지 않는다(#273)
 NEWS_OFF_KEY = "news-off:"
+# 뒤에 서버 ID 가 붙고, 행이 있으면 업적 소식을 끈 사람의 업적도 센다는 개편 안내가 올라갔다
+COUNTED_KEY = "counted:"
 
 
 class NewsState(Base):
