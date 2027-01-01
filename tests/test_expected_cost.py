@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import random
 import time
+from array import array
 
 import pytest
 
 from maple_mate.history.expected_cost import (
     ClimbItem,
+    _climb_attempt_samples,
+    _item_meso_samples,
     actual_paid_meso,
     expected_meso,
     meso_luck_percentile,
@@ -89,9 +92,8 @@ def test_meso_luck_none_when_no_items() -> None:
 
 def test_meso_luck_mc_mean_approximates_markov_expected() -> None:
     # 시뮬 평균이 마르코프 기대값과 ±5% 이내(엔진 일관성). 0→18(파괴 구간 포함). 무이벤트 마스크.
-    from maple_mate.history.expected_cost import _item_meso_samples
-
-    samples = _item_meso_samples(200, 0, 18, frozenset(), frozenset(), 2000)
+    nothing = frozenset()
+    samples = _item_meso_samples(200, 0, 18, *[nothing] * 4, False, 2000)
     mc_mean = sum(samples) / len(samples)
     assert mc_mean == pytest.approx(expected_meso(200, 0, 18), rel=0.05)
 
@@ -183,10 +185,13 @@ def _average_luck(*gear: tuple[int, int], people: int) -> float:
             for second in range(tries):
                 up, stay, _ = STARFORCE_PROB[star]
                 roll = rng.random()
-                after = star if roll < up + stay else DESTROY_STAR
-                after = star + 1 if roll < up else after
-                when = f"2026-05-01T10:00:{second:02d}+09:00"
-                attempts.append(StarforceAttempt(f"{item}", star, after, "", when))
+                after, result = star + 1, "성공"
+                if roll >= up:
+                    after, result = star, "실패(유지)"
+                if roll >= up + stay:
+                    after, result = DESTROY_STAR, "파괴"
+                when = f"2026-02-01T10:00:{second:02d}+09:00"
+                attempts.append(StarforceAttempt(f"{item}", star, after, result, when))
                 star = after
         score = aggregate_starforce(attempts, lambda item: 200).luck_score
         assert score
@@ -280,3 +285,47 @@ def test_actual_paid_meso_applies_discount_per_attempt() -> None:
     assert full == float(cost_11 + cost_12)
     half_disc = actual_paid_meso(200, [(11, True), (12, False)])
     assert half_disc == pytest.approx(cost_11 * 0.7 + cost_12)
+
+
+# ── 그때의 확률과 복구 방식 (#400) ─────────────────────────────────────────
+
+EVERY = frozenset(range(30))
+
+
+def _mean(start: int, end: int, *rules) -> float:
+    samples = _item_meso_samples(200, start, end, *rules, 5000)
+    assert isinstance(samples, array) and samples.typecode == "d"
+    return sum(samples) / len(samples)
+
+
+@pytest.mark.parametrize("guard", [frozenset(), frozenset({15, 16, 17})])
+@pytest.mark.parametrize("keep", [False, True])
+@pytest.mark.parametrize(("start", "end"), [(10, 17), (17, 22), (22, 24)])
+def test_the_expected_cost_is_the_mean_of_the_samples(start, end, keep, guard) -> None:
+    rules = (frozenset({17, 18}), frozenset({18}), EVERY, guard, keep)
+    expected = expected_meso(200, start, end, *rules)
+    assert _mean(start, end, *rules) == pytest.approx(expected, rel=0.05)
+
+
+def test_a_guarded_star_never_breaks_and_costs_the_same() -> None:
+    """17성에서 18성으로 갈 때 17성을 누른 것뿐이다."""
+    guard = frozenset({17})
+    tries = _climb_attempt_samples(17, 18, frozenset(), frozenset(), guard, False, 5000)
+    width = len(tries) // 5000
+    assert sum(tries) == sum(tries[width - 1 :: width])  # 12~16성을 누른 적이 없다
+    plain = expected_meso(200, 17, 18, guard_stars=guard)
+    assert plain == pytest.approx(cost(200, 17) / STARFORCE_PROB[17][0])
+
+
+def test_a_kept_star_costs_less_than_climbing_back() -> None:
+    kept, back = (expected_meso(200, 17, 22, keep=keep) for keep in (True, False))
+    assert kept < back
+
+
+def test_the_samples_are_small_enough_to_keep() -> None:
+    tries = _climb_attempt_samples(
+        17, 22, frozenset(), frozenset(), frozenset(), False, 5000
+    )
+    assert isinstance(tries, array) and tries.typecode == "H"
+    assert _climb_attempt_samples.cache_info().maxsize == 512
+    assert _item_meso_samples.cache_info().maxsize == 2048

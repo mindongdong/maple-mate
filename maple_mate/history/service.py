@@ -5,12 +5,13 @@
 - get_my_history_target: 본인 1대상. 참여했는지는 보지 않는다.
 - fetch_starforce_records: 날짜별 캐시 판정(이름표 = 키 계정 식별자, ADR-0024) → 미스 시 개인 키 호출
   → upsert → 계정 전체 파싱.
-- aggregate_starforce: (캐릭터, 아이템)별 시작★→최종★ + 운지수·손익메소(레벨 매칭 성공分만).
+- aggregate_starforce: 장비별 시작★→최종★ + 운지수·손익메소(레벨 매칭 성공分만).
 """
 
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -32,7 +33,7 @@ from .expected_cost import (
     net_meso,
 )
 from .models import HistoryCache
-from .starforce_data import MAX_STAR, parse_event_range
+from .starforce_data import DESTROY_STAR, KEEP_STAR, REVISED_ON, parse_event_range
 
 log = logging.getLogger(__name__)
 
@@ -222,6 +223,15 @@ async def _load_history_targets(
 # ── 페치 + 캐시 + 캐릭터 필터 ──────────────────────────────────────────────
 
 
+# 넥슨이 기록에 적는 글자 (실측, docs/api/history.md). 스타캐치를 맞혔을 때와 슈페리얼에 해당할 때의 글자는
+# 확인 전이라, 아래의 글자가 아니고 비어 있지도 않으면 그렇다고 본다.
+SUCCESS, DESTROYED = "성공", "파괴"
+RESULTS = frozenset({SUCCESS, "실패(유지)", "실패(하락)", DESTROYED})
+CATCH_MISSED = "실패/해제"
+NOT_SUPERIOR = "슈페리얼 장비 미해당"
+GUARD_USED = "파괴 방지 적용"
+
+
 @dataclass(frozen=True)
 class StarforceAttempt:
     """스타포스 강화 시도 1건(집계용 스냅샷). character_name 으로 계정 내 캐릭터를 구분한다."""
@@ -238,6 +248,14 @@ class StarforceAttempt:
     # 이벤트 보정(ADR-0016) — 이 시도의 before_star 가 이벤트 적용 범위에 들었는지(파싱 시 확정).
     destroy_reduced: bool = False  # 파괴확률 감소 이벤트 적용 시도
     cost_discount: bool = False  # 강화비용 할인 이벤트 적용 시도
+    caught: bool = False  # 스타캐치를 맞혔다. 2026-03-19 부터는 늘 비어 온다
+    guarded: bool = False  # 파괴 방지를 썼다
+    superior: bool = False  # 슈페리얼 장비
+
+    @property
+    def revised(self) -> bool:
+        """2026-03-19 개편 뒤의 시도. 점검 전 새벽 몇 시간도 개편 뒤로 센다."""
+        return self.date_create[:10] >= REVISED_ON
 
 
 def _attempt_events(event_list: object, before_star: int) -> tuple[bool, bool]:
@@ -290,6 +308,9 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
                 world_name=r.get("world_name", ""),
                 destroy_reduced=destroy_reduced,
                 cost_discount=cost_discount,
+                caught=r.get("starcatch_result") not in (None, "", CATCH_MISSED),
+                guarded=r.get("destroy_defence") == GUARD_USED,
+                superior=r.get("superior_item_flag") not in (None, "", NOT_SUPERIOR),
             )
         )
     return attempts
@@ -442,34 +463,66 @@ def _sort_key(a: StarforceAttempt) -> tuple:
         return (1, a.date_create)
 
 
-def _event_masks(
-    item_attempts: Sequence[StarforceAttempt],
-) -> tuple[frozenset[int], frozenset[int]]:
-    """아이템 시도 묶음 → (destroy_stars, discount_stars). 성수별 과반 투표(ADR-0016 §3-3).
+def _majority(
+    attempts: Sequence[StarforceAttempt], flag: Callable[[StarforceAttempt], bool]
+) -> frozenset[int]:
+    """그 별에서 누른 시도의 과반이 flag 인 별들. 표본이 오를 때의 조건이다(ADR-0016 §3-3).
 
-    성수 s의 before_star=s 시도 중 과반이 이벤트 보유면 그 성수를 마스크에 넣는다. 동률은 True
-    (이벤트 인정=보수적 — 이벤트를 무시하면 기대가 부풀어 거짓 '운 좋음'이 되므로 인정 쪽으로).
-    카운터팩추얼 재등반(시뮬·기대)의 성수별 조건 가정에만 쓰인다(실지불은 각 시도 실제 플래그).
+    동률은 그렇다고 본다. 이벤트와 보정을 무시하면 기대가 부풀어 거짓 '운 좋음'이 된다. 실지불은 각 시도의
+    실제 할인으로 낸다.
     """
-    destroy_total: dict[int, int] = {}
-    destroy_on: dict[int, int] = {}
-    discount_total: dict[int, int] = {}
-    discount_on: dict[int, int] = {}
-    for a in item_attempts:
-        s = a.before_star
-        destroy_total[s] = destroy_total.get(s, 0) + 1
-        discount_total[s] = discount_total.get(s, 0) + 1
-        if a.destroy_reduced:
-            destroy_on[s] = destroy_on.get(s, 0) + 1
-        if a.cost_discount:
-            discount_on[s] = discount_on.get(s, 0) + 1
-    destroy_stars = frozenset(
-        s for s, total in destroy_total.items() if destroy_on.get(s, 0) * 2 >= total
+    total: Counter[int] = Counter()
+    on: Counter[int] = Counter()
+    for a in attempts:
+        total[a.before_star] += 1
+        on[a.before_star] += flag(a)
+    return frozenset(star for star in total if on[star] * 2 >= total[star])
+
+
+def _kept_star(star: int) -> int:
+    """star 에서 파괴된 장비를 별을 유지해 복구했을 때의 별."""
+    return min(star, KEEP_STAR)
+
+
+def _split_items(
+    attempts: Sequence[StarforceAttempt],
+) -> list[list[StarforceAttempt]]:
+    """시도를 장비마다 나눈다. 장비를 구별하는 값이 응답에 없어, 별이 이어지는 것을 같은 장비로 본다.
+
+    (캐릭터, 이름)이 같은 것 가운데 이 시도의 시작 별에서 끝난 장비에 붙인다. 여럿이면 가장 최근 것이다.
+    없으면 새 장비다. 강화권과 전승으로 별이 건너뛴 곳도 그렇다.
+    """
+    items: list[list[StarforceAttempt]] = []
+    # (캐릭터, 이름) → [(다음에 시작할 수 있는 별, 그 장비의 시도)]. 뒤가 최근이다
+    waiting: dict[tuple[str, str], list[tuple[set[int], list[StarforceAttempt]]]] = {}
+    for a in sorted(attempts, key=_sort_key):
+        same_name = waiting.setdefault((a.character_name, a.target_item), [])
+        for at in reversed(range(len(same_name))):
+            if a.before_star in same_name[at][0]:
+                _, item = same_name.pop(at)
+                break
+        else:
+            item = []
+            items.append(item)
+        item.append(a)
+        ends = {a.after_star}
+        if (
+            a.result == DESTROYED
+        ):  # after 에는 직전 별이 온다. 복구한 별은 다음 시도로 안다
+            ends = {DESTROY_STAR, _kept_star(a.before_star)}
+            if not a.revised:
+                ends = {DESTROY_STAR}
+        same_name.append((ends, item))
+    return items
+
+
+def _restores(item: Sequence[StarforceAttempt]) -> int:
+    """파괴된 뒤 별을 유지해 복구한 수 − 12성으로 복구한 수. 고를 수 있게 된 개편 뒤의 것만 센다."""
+    return sum(
+        1 if after.before_star == _kept_star(broken.before_star) else -1
+        for broken, after in zip(item, item[1:])
+        if broken.result == DESTROYED and broken.revised
     )
-    discount_stars = frozenset(
-        s for s, total in discount_total.items() if discount_on.get(s, 0) * 2 >= total
-    )
-    return destroy_stars, discount_stars
 
 
 def aggregate_starforce(
@@ -482,62 +535,76 @@ def aggregate_starforce(
 ) -> StarforceSummary:
     """아이템별 시작★→최종★ 집계 → 운빨·손익메소(10성+ 레벨 매칭 시도, 이벤트 보정).
 
-    먼저 10성 미만 시도를 통째로 거른다(min_star, ADR-0016). 남은 레벨 매칭 아이템만 집계:
-    시작★=첫(시간순) before_star, 최종★=기간 내 최고 after_star, 아이템별 성수 이벤트 마스크로
+    먼저 10성 미만 시도를 통째로 거른다(min_star, ADR-0016). 확률과 파괴 규칙이 다른 슈페리얼 장비와 모르는
+    결과의 기록도 뺀다(#400). 남은 레벨 매칭 아이템만 집계:
+    시작★=첫(시간순) before_star, 최종★=성공해 닿은 가장 높은 별, 아이템별 성수 조건으로
     expected += expected_meso(이벤트 보정), total_meso += Σ실지불(할인 반영). 미매칭(레벨 미상)
     아이템은 unmatched_items 로 분리. 운빨(luck_score) = 실지불 총합이 같은 이벤트 조건 분포에서
     차지하는 백분위(메소 기반). 최고★에 처음 닿은 시도까지는 끝낸 구간, 그 뒤는 다음 별로 가는
     끝내지 못한 구간으로 나눠 넘긴다(#278).
 
-    계정 전체화: 그룹 키 = (character_name, target_item). 동명 장비를 캐릭터별로 분리해
-    서로 다른 캐릭터의 같은 이름 장비가 한 묶음으로 합쳐지는 버그를 막는다.
+    아이템은 `_split_items` 가 나눈 장비 하나다. 파괴된 뒤의 복구는 그 장비에서 본 것의 과반을 따르고, 본 것이
+    없거나 동률이면 그 사람의 다른 장비까지 합친 과반, 그것도 없으면 별을 유지한 것으로 본다.
 
     집계 제외(미상과 구분): 10성 미만 시도 · excluded_items(특정 장비) · min_level 미만 레벨 장비는
     통째로 빠진다 — 총메소·기댓값·운빨은 물론 분모(total_count)·미상 제보에서도 제외(없던 셈).
     """
-    attempts = [a for a in attempts if a.before_star >= min_star]  # 10성+ 필터(최우선)
-
-    by_group: dict[tuple[str, str], list[StarforceAttempt]] = {}
-    for a in attempts:
-        by_group.setdefault((a.character_name, a.target_item), []).append(a)
+    items = _split_items(
+        [
+            a
+            for a in attempts
+            if a.before_star >= min_star and a.result in RESULTS and not a.superior
+        ]
+    )
+    restores = [_restores(item) for item in items]
+    usually_kept = sum(restores) >= 0
 
     total_meso = 0.0
     expected = 0.0
     matched_count = success_count = 0
     counted = 0  # 집계 대상(매칭+미상) 시도 수 — 제외분은 분모에서도 뺀다
-    unmatched: list[str] = []
+    unmatched: dict[str, None] = {}  # 나온 차례대로 한 번씩
     luck_items: list[ClimbItem] = []
 
-    for (_char_name, item), item_attempts in by_group.items():
-        if item in excluded_items:
+    for item, restored in zip(items, restores):
+        name = item[0].target_item
+        if name in excluded_items:
             continue  # 명시적 제외 — 집계·분모·제보 모두 제외
-        level = level_of(item)
+        level = level_of(name)
         if level is not None and level < min_level:
             continue  # 저레벨(100 미만) 제외 — 위와 동일
-        counted += len(item_attempts)
+        counted += len(item)
         if level is None:
-            unmatched.append(item)
+            unmatched[name] = None
             continue
-        ordered = sorted(item_attempts, key=_sort_key)
-        start_star = ordered[0].before_star
-        final_star = max(a.after_star for a in item_attempts)
-        destroy_stars, discount_stars = _event_masks(item_attempts)
-        best = max(start_star, final_star)
-        done = 0  # 끝낸 구간의 시도 수
-        if best == MAX_STAR:  # 더 올릴 별이 없다
-            done = len(ordered)
-        elif best > start_star:
-            done = 1 + [a.after_star for a in ordered].index(best)
+        start_star = item[0].before_star
+        reached = [a.after_star if a.result == SUCCESS else 0 for a in item]
+        best = max(start_star, *reached)
+        # 최고★에 처음 닿은 시도까지가 끝낸 구간이다
+        done = 1 + reached.index(best) if best > start_star else 0
         finished, unfinished = (
             actual_paid_meso(level, [(a.before_star, a.cost_discount) for a in part])
-            for part in (ordered[:done], ordered[done:])
+            for part in (item[:done], item[done:])
         )
+        destroy_stars = _majority(item, lambda a: a.destroy_reduced)
+        discount_stars = _majority(item, lambda a: a.cost_discount)
+        catch_stars = _majority(item, lambda a: a.revised or a.caught)
+        guard_stars = _majority(item, lambda a: a.guarded)
+        revised = sum(a.revised for a in item) * 2 >= len(item)
+        keep = revised and (restored > 0 if restored else usually_kept)
         expected += expected_meso(
-            level, start_star, final_star, destroy_stars, discount_stars
+            level,
+            start_star,
+            best,
+            destroy_stars,
+            discount_stars,
+            catch_stars,
+            guard_stars,
+            keep,
         )
         total_meso += finished + unfinished
-        matched_count += len(item_attempts)
-        success_count += sum(a.after_star > a.before_star for a in item_attempts)
+        matched_count += len(item)
+        success_count += sum(a.result == SUCCESS for a in item)
         luck_items.append(
             ClimbItem(
                 level,
@@ -547,6 +614,9 @@ def aggregate_starforce(
                 destroy_stars,
                 discount_stars,
                 unfinished,
+                catch_stars,
+                guard_stars,
+                keep,
             )
         )
 
