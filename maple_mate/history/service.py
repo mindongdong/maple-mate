@@ -378,6 +378,11 @@ def _keys(deps: Deps, target: HistoryTarget) -> tuple[str, str]:
     return api_key, deps.cipher.account_key(api_key)
 
 
+def account_of(deps: Deps, target: HistoryTarget) -> str:
+    """캐시 이름표. 같은 키를 등록한 두 사람은 같다."""
+    return _keys(deps, target)[1]
+
+
 async def _store_records(
     session_factory: async_sessionmaker[AsyncSession],
     account_key: str,

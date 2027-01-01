@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from functools import partial
@@ -17,7 +18,7 @@ import discord
 from ..bot.status import Missing
 from ..dependencies import Deps
 from ..history import luck
-from ..history.service import HistoryTarget, get_users_history_targets
+from ..history.service import HistoryTarget, account_of, get_users_history_targets
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError
 from ..registration.realm import Realm
@@ -83,21 +84,30 @@ async def run_luck_job(bot: discord.Client, deps: Deps) -> None:
             players |= {p.discord_user_id: p for p in worlds[world] if p.luck_shown}
     targets = await get_users_history_targets(deps.session_factory, [*players])
     turn = asyncio.Semaphore(_LUCK_AT_ONCE)
+    # 같은 키를 등록한 사람들은 차례로 받는다. 함께 받으면 같은 날짜를 그 키로 여러 번 부른다.
+    accounts: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def one(target: HistoryTarget) -> None:
         async with turn:
-            await _ready_luck(deps, players[target.discord_user_id], target)
+            await _ready_luck(deps, players[target.discord_user_id], target, accounts)
 
     await asyncio.gather(*(one(t) for t in targets if t.api_key_encrypted))
 
 
-async def _ready_luck(deps: Deps, player: Player, target: HistoryTarget) -> None:
+async def _ready_luck(
+    deps: Deps,
+    player: Player,
+    target: HistoryTarget,
+    accounts: defaultdict[str, asyncio.Lock],
+) -> None:
     user_id = target.discord_user_id
     allowed = partial(
         people.luck_on, deps.session_factory, user_id, target.api_key_encrypted
     )
     try:
-        if await luck.fill(deps, target, datetime.now(KST), allowed):
+        async with accounts[account_of(deps, target)]:
+            filled = await luck.fill(deps, target, datetime.now(KST), allowed)
+        if filled:
             data.forget(user_id)  # 앞서 답한 `받는 중` 을 지운다
         if await allowed():
             max_age = data.FRESH - EVERY

@@ -152,6 +152,16 @@ async def test_everyone_once_if_it_is_on_somewhere(empty, monkeypatch):
     assert [len(_asked(empty, uid)) for uid in (1, 2, 3)] == [200, 200, 0]
 
 
+async def test_people_sharing_a_key_ask_each_day_once(empty, clock, monkeypatch):
+    """1번과 2번이 같은 키를 등록했다. 하루 몫도 그 키로 한 번이다."""
+    real = personal_key
+    monkeypatch.setattr(
+        "tests.compare_helpers.personal_key", lambda uid: real(1 if uid == 2 else uid)
+    )
+    await _run(empty)
+    assert _asked(empty, 1) == [_day(clock, ago) for ago in range(2, 202)]
+
+
 async def test_people_who_left_are_not_read(empty):
     del empty.members[2]
     await _run(empty)
