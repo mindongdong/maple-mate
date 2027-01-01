@@ -367,11 +367,10 @@ def test_backups_keep_what_the_page_says():
 
 
 def test_the_page_tells_where_the_last_backup_before_the_renewal_is():
-    """`docs/release-1.0.0.md` 의 배포 직전 백업. 두는 곳과 기간이다(#355)."""
-    assert (
-        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2027년 1월 24일까지 따로 보관해요"
-        in _section("period")
-    )
+    """0.2.0 베타는 배포 직전 백업을 따로 받지 않는다. 남는 것은 Railway 가 떠 둔 하나다(#152)."""
+    period = _section("period")
+    assert "Railway의 백업 하나는 2027년 1월 12일에 지워져요" in period
+    assert "운영자의 컴퓨터" not in period
 
 
 def test_memory_is_kept_as_long_as_the_page_says():
