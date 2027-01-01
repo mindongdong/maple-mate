@@ -15,7 +15,14 @@ from maple_mate.compare import commands, data, ids, item, item_detail, limits, r
 from maple_mate.compare.context import Screen
 from maple_mate.registration.realm import Realm
 
-from .compare_helpers import Click, custom_ids, files, labels, remember_powers
+from .compare_helpers import (
+    LUCKY,
+    Click,
+    custom_ids,
+    files,
+    labels,
+    remember_powers,
+)
 
 CHAL = Realm.CHALLENGERS
 
@@ -94,15 +101,18 @@ async def test_the_podium_card_gives_the_podium_and_me(server):
     click = await _press(server, 6, None)
     assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
     # 시상대의 왼쪽부터, 나는 맨 뒤. 아래 줄의 위아래 친구는 없다.
-    assert custom_ids(click.result)["아이템"] == _id(2, 1, 3, 6)
+    assert custom_ids(click.result)["아이템"] == _id(2, 1, 3, 6, screen="top")
     click = await _press(server, 2, None, at=60)
-    assert custom_ids(click.result)["아이템"] == _id(2, 1, 3)
+    assert custom_ids(click.result)["아이템"] == _id(2, 1, 3, screen="top")
 
 
-async def test_the_level_card_gives_who_stands_there(server):
+async def test_the_level_card_gives_only_who_opened_it(server):
+    """누를 때 정한다. 전투력을 새로 받느라 레벨 카드가 느려지지 않는다."""
     server.fill(8)
     click = await _press(server, 6, "mm:compare:level:main")
-    assert custom_ids(click.result)["아이템"] == _id(7, 6, 5, spot="level:main")
+    opened = _id(6, screen="open", spot="level:main")
+    assert custom_ids(click.result)["아이템"] == opened
+    assert server.nexon.total == 8  # 레벨만 한 사람에 한 번
 
 
 async def test_the_pair_card_gives_both_even_without_a_value(server):
@@ -127,6 +137,224 @@ def test_the_longest_id_fits():
     for slot in (*item.SLOTS, "pick"):
         made = ids.item_id("compare", "power", Realm.MAIN, biggest, slot)
         assert len(ids.retry_id(made)) <= 100
+
+
+# ── 어느 분야에서 열어도 같은 사람 (#401) ───────────────────────────────────
+
+SPOTS = ["power:main", "level:main", "luck:-"]
+
+
+def _level_backwards(server) -> None:
+    """레벨은 전투력과 거꾸로다."""
+    for target in server.targets[Realm.MAIN]:
+        server.nexon.level[target.ocid] = 250.0 + target.discord_user_id
+
+
+def _luck(server, *users: int) -> None:
+    for uid in users:
+        server.strengthen(uid, *LUCKY)
+
+
+async def _open_from(server, user_id: int, spot: str, **kwargs) -> Click:
+    """그 분야의 카드에서 `아이템` 을 누른다."""
+    card = await _press(server, user_id, f"mm:compare:{spot}", **kwargs)
+    return await _press(server, user_id, custom_ids(card.result)["아이템"], **kwargs)
+
+
+@pytest.mark.parametrize("spot", SPOTS)
+@pytest.mark.parametrize(
+    ("me", "people"), [(1, "213"), (3, "213"), (4, "2134"), (5, "2135")]
+)
+async def test_every_field_opens_the_people_of_the_power_card(
+    server, cards, spot, me, people
+):
+    """강화 운을 끈 1번과 기록이 없는 3번도 나온다."""
+    server.fill(5)
+    _dress(server)
+    _level_backwards(server)
+    _luck(server, 1, 2, 4, 5)
+    server.luck_off = {1}
+    await _open_from(server, me, spot)
+    assert _names(cards[0]) == [f"별명{uid}" for uid in people]
+
+
+@pytest.mark.parametrize("spot", SPOTS)
+async def test_three_people_are_three_whoever_opens(server, cards, spot):
+    server.fill(3)
+    _dress(server)
+    _luck(server, 1, 2, 3)
+    for me in (1, 2, 3):
+        await _open_from(server, me, spot, at=me * 60)
+    assert [_names(card) for card in cards] == [["별명2", "별명1", "별명3"]] * 3
+
+
+@pytest.mark.parametrize("spot", SPOTS[1:])
+async def test_whoever_presses_gets_the_same_people(server, cards, spot):
+    server.fill(8)
+    _dress(server)
+    _luck(server, *range(1, 9))
+    card = await _press(server, 6, f"mm:compare:{spot}")
+    opened = custom_ids(card.result)["아이템"]
+    await _press(server, 6, opened)
+    await _press(server, 2, opened, opened_by=6)
+    await _press(server, 8, opened, opened_by=6)
+    same = ["별명2", "별명1", "별명3", "별명6"]
+    assert [_names(card) for card in cards] == [same, same, [*same, "별명8"]]
+
+
+@pytest.mark.parametrize(
+    ("spot", "back"),
+    [("level:main", "mm:compare:level:main"), ("luck:-", "mm:compare:luck:-")],
+)
+async def test_the_chosen_people_stay_while_turning(server, cards, details, spot, back):
+    """그사이 전투력 순위가 바뀌어도 처음 정해진 사람이다. `돌아가기` 는 들어온 분야로 간다."""
+    server.fill(6)
+    _dress(server)
+    _luck(server, *range(1, 7))
+    first = await _open_from(server, 5, spot)
+    server.nexon.power["o6"] = 10**12
+    for key in [key for key in data._values if key[0] == "power"]:
+        del data._values[key]
+    chosen = {"screen": "top", "spot": f"{spot.split(':')[0]}:main"}
+    to = custom_ids(first.result)
+    assert to["메뉴"] == _id(2, 1, 3, 5, slot="pick", **chosen)
+    assert to["자세히"] == _info(2, 1, 3, 5, **chosen)
+    assert to["돌아가기"] == back
+    await _press(server, 5, to["다음"], at=60)
+    await _press(server, 5, to["이전"], at=61)
+    await _press(server, 5, to["메뉴"], "hat", at=62)
+    assert [_names(card) for card in cards] == [
+        ["별명2", "별명1", "별명3", "별명5"]
+    ] * 4
+    await _press(server, 5, to["자세히"], at=63)
+    assert _pairs(details) == [["별명2", "별명5"]]
+    click = await _press(server, 5, back, at=120)
+    assert click.steps == ["defer", "edit"]
+
+
+async def test_known_powers_need_no_call(server, cards):
+    server.fill(5)
+    _dress(server)
+    await _press(server, 1, None)
+    before = server.nexon.total
+    await _open_from(server, 5, "level:main", at=60)
+    assert server.nexon.total == before and len(cards) == 1
+
+
+async def test_luck_opens_the_main_world(server, cards):
+    """두 월드에 다 둘 이상이면 본서버다. 본서버에 없는 사람은 서지 않는다."""
+    server.fill(2)
+    for uid in (1, 3, 4):
+        server.join(uid, 10**12 + uid, world=CHAL)
+    _dress(server)
+    _luck(server, 1, 2, 3, 4)
+    await _open_from(server, 1, "luck:-")
+    assert _names(cards[0]) == ["별명2", "별명1"] and cards[0][2] == set()
+
+
+async def test_luck_opens_challengers_when_main_has_one(server, cards):
+    server.fill(1)
+    for uid in (1, 2, 3):
+        server.join(uid, 100 * uid, world=CHAL)
+    _dress(server)
+    _luck(server, 1, 2, 3)
+    click = await _open_from(server, 1, "luck:-")
+    assert _names(cards[0]) == ["별명2", "별명3", "별명1"]
+    assert cards[0][2] == {"challengers"}
+    assert custom_ids(click.result)["돌아가기"] == "mm:compare:luck:-"
+
+
+async def test_luck_keeps_both_when_each_world_has_one(server, cards):
+    server.fill(1)
+    server.join(2, 100, world=CHAL)
+    _dress(server)
+    _luck(server, 1, 2)
+    await _open_from(server, 1, "luck:-")
+    assert _names(cards[0]) == ["별명2", "별명1"]
+
+
+@pytest.mark.parametrize("spot", SPOTS)
+async def test_a_friend_without_power_is_named_on_every_slot(server, cards, spot):
+    server.fill(4)
+    _dress(server)
+    _luck(server, 1, 2, 3, 4)
+    server.nexon.fail["o2"] = "OPENAPI00009"
+    click = await _open_from(server, 1, spot)
+    for at in (1, 2):
+        assert _names(cards[-1]) == ["별명3", "별명1", "별명4"]
+        said = click.result["embed"].description
+        assert "별명2 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요" in said
+        click = await _press(server, 1, custom_ids(click.result)["다음"], at=at)
+
+
+@pytest.mark.parametrize("spot", SPOTS)
+async def test_retry_brings_the_friend_back(server, cards, spot):
+    server.fill(5)
+    _dress(server)
+    _luck(server, *range(1, 6))
+    server.nexon.fail["o2"] = "OPENAPI00001"
+    click = await _open_from(server, 5, spot)
+    click = await _press(server, 5, custom_ids(click.result)["다음"], at=1)
+    assert "별명2 님 기록은 지금 불러올 수 없어요" in click.result["embed"].description
+    server.nexon.fail.clear()
+    data._failed.clear()
+    click = await _press(server, 5, custom_ids(click.result)[texts.RETRY], at=60)
+    assert _names(cards[-1]) == ["별명2", "별명1", "별명3", "별명5"]
+    assert cards[-1][0] == "보조무기"  # 보던 부위 그대로
+    assert "불러올 수 없어요" not in click.result["embed"].description
+
+
+async def test_last_values_in_an_outage_are_not_called_missing(server, cards):
+    """넥슨 장애에 마지막 값으로 4위 아래에 선 친구."""
+    server.fill(5)
+    _dress(server)
+    await _press(server, 1, None)
+    for key, got in data._values.items():
+        data._values[key] = got._replace(at=got.at - data.FRESH)
+    for uid in range(1, 6):
+        server.nexon.fail[f"o{uid}"] = "OPENAPI00001"
+    click = await _open_from(server, 1, "power:main", at=60)
+    assert _names(cards[0]) == ["별명2", "별명1", "별명3"]
+    said = click.result["embed"].description
+    assert "별명4" not in said and "별명5" not in said
+
+
+async def test_nobody_has_power(server, cards):
+    server.fill(3)
+    await _press(server, 1, "mm:compare:level:main")
+    for uid in (1, 2, 3):
+        server.nexon.fail[f"o{uid}"] = "OPENAPI00009"
+    click = await _press(server, 1, _id(1, screen="open", spot="level:main"))
+    assert click.steps == ["defer", "followup"] and not cards
+    assert custom_ids(click.result) == {
+        "돌아가기": "mm:compare:level:main",
+        texts.RETRY: "mm:retry:item:open:level:main:1:weapon",
+    }
+
+
+async def test_old_buttons_open_the_same_people_as_before(server, cards):
+    """0.2.0 이 올린 카드. 담긴 사람들만 나오고 글도 늘지 않는다."""
+    server.fill(5)
+    _dress(server)
+    server.nexon.fail["o3"] = "OPENAPI00001"
+    await _press(server, 1, None)
+    for at, spot in enumerate(("level:main", "luck:-", "power:main"), 1):
+        click = await _press(server, 1, _id(2, 1, spot=spot), at=at)
+        assert _names(cards[-1]) == ["별명2", "별명1"]
+        assert "별명3" not in click.result["embed"].description
+        assert custom_ids(click.result)["다음"] == _id(2, 1, spot=spot, slot="sub")
+        assert custom_ids(click.result)["돌아가기"] == f"mm:compare:{spot}"
+
+
+@pytest.mark.parametrize("stranger", [7, 999])
+async def test_the_opener_in_the_button_must_be_here(server, cards, stranger):
+    """고쳐 보낸 custom_id. 참여하지 않은 사람과 다른 서버의 사람은 나오지 않는다."""
+    server.fill(4)
+    server.members[7] = "참여하지 않은 친구"
+    _dress(server)
+    await _press(server, 1, _id(stranger, screen="open", spot="level:main"))
+    assert _names(cards[0]) == ["별명2", "별명1", "별명3"]
+    assert server.nexon.calls.keys() - {"guild"} == {"o1", "o2", "o3", "o4"}
 
 
 # ── 첫 화면 ─────────────────────────────────────────────────────────────────
@@ -458,6 +686,8 @@ async def test_people_outside_the_comparison_see_only_a_notice(server, cards):
         _id(1, 1),
         _id(1, screen="pair"),
         _id(1, 2, screen="rank"),
+        _id(1, 2, screen="open"),  # 카드를 연 사람은 한 명이다
+        _id(1, screen="open", spot="level:chal"),  # 그 월드에 아무도 없다
         _id(1, 2, spot="union:main"),
         _id(1, 2, spot="power:mars"),
         _id(1, 2, slot="무기"),
