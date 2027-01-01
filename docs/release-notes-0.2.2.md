@@ -1,6 +1,6 @@
 ## What's Changed
 
-* Version 0.2.2 in #(PR 번호)
+* Version 0.2.2 in #407
 
 ### [업데이트 내역]
 
