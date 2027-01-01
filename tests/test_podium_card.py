@@ -19,7 +19,7 @@ from maple_mate.bot.canvas import (
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.rank_card import RankCell, cell_row
 
-from .card_helpers import opened, text_boxes, texts, tinted
+from .card_helpers import far, frames, opened, text_boxes, texts, tinted
 
 _BIG = "1234억 5678만"
 
@@ -235,3 +235,14 @@ def test_walks_when_any_picture_arrived():
     moving = Image.open(io.BytesIO(_podium(*stands)))
     assert (moving.n_frames, moving.info["loop"]) == (4, 0)  # 걷기는 이어진다
     assert getattr(Image.open(io.BytesIO(_podium(_stand()))), "n_frames", 1) == 1
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5])
+def test_without_motion_it_is_one_step_of_the_walk(count):
+    """`CARD_MOTION=0` 이면 걷는 그림의 둘째 장(`A02.1`) 그대로 멈춘다."""
+    walk = [_frame(i * 6) for i in range(4)]
+    stands = [_stand(rank=i + 1, frames=walk) for i in range(count)]
+    walking, still = frames(_podium(*stands)), frames(_podium(*stands, motion=False))
+    assert len(walking) == 4 and len(still) == 1
+    off = [far(still[0][0], frame) for frame, _ in walking]
+    assert off[1] < 60 < min(off[0], off[2], off[3])

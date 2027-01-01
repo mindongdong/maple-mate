@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 
 from ...bot import drawing, texts
+from ...bot.canvas import Canvas
 from ...bot.cooldowns import SPEC_PER
 from ...bot.level_card import Racer, render_level
 from ...character.motion import pose_image
@@ -142,4 +143,4 @@ async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> tuple[str, str] 
     if gain < 0.01:
         return None
     me = line[mine].player
-    return me.owner or me.nickname, format_gap(gain)
+    return Canvas(1, 1).printable(me.owner) or me.nickname, format_gap(gain)

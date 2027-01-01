@@ -74,7 +74,8 @@ def _interaction(guild_id: int | None = 1, user_id: int = 10) -> SimpleNamespace
 
 
 def _deps() -> SimpleNamespace:
-    return SimpleNamespace(session_factory=object(), nexon=object())
+    config = SimpleNamespace(card_motion=True)
+    return SimpleNamespace(session_factory=object(), nexon=object(), config=config)
 
 
 def _patch_targets(monkeypatch, targets: list[Target]) -> dict:

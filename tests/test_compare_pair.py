@@ -9,17 +9,19 @@ from types import SimpleNamespace
 
 import discord
 import pytest
+from PIL import Image
 
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT, NAME
 from maple_mate.compare import commands, data
 from maple_mate.compare.context import Screen
-from maple_mate.compare.fields import luck
+from maple_mate.compare.fields import luck, power
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 
 from .card_helpers import texts as drawn_texts
-from .compare_helpers import Click, custom_ids, files, labels
+from .compare_helpers import LUCKY, Click, attempt, custom_ids, files, labels
+from .test_spec_card import _WALK
 
 MAIN, CHAL = Realm
 
@@ -110,6 +112,34 @@ async def test_field_buttons_are_the_same_as_with_three(server):
         assert set(styles.values()) == {discord.ButtonStyle.secondary}
 
 
+@pytest.mark.parametrize("motion", [True, False])
+@pytest.mark.parametrize(
+    ("count", "button"),
+    [
+        (2, "mm:compare:power:main"),
+        (3, "mm:compare:power:main"),
+        (2, "mm:compare:luck:-"),
+        (3, "mm:compare:luck:-"),
+        (10, "mm:rank:power:main:0"),
+        (10, "mm:rank:level:main:0"),
+    ],
+)
+async def test_people_walk_only_with_motion(server, monkeypatch, count, button, motion):
+    """`CARD_MOTION=0` 이면 시상대도 멈춘다."""
+
+    async def walk_frames(*args):
+        return _WALK
+
+    monkeypatch.setattr(power, "walk_frames", walk_frames)
+    server.fill(count)
+    for uid in range(1, count + 1):
+        server.strengthen(uid, *LUCKY)
+    server.deps.config.card_motion = motion
+    click = await _press(server, 1, button)
+    [file] = files(click.result)
+    assert Image.open(file.fp).n_frames == (4 if motion else 1)
+
+
 # ── 우클릭 `나와 비교` ──────────────────────────────────────────────────────
 
 
@@ -140,6 +170,21 @@ async def test_the_leader_is_orange_and_stands_on_the_right(server, drawn, me, o
     await _versus(server, me, other)
     assert drawn.names == ["캐릭5", "캐릭1"]
     assert drawn.color("+4억") == {ACCENT[:2]}
+
+
+@pytest.mark.parametrize("owner", ["🔥🔥", "𝓕𝓪𝓷𝓬𝔂"])
+@pytest.mark.parametrize("field", ["power:main", "luck:-"])
+async def test_the_leader_is_called_by_a_name_that_can_be_drawn(
+    server, drawn, field, owner
+):
+    """별명에 그릴 글자가 없으면 가운데 줄도 캐릭터 이름으로 부른다."""
+    server.fill(2)
+    server.members[1] = owner
+    server.strengthen(1, *LUCKY)
+    server.strengthen(2, *[attempt(star, star, result="실패") for star in (15,) * 9])
+    await _press(server, 2, f"mm:pair:{field}:1.2")
+    [line] = {word for word in drawn.words if " 님" in word}
+    assert line.startswith("캐릭1 님")
 
 
 async def test_versus_shows_the_same_two_to_everyone(server, drawn):

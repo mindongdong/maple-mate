@@ -80,10 +80,12 @@ def render_podium(
     gap: str = "",
     gap_note: tuple[str, str] = ("", ""),
     frame_ms: int,
+    motion: bool = True,
     **marks,
 ) -> bytes:
     """1~5명과 얼굴 칸들 → 계속 걷는 그림. 그림이 하나도 없으면 실루엣만 있는 멈춘 그림이다.
 
+    motion 은 `Config.card_motion` 이고, 끄면 걷기의 둘째 장(`A02.1`)만 보낸다.
     gap 은 두 명일 때 가운데에 놓는 차이, gap_note 는 그 밑의 (앞선 사람, 이어 적을 말), marks 는 `title_row` 에 넘기는 표시다.
     """
     if len(stands) == 2:
@@ -98,7 +100,8 @@ def render_podium(
         walks.append((images, span(images, _HALF) if images else None))
 
     frames = []
-    for i in range(max(len(images) for images, _ in walks) or 1):
+    steps = range(max(len(images) for images, _ in walks) or 1) if motion else (1,)
+    for i in steps:
         c = base.copy()
         # 낮은 단상부터 그려 날개와 망토가 옆 단상의 값을 가리지 않게 한다.
         for k in sorted(range(len(stands)), key=lambda k: -spots[k].top):

@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from ...bot import drawing, texts
+from ...bot.canvas import Canvas
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
 from ...bot.rank_card import RankCell
@@ -129,7 +130,8 @@ async def draw(
         return behind(first.value, place.value)
 
     gap, note = lead(stands[1], stands[0]) if len(stands) == 2 else ("", "")
-    owner = stands[-1].player.owner or stands[-1].player.nickname
+    ahead = stands[-1].player
+    owner = Canvas(1, 1).printable(ahead.owner) or ahead.nickname
 
     return await drawing.draw(
         render_podium,
@@ -153,6 +155,7 @@ async def draw(
         gap_note=(owner, note),
         count=count,
         frame_ms=FRAME_MS,
+        motion=ctx.deps.config.card_motion,
         **ctx.marks,
     )
 
