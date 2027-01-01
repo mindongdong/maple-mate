@@ -1,7 +1,7 @@
 """카드에 나온 사람들의 아이템 (#118, #290). 부위 하나를 사람마다 한 줄로 보고, 버튼으로 넘기거나 메뉴로 고른다.
 
-비교할 사람은 버튼에 담겨 있어 누가 눌러도 같고, 거기에 없는 사람이 누르면 그 사람의 줄을 맨 아래에 더한다.
-누를 때마다 아직 이 서버의 참여자인지 다시 본다.
+어느 분야에서 열어도 그 월드의 전투력 카드와 같은 사람이다(#401). 누가 눌러도 같고, 거기에 없는 사람이 누르면 그
+사람의 줄을 맨 아래에 더한다. 누를 때마다 아직 이 서버의 참여자인지 다시 본다.
 """
 
 from __future__ import annotations
@@ -17,18 +17,23 @@ from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_compare_card import Gear, Wearer, render_items
 from ..bot.names import safe_name
+from ..bot.status import Missing
 from ..character.item import ItemSlotView
 from ..character.motion import pose_image
 from ..metrics import service as metrics
 from ..nexon.client import NexonClient
 from ..nexon.errors import NexonAPIError
 from ..registration.realm import Realm, realm_of
-from . import data, ids
+from . import cast, data, ids
 from .context import Context, Notice, Player, Screen
 from .fields import FIELDS
 
 _FIRST, _PICK = "weapon", "pick"
 _OLD = {"main": _FIRST}  # 이미 올라간 카드의 부위
+# `아이템` 으로 들어온 화면.
+# `open`: 버튼에는 카드를 연 사람만 있다. 누르면 전투력 카드에 설 사람을 정하고, 그 뒤로는 `top` 이다.
+# `top`: 그렇게 정한 사람들. `compare`: 0.2.0 이 올린 카드에 선 사람들. `pair`: 두 사람 카드. `news`: 소식
+SCREENS = ("open", "top", "compare", "pair", "news")
 # custom_id 와 메뉴의 값 → 부위. 넘기는 차례다. `pick` 은 메뉴에서 고른 값을 읽으라는 뜻이다.
 SLOTS: dict[str, str] = {
     _FIRST: "무기",
@@ -61,7 +66,7 @@ SLOTS: dict[str, str] = {
 class Asked(NamedTuple):
     """`아이템` 과 `자세히` 의 버튼에 담긴 것."""
 
-    screen: str  # 돌아갈 화면. `compare` 나 `pair`. 소식에서 열었으면 `news`
+    screen: str  # `SCREENS`
     field: str
     world: Realm | None
     users: list[int]
@@ -69,14 +74,17 @@ class Asked(NamedTuple):
 
 
 def button(ctx: Context, screen: Screen | Notice) -> discord.ui.Button | None:
-    """비교할 사람은 `screen.cast` 다."""
+    """전투력과 두 사람 카드면 `screen.cast` 를 견준다. 그 밖에는 누를 때 정한다 — 카드가 전투력을 기다리지 않게."""
     users = [p.discord_user_id for p in screen.cast]
     # 둘이 선 카드에서 한 명의 값이 없어도, 돌아가려면 두 사람이 다 있어야 한다.
     users += [user for user in ctx.only if user not in users]
     if not users:
         return None
+    came = "pair" if ctx.only else "top"
+    if came == "top" and not (ctx.field == "power" and isinstance(screen, Screen)):
+        came, users = "open", [ctx.me]
     custom_id = ids.item_id(
-        "pair" if ctx.only else "compare",
+        came,
         ctx.field,
         ctx.world if FIELDS[ctx.field].WORLDS else None,
         users,
@@ -92,17 +100,61 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     asked = read(values)
     if asked is None:
         return None
+    if asked.screen == "open":
+        if not _everyone(ctx, asked.world):
+            return None
+        ctx.interaction.extras["retry"] = ids.item_id(*asked)
+        try:
+            asked = await _choose(ctx, asked)
+        except data.Nothing as exc:
+            return replace(exc.notice, buttons=[_back(asked)])
     players = players_of(ctx, asked.world, asked.users)
     if not players:
         return None
     ctx.interaction.extras["retry"] = ids.item_id(*asked)
     guest = guest_of(ctx, asked.world, asked.users)
+    absent = _without_power(ctx, asked) if asked.screen == "top" else []
     ctx = only(ctx, asked, players)
     try:
         loaded = await data.load(ctx, "item", SPEC_PER, guest=guest)
     except data.Nothing as exc:
         return replace(exc.notice, buttons=[_back(asked)])
+    if any(why is Missing.UNAVAILABLE for _, why in absent):
+        # 그 친구까지 다시 받아 설 사람을 다시 정한다. 네 번째가 카드를 연 사람이다.
+        again = asked._replace(screen="open", users=asked.users[3:] or [ctx.me])
+        ctx.interaction.extras["retry"] = ids.item_id(*again)
+    loaded = replace(loaded, missing=[*loaded.missing, *absent])
     return await build(ctx, asked, loaded)
+
+
+async def _choose(ctx: Context, asked: Asked) -> Asked:
+    """전투력 카드에 설 사람들. 시상대의 세 명과, 거기에 없으면 카드를 연 사람이다.
+
+    강화 운에는 월드가 없어 본서버로, 본서버에 둘이 안 되면 챌린저스로 정한다. 둘 다 안 되면 두 월드를 합친다.
+    """
+    crowded = (world for world in Realm if len(ctx.people[world]) > 1)
+    asked = asked._replace(screen="top", world=asked.world or next(crowded, None))
+    everyone = only(ctx, asked, _everyone(ctx, asked.world))
+    loaded = await data.load(everyone, "power", SPEC_PER, without_me=True)
+    places = cast.rank({p: power.value for p, power in loaded.values.items()})
+    users = [place.player.discord_user_id for place in cast.podium(places)]
+    opener = [user for user in asked.users if user not in users]
+    users += [p.discord_user_id for p in players_of(ctx, asked.world, opener)]
+    return asked._replace(users=users)
+
+
+def _without_power(ctx: Context, asked: Asked) -> list[tuple[str, Missing]]:
+    """전투력을 받지 못해 서지 못한 친구와 이유. 나는 줄이 있거나 따로 이유가 나온다."""
+    absent = data.left_out(only(ctx, asked, _everyone(ctx, asked.world)), "power")
+    shown = {*asked.users, ctx.me}
+    return [
+        (p.owner, why) for p, why in absent.items() if p.discord_user_id not in shown
+    ]
+
+
+def _everyone(ctx: Context, world: Realm | None) -> list[Player]:
+    users = {p.discord_user_id for players in ctx.people.values() for p in players}
+    return players_of(ctx, world, list(users))
 
 
 async def build(ctx: Context, asked: Asked, loaded: data.Loaded) -> Screen:
@@ -134,7 +186,8 @@ def _back(asked: Asked) -> discord.ui.Button:
     if asked.screen == "pair":
         custom_id = ids.pair_id(asked.field, asked.world, asked.users)
     else:
-        custom_id = ids.compare_id(asked.field, asked.world)
+        world = asked.world if FIELDS[asked.field].WORLDS else None
+        custom_id = ids.compare_id(asked.field, world)
     news = asked.screen == "news"
     label = texts.NEWS_COMPARE if news else texts.BACK
     return discord.ui.Button(label=label, custom_id=custom_id, row=1)
@@ -148,11 +201,12 @@ def read(values: list[str]) -> Asked | None:
     spot, users = ids.read_spot(spot), ids.unpack_users(packed)
     slot = _OLD.get(slot, slot)
     if (
-        screen not in ("compare", "pair", "news")
+        screen not in SCREENS
         or spot is None
         or users is None
         or len(users) != len(set(users))
         or (screen == "pair" and len(users) != 2)
+        or (screen == "open" and len(users) != 1)
         or slot not in SLOTS
     ):
         return None

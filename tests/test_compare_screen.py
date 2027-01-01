@@ -223,7 +223,7 @@ async def test_field_buttons(server):
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
         "강화 운": "mm:compare:luck:-",
-        "아이템": "mm:item:compare:power:main:2.1.3:weapon",
+        "아이템": "mm:item:top:power:main:2.1.3:weapon",
     }
     primary = [
         b.label
@@ -333,7 +333,7 @@ async def test_world_button(server, monkeypatch):
         "전투력": "mm:compare:power:chal",
         "레벨": "mm:compare:level:chal",
         "강화 운": "mm:compare:luck:-",
-        "아이템": "mm:item:compare:power:chal:1.2:weapon",
+        "아이템": "mm:item:top:power:chal:1.2:weapon",
         "본서버": "mm:compare:power:main",
     }
     # 내 캐릭터가 없는 쪽은 나 없이 순위만 나오고, 챌린저스 표시가 붙는다.
@@ -363,6 +363,39 @@ async def test_level_card_words(server, monkeypatch):
     await _press(server, 2, "mm:compare:level:main", opened_by=2)
     assert words.color("별명1") == words.color("별명3") == {NAME}
     assert {"캐릭1", "캐릭2"} <= words.all()
+
+
+@pytest.mark.parametrize(
+    ("me", "line", "poses", "hot"),
+    [
+        (1, "321", "불꽃 불꽃 나", [False, False]),  # 쫓을 사람이 없어 주황도 없다
+        (3, "432", "불꽃 나 윙크", [False, True]),
+        (5, "543", "나 윙크 윙크", [True, False]),
+    ],
+)
+async def test_three_stand_on_the_level_card_wherever_i_am(
+    server, monkeypatch, me, line, poses, hot
+):
+    server.fill(5)
+    server.weekly = 280.0
+    seen, posed = [], {}
+    moods = {"E07": "불꽃", "E02": "나", "E01": "윙크"}
+
+    async def pose(nexon, url, action, emotion):
+        posed[url.split("/")[-1][1]] = moods[emotion]
+
+    def render(racers, gaps, *, week, **marks):
+        seen.append((racers, gaps, week))
+        return b"PNG"
+
+    monkeypatch.setattr(level, "pose_image", pose)
+    monkeypatch.setattr(level, "render_level", render)
+    await _press(server, me, "mm:compare:level:main", opened_by=me)
+    [(racers, gaps, week)] = seen
+    assert [r.owner for r in racers] == [f"별명{uid}" for uid in line]
+    assert [posed[uid] for uid in line] == poses.split()
+    assert [on for _, on in gaps] == hot
+    assert week[0] == f"별명{me}"
 
 
 async def test_level_tie_is_said_plainly(server, monkeypatch):
