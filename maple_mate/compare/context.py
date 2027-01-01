@@ -67,7 +67,7 @@ class Screen:
     """카드 한 장과 그 밑의 글."""
 
     picture: bytes
-    cast: Sequence[Player]  # `아이템` 이 비교할 사람
+    cast: Sequence[Player]  # 카드에 선 사람. `아이템` 이 비교할 사람은 `item.button`
     missing: Sequence[tuple[str, Missing]]
     as_of: datetime
     buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴

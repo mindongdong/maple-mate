@@ -240,6 +240,22 @@ def _outage(
     return None
 
 
+def left_out(ctx: Context, kind: str) -> dict[Player, Missing]:
+    """값을 받지 못해 이 월드의 카드에서 빠진 참여자와 이유. 이미 물은 것만 보고 넥슨에 묻지 않는다."""
+    known = {
+        p: got
+        for p in ctx.players
+        if (got := _known(kind, p) or _failed.get((kind, _whose(kind, p))))
+    }
+    outage = _outage(ctx, known, None)  # 장애면 마지막 값으로 선다
+    return {
+        p: got.value
+        for p, got in known.items()
+        if isinstance(got.value, Missing)
+        and not (outage and got.value is Missing.UNAVAILABLE and remembered(kind, p))
+    }
+
+
 def remembered(kind: str, player: Player) -> Got | None:
     """24시간 안에 받은 마지막 값. 넥슨에 묻지 않는다."""
     got = _values.get((kind, _whose(kind, player)))
