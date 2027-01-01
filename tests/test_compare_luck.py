@@ -116,7 +116,7 @@ async def test_seven_people_are_all_on_the_card(server, lucky, cards):
     ]
     assert all(c.image for c in cells)
     # 아이템은 시상대의 셋과 나를 비교한다.
-    assert custom_ids(click.result)["아이템"] == "mm:item:compare:luck:-:2.1.3.5:weapon"
+    assert custom_ids(click.result)["아이템"] == "mm:item:open:luck:-:5:weapon"
 
 
 async def test_same_percent_shares_the_rank(server, lucky, cards):
@@ -300,7 +300,7 @@ async def test_ranking_without_any_record(server, lucky, cards):
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
         "강화 운": LUCK,
-        "아이템": "mm:item:compare:luck:-:1:weapon",
+        "아이템": "mm:item:open:luck:-:1:weapon",
         texts.RETRY: "mm:retry:rank:luck:-:1",
     }
 
@@ -337,7 +337,7 @@ async def test_nobody_has_a_record(server, lucky, cards):
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
         "강화 운": LUCK,
-        "아이템": "mm:item:compare:luck:-:2:weapon",
+        "아이템": "mm:item:open:luck:-:2:weapon",
         texts.RETRY: "mm:retry:compare:luck:-",
     }
 

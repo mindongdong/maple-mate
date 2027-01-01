@@ -448,7 +448,7 @@ async def test_without_my_value_the_command_posts_nothing(server):
         "별명1 님은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
     )
     assert custom_ids(click.result) == _COMPARE | {
-        "아이템": "mm:item:compare:power:main:1:weapon",
+        "아이템": "mm:item:open:power:main:1:weapon",
         texts.RETRY: "mm:retry:compare:power:-",
     }
 
