@@ -12,27 +12,45 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, select
+import httpx
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    delete,
+    exists,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import func
 
 from ..nexon.client import KST, NexonClient
 from ..nexon.errors import NexonAPIError
-from .models import ChannelSettings, NoticeState, NotificationSubscription
+from ..scheduler.models import UserSchedulerSubscription
+from .models import (
+    APART_KEY,
+    ChannelSettings,
+    NoticeState,
+    UserDmBlock,
+    UserNotification,
+)
 
 log = logging.getLogger(__name__)
+
+SessionFactory = async_sessionmaker[AsyncSession]
 
 # notice_state 의 썬데이 dedup 마커가 사는 카테고리 키(design §5④).
 SUNDAY_CATEGORY = "sunday"
 
-# 개인 DM 구독 종류(notification_subscription.kind, ADR-0017 결정 5).
-KIND_EXP = "exp"
+# 개인 DM 구독 종류(user_notification.kind, ADR-0017 결정 5).
 KIND_NOTICE = "notice"
 KIND_SUNDAY = "sunday"
 
 # 상세 본문(contents) HTML 에서 첫 <img src> 추출 — 단·쌍따옴표 모두 허용.
-_IMG_SRC_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
+# 태그 밖(`<`)으로 넘어가지 않게 해 긴 본문에서도 한 번만 훑는다.
+_IMG_SRC_RE = re.compile(r'<img[^<>]+src=["\']([^"\'<>]+)["\']', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -55,10 +73,10 @@ class SundayEvent:
 def match_sunday(title: str | None) -> bool:
     """제목이 썬데이 이벤트인지(공백 무시 부분일치, 작업지시서 Q2).
 
-    notice-event 는 진행 중 항목만 반환하므로 기간 필터는 두지 않는다. "썬데이 메이플"·
-    "썬데이메이플" 등 공백 변형을 모두 흡수하기 위해 공백 제거 후 부분일치한다.
+    "썬데이 메이플"·"썬데이메이플" 등 공백 변형을 모두 흡수하기 위해 공백 제거 후 부분일치한다.
+    어느 주의 것인지는 `select_sunday_events` 가 본다.
     """
-    if not title:
+    if not title or not isinstance(title, str):
         return False
     return "썬데이메이플" in title.replace(" ", "")
 
@@ -80,11 +98,9 @@ def _parse_kst(value: str | None) -> datetime | None:
         return None
     try:
         dt = datetime.fromisoformat(value)
-    except ValueError:
+        return (dt if dt.tzinfo else dt.replace(tzinfo=KST)).astimezone(KST)
+    except (TypeError, ValueError, OverflowError):  # 9999-12-31T23:59Z 는 넘친다
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=KST)
-    return dt.astimezone(KST)
 
 
 def format_period(start_iso: str | None, end_iso: str | None) -> str:
@@ -100,9 +116,22 @@ def format_period(start_iso: str | None, end_iso: str | None) -> str:
     return f"{start:%Y-%m-%d %H:%M} ~ {end:%Y-%m-%d %H:%M}"
 
 
+def nexon_url(url: object) -> str | None:
+    """넥슨(`nexon.com` 과 그 아래)의 주소면 그대로, 아니면 None. 알림의 링크와 그림에 쓴다."""
+    # 보통의 넥슨 주소에 없는 글자가 든 것은 쓰지 않는다
+    if not isinstance(url, str) or re.search(r"[\\@\s\x00-\x1f\x7f]", url):
+        return None
+    try:
+        parsed = httpx.URL(url)
+        ours = f".{parsed.host}".endswith(".nexon.com")
+    except (httpx.InvalidURL, ValueError):  # 호스트를 읽다가 나는 오류는 ValueError 다
+        return None
+    return url if ours and parsed.scheme in ("http", "https") else None
+
+
 def extract_content_image(contents: str | None) -> str | None:
     """상세 본문 HTML 에서 첫 절대(http/https) 이미지 URL. 없으면 None. 순수 — 단위테스트 대상."""
-    if not contents:
+    if not contents or not isinstance(contents, str):
         return None
     for match in _IMG_SRC_RE.finditer(contents):
         url = match.group(1).strip()
@@ -126,9 +155,10 @@ async def _detail_image_url(nexon: NexonClient, notice_id: object) -> str | None
     return extract_content_image(detail.get("contents"))
 
 
-async def select_sunday_events(nexon: NexonClient) -> list[SundayEvent]:
-    """진행 중 이벤트를 페치해 썬데이만 선별(매칭 0건이면 빈 리스트).
+async def select_sunday_events(nexon: NexonClient, now: datetime) -> list[SundayEvent]:
+    """이벤트를 페치해 이번 주(KST 월~일)에 시작하는 썬데이만 선별(없으면 빈 리스트).
 
+    목록에는 지난주 것과 아직 시작하지 않은 것도 있다. 시작일을 읽을 수 없는 것은 고르지 않는다.
     매칭된 항목은 상세를 1회 더 호출해 본문 배너 이미지 URL 까지 채운다(상세 실패는 비치명).
     목록 페치 실패는 NexonAPIError 로 그대로 전파(잡 본체가 잡아 error_log 적재).
     """
@@ -137,6 +167,12 @@ async def select_sunday_events(nexon: NexonClient) -> list[SundayEvent]:
     for event in events:
         title = event.get("title")
         if not match_sunday(title):
+            continue
+        start = _parse_kst(event.get("date_event_start"))
+        if start is None:
+            log.warning("썬데이의 시작일을 읽을 수 없어 고르지 않음")
+            continue
+        if current_week_id(start) != current_week_id(now):
             continue
         selected.append(
             SundayEvent(
@@ -167,7 +203,7 @@ async def already_sent_this_week(
 async def mark_week_sent(
     session_factory: async_sessionmaker[AsyncSession], week_id: str
 ) -> None:
-    """이번 주를 발송 완료로 마킹(notice_state upsert). 채널 부분 실패와 무관하게 강행(Q3③)."""
+    """이번 주를 발송 완료로 마킹(notice_state upsert)."""
     async with session_factory() as session:
         stmt = (
             pg_insert(NoticeState)
@@ -214,56 +250,66 @@ async def set_sunday_alert(
         await session.commit()
 
 
-async def enabled_exp_channels(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> list[tuple[int, int]]:
-    """경험치 리더보드 알림이 켜진 (guild_id, channel_id) 목록(알림은 채널 단위, 작업지시서 Q8)."""
-    async with session_factory() as session:
-        stmt = select(ChannelSettings.guild_id, ChannelSettings.channel_id).where(
-            ChannelSettings.exp_alert.is_(True)
-        )
-        rows = (await session.execute(stmt)).all()
-    return [(row.guild_id, row.channel_id) for row in rows]
+_CHANNEL_ALERTS = {
+    KIND_NOTICE: ChannelSettings.notice_alert,
+    KIND_SUNDAY: ChannelSettings.sunday_alert,
+}
 
 
-async def set_exp_alert(
-    session_factory: async_sessionmaker[AsyncSession],
-    *,
-    guild_id: int,
-    channel_id: int,
-    enabled: bool,
-) -> None:
-    """채널의 경험치 리더보드 알림 토글 upsert. `exp_alert` 만 set 해 다른 토글은 보존(Q8)."""
+async def alert_channels(
+    session_factory: async_sessionmaker[AsyncSession], guild_id: int, kind: str
+) -> list[int]:
+    """이 서버에서 그 알림(`KIND_*`)을 켠 채널. 옛 설정이면 여러 곳일 수 있다."""
     async with session_factory() as session:
-        stmt = (
-            pg_insert(ChannelSettings)
-            .values(guild_id=guild_id, channel_id=channel_id, exp_alert=enabled)
-            .on_conflict_do_update(
-                index_elements=["guild_id", "channel_id"],
-                set_={"exp_alert": enabled},
+        rows = await session.scalars(
+            select(ChannelSettings.channel_id)
+            .where(
+                ChannelSettings.guild_id == guild_id, _CHANNEL_ALERTS[kind].is_(True)
             )
+            .order_by(ChannelSettings.channel_id)
         )
-        await session.execute(stmt)
+        return list(rows)
+
+
+async def set_alert_channel(
+    session_factory: async_sessionmaker[AsyncSession],
+    guild_id: int,
+    kind: str,
+    channel_id: int | None,
+) -> None:
+    """그 알림을 이 채널 한 곳에만 켠다. None 이면 끈다. 다른 알림의 값은 그대로다(ADR-0034 결정 15)."""
+    alert = _CHANNEL_ALERTS[kind].key
+    async with session_factory() as session:
+        await session.execute(
+            update(ChannelSettings)
+            .where(ChannelSettings.guild_id == guild_id)
+            .values({alert: False})
+        )
+        if channel_id is not None:
+            await session.execute(
+                pg_insert(ChannelSettings)
+                .values(guild_id=guild_id, channel_id=channel_id, **{alert: True})
+                .on_conflict_do_update(
+                    index_elements=["guild_id", "channel_id"], set_={alert: True}
+                )
+            )
         await session.commit()
 
 
-# ── 개인 DM 구독 (notification_subscription, ADR-0017) ─────────────────────────
+# ── 개인 DM 구독 (user_notification, ADR-0017·0035) ─────────────────────────
 
 
 async def subscribe_dm(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     kind: str,
 ) -> None:
     """개인 DM 구독 켜기 — 행 삽입(이미 있으면 no-op). 멱등(중복 켜기 무해)."""
     async with session_factory() as session:
         stmt = (
-            pg_insert(NotificationSubscription)
-            .values(guild_id=guild_id, discord_user_id=discord_user_id, kind=kind)
-            .on_conflict_do_nothing(
-                index_elements=["guild_id", "discord_user_id", "kind"]
-            )
+            pg_insert(UserNotification)
+            .values(discord_user_id=discord_user_id, kind=kind)
+            .on_conflict_do_nothing()
         )
         await session.execute(stmt)
         await session.commit()
@@ -271,49 +317,153 @@ async def subscribe_dm(
 
 async def unsubscribe_dm(
     session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
     discord_user_id: int,
     kind: str,
 ) -> bool:
     """개인 DM 구독 끄기 — delete. 실제로 지운 행이 있으면 True(미구독 끄기는 False → 안내 분기)."""
     async with session_factory() as session:
         result = await session.execute(
-            delete(NotificationSubscription).where(
-                NotificationSubscription.guild_id == guild_id,
-                NotificationSubscription.discord_user_id == discord_user_id,
-                NotificationSubscription.kind == kind,
+            delete(UserNotification).where(
+                UserNotification.discord_user_id == discord_user_id,
+                UserNotification.kind == kind,
             )
         )
         await session.commit()
     return (result.rowcount or 0) > 0
 
 
-async def dm_subscribers(
-    session_factory: async_sessionmaker[AsyncSession], kind: str
-) -> list[tuple[int, int]]:
-    """그 kind 의 개인 DM 구독 (guild_id, discord_user_id) 전체 — 경험치(길드별 리더보드)용."""
+async def dm_kinds(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> set[str]:
+    """이 유저가 켠 개인 DM 알림의 kind."""
     async with session_factory() as session:
-        stmt = select(
-            NotificationSubscription.guild_id,
-            NotificationSubscription.discord_user_id,
-        ).where(NotificationSubscription.kind == kind)
-        rows = (await session.execute(stmt)).all()
-    return [(row.guild_id, row.discord_user_id) for row in rows]
+        rows = await session.scalars(
+            select(UserNotification.kind).where(
+                UserNotification.discord_user_id == discord_user_id
+            )
+        )
+        return set(rows)
 
 
 async def dm_subscriber_users(
     session_factory: async_sessionmaker[AsyncSession], kind: str
 ) -> list[int]:
-    """그 kind 구독자의 distinct discord_user_id — 공지·썬데이(글로벌 콘텐츠) 디듀프용(결정 6).
-
-    공지·썬데이는 모든 길드 공통 콘텐츠라 다중 길드 가입 유저에게 중복 DM 이 가지 않도록
-    user_id 기준 distinct 로 1회만 보낸다(저장은 guild 별, 발송이 디듀프 책임).
-    """
+    """그 kind 를 켠 유저. 유저에 하나라 여러 서버에 있어도 한 번만 보낸다(결정 6). DM 이 막힌 사람은 뺀다."""
     async with session_factory() as session:
-        stmt = (
-            select(NotificationSubscription.discord_user_id)
-            .where(NotificationSubscription.kind == kind)
-            .distinct()
+        rows = await session.execute(
+            select(UserNotification.discord_user_id).where(
+                UserNotification.kind == kind,
+                UserNotification.discord_user_id.not_in(
+                    select(UserDmBlock.discord_user_id)
+                ),
+            )
         )
-        rows = (await session.execute(stmt)).all()
-    return [row.discord_user_id for row in rows]
+        return list(rows.scalars())
+
+
+# ── DM 이 막힌 유저 (user_dm_block, #131) ───────────────────────────────────
+
+
+def _wants_alerts(discord_user_id: int) -> ColumnElement[bool]:
+    """켜 둔 정기 알림이 하나라도 있는지."""
+    return exists().where(
+        UserNotification.discord_user_id == discord_user_id
+    ) | exists().where(
+        UserSchedulerSubscription.discord_user_id == discord_user_id,
+        UserSchedulerSubscription.enabled.is_(True),
+    )
+
+
+async def lock_marks(session: AsyncSession, discord_user_id: int) -> None:
+    """이 유저의 못 보냄 표시를 적는 일과 키 삭제를 한 번에 하나만 하게 한다. 커밋하면 풀린다 (#348).
+
+    트랜잭션에서 가장 먼저 부른다. 다른 행을 잠근 뒤에 부르면 교착이 날 수 있다.
+    """
+    user = literal(discord_user_id, BigInteger)
+    await session.execute(select(func.pg_advisory_xact_lock(user)))
+
+
+async def block_dm(session_factory: SessionFactory, discord_user_id: int) -> None:
+    """정기 알림을 멈춘다. 이미 멈췄으면 처음 시각이 남는다.
+
+    켜 둔 알림이 없으면 적지 않는다 — 보내는 사이 키를 삭제한 사람의 ID 가 다시 생기지 않는다.
+    """
+    who = select(literal(discord_user_id, BigInteger)).where(
+        _wants_alerts(discord_user_id)
+    )
+    async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
+        await session.execute(
+            pg_insert(UserDmBlock)
+            .from_select(["discord_user_id"], who)
+            .on_conflict_do_nothing()
+        )
+        await session.commit()
+
+
+async def unblock_dm(session_factory: SessionFactory, discord_user_id: int) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            delete(UserDmBlock).where(UserDmBlock.discord_user_id == discord_user_id)
+        )
+        await session.commit()
+
+
+async def dm_stopped(session_factory: SessionFactory, discord_user_id: int) -> bool:
+    """켜 둔 알림이 있는데 DM 이 막혀 멈춰 있는지. 모두 껐으면 알릴 것이 없다."""
+    async with session_factory() as session:
+        return bool(
+            await session.scalar(
+                select(
+                    exists().where(UserDmBlock.discord_user_id == discord_user_id)
+                    & _wants_alerts(discord_user_id)
+                )
+            )
+        )
+
+
+# ── 함께 있는 서버가 없어 알림을 못 받은 유저 (notice_state 의 `apart:`, #283) ──────
+#
+# 멈춤이 아니다. 대상 조회에서 빠지지 않고 다음 회차에도 보내 본다.
+
+
+async def mark_apart(session_factory: SessionFactory, discord_user_id: int) -> None:
+    """정기 알림을 못 보냈다고 적는다. 켜 둔 알림이 없으면 `block_dm` 처럼 적지 않는다."""
+    who = select(literal(f"{APART_KEY}{discord_user_id}")).where(
+        _wants_alerts(discord_user_id)
+    )
+    async with session_factory() as session:
+        await lock_marks(session, discord_user_id)
+        await session.execute(
+            pg_insert(NoticeState)
+            .from_select(["category"], who)
+            .on_conflict_do_update(
+                index_elements=["category"], set_={"updated_at": func.now()}
+            )
+        )
+        await session.commit()
+
+
+async def clear_apart(session_factory: SessionFactory, discord_user_id: int) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            delete(NoticeState).where(
+                NoticeState.category == f"{APART_KEY}{discord_user_id}"
+            )
+        )
+        await session.commit()
+
+
+async def was_apart(session_factory: SessionFactory, discord_user_id: int) -> bool:
+    """켜 둔 알림이 있는데 마지막 정기 알림을 `mark_apart` 로 적었는지."""
+    async with session_factory() as session:
+        return bool(
+            await session.scalar(
+                select(
+                    exists().where(
+                        NoticeState.category == f"{APART_KEY}{discord_user_id}"
+                    )
+                    & _wants_alerts(discord_user_id)
+                )
+            )
+        )

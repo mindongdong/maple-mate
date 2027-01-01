@@ -83,7 +83,7 @@
 ## 6. 사람(운영자) 작업 — 에이전트 불가, 코드 PR 후
 
 - **시크릿 생성**: `FERNET_MASTER_KEY` = `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
-- **Discord 포털**: 앱+봇 생성 → 토큰 확보 → **Public Bot** 켜기 → 초대 URL(스코프 `bot`+`applications.commands`, 권한 Send Messages·Embed Links) → 서버에 추가.
+- **Discord 포털**: 앱+봇 생성 → 토큰 확보 → **Public Bot** 켜기 → 초대 URL(스코프 `bot`+`applications.commands`, 권한 값은 [STATE.md](STATE.md#운영-환경)의 `봇 권한`) → 서버에 추가.
 - **Render**: 레포 연결 → render.yaml Blueprint 적용 → 시크릿 5종 입력(`DISCORD_BOT_TOKEN`·`NEXON_APP_KEY`·`FERNET_MASTER_KEY`·`OPERATOR_TOKEN`·`ADMIN_CHANNEL_ID`) → `DEV_GUILD_ID` 비움.
 - **라이브 검증**(봇 가동 후): `/잠재` G1 등업(`scripts/spike_potential.py`) · `/공지알림` baseline 1주기 · 운영요약 임베드(`scripts/trigger_ops_summary.py`).
 

@@ -51,7 +51,8 @@ site/
                          #   Head(teal 색 토큰·favicon)·metadata(OG/SEO)·테마(system+토글)
     [[...mdxPath]]/page.tsx  # content/ catch-all 렌더러(importPage + Wrapper)
     not-found.tsx        # 404 (Nextra NotFoundPage) — 없으면 빌드 깨짐
-    globals.css          # ⭐ 디자인 토큰(:root/.dark) + 폰트 @import + Nextra 색 오버라이드
+    tokens.css           # ⭐ 디자인 토큰(:root/.dark, 카드용 --card-)
+    globals.css          # tokens.css·폰트 @import + Nextra 색 오버라이드
     hero.css             # 랜딩(히어로 밴드·3기둥·티저·버튼·마스코트·모바일·모션). full-bleed 여기
     commands.css         # 명령 카드·배지·칩·그룹
     embeds.css           # 디스코드 임베드 목업 + 스샷 틴트 프레임(공용)
@@ -74,13 +75,13 @@ site/
     commands.ts          # commands.json 타입·헬퍼(GROUPS/TIERS)
     icons.tsx            # 아이콘 문자열 → Lucide 매핑
   public/                # mascot.png·favicon.png·apple-touch-icon.png·og.png
-  scripts/               # og.html(OG 소스)·check-command-drift.mjs
+  scripts/               # check-command-drift.mjs (og.png 는 scripts/promo_images.py)
 tests/test_website_command_drift.py   # ← 루트(파이썬 CI). 봇 트리 == commands.json
 ```
 
 **어디를 고치나 (자주 하는 작업)**
 - 카피/태그라인/링크 → `lib/site.ts` (한 곳).
-- 색/토큰 → `app/globals.css` (`:root` + `.dark`). **AA 유지**(§4).
+- 색/토큰 → `app/tokens.css` (`:root` + `.dark`). 바꾸는 절차는 `DESIGN.md`. **AA 유지**(§4).
 - 명령 추가/변경 → `data/commands.json` (+ 필요 시 `components/Embeds.tsx` 목업). 드리프트 테스트가 봇 트리와 대조.
 - 페이지 문구 → `content/*.mdx`. 인라인 `/명령` 은 백틱으로 쓰면 자동 칩.
 - 새 페이지 → `content/foo.mdx` + `content/_meta.ts` 항목.

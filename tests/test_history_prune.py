@@ -104,6 +104,21 @@ async def test_ops_summary_job_runs_both_prunes(monkeypatch):
         "prune_old_snapshots",
         prune_old_snapshots_fake,
     )
+
+    async def sync_fake(bot, deps):
+        calls.append("guilds")
+
+    async def daily_fake(bot, deps):
+        calls.append("metrics")
+
+    monkeypatch.setattr(scheduler.cleanup, "sync", sync_fake)
+    monkeypatch.setattr(scheduler.metrics, "daily", daily_fake)
     deps = type("Deps", (), {"session_factory": object(), "config": None})()
     await scheduler.run_ops_summary_job(bot=object(), deps=deps)
-    assert calls == ["error_log", "history_cache", "exp_snapshot"]
+    assert calls == [
+        "error_log",
+        "history_cache",
+        "exp_snapshot",
+        "metrics",
+        "guilds",
+    ]

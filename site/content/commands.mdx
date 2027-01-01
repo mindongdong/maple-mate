@@ -1,43 +1,30 @@
 ---
-title: 명령어
-description: 메이트의 모든 슬래시 명령어를 6가지 그룹으로 정리했습니다. 각 명령에는 전제조건 배지(등록 없이 / 캐릭터 등록 / API 키 등록)가 붙어요.
+title: 명령과 버튼
+description: 서버에서는 /비교, 봇 DM에서는 /스케줄러. 나머지는 버튼과 우클릭 메뉴로 이어져요.
 ---
 
-import { CommandGroup } from '@/components/CommandGroup'
-import { BadgeLegend } from '@/components/Badge'
+import { Commands, Menus, Moved } from '@/components/Commands'
 
-# 명령어
+# 명령과 버튼
 
-메이트의 모든 슬래시 명령어입니다. 각 명령에는 **전제조건 배지**가 붙어요 — 디스코드 서버에 초대만 하면 바로 쓰는 명령부터, 캐릭터 등록이나 넥슨 API 키가 필요한 명령까지. 인자·사용법은 디스코드에서 <code>/</code> 를 입력하면 그대로 표시됩니다.
+<p className="mm-lead">외울 명령은 둘이에요. 나머지는 버튼으로 이어져요.</p>
 
-챌린저스 서버 캐릭터를 등록하면 비교·리더보드를 본서버와 따로 볼 수 있어요.
+## 서버에서 [#server]
 
-<BadgeLegend />
+<Commands group="server" />
 
-## 등록·관리
+## 봇 DM에서 [#dm]
 
-<CommandGroup id="register" />
+<Commands group="dm" />
 
-## 스펙·장비
+## 우클릭 메뉴 [#menu]
 
-<CommandGroup id="spec" />
+<Menus />
 
-## 이력
+친구 이름을 우클릭하고 앱을 고르면 나와요. 휴대폰에서는 이름을 눌러 프로필을 열어요.
 
-<CommandGroup id="history" />
+## 예전 명령 [#moved]
 
-## 리더보드
+<Moved />
 
-<CommandGroup id="leaderboard" />
-
-## 스케줄러 숙제
-
-<CommandGroup id="scheduler" />
-
-## 알림 설정
-
-<CommandGroup id="notify" />
-
-## 패널·우클릭 메뉴
-
-<CommandGroup id="panel" />
+`/스케줄러`는 이제 봇 DM에서만 열려요.

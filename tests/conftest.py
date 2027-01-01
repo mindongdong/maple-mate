@@ -1,11 +1,81 @@
+import sys
+from collections.abc import Iterator
+
+import discord
 import pytest
 
-from maple_mate.leaderboard import broadcast
+from maple_mate.bot import cooldowns
+from maple_mate.character import commands as spec
+from maple_mate.character import service as character
+from maple_mate.leaderboard import service as leaderboard
+from maple_mate.news import messages, newcomer
+from maple_mate.onboarding import renewal_notice, start
 from maple_mate.registration import realm
+from maple_mate.scheduler import commands as scheduler
+
+from .compare_helpers import server  # noqa: F401  /비교 테스트의 가짜 서버
+from .permission_table import find
+
+
+@pytest.fixture(autouse=True)
+def listed_buttons(monkeypatch) -> Iterator[list[str]]:
+    """봇이 만드는 버튼, 메뉴, 입력창의 custom_id 가 모두 권한 표에 있다(#141).
+
+    id 를 어떻게 적거나 이어 붙였든, 어느 글에 달리든 만들 때 본다. 목록은 표에 없는 것이다.
+    """
+    unlisted: list[str] = []
+
+    def watch(item: type) -> None:
+        init = item.__init__
+
+        def __init__(self, *args, **kwargs) -> None:
+            init(self, *args, **kwargs)
+            maker = sys._getframe(1).f_globals["__name__"]
+            custom_id = kwargs.get("custom_id")
+            if maker.startswith("maple_mate.") and custom_id is not None:
+                if find(custom_id) is None:
+                    unlisted.append(custom_id)
+
+        monkeypatch.setattr(item, "__init__", __init__)
+
+    for item in (discord.ui.Button, discord.ui.Modal, *_SELECTS):
+        watch(item)
+    yield unlisted
+    assert unlisted == [], "tests/permission_table.py 에 줄을 더한다"
+
+
+_SELECTS = [
+    *(discord.ui.Select, discord.ui.ChannelSelect, discord.ui.UserSelect),
+    *(discord.ui.RoleSelect, discord.ui.MentionableSelect),
+]
+
+
+@pytest.fixture(autouse=True)
+def forget_presses():
+    """앞 테스트가 누른 수를 잊는다. 가짜 클릭은 모두 같은 시각에 누른 것이라 그냥 두면 쌓인다."""
+    shared = start._OPENS_IN_GUILD, start._SUBMITS_IN_GUILD, newcomer._ONCE_A_DAY
+    mine = start._OPEN_COOLDOWN, start._SUBMITS_OF_ONE, cooldowns.DRAWS
+    for cooldown in (*shared, *mine, *scheduler._OPEN_COOLDOWNS.values()):
+        cooldown._buckets.clear()
+    start._wrong.clear()
+    for recent in (character._nothing, spec._partial, leaderboard._unfilled):
+        recent.clear()
+
+
+@pytest.fixture(autouse=True)
+def forget_startup(monkeypatch):
+    """앞 테스트가 `setup_hook` 으로 켠 첫날 안내를 끈다. 켜진 채면 소식 테스트가 안내까지 확인한다."""
+    monkeypatch.setattr(renewal_notice, "_here", renewal_notice._Process())
+
+
+@pytest.fixture(autouse=True)
+def first_titles(monkeypatch):
+    """소식의 제목을 늘 첫 문구로 고른다. 돌려 쓰는 것은 `test_news_messages.py` 가 본다."""
+    for module in (messages, newcomer):
+        monkeypatch.setattr(module, "pick_title", lambda guild, kind, titles: titles[0])
 
 
 @pytest.fixture
 def challengers_enabled(monkeypatch):
     """챌린저스 판정 스위치를 켠다 — 비활성(기본) 상태에서도 챌린저스 경로를 검증하기 위함."""
     monkeypatch.setattr(realm, "CHALLENGERS_ENABLED", True)
-    monkeypatch.setattr(broadcast, "CHALLENGERS_ENABLED", True)

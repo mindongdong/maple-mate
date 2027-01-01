@@ -1,5 +1,5 @@
-# 공식 uv 이미지(Python 3.12, slim) — uv.lock 고정으로 재현 가능한 빌드.
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+# 공식 uv 이미지(Python 3.12, slim) — uv.lock 고정으로 재현 가능한 빌드. 새 uv 버전은 Dependabot 이 알린다.
+FROM ghcr.io/astral-sh/uv:0.11.32-python3.12-trixie-slim@sha256:519357e414a4240af8b3ac657466c20f9d6041b5a3ce999d96fa9d576ef7fd29
 
 WORKDIR /app
 
@@ -18,6 +18,11 @@ RUN uv sync --frozen --no-dev
 # 2) 앱 소스 + alembic 설정/마이그레이션.
 COPY . .
 
-# 마이그레이션 적용 후 봇 기동(유료 preDeploy 회피, 단일 인스턴스라 동시성 충돌 없음).
+# root 가 아닌 사용자로 돈다. /app 은 root 소유라 봇이 자기 코드를 바꾸지 못한다.
+# 홈은 uv 캐시(~/.cache/uv)에 필요하다 — 없으면 uv run 이 뜨지 않는다.
+RUN useradd --create-home mate
+USER mate
+
+# DB 에 붙을 때까지 최대 5분 기다리고(#266), 마이그레이션 적용 후 봇 기동(유료 preDeploy 회피, 단일 인스턴스라 동시성 충돌 없음).
 # DATABASE_URL(postgresql://)은 코드/alembic 이 asyncpg 로 정규화한다.
-CMD ["sh", "-c", "uv run --no-sync alembic upgrade head && uv run --no-sync python -m maple_mate"]
+CMD ["sh", "-c", "uv run --no-sync python -m maple_mate.database.wait && uv run --no-sync alembic upgrade head && uv run --no-sync python -m maple_mate"]

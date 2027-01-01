@@ -7,6 +7,9 @@ spike/
 # OMC 작업 상태 (일회용)
 .omc/
 
+# 에이전트 루프의 단계 결과 (일회용)
+.loop/
+
 # Python
 .venv/
 __pycache__/
@@ -18,3 +21,9 @@ __pycache__/
 # 캡처/다운로드 등 작업 중 생긴 이미지 (봇은 PNG를 메모리에서만 렌더 — 디스크 산출 없음).
 /*.png
 스크린샷*.png
+
+# 카드 갤러리가 뽑은 그림 (scripts/card_gallery.py)
+.cards/
+
+# 전투력 계산 확인(scripts/check_combat_ratio.py)에 넣는 실제 캐릭터 이름
+names.txt

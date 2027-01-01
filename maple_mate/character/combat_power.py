@@ -20,6 +20,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 STATS = ("STR", "DEX", "INT", "LUK")
+_LINE_MAX = 1000  # 옵션 한 줄에서 읽는 글자 수
+_TEXT_MAX = 10_000  # 옵션 글 하나에서 읽는 글자 수. 가장 긴 글도 수백 자다
 _SUB_STATS = {"STR": ("DEX",), "DEX": ("STR",), "INT": ("LUK",), "LUK": ("DEX",)}
 _DOUBLE_SUB_JOBS = {"듀얼블레이더", "섀도어", "카데나"}  # LUK + (DEX·STR)
 _KOREAN_STATS = {
@@ -106,10 +108,10 @@ class _Total:
 
     def add_text(self, text: str | None, level: int, *, fixed: bool = False) -> None:
         """옵션 문구(여러 줄·쉼표 나열 가능)를 읽어 합산. 전투력과 무관한 문구는 무시."""
-        text = (text or "").replace("STR, DEX, LUK", "STR/DEX/LUK")
+        text = (text or "")[:_TEXT_MAX].replace("STR, DEX, LUK", "STR/DEX/LUK")
         text = text.replace("공격력과 마력", "공격력/마력")
         for line in re.split(r"[\r\n]+|, (?=[가-힣A-Z])", text):
-            self._add_line(line.strip().lstrip("[-※· "), level, fixed)
+            self._add_line(line.strip().lstrip("[-※· ")[:_LINE_MAX], level, fixed)
 
     def _add_line(self, line: str, level: int, fixed: bool) -> None:
         flat = self.fixed if fixed else self.flat
@@ -273,7 +275,7 @@ _LUCKY_HAT = "카오스 벨룸의 헬름"
 
 def _set_label(name: str) -> str:
     """'에테르넬 세트(전사)' → '에테르넬 세트'."""
-    return re.sub(r"\(.*\)", "", name).strip()
+    return re.sub(r"\(.*\)", "", name[:_LINE_MAX]).strip()
 
 
 def _is_liberated(items: Iterable[dict]) -> bool:
@@ -352,6 +354,7 @@ def _equipment_total(
         total.attack["공격력"] += _int(option["attack_power"])
         total.attack["마력"] += _int(option["magic_power"])
         total.damage += _int(option["boss_damage"]) + _int(option["damage"])
+        total += _exceptional_total(item)
         for prefix in ("potential_option_", "additional_potential_option_"):
             for n in (1, 2, 3):
                 total.add_text(item.get(f"{prefix}{n}"), m.level)
@@ -374,6 +377,18 @@ def _equipment_total(
     return total
 
 
+def _exceptional_total(item: dict) -> _Total:
+    """익셉셔널 강화 수치. 넥슨은 이 값을 `item_total_option` 에 넣지 않고 따로 준다(실측)."""
+    option = item.get("item_exceptional_option") or {}
+    total = _Total()
+    for stat in STATS:
+        total.flat[stat] = _int(option.get(stat.lower()))
+    total.flat["HP"] = _int(option.get("max_hp"))
+    total.attack["공격력"] = _int(option.get("attack_power"))
+    total.attack["마력"] = _int(option.get("magic_power"))
+    return total
+
+
 def _set_effect_total(entry: dict, level: int) -> _Total:
     total = _Total()
     for info in entry["set_effect_info"]:
@@ -386,7 +401,9 @@ def _preset_items(m: PowerMaterials, preset: int) -> list[dict]:
         items = m.equipment["item_equipment"]
     else:
         items = m.equipment.get(f"item_equipment_preset_{preset}")
-    if m.job == "제로":  # 라피스·라즐리 중 하나만 전투력에 들어간다
+    if m.job == "제로":
+        # 태도(무기 칸)만 전투력에 들어간다. 보조무기 칸의 대검과 아스트라 아워글라스는
+        # 들어가지 않는다(실측, ADR-0032).
         return [i for i in items or [] if i["item_equipment_slot"] != "보조무기"]
     return items or []
 
@@ -541,8 +558,16 @@ def _score(t: _Total, job: str, main: str, kind: str, level: int) -> float:
     )
 
 
-def estimate_best_power(m: PowerMaterials) -> int:
+@dataclass(frozen=True)
+class Estimate:
+    power: int
+    preset: int  # 그 전투력이 나온 장비 프리셋
+
+
+def estimate_best_power(m: PowerMaterials) -> Estimate:
     """장비×하이퍼×어빌리티×유니온 전 조합 중 최고 전투력(현재값보다 낮으면 현재값).
+
+    장비 프리셋끼리 같으면 지금 켜 둔 것, 그것이 동점에 없으면 번호가 작은 것이다.
 
     자가 점검(현재 프리셋의 세트 개수·실제 전투력과의 비율)에 실패하거나 응답을 해석할 수
     없으면 EstimateError.
@@ -560,7 +585,7 @@ def estimate_best_power(m: PowerMaterials) -> int:
         raise EstimateError(f"응답 해석 실패: {exc!r}") from exc
 
 
-def _estimate(m: PowerMaterials) -> int:
+def _estimate(m: PowerMaterials) -> Estimate:
     final = {e["stat_name"]: e["stat_value"] for e in m.stat["final_stat"]}
     actual = _int(final["전투력"])
     applied = {s: _int(final[f"AP 배분 {s}"]) for s in STATS}
@@ -620,8 +645,19 @@ def _estimate(m: PowerMaterials) -> int:
     if not _RATIO_RANGE[0] <= ratio <= _RATIO_RANGE[1]:
         raise EstimateError(f"전투력 비율 이탈({m.job}): {ratio:.3f}")
 
-    best = max(
-        score(preset, guild)
-        for preset in itertools.product(equipment, hyper, ability, union)
-    )
-    return max(actual, round(ratio * zero * best))
+    powers = {
+        e: round(
+            ratio
+            * zero
+            * max(
+                score((e, *rest), guild)
+                for rest in itertools.product(hyper, ability, union)
+            )
+        )
+        for e in equipment
+    }
+    now = active[0]
+    powers[now] = max(actual, powers[now])
+    best = max(powers.values())
+    preset = now if powers[now] == best else min(e for e in powers if powers[e] == best)
+    return Estimate(best, preset)

@@ -79,3 +79,9 @@ class NexonAPIError(Exception):
         self.http_status = http_status
         self.error_class = error_class or classify(code)
         super().__init__(f"[{http_status}] {code}: {self.message}")
+
+
+def is_dead_key(exc: Exception) -> bool:
+    """부른 키가 무효라는 답인지. 권한 없음(OPENAPI00002)은 키가 죽은 것이 아니다(ADR-0035 결정 5)."""
+    code = exc.code if isinstance(exc, NexonAPIError) else None
+    return (code or "").strip().upper() == "OPENAPI00005"

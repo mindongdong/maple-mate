@@ -41,6 +41,9 @@ class _Recorder:
                 recorder.gets.append(pk)
                 return None
 
+            async def scalar(self, stmt):
+                return 10  # 키가 그대로다
+
             async def execute(self, stmt):
                 recorder.upserts.append(stmt.compile().params)
 

@@ -185,3 +185,14 @@ def test_unknown_error_type_goes_to_health():
     assert len(s.health) == 1
     assert s.health[0].error_type == "some_future_type"
     assert s.is_empty is False
+
+
+# ─── ⑤ 끝내 못 보낸 썬데이 (#380) ─────────────────────────────────────────────
+
+
+def test_missing_sunday_is_in_the_summary():
+    row = _log("sunday_missing", command="썬데이", detail="아직 보내지 못했어요")
+    [entry] = aggregate([row]).health
+    assert (entry.error_type, entry.count) == ("sunday_missing", 1)
+    assert entry.by_command == (("썬데이", 1),)
+    assert entry.recent_detail == "아직 보내지 못했어요"

@@ -16,6 +16,16 @@ __pycache__/
 .ruff_cache/
 .omc/
 
+# 에이전트 루프 (운영 봇에는 필요 없다)
+ops/
+.claude/
+.loop/
+.github/
+
+# 사이트. 봇은 색과 크기를 적은 tokens.css 하나만 읽는다
+site/**
+!site/app/tokens.css
+
 # 런타임에 불필요한 문서·테스트·로컬 검증 자산
 tests/
 docs/

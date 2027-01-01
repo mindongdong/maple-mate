@@ -1,4 +1,5 @@
-"""`/아이템` 장비 파싱 (전달-무관). item-equipment 응답에서 선택 슬롯 1개를 뽑아 수치 나열.
+"""장비 파싱 (전달-무관). item-equipment 응답에서 보여 줄 세팅을 고르고 장비마다 수치를 나열한다.
+추옵·작·잠재를 짧은 글로 줄이는 것은 `item_summary` 가 한다.
 
 **우열 판정 안 함**(design §3.2) — 표시만. 스타포스는 정적 부위표로 보정(0성 vs 불가),
 잠재/에디셔널 잠재는 grade==null 이면 숨김(불가/미설정 동적 판정). 순수 파싱은 단위테스트 대상.
@@ -6,11 +7,11 @@
 
 from __future__ import annotations
 
-import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from ..nexon.client import NexonClient
 from . import equipment_slots
+from .item_summary import ItemSummary, summarize
 
 
 @dataclass(frozen=True)
@@ -23,133 +24,12 @@ class PotentialView:
 class ItemSlotView:
     slot: str
     item_name: str
+    part: str  # 장비의 종류. `상의` 칸의 `한벌옷` 을 가른다
     icon_url: str | None  # 장비 아이콘 이미지 URL(카드 렌더용)
     starforce: str | None  # None=스타포스 불가 부위(숨김) / 문자열=강화 단계
     potential: PotentialView | None  # None=잠재 없음/불가
     additional_potential: PotentialView | None
-    add_option: str | None  # 추가옵션 요약(없으면 None)
-    upgrade: str | None  # 주문서/업그레이드 요약(없으면 None)
-    upgrade_stats: (
-        str | None
-    )  # 주문서 작으로 오른 스탯 요약(item_etc_option, 없으면 None)
-
-
-@dataclass(frozen=True)
-class ItemResult:
-    found: bool  # 해당 슬롯에 장비 착용 여부
-    slot: str
-    item: ItemSlotView | None
-    date: str | None
-
-
-def _to_int(value: object) -> int:
-    try:
-        return int(str(value).replace(",", ""))
-    except (ValueError, TypeError):
-        return 0
-
-
-# 추가옵션 표시 순서/라벨/접미사(%, 빈문자=고정수치).
-_ADD_OPTION_LABELS: tuple[tuple[str, str, str], ...] = (
-    ("str", "STR", ""),
-    ("dex", "DEX", ""),
-    ("int", "INT", ""),
-    ("luk", "LUK", ""),
-    ("all_stat", "올스탯", "%"),
-    ("max_hp", "HP", ""),
-    ("max_mp", "MP", ""),
-    ("attack_power", "공격력", ""),
-    ("magic_power", "마력", ""),
-    ("boss_damage", "보스데미지", "%"),
-    ("damage", "데미지", "%"),
-    ("armor", "방어력", ""),
-)
-
-
-def summarize_add_option(option: dict | None) -> str | None:
-    """item_add_option(추가옵션) → 'INT +60, 보스데미지 +30%' 요약(순수함수). 0/없음 → None."""
-    if not option:
-        return None
-    parts: list[str] = []
-    for key, label, suffix in _ADD_OPTION_LABELS:
-        if _to_int(option.get(key)) != 0:
-            parts.append(f"{label} +{option.get(key)}{suffix}")
-    return ", ".join(parts) or None
-
-
-# 작(주문서)으로 오른 스탯 표시 라벨 — 주요 스탯/공·마력만(HP/MP/방어력 등 노이즈 제외).
-_UPGRADE_STAT_LABELS: tuple[tuple[str, str], ...] = (
-    ("str", "STR"),
-    ("dex", "DEX"),
-    ("int", "INT"),
-    ("luk", "LUK"),
-    ("attack_power", "공격력"),
-    ("magic_power", "마력"),
-)
-
-
-def summarize_upgrade_stats(option: dict | None) -> str | None:
-    """item_etc_option(주문서 작으로 오른 스탯) → 'STR +29, 공격력 +25' 요약. 주요 스탯만, 0/없음 → None."""
-    if not option:
-        return None
-    parts = [
-        f"{label} {_to_int(option.get(key)):+d}"
-        for key, label in _UPGRADE_STAT_LABELS
-        if _to_int(option.get(key)) != 0
-    ]
-    return ", ".join(parts) or None
-
-
-# 옵션 문자열에서 부호 있는 수치 추출: "스킬 재사용 대기시간 -2초" → (이름, -2, "초").
-_OPT_VALUE_RE = re.compile(r"^(.+?)\s*:?\s*([+-]\d+)\s*(.*)$")
-
-
-def combine_options(options: tuple[str, ...]) -> tuple[str, ...]:
-    """같은 옵션(이름+단위)을 합산 표기 (순수함수, 첫 등장 순서 보존).
-
-    '스킬 재사용 대기시간 -2초' + '-1초' → '스킬 재사용 대기시간 -3초',
-    '공격력 +11' + '공격력 +10' → '공격력 +21'. 부호 수치를 못 찾으면 원문 유지.
-    """
-    order: list[tuple[str, object]] = []
-    sums: dict[tuple[str, object], int] = {}
-    passthrough: dict[tuple[str, object], str] = {}
-    for idx, opt in enumerate(options):
-        match = _OPT_VALUE_RE.match(opt)
-        if match is None:
-            key = ("\x00raw", idx)  # 파싱 불가 → 원문 그대로(인덱스 키로 중복도 보존)
-            order.append(key)
-            passthrough[key] = opt
-            continue
-        name = match.group(1).strip().rstrip(":").strip()
-        unit = match.group(3).strip()
-        key = (name, unit)
-        if key not in sums:
-            order.append(key)
-            sums[key] = 0
-        sums[key] += int(match.group(2))
-    result: list[str] = []
-    for key in order:
-        if key in passthrough:
-            result.append(passthrough[key])
-        else:
-            name, unit = key
-            result.append(f"{name} {sums[key]:+d}{unit}")
-    return tuple(result)
-
-
-def summarize_upgrade(raw: dict) -> str | None:
-    """주문서/업그레이드 요약(순수함수): 작 횟수·놀강·황금망치. 없으면 None."""
-    parts: list[str] = []
-    scroll = raw.get("scroll_upgrade")
-    if scroll and scroll != "0":
-        remain = raw.get("scroll_upgradeable_count")
-        suffix = f" (남은 {remain})" if remain and remain != "0" else ""
-        parts.append(f"주문서 {scroll}회{suffix}")
-    if raw.get("starforce_scroll_flag") == "사용":
-        parts.append("놀라운 강화 사용")
-    if raw.get("golden_hammer_flag") == "적용":
-        parts.append("황금망치")
-    return " · ".join(parts) or None
+    summary: ItemSummary  # 추옵·작·잠재 요약
 
 
 def _potential(grade: str | None, options: list[str | None]) -> PotentialView | None:
@@ -159,23 +39,22 @@ def _potential(grade: str | None, options: list[str | None]) -> PotentialView | 
     return PotentialView(grade=grade, options=tuple(o for o in options if o))
 
 
-def find_slot_item(item_equipment: dict, slot: str) -> dict | None:
-    """item_equipment.item_equipment 에서 슬롯명이 일치하는 장비(순수함수). 미착용 → None."""
-    for raw in item_equipment.get("item_equipment") or []:
-        if raw.get("item_equipment_slot") == slot:
-            return raw
-    return None
+def parse_item(
+    raw: dict, slot: str, job: str | None = None, sub: dict | None = None
+) -> ItemSlotView:
+    """장비 1개 → 표시용 뷰(순수함수). 스타포스는 정적표 보정, 잠재는 grade null 이면 숨김.
 
-
-def parse_item(raw: dict, slot: str) -> ItemSlotView:
-    """장비 1개 → 표시용 뷰(순수함수). 스타포스는 정적표 보정, 잠재는 grade null 이면 숨김."""
+    job 과 sub(제로의 대검)는 요약에만 쓴다.
+    """
+    summary = summarize(raw, slot, job, sub)
     capable = equipment_slots.starforce_capable(
-        slot, special_ring_level=_to_int(raw.get("special_ring_level"))
+        slot, special_ring_level=summary.ring_level
     )
     starforce = raw.get("starforce") if capable else None
     return ItemSlotView(
         slot=slot,
-        item_name=raw.get("item_name", "?"),
+        item_name=raw.get("item_name") or "?",
+        part=raw.get("item_equipment_part") or "",
         icon_url=raw.get("item_icon"),
         starforce=starforce,
         potential=_potential(
@@ -194,17 +73,77 @@ def parse_item(raw: dict, slot: str) -> ItemSlotView:
                 raw.get("additional_potential_option_3"),
             ],
         ),
-        add_option=summarize_add_option(raw.get("item_add_option")),
-        upgrade=summarize_upgrade(raw),
-        upgrade_stats=summarize_upgrade_stats(raw.get("item_etc_option")),
+        summary=summary,
     )
 
 
-async def fetch_item(nexon: NexonClient, ocid: str, slot: str) -> ItemResult:
-    """item-equipment 조회 후 선택 슬롯 1개 파싱 (date 무지정). 미착용도 정상 결과."""
-    data = await nexon.character_item_equipment(ocid)
-    raw = find_slot_item(data, slot)
-    item = parse_item(raw, slot) if raw is not None else None
-    return ItemResult(
-        found=raw is not None, slot=slot, item=item, date=data.get("date")
+# ── 보여 줄 세팅 ────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Worn:
+    slots: Mapping[str, ItemSlotView]  # 부위 → 보여 줄 세팅의 장비. 빈 부위는 없다
+    rest: tuple[ItemSlotView, ...]  # 지금 낀 것과 프리셋 1~3 가운데 slots 에 없는 장비
+    best: bool  # 전투력을 계산한 세팅인지. 거짓이면 지금 낀 것이다
+
+
+def choose_worn(equipment: dict, preset: int | None = None) -> Worn | None:
+    """장비 응답 → 보여 줄 장비(순수함수). preset 은 전투력을 계산한 프리셋. 장비가 하나도 없으면 None.
+
+    고른 프리셋에 없는 부위를 지금 낀 것으로 메우지 않는다 — 실제로 없는 세팅이 된다.
+    """
+    now = _in_slots(equipment.get("item_equipment"))
+    presets = {
+        n: _in_slots(equipment.get(f"item_equipment_preset_{n}")) for n in (1, 2, 3)
+    }
+    if not now and not any(presets.values()):
+        return None
+    if active := equipment.get("preset_no"):
+        presets[active] = now
+    best = bool(active and preset and presets.get(preset))
+    shown = presets[preset] if best else now
+
+    job = equipment.get("character_class")
+    # 제로는 `보조무기` 칸에 대검과 아스트라 아워글라스가 함께 올 수 있다. 게임에서 옵션이 적용되는
+    # 아워글라스가 남게 대검을 먼저 넣는다.
+    slots = {
+        raw["item_equipment_slot"]: raw
+        for raw in sorted(shown, key=_is_sword, reverse=True)
+    }
+    seen = [_without_slot(raw) for raw in slots.values()]
+    rest = []
+    for items in (shown, now, *presets.values()):
+        sub = _sword(items)
+        for raw in items:
+            if (same := _without_slot(raw)) not in seen:
+                seen.append(same)
+                rest.append(parse_item(raw, raw["item_equipment_slot"], job, sub))
+    sub = _sword(shown)
+    return Worn(
+        {slot: parse_item(raw, slot, job, sub) for slot, raw in slots.items()},
+        tuple(rest),
+        best,
     )
+
+
+def _in_slots(items: list[dict] | None) -> list[dict]:
+    """비교하는 부위의 장비만. `예비 특수 반지` 처럼 끼지 않은 칸은 뺀다."""
+    return [
+        raw
+        for raw in items or []
+        if raw.get("item_equipment_slot") in equipment_slots.SLOT_CHOICES
+    ]
+
+
+def _is_sword(raw: dict) -> bool:
+    return raw.get("item_equipment_part") == "대검"
+
+
+def _sword(items: Iterable[dict]) -> dict | None:
+    """제로의 대검. 태도의 추옵도 대검의 기본 공격력으로 정해진다."""
+    return next(filter(_is_sword, items), None)
+
+
+def _without_slot(raw: dict) -> dict:
+    """같은 장비인지 볼 값. 칸만 바꿔 낀 반지는 같은 장비다."""
+    return {k: v for k, v in raw.items() if k != "item_equipment_slot"}

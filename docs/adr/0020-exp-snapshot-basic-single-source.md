@@ -3,7 +3,7 @@
 - **상태:** 채택 (Accepted) — [ADR-0005](0005-exp-leaderboard-data-source.md)를 대체(Supersedes)
 - **일자:** 2026-07-03
 - **관련 문서:** [ADR-0005](0005-exp-leaderboard-data-source.md)(폐기 대상 — ranking/overall 단일 채택), [ADR-0011](0011-exp-leaderboard-display.md)(표시 개편 — 순위키 (레벨, exp%)·Δ/전체순위 미표기), [ADR-0018](0018-my-character-solo-comparison.md)(스냅샷 ocid 차원)
-- **이력:** 라이브 그래프에서 무기콤보 06/27→06/28 "경험치 하락" 관측 → 실 API 재조회로 원인 확정(2026-07-03).
+- **이력:** 라이브 그래프에서 돌의정령 06/27→06/28 "경험치 하락" 관측 → 실 API 재조회로 원인 확정(2026-07-03).
 
 ## 맥락 (Context)
 
@@ -12,7 +12,7 @@
 - **레벨** ← `ranking/overall?date=D` (ADR-0005 주 소스)
 - **exp%** ← `character/basic?date=D` (best-effort 보강)
 
-실 API 재조회(무기콤보, 2026-07-03)로 **두 엔드포인트의 date=D 기준 시점이 하루 어긋남**을 확정했다: `ranking/overall?date=D`의 레벨 = `character/basic?date=D-1`의 레벨(랭킹은 D일 아침 발표 = D-1 마감 집계, basic 은 D일 마감). 즉 그래프 점은 "D-1 마감 레벨 + D 마감 exp%" 합성이라, 레벨업 날 exp% 리셋이 하루 낡은 레벨과 짝지어져 **가짜 하락점**을 만든다(실측: 276.69 → 276.02처럼 보였으나 실제 진행도는 276.69 → 278.02 단조 증가).
+실 API 재조회(돌의정령, 2026-07-03)로 **두 엔드포인트의 date=D 기준 시점이 하루 어긋남**을 확정했다: `ranking/overall?date=D`의 레벨 = `character/basic?date=D-1`의 레벨(랭킹은 D일 아침 발표 = D-1 마감 집계, basic 은 D일 마감). 즉 그래프 점은 "D-1 마감 레벨 + D 마감 exp%" 합성이라, 레벨업 날 exp% 리셋이 하루 낡은 레벨과 짝지어져 **가짜 하락점**을 만든다(실측: 276.69 → 276.02처럼 보였으나 실제 진행도는 276.69 → 278.02 단조 증가).
 
 한편 ADR-0005 가 ranking/overall 을 채택한 근거(누적 total_exp 정렬·Δ 표시·전체 서버 순위)는 ADR-0011 에서 전부 표시 폐기됐다 — 순위키는 (레벨, exp%)로 통일됐고 Δ·전체순위는 미표기다. 남은 소비자가 그래프·순위판의 **레벨**뿐인데 그 레벨이 하루 뒤처진 값이었다.
 

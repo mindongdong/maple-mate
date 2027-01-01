@@ -1,7 +1,8 @@
 """스타포스 이력 기간·페치·캐시·집계 (전달-무관). discord/http 타입 비의존.
 
 - resolve_period: 프리셋/커스텀 → 날짜 목록(30일 상한 클램프·미래 컷). 순수.
-- get_history_targets: 유저별 1대상(개인 키 + 대표 닉 + 앵커 ocid), 입력순서 보존.
+- get_history_targets: 서버 참여자별 1대상(개인 키 + 대표 닉 + 앵커 ocid), 입력순서 보존.
+- get_my_history_target: 본인 1대상. 참여했는지는 보지 않는다.
 - fetch_starforce_records: 날짜별 캐시 판정(이름표 = 키 계정 식별자, ADR-0024) → 미스 시 개인 키 호출
   → upsert → 계정 전체 파싱.
 - aggregate_starforce: (캐릭터, 아이템)별 시작★→최종★ + 운지수·손익메소(레벨 매칭 성공分만).
@@ -14,11 +15,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import Select, delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..dependencies import Deps
+from ..news.models import NewsMember
+from ..registration.key_state import hold_key, watch
 from .cache import is_cache_fresh
 from .equipment_level import EXCLUDED_ITEMS, MIN_AGGREGATE_LEVEL
 from .expected_cost import (
@@ -29,7 +32,7 @@ from .expected_cost import (
     net_meso,
 )
 from .models import HistoryCache
-from .starforce_data import parse_event_range
+from .starforce_data import MAX_STAR, parse_event_range
 
 log = logging.getLogger(__name__)
 
@@ -46,16 +49,6 @@ HISTORY_CACHE_RETENTION_DAYS = 400
 
 # ── 기간 분해 (순수) ───────────────────────────────────────────────────────
 
-PRESETS = (
-    "오늘",
-    "어제",
-    "최근7일",
-    "최근30일",
-    "최근90일",
-    "최근1년",
-    "이번주",
-    "이번달",
-)
 DEFAULT_PRESET = "최근7일"
 
 
@@ -120,7 +113,7 @@ class HistoryTarget:
     개인 키에서 만든 계정 식별자다(ADR-0024 — 캐릭터 삭제·키 교체·앵커 공유에 흔들리지 않음).
     """
 
-    guild_id: int
+    guild_id: int | None  # 오류 기록용. 서버의 비교가 아니면 None
     discord_user_id: int
     nickname: str
     ocid: str
@@ -133,50 +126,96 @@ async def get_history_targets(
     guild_id: int,
     user_ids: Sequence[int] | None = None,
 ) -> list[HistoryTarget]:
-    """등록자(개인 키 포함) 조회 — 유저별 1대상(계정 단위). user_ids 지정 시 입력순서 보존.
+    """서버 참여자 조회 — 유저별 1대상(계정 단위). user_ids 지정 시 그중 참여자만, 입력순서 보존.
 
-    nickname = 대표 닉(표시용), ocid = 앵커(최초 등록 캐릭터). 키 없는 등록자도 반환한다
-    (호출자가 '키 미등록' 행으로 처리). 캐릭터 0개 등록(키만)은 표시 불가라 제외한다.
+    nickname = 대표 닉(표시용), ocid = 앵커(최초 등록 캐릭터). 참여자는 모두 키가 있다. 캐릭터 0개는
+    표시 불가라 제외한다.
     """
-    from ..registration.models import Character, Registration
-    from ..registration.service import pick_representative
+    from ..registration.participants import participants
+
+    users = participants(guild_id)
+    if user_ids is not None:
+        users = users.where(NewsMember.discord_user_id.in_(list(user_ids)))
+    targets = await _load_history_targets(session_factory, users, guild_id=guild_id)
+    if user_ids is not None:
+        order = {uid: i for i, uid in enumerate(user_ids)}
+        targets.sort(key=lambda t: order.get(t.discord_user_id, len(order)))
+    return targets
+
+
+async def get_my_history_target(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> HistoryTarget | None:
+    """본인 1대상. 캐릭터가 없으면 None. 키가 없거나 무효면 `api_key_encrypted` 가 None 이다."""
+    targets = await _load_history_targets(session_factory, [discord_user_id])
+    return targets[0] if targets else None
+
+
+async def get_users_history_targets(
+    session_factory: async_sessionmaker[AsyncSession], user_ids: Sequence[int]
+) -> list[HistoryTarget]:
+    """유저마다 1대상. 서버와 상관없이 한 번만 조회하는 소식용이다. 캐릭터가 없는 유저는 빠진다."""
+    return await _load_history_targets(session_factory, user_ids)
+
+
+async def _load_history_targets(
+    session_factory: async_sessionmaker[AsyncSession],
+    users: Select[tuple[int]] | Sequence[int],
+    *,
+    guild_id: int | None = None,
+) -> list[HistoryTarget]:
+    from ..registration.models import UserCharacter, UserProfile
+    from ..registration.service import OTHER_ACCOUNT, pick_representative
 
     async with session_factory() as session:
-        reg_stmt = select(Registration).where(Registration.guild_id == guild_id)
-        char_stmt = select(Character).where(Character.guild_id == guild_id)
-        if user_ids is not None:
-            ids = list(user_ids)
-            reg_stmt = reg_stmt.where(Registration.discord_user_id.in_(ids))
-            char_stmt = char_stmt.where(Character.discord_user_id.in_(ids))
-        regs = (await session.execute(reg_stmt)).scalars().all()
-        chars = (await session.execute(char_stmt)).scalars().all()
+        profiles = (
+            (
+                await session.execute(
+                    select(UserProfile).where(UserProfile.discord_user_id.in_(users))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        chars = (
+            (
+                await session.execute(
+                    select(UserCharacter).where(
+                        UserCharacter.discord_user_id.in_(users),
+                        UserCharacter.excluded.is_(False),
+                        UserCharacter.missed_on.is_distinct_from(OTHER_ACCOUNT),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
 
-    by_user: dict[int, list[Character]] = {}
+    by_user: dict[int, list[UserCharacter]] = {}
     for c in chars:
         by_user.setdefault(c.discord_user_id, []).append(c)
 
     targets: list[HistoryTarget] = []
-    for reg in regs:
-        clist = by_user.get(reg.discord_user_id)
+    for profile in profiles:
+        clist = by_user.get(profile.discord_user_id)
         if not clist:
             continue  # 캐릭터 없는 등록(키만) → 표시 불가
-        rep = pick_representative(clist, reg.representative_ocid)
+        rep = pick_representative(clist, profile.representative_ocid)
         anchor = min(clist, key=lambda c: (c.created_at, c.ocid))  # 안정 앵커
         targets.append(
             HistoryTarget(
-                guild_id=reg.guild_id,
-                discord_user_id=reg.discord_user_id,
+                guild_id=guild_id,
+                discord_user_id=profile.discord_user_id,
                 nickname=rep.maple_nickname
                 if rep is not None
                 else anchor.maple_nickname,
                 ocid=anchor.ocid,
-                api_key_encrypted=reg.api_key_encrypted,
+                api_key_encrypted=profile.api_key_encrypted
+                if profile.key_invalid_at is None
+                else None,
                 level=rep.level if rep is not None else anchor.level,
             )
         )
-    if user_ids is not None:
-        order = {uid: i for i, uid in enumerate(user_ids)}
-        targets.sort(key=lambda t: order.get(t.discord_user_id, len(order)))
     return targets
 
 
@@ -193,9 +232,8 @@ class StarforceAttempt:
     result: str  # "성공"/"실패(유지)"/"실패(하락)"/"파괴"
     date_create: str  # ISO8601(KST)
     character_name: str = ""  # 계정 전체화 — 동명 장비를 캐릭터별로 분리(집계 그룹 키)
-    superior: bool = False  # 슈페리얼 장비 여부(확률·비용공식 상이 → /비틱 집계 제외)
     world_name: str = (
-        ""  # realm 신호(ADR-0009) — 파싱만 보존(/스타포스 realm 필터는 ADR-0015로 제거)
+        ""  # realm 신호(ADR-0009) — 파싱만 보존(realm 필터는 ADR-0015로 제거)
     )
     # 이벤트 보정(ADR-0016) — 이 시도의 before_star 가 이벤트 적용 범위에 들었는지(파싱 시 확정).
     destroy_reduced: bool = False  # 파괴확률 감소 이벤트 적용 시도
@@ -228,7 +266,7 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
     """넥슨 starforce 레코드 → StarforceAttempt 목록(계정 전체, 순수).
 
     개인 키는 계정 전체(부캐 포함)를 반환한다. 이력류는 계정 전체 합산이므로 닉 필터를 하지 않고
-    character_name 을 보존한다(집계는 (character_name, target_item) 그룹핑, /비틱만 대표 닉 필터).
+    character_name 을 보존한다(집계는 (character_name, target_item) 그룹핑).
 
     upgrade_item("사용 주문서 및 특수 재화 명")이 채워진 기록은 메소 강화가 아니라 제외한다 —
     스타포스 강화권(실측 0→18성)·펄스 인핸서(넥슨 2026-09-17 추가). 넣으면 메소 비용·운빨이 부풀려진다.
@@ -237,10 +275,6 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
     for r in records:
         if r.get("upgrade_item"):  # 빈 문자열 = 메소 강화(실측)
             continue
-        # superior_item_flag 는 서술형 한글 문자열(실측, docs/api/history.md) —
-        # "슈페리얼 장비 미해당"/"슈페리얼 장비 해당". '슈페리얼' 키워드 필수 +
-        # '미해당' 제외로 판정: 미상 포맷(빈값·"0" 등)은 일반 장비로 폴백(과잉 제외 방지).
-        flag = r.get("superior_item_flag") or ""
         before_star = int(r.get("before_starforce_count", 0))
         destroy_reduced, cost_discount = _attempt_events(
             r.get("starforce_event_list"), before_star
@@ -253,7 +287,6 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
                 result=r.get("item_upgrade_result", ""),
                 date_create=r.get("date_create", ""),
                 character_name=r.get("character_name", ""),
-                superior="슈페리얼" in flag and "미해당" not in flag,
                 world_name=r.get("world_name", ""),
                 destroy_reduced=destroy_reduced,
                 cost_discount=cost_discount,
@@ -283,9 +316,14 @@ async def _store_records(
     query_date: date,
     records: list[dict],
     now: datetime,
+    target: HistoryTarget,
 ) -> None:
-    """history_cache upsert(원본 payload 래퍼, fetched_at 갱신)."""
+    """history_cache upsert(원본 payload 래퍼, fetched_at 갱신). 받는 사이 키를 바꾸거나 지웠으면 적지 않는다."""
     async with session_factory() as session:
+        if not await hold_key(
+            session, target.discord_user_id, target.api_key_encrypted
+        ):
+            return
         stmt = (
             pg_insert(HistoryCache)
             .values(
@@ -330,8 +368,13 @@ async def fetch_starforce_records(
         if cached is not None:
             records.extend(cached)
             continue
-        page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
-        await _store_records(deps.session_factory, account_key, query_date, page, now)
+        async with watch(
+            deps.session_factory, target.discord_user_id, target.api_key_encrypted
+        ):
+            page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
+        await _store_records(
+            deps.session_factory, account_key, query_date, page, now, target
+        )
         records.extend(page)
 
     return parse_attempts(records)  # 계정 전체(닉 필터 없음)
@@ -388,6 +431,7 @@ class StarforceSummary:
     unmatched_items: tuple[
         str, ...
     ]  # 레벨 미상으로 제외된 10성+ 장비명(EXCLUDED/저레벨/저성 제외분은 불포함)
+    success_count: int = 0  # matched_count 가운데 별이 오른 시도 수
 
 
 def _sort_key(a: StarforceAttempt) -> tuple:
@@ -442,7 +486,8 @@ def aggregate_starforce(
     시작★=첫(시간순) before_star, 최종★=기간 내 최고 after_star, 아이템별 성수 이벤트 마스크로
     expected += expected_meso(이벤트 보정), total_meso += Σ실지불(할인 반영). 미매칭(레벨 미상)
     아이템은 unmatched_items 로 분리. 운빨(luck_score) = 실지불 총합이 같은 이벤트 조건 분포에서
-    차지하는 백분위(메소 기반).
+    차지하는 백분위(메소 기반). 최고★에 처음 닿은 시도까지는 끝낸 구간, 그 뒤는 다음 별로 가는
+    끝내지 못한 구간으로 나눠 넘긴다(#278).
 
     계정 전체화: 그룹 키 = (character_name, target_item). 동명 장비를 캐릭터별로 분리해
     서로 다른 캐릭터의 같은 이름 장비가 한 묶음으로 합쳐지는 버그를 막는다.
@@ -458,7 +503,7 @@ def aggregate_starforce(
 
     total_meso = 0.0
     expected = 0.0
-    matched_count = 0
+    matched_count = success_count = 0
     counted = 0  # 집계 대상(매칭+미상) 시도 수 — 제외분은 분모에서도 뺀다
     unmatched: list[str] = []
     luck_items: list[ClimbItem] = []
@@ -477,22 +522,31 @@ def aggregate_starforce(
         start_star = ordered[0].before_star
         final_star = max(a.after_star for a in item_attempts)
         destroy_stars, discount_stars = _event_masks(item_attempts)
-        item_actual = actual_paid_meso(
-            level, [(a.before_star, a.cost_discount) for a in item_attempts]
+        best = max(start_star, final_star)
+        done = 0  # 끝낸 구간의 시도 수
+        if best == MAX_STAR:  # 더 올릴 별이 없다
+            done = len(ordered)
+        elif best > start_star:
+            done = 1 + [a.after_star for a in ordered].index(best)
+        finished, unfinished = (
+            actual_paid_meso(level, [(a.before_star, a.cost_discount) for a in part])
+            for part in (ordered[:done], ordered[done:])
         )
         expected += expected_meso(
             level, start_star, final_star, destroy_stars, discount_stars
         )
-        total_meso += item_actual
+        total_meso += finished + unfinished
         matched_count += len(item_attempts)
+        success_count += sum(a.after_star > a.before_star for a in item_attempts)
         luck_items.append(
             ClimbItem(
                 level,
                 start_star,
-                final_star,
-                item_actual,
+                best,
+                finished,
                 destroy_stars,
                 discount_stars,
+                unfinished,
             )
         )
 
@@ -504,4 +558,5 @@ def aggregate_starforce(
         matched_count=matched_count,
         total_count=counted,
         unmatched_items=tuple(unmatched),
+        success_count=success_count,
     )

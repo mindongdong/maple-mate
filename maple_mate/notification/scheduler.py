@@ -2,8 +2,7 @@
 
 전달-무관 service 위에 Discord 발송과 스케줄을 얹는 얇은 어댑터. 봇이 스케줄러를 소유한다
 (`start_scheduler`/`shutdown`). 잡 본체(`run_sunday_job`)는 주차 dedup·채널 0개·매칭 0개를
-순서대로 가지치기한 뒤 발송→마킹한다. `broadcast_sunday`/`build_event_embeds` 는 미래의
-수동 썬데이 HTTP 엔드포인트(설계 §4, 현재 보류)가 재사용할 수 있도록 채널 목록을 받는다.
+순서대로 가지치기한 뒤 발송→마킹한다. 수동 발송(`manual_broadcast_sunday`)도 같은 발송을 쓴다.
 """
 
 from __future__ import annotations
@@ -16,31 +15,40 @@ from zoneinfo import ZoneInfo
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..bot import emojis
-from ..bot.dm import send_dm
+from ..bot import emojis, texts
 from ..bot.embeds import BRAND_COLOR, DATA_SOURCE
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..error_log import summary as ops_summary
+from ..guilds import cleanup
 from ..history import service as history_cache
 from ..leaderboard import service as leaderboard_service
+from ..metrics import service as metrics
+from ..news.rules import DAY_START_HOUR
 from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
+from ..scheduler.commands import open_button, settings_button
+from ..scheduler.home import VIEW_TIMEOUT
 from . import notice_service, service
+from .dm import send_alert
+from .models import NoticeState
 from .notice_service import NoticeItem
 from .service import SundayEvent
 
 log = logging.getLogger(__name__)
 
 KST_ZONE = ZoneInfo("Asia/Seoul")
-# 금요일 10:10 KST 정기 발송.
-SUNDAY_DOW = "fri"
-SUNDAY_HOUR = 10
-SUNDAY_MINUTE = 10
-# 봇이 10:10에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(Q4②). 10:10~자정 ≈ 13h50m.
-# coalesce=True 와 함께 한 번만 따라잡고, 주차 마커가 중복 발송을 차단한다.
-MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 50 * 60
+# 썬데이: 매일 10:10~21:10 KST 매시. 넥슨은 그 주의 마지막 영업일 10시에 올린다. 휴일을 계산하지 않고
+# 올라온 것을 보면 보낸다(#380). 보낸 주에는 넥슨을 부르지 않는다. 놓친 회차는 다음 시각에 다시 본다.
+SUNDAY_FIRST_HOUR, SUNDAY_LAST_HOUR, SUNDAY_MINUTE = 10, 21, 10
+SUNDAY_MISFIRE_GRACE = 50 * 60
+# 이 요일의 마지막 회차까지 보내지 못했으면 운영 요약에 알린다. 그 뒤로도 일요일까지 계속 본다.
+SUNDAY_DEADLINE_WEEKDAY = 4  # 금요일
 
 # /공지알림 폴링: 24시간 매 30분(정각·30분) KST. 심야 버그픽스 공지도 아침에 몰아보내지 않고
 # 게시 후 ~30분 내 개별 발송한다(design §3.6 개정). 발송 대상은 공지+업데이트(이벤트 제외).
@@ -49,9 +57,14 @@ NOTICE_MINUTE = "0,30"
 # 운영 요약: 매일 09:00 KST.
 OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE = 9, 0
 
-# 경험치 리더보드: 매일 10:00 KST(작업지시서 #7). 10:00 D-1 미준비면 그 캐릭만 그날 제외.
+# 계정 갱신: 매일 08:20 KST(#109). 경험치 기록보다 먼저 돌아 새 캐릭터가 그날부터 잡힌다. 다른 잡의 분과
+# 08:00(소식의 하루가 바뀌는 때)을 피한다. 놓친 날은 1시간까지만 따라잡고 다음 날 한다.
+ACCOUNT_SYNC_HOUR, ACCOUNT_SYNC_MINUTE = 8, 20
+ACCOUNT_SYNC_MISFIRE_GRACE = 3600
+
+# 경험치 기록: 매일 10:00 KST(작업지시서 #7). 이번 주의 경험치 그래프를 아직 올리지 않은 서버면 이어서 올린다(#269). 10:00 D-1 미준비면 그 캐릭만 그날 제외.
 EXP_HOUR, EXP_MINUTE = 10, 0
-# 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기(썬데이와 동일 정책). 10:00~자정 ≈ 13h59m.
+# 봇이 10:00에 꺼져 있었으면 당일 안에 켜질 때 따라잡기. 10:00~자정 ≈ 13h59m.
 EXP_MISFIRE_GRACE_SAME_DAY = 13 * 3600 + 59 * 60
 # 한 메시지 임베드 상한(디스코드). 신규 다건이 이를 넘으면 여러 메시지로 쪼개 보낸다.
 EMBEDS_PER_MESSAGE = 10
@@ -60,27 +73,35 @@ EMBEDS_PER_MESSAGE = 10
 SCHEDULER_REMINDER_MINUTE = 0
 
 # 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
-NEWS_HOUR, NEWS_MINUTE = "0,8-23", "*/15"
+NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
+
+# 잡의 마지막 실행 시각은 notice_state 에 `job:<id>` 행의 updated_at 으로 둔다(#154).
+JOB_KEY = "job:"
+# 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
+JOB_LATE_AFTER = timedelta(hours=1)
+# 봇 밖에서 도는 잡. 끝나면 같은 자리에 시각을 남긴다(ops/backup/backup.sh, #159). 시각을 바꾸면
+# Railway 예약 서비스의 Cron Schedule 도 바꾼다.
+OUTSIDE_JOBS = {"db_backup": CronTrigger(hour=4, minute=40, timezone=KST_ZONE)}
 
 
 def build_event_embeds(events: Sequence[SundayEvent]) -> list[discord.Embed]:
     """이벤트 → 임베드(클릭 제목 + 기간 + 작은 썸네일 + 상세 배너 큰 이미지). 순수 — 단위테스트 대상(Q6).
 
     `thumbnail_url`=목록의 작은 썸네일(우상단), `detail_image_url`=상세 본문 배너(본문 하단 큰 이미지).
-    둘 다 None 가드 — 없으면 해당 이미지 생략.
+    둘 다 None 가드 — 없으면 해당 이미지 생략. 링크와 이미지는 넥슨의 주소만 쓴다(수동 발송도 같다).
     """
     embeds: list[discord.Embed] = []
     for event in events:
         embed = discord.Embed(
             title=emojis.with_title("cheer", event.title),  # 주말 강화 예고(ADR-0029)
-            url=event.url or None,
+            url=service.nexon_url(event.url),
             description=event.period_text,
             color=BRAND_COLOR,
         )
-        if event.thumbnail_url:
-            embed.set_thumbnail(url=event.thumbnail_url)
-        if event.detail_image_url:
-            embed.set_image(url=event.detail_image_url)
+        if thumbnail := service.nexon_url(event.thumbnail_url):
+            embed.set_thumbnail(url=thumbnail)
+        if image := service.nexon_url(event.detail_image_url):
+            embed.set_image(url=image)
         embed.set_footer(text=DATA_SOURCE)  # 넥슨 결과데이터 출처표시(제6조④)
         embeds.append(embed)
     return embeds
@@ -95,20 +116,31 @@ async def _resolve_channel(
         return channel  # type: ignore[return-value]
     try:
         return await bot.fetch_channel(channel_id)  # type: ignore[return-value]
-    except discord.HTTPException as exc:  # NotFound/Forbidden 포함
+    except Exception as exc:  # NotFound/Forbidden 과 연결 끊김
         log.warning(
             "채널 해석 실패 (guild=%s channel=%s): %s", guild_id, channel_id, exc
         )
         return None
 
 
+def _dm_view() -> discord.ui.View:
+    view = discord.ui.View(timeout=VIEW_TIMEOUT)
+    view.add_item(open_button())
+    view.add_item(settings_button("alert", texts.SCHEDULER_ALERT_SETTINGS))
+    return view
+
+
 async def _dm_embeds(
-    bot: discord.Client, user_ids: Sequence[int], embeds: Sequence[discord.Embed]
+    bot: discord.Client,
+    deps: Deps,
+    user_ids: Sequence[int],
+    embeds: Sequence[discord.Embed],
 ) -> int:
     """공지·썬데이 개인 구독자(distinct user)에게 임베드 DM(10개씩 배치, ADR-0017). 보낸 user 수 반환.
 
     user_ids 는 dm_subscriber_users 가 이미 distinct(글로벌 콘텐츠 디듀프, 결정 6). DM 차단·실패는
-    send_dm 이 앱로그만 남기고 False — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
+    send_alert 가 앱로그만 남기고 False(차단이면 다음부터 멈춘다, #131) — 한 묶음 실패 시 그 user 의 나머지 묶음은 건너뛴다(채널 패턴).
+    마지막 메시지에 스케줄러로 가는 버튼을 단다(ADR-0036 결정 11).
     """
     if not embeds or not user_ids:
         return 0
@@ -120,10 +152,16 @@ async def _dm_embeds(
     for user_id in user_ids:
         delivered = False
         for batch in batches:
-            if await send_dm(bot, user_id, embeds=batch):
-                delivered = True
-            else:
+            last = {"view": _dm_view()} if batch is batches[-1] else {}
+            try:
+                if not await send_alert(
+                    bot, deps.session_factory, user_id, embeds=batch, **last
+                ):
+                    break
+            except Exception as exc:  # 한 사람의 오류가 다음 사람을 막지 않는다
+                log.warning("알림 발송 실패 (user=%s): %s", user_id, type(exc).__name__)
                 break
+            delivered = True
         if delivered:
             sent += 1
     return sent
@@ -150,43 +188,91 @@ async def broadcast_sunday(
         try:
             await channel.send(embeds=embeds)
             sent += 1
-        except discord.HTTPException as exc:
+        except Exception as exc:  # 한 채널의 오류가 다음 채널을 막지 않는다
             log.warning(
                 "썬데이 발송 실패 (guild=%s channel=%s): %s", guild_id, channel_id, exc
             )
     return sent
 
 
+async def _mark_sunday(deps: Deps, week_id: str) -> None:
+    """그 주를 보낸 것으로 적는다. 적지 못하면 프로세스가 기억해 다음 회차에 표시만 다시 적는다."""
+    deps.unmarked_sundays.add(week_id)
+    try:
+        await service.mark_week_sent(deps.session_factory, week_id)
+    except Exception as exc:  # 여기서 멈추면 회차마다 다시 보낸다
+        kind = type(exc).__name__
+        log.warning("썬데이 표시 실패 (%s): %s", week_id, kind)
+        await error_log.record(
+            deps.session_factory,
+            error_type="internal",
+            command="썬데이",
+            detail=texts.SUNDAY_UNMARKED.format(kind=kind),
+        )
+    else:
+        deps.unmarked_sundays.discard(week_id)
+
+
+async def _send_sunday(
+    bot: discord.Client,
+    deps: Deps,
+    channels: Sequence[tuple[int, int]],
+    dm_users: Sequence[int],
+    events: Sequence[SundayEvent],
+    week_id: str,
+) -> tuple[int, int]:
+    """채널과 개인 DM 에 보내고 그 주를 마킹한다. (보낸 채널 수, 보낸 사람 수) 반환.
+
+    공지와 같은 규칙으로 한 곳이라도 받았을 때만 보낸 것으로 친다. 아무도 못 받았으면 다음 시각에
+    다시 보낸다. 일부만 실패한 곳에는 다시 보내지 않는다.
+    """
+    sent = await broadcast_sunday(bot, channels, events)
+    dm_sent = await _dm_embeds(bot, deps, dm_users, build_event_embeds(events))
+    if sent or dm_sent:
+        await _mark_sunday(deps, week_id)
+    log.info(
+        "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
+        len(events),
+        sent,
+        len(channels),
+        dm_sent,
+        len(dm_users),
+    )
+    return sent, dm_sent
+
+
 async def manual_broadcast_sunday(
     bot: discord.Client, deps: Deps, event: SundayEvent
-) -> tuple[int, int]:
-    """운영자 수동 발송: 채널 조회 → 즉시 발송 → sent>0 이면 주차 마킹. (sent, total) 반환.
+) -> tuple[int, int, int]:
+    """운영자 수동 발송: 채널과 개인 DM 에 즉시 발송. (보낸 채널, 전체 채널, 보낸 사람) 반환.
 
     자동 run_sunday_job 과 달리 already_sent_this_week 체크 없음(운영자 override, #2).
-    마킹 게이트도 자동잡(channels>0)과 달리 **sent>0** — 실제 전달 0이면 그 주는
-    미처리로 남겨 금요일 자동발송을 살린다(#3·#7). 봇 의존이라 전달-무관 service 가 아닌 여기.
     """
     channels = await service.enabled_sunday_channels(deps.session_factory)
-    total = len(channels)
-    if total == 0:
-        return (0, 0)  # 0채널 → 마킹 안 함(#3)
-    sent = await broadcast_sunday(bot, channels, [event])
-    if sent > 0:  # sent>0 일 때만 마킹(#7)
-        week_id = service.current_week_id(datetime.now(KST))
-        await service.mark_week_sent(deps.session_factory, week_id)
-    return (sent, total)
+    dm_users = await service.dm_subscriber_users(
+        deps.session_factory, service.KIND_SUNDAY
+    )
+    week_id = service.current_week_id(datetime.now(KST))
+    sent, dm_sent = await _send_sunday(bot, deps, channels, dm_users, [event], week_id)
+    return sent, len(channels), dm_sent
 
 
 async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
-    """정기 잡: 주차 체크→스킵 / 채널·구독자 0→스킵 / 매칭 0→스킵 / 채널 발송 + 개인 DM → 마킹.
+    """정기 잡: 주차 체크→스킵 / 채널·구독자 0→스킵 / 이번 주 것 0→스킵 / 채널 발송 + 개인 DM → 마킹.
 
     채널 발송과 병행해 개인 DM 구독자(kind=sunday)에게도 같은 이벤트를 DM 한다(ADR-0017).
-    공지·썬데이는 글로벌 콘텐츠라 user distinct(dm_subscriber_users) 로 다중 길드 중복을 막고,
-    주차 dedup 마커는 채널 기준 유지(DM 도 같은 주차에 1회 — 마킹이 전체를 게이트).
+    공지·썬데이는 글로벌 콘텐츠라 user distinct(dm_subscriber_users) 로 다중 길드 중복을 막는다.
+    주차 마커는 채널과 DM 이 함께 쓴다. 보내지 못한 회차는 다음 시각에 처음부터 다시 한다(#380).
+    보냈는데 마커를 적지 못했으면 다음 시각에 마커만 다시 적는다.
     """
     session_factory = deps.session_factory
-    week_id = service.current_week_id(datetime.now(KST))
+    now = datetime.now(KST)
+    week_id = service.current_week_id(now)
 
+    if week_id in deps.unmarked_sundays:
+        log.info("썬데이 잡 스킵: %s 이미 발송됨. 표시만 다시 적음", week_id)
+        await _mark_sunday(deps, week_id)
+        return
     if await service.already_sent_this_week(session_factory, week_id):
         log.info("썬데이 잡 스킵: %s 이미 발송됨", week_id)
         return
@@ -197,8 +283,9 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
         log.info("썬데이 잡 스킵: 알림 켠 채널·구독자 없음(넥슨 호출 안 함)")
         return
 
+    events: list[SundayEvent] = []
     try:
-        events = await service.select_sunday_events(deps.nexon)
+        events = await service.select_sunday_events(deps.nexon, now)
     except NexonAPIError as exc:
         log.warning("썬데이 이벤트 페치 실패: %s", exc)
         await error_log.record(
@@ -207,26 +294,19 @@ async def run_sunday_job(bot: discord.Client, deps: Deps) -> None:
             command="썬데이",
             detail=f"{exc.code}: {exc.message}"[:500],
         )
-        return  # 최종 실패 → 이번 주 포기(마킹 안 함, Q4①)
 
-    if not events:
-        log.info("썬데이 잡 스킵: 매칭 이벤트 0건(마킹 안 함)")
+    if events and any(
+        await _send_sunday(bot, deps, channels, dm_users, events, week_id)
+    ):
         return
-
-    sent = await broadcast_sunday(bot, channels, events)
-    dm_sent = (
-        await _dm_embeds(bot, dm_users, build_event_embeds(events)) if dm_users else 0
-    )
-    log.info(
-        "썬데이 발송: 이벤트 %d건 → 채널 %d/%d · 개인 DM %d/%d",
-        len(events),
-        sent,
-        len(channels),
-        dm_sent,
-        len(dm_users),
-    )
-    # 채널 부분 실패와 무관하게 마킹 강행(Q3③) — 같은 주 재시도 폭주 방지.
-    await service.mark_week_sent(session_factory, week_id)
+    log.info("썬데이 잡: %s 아직 보내지 못함(이벤트 %d건)", week_id, len(events))
+    if now.weekday() == SUNDAY_DEADLINE_WEEKDAY and now.hour >= SUNDAY_LAST_HOUR:
+        await error_log.record(
+            session_factory,
+            error_type="sunday_missing",
+            command="썬데이",
+            detail=texts.SUNDAY_MISSING,
+        )
 
 
 async def _fetch_admin_channel(
@@ -318,6 +398,8 @@ async def run_ops_summary_job(bot: discord.Client, deps: Deps) -> None:
         pruned_cache,
         pruned_exp,
     )
+    await metrics.daily(bot, deps)  # 서버 수와 등록자 수(#133)
+    await cleanup.sync(bot, deps)  # 나간 서버 정리(#149)도 같은 일일 잡에 편승
 
 
 def build_notice_embeds(items: Sequence[NoticeItem]) -> list[discord.Embed]:
@@ -326,7 +408,7 @@ def build_notice_embeds(items: Sequence[NoticeItem]) -> list[discord.Embed]:
     for item in items:
         embed = discord.Embed(
             title=emojis.with_title("hello", item.title),  # 공지 알림(ADR-0029)
-            url=item.url or None,
+            url=service.nexon_url(item.url),
             description=item.date_text,
             color=BRAND_COLOR,
         )
@@ -362,7 +444,7 @@ async def broadcast_notices(
             try:
                 await channel.send(embeds=batch)
                 delivered = True
-            except discord.HTTPException as exc:
+            except Exception as exc:  # 한 채널의 오류가 다음 채널을 막지 않는다
                 log.warning(
                     "공지 발송 실패 (guild=%s channel=%s): %s",
                     guild_id,
@@ -383,7 +465,7 @@ async def _poll_notice_category(
     category: str,
     fetch: Callable[[], Awaitable[list[dict]]],
 ) -> None:
-    """한 카테고리(공지 또는 업데이트) 1회 폴링: 페치→파싱→신규선별→채널 발송 + 개인 DM→마킹.
+    """한 카테고리(공지 또는 업데이트) 1회 폴링: 페치→파싱→신규선별→마킹→채널 발송 + 개인 DM.
 
     페치 실패는 error_log 적재 후 마킹 없이 반환(다음 폴링 재시도). baseline(last_id None)은
     발송 없이 최대 id 만 마킹해 과거 공지 폭주를 막는다(design §3.6). 마커는 채널·DM 공유라
@@ -407,13 +489,24 @@ async def _poll_notice_category(
 
     last_id = await notice_service.get_last_notice_id(deps.session_factory, category)
     new_items = notice_service.select_new(items, last_id)
+    # 마커는 전진만(절대 후퇴 금지). 페이지가 일시적으로 짧게 와 max id 가 last_id 보다 작아도
+    # 마커를 낮추지 않는다 — 낮추면 이미 보낸 공지를 다음 폴링에 중복 재발송하게 됨.
+    # 보내기 전에 적는다. 보내다 멈춰도 다음 폴링이 같은 공지를 되풀이하지 않는다. 한 곳도 못 받았으면 되돌린다.
+    # baseline(last_id None) 포함, marker > last_id 일 때만 기록(items 비어있지 않으므로 marker 는 int).
+    marker = notice_service.latest_id(items)
+    if marker is not None and (last_id is None or marker > last_id):
+        await notice_service.set_last_notice_id(deps.session_factory, category, marker)
     if new_items:
         sent = await broadcast_notices(bot, channels, new_items)
         dm_sent = (
-            await _dm_embeds(bot, dm_users, build_notice_embeds(new_items))
+            await _dm_embeds(bot, deps, dm_users, build_notice_embeds(new_items))
             if dm_users
             else 0
         )
+        if not sent and not dm_sent:  # 아무도 못 받았다. 다음 폴링에서 다시 보낸다
+            await notice_service.set_last_notice_id(
+                deps.session_factory, category, last_id
+            )
         log.info(
             "공지 발송(%s): 신규 %d건 → 채널 %d/%d · 개인 DM %d/%d",
             category,
@@ -423,12 +516,6 @@ async def _poll_notice_category(
             dm_sent,
             len(dm_users),
         )
-    # 마커는 전진만(절대 후퇴 금지). 페이지가 일시적으로 짧게 와 max id 가 last_id 보다 작아도
-    # 마커를 낮추지 않는다 — 낮추면 이미 보낸 공지를 다음 폴링에 중복 재발송하게 됨.
-    # baseline(last_id None) 포함, marker > last_id 일 때만 기록(items 비어있지 않으므로 marker 는 int).
-    marker = notice_service.latest_id(items)
-    if marker is not None and (last_id is None or marker > last_id):
-        await notice_service.set_last_notice_id(deps.session_factory, category, marker)
 
 
 async def run_notice_job(bot: discord.Client, deps: Deps) -> None:
@@ -457,52 +544,121 @@ async def run_notice_job(bot: discord.Client, deps: Deps) -> None:
     )
 
 
+async def _run_once(
+    job_id: str,
+    job: Callable[[discord.Client, Deps], Awaitable[None]],
+    bot: discord.Client,
+    deps: Deps,
+) -> None:
+    """DB 잠금을 잡은 봇만 잡을 실행한다 — 배포로 봇 두 개가 함께 떠 있으면 같은 알림이 두 번 나간다.
+
+    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다. 예외 없이 끝난 잡만
+    시작한 시각을 남긴다.
+    """
+    lock = func.pg_try_advisory_xact_lock(func.hashtext(JOB_KEY + job_id))
+    async with deps.session_factory() as session:
+        if not await session.scalar(select(lock)):
+            log.info("잡 스킵: 다른 봇이 실행 중 (%s)", job_id)
+            return
+        started = datetime.now(KST)
+        await job(bot, deps)
+        await session.execute(
+            pg_insert(NoticeState)
+            .values(category=JOB_KEY + job_id, updated_at=started)
+            .on_conflict_do_update(
+                index_elements=["category"], set_={"updated_at": started}
+            )
+        )
+        await session.commit()
+
+
+async def last_runs(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> dict[str, datetime]:
+    """잡 id → 마지막으로 예외 없이 끝난 실행의 시작 시각."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(NoticeState.category, NoticeState.updated_at).where(
+                NoticeState.category.startswith(JOB_KEY)
+            )
+        )
+        return {category.removeprefix(JOB_KEY): at for category, at in rows}
+
+
+def job_states(
+    scheduler: AsyncIOScheduler,
+    runs: dict[str, datetime] | None,
+    since: datetime,
+    now: datetime,
+) -> dict[str, dict[str, str | None]]:
+    """`/health`용 잡별 상태. since 는 봇이 뜬 시각으로, 기록이 없는 잡은 이때부터 늦음을 센다.
+
+    runs 가 None(DB를 읽지 못함)이면 늦었는지 알 수 없어 전부 unknown. 봇 밖의 잡은 켜지 않은 곳(테스트
+    봇, 로컬)이 있어, 기록이 없으면 계속 waiting.
+    """
+    states: dict[str, dict[str, str | None]] = {}
+    triggers = {job.id: job.trigger for job in scheduler.get_jobs()} | OUTSIDE_JOBS
+    for job_id, trigger in triggers.items():
+        last = (runs or {}).get(job_id)
+        due = trigger.get_next_fire_time(last or since, now)
+        if runs is None:
+            state = "unknown"
+        elif now > due + JOB_LATE_AFTER and (last or job_id not in OUTSIDE_JOBS):
+            state = "late"
+        else:
+            state = "ok" if last else "waiting"
+        states[job_id] = {
+            "state": state,
+            "last_run": last and last.astimezone(KST).isoformat(timespec="seconds"),
+        }
+    return states
+
+
 def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     """KST 스케줄러 생성 + 썬데이·공지 잡 등록 후 시작."""
     scheduler = AsyncIOScheduler(timezone=KST_ZONE)
     scheduler.add_job(
-        run_sunday_job,
+        _run_once,
         trigger=CronTrigger(
-            day_of_week=SUNDAY_DOW,
-            hour=SUNDAY_HOUR,
+            hour=f"{SUNDAY_FIRST_HOUR}-{SUNDAY_LAST_HOUR}",
             minute=SUNDAY_MINUTE,
             timezone=KST_ZONE,
         ),
-        args=[bot, deps],
+        args=["sunday", run_sunday_job, bot, deps],
         id="sunday",
         name="썬데이 알림",
-        misfire_grace_time=MISFIRE_GRACE_SAME_DAY,
+        misfire_grace_time=SUNDAY_MISFIRE_GRACE,
         coalesce=True,
     )
     scheduler.add_job(
-        run_notice_job,
+        _run_once,
         trigger=CronTrigger(minute=NOTICE_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["notice", run_notice_job, bot, deps],
         id="notice",
         name="공지 알림",
         coalesce=True,
         max_instances=1,  # 마커 read-modify-write 가 비트랜잭션이라 중복 실행 시 중복 발송 위험 → 명시.
     )
     scheduler.add_job(
-        run_ops_summary_job,
+        _run_once,
         trigger=CronTrigger(
             hour=OPS_SUMMARY_HOUR, minute=OPS_SUMMARY_MINUTE, timezone=KST_ZONE
         ),
-        args=[bot, deps],
+        args=["ops_summary", run_ops_summary_job, bot, deps],
         id="ops_summary",
         name="운영 요약",
         coalesce=True,
         max_instances=1,
     )
     # 파일 비대화·순환 import 방지를 위해 잡 함수는 여기서 지연 import(작업지시서 #7).
-    from ..leaderboard.broadcast import run_leaderboard_job
+    from ..leaderboard.broadcast import run_exp_snapshot_job
 
     scheduler.add_job(
-        run_leaderboard_job,
+        _run_once,
         trigger=CronTrigger(hour=EXP_HOUR, minute=EXP_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
-        id="leaderboard",
-        name="경험치 리더보드",
+        args=["exp_snapshot", run_exp_snapshot_job, bot, deps],
+        id="exp_snapshot",
+        name="경험치 기록",
         misfire_grace_time=EXP_MISFIRE_GRACE_SAME_DAY,
         coalesce=True,
         max_instances=1,
@@ -512,9 +668,9 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..scheduler.broadcast import run_scheduler_reminder_job
 
     scheduler.add_job(
-        run_scheduler_reminder_job,
+        _run_once,
         trigger=CronTrigger(minute=SCHEDULER_REMINDER_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["scheduler_reminder", run_scheduler_reminder_job, bot, deps],
         id="scheduler_reminder",
         name="스케줄러 알리미",
         coalesce=True,
@@ -523,20 +679,51 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
     from ..news.broadcast import run_news_job  # 순환 import 회피
 
     scheduler.add_job(
-        run_news_job,
+        _run_once,
         trigger=CronTrigger(hour=NEWS_HOUR, minute=NEWS_MINUTE, timezone=KST_ZONE),
-        args=[bot, deps],
+        args=["news", run_news_job, bot, deps],
         id="news",
         name="서버 소식",
         misfire_grace_time=600,  # 08:00 을 놓치면 밤사이 묶음이 사라진다
         coalesce=True,
         max_instances=1,
     )
+    from ..registration.auto_sync import run_account_sync_job  # 순환 import 회피
+
+    scheduler.add_job(
+        _run_once,
+        trigger=CronTrigger(
+            hour=ACCOUNT_SYNC_HOUR, minute=ACCOUNT_SYNC_MINUTE, timezone=KST_ZONE
+        ),
+        args=["account_sync", run_account_sync_job, bot, deps],
+        id="account_sync",
+        name="계정 갱신",
+        misfire_grace_time=ACCOUNT_SYNC_MISFIRE_GRACE,
+        coalesce=True,
+        max_instances=1,
+    )
+    from ..compare import warm  # 순환 import 회피
+
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(warm.EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["compare_warm", warm.run_warm_job, bot, deps],
+        id="compare_warm",
+        name="비교 미리 받기",
+        next_run_time=datetime.now(KST) + warm.FIRST,
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
     log.info(
-        "스케줄러 시작: 썬데이(금 %02d:%02d)·공지(매 30분)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
-        SUNDAY_HOUR,
+        "스케줄러 시작: 썬데이(매일 %02d~%02d시 매시 :%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
+        SUNDAY_FIRST_HOUR,
+        SUNDAY_LAST_HOUR,
         SUNDAY_MINUTE,
+        ACCOUNT_SYNC_HOUR,
+        ACCOUNT_SYNC_MINUTE,
         EXP_HOUR,
         EXP_MINUTE,
         SCHEDULER_REMINDER_MINUTE,

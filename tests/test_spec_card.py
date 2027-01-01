@@ -1,21 +1,27 @@
-"""`/스펙` 비교 카드 (ADR-0033) — 순위별 표정·걷기 프레임·GIF 렌더·서버 별명."""
+"""내 캐릭터 전투력 카드 (ADR-0033) — 순위별 표정·걷기 프레임·GIF 렌더."""
 
 from __future__ import annotations
 
 import io
+from itertools import pairwise
 from types import SimpleNamespace
 
-import discord
 import pytest
 from PIL import Image
 
-from maple_mate.bot import comparison
-from maple_mate.bot.canvas import ACCENT, SCALE, Canvas, foot_y, load_character
+from maple_mate.bot.canvas import (
+    SCALE,
+    WIDTH,
+    Canvas,
+    load_character,
+    span,
+)
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.character import motion
 from maple_mate.character.commands import rank_emotions
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
-from maple_mate.registration.service import Target
+
+from .card_helpers import painted, text_boxes, texts
 
 _RED = (200, 30, 30)
 
@@ -31,33 +37,17 @@ def _frame(shift: int = 0) -> bytes:
 _WALK = [_frame(i) for i in range(4)]
 
 
-def _climber(name="닉", power=100, frames=_WALK, owner="별명") -> Climber:
-    return Climber(name, owner, power, "1억", frames)
+def _climber(name="닉", frames=_WALK, **kwargs) -> Climber:
+    given = {"world": "", "power_text": "1억", "gap": "−3만"} | kwargs
+    return Climber(name, frames=frames, **given)
 
 
-def _open(gif: bytes) -> Image.Image:
-    image = Image.open(io.BytesIO(gif))
-    assert image.format == "GIF"
-    return image
+def _card(*climbers: Climber) -> bytes:
+    return render_spec_card(climbers, frame_ms=180)
 
 
-def _near(pixel, color) -> bool:
-    return max(abs(a - b) for a, b in zip(pixel, color)) <= 8
-
-
-def _podium_tops(gif: bytes, count: int, column: int, gap: int, floor: int):
-    """단상마다 왼쪽 위 모서리 바로 안쪽 세로줄을 바닥부터 훑어 단상 높이를 잰다."""
-    image = _open(gif).convert("RGB")
-    left = (780 - count * column - (count - 1) * gap) / 2
-    heights = []
-    for i in range(count):
-        x = int((left + i * (column + gap) + 12) * SCALE)
-        y = floor * SCALE - 4
-        color = image.getpixel((x, y))
-        while _near(image.getpixel((x, y)), color):
-            y -= 1
-        heights.append(floor - y / SCALE)
-    return heights
+def _open(card: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(card))
 
 
 @pytest.mark.parametrize(
@@ -76,42 +66,66 @@ def test_rank_emotions(count, emotions):
 
 @pytest.mark.parametrize("count", [1, 3, 5])
 def test_card_walks_and_loops(count):
-    image = _open(
-        render_spec_card([_climber(power=100 - i) for i in range(count)], frame_ms=180)
-    )
+    image = _open(_card(*[_climber()] * count))
+    image.load()
     assert image.n_frames == 4 and image.info["duration"] == 180
     assert image.info["loop"] == 0
 
 
-def test_podium_heights_differ_even_with_huge_gap():
-    """4억과 920만처럼 차이가 커도 순위마다 높이가 다르고 숫자 자리는 남는다."""
-    powers = (1_240_000_000, 410_500_000, 9_200_000)
-    gif = render_spec_card([_climber(power=p, frames=()) for p in powers], frame_ms=180)
-    first, second, third = _podium_tops(gif, 3, 170, 44, 350)
-    assert first > second > third >= 45
+def test_card_is_still_without_motion():
+    image = _open(render_spec_card([_climber()] * 3, frame_ms=180, motion=False))
+    assert image.n_frames == 1
 
 
-def test_only_first_podium_is_accent():
-    gif = render_spec_card([_climber(), _climber(power=50)], frame_ms=180)
-    image = _open(gif).convert("RGB")
-    y = (350 - 6) * SCALE
-    assert _near(image.getpixel((190 * SCALE, y)), ACCENT)
-    assert not _near(image.getpixel((430 * SCALE, y)), ACCENT)
+def test_the_character_name_is_the_big_name(monkeypatch):
+    """모두 내 캐릭터라 별명이 없다. 챌린저스 캐릭터만 월드를 덧붙인다."""
+    drawn = texts(monkeypatch)
+    _card(_climber("가나"), _climber("다라", world="챌린저스2"), _climber("마바"))
+    size = {value: size for value, _, _, size, _ in drawn}
+    assert size["가나"] == size["다라"] > size["챌린저스2"] and "전투력" in size
+    drawn.clear()
+    _card(_climber("가나"), _climber("다라", world="챌린저스2"))
+    assert {"1위", "2위 · 챌린저스2"} <= {value for value, *_ in drawn}
+
+
+@pytest.mark.parametrize(
+    ("count", "shown"),
+    [(2, {"−3만"}), (3, {"−3만"}), (4, set()), (5, set())],
+)
+def test_gap_is_written_up_to_three(monkeypatch, count, shown):
+    drawn = texts(monkeypatch)
+    _card(_climber(gap=""), *[_climber()] * (count - 1))
+    assert {value for value, *_ in drawn if "−" in value} == shown
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
+def test_long_words_stay_apart(monkeypatch, count):
+    """가장 긴 이름과 전투력."""
+    boxes = text_boxes(monkeypatch)
+    big = "1234억 5678만"
+    _card(*[_climber("W" * 12, (), power_text=big, world="챌린저스2")] * count)
+    [name] = {value for value, *_ in boxes if value.startswith("W")}
+    for word in ("1234", "5678", name):
+        found = sorted({box for value, box, _ in boxes if value == word})
+        assert len(found) == count
+        assert found[0][0] >= 0 and found[-1][2] <= WIDTH * SCALE
+        for left, right in pairwise(found):
+            assert left[2] < right[0]
 
 
 def test_missing_or_broken_picture_becomes_silhouette():
     mixed = [_climber(), _climber(frames=()), _climber(frames=[b"broken"] * 4)]
-    assert _open(render_spec_card(mixed, frame_ms=180)).n_frames == 4
-    alone = [_climber(frames=()), _climber(frames=(), power=None)]
-    assert _open(render_spec_card(alone, frame_ms=180)).n_frames == 1
+    assert _open(_card(*mixed)).n_frames == 4
+    alone = [_climber(frames=()), _climber(frames=(), gap="")]
+    assert _open(_card(*alone)).is_animated is False
 
 
 def test_unknown_power_and_odd_names_do_not_break():
     people = [
-        _climber(power=None, name="LongNickName", owner="아주아주아주 긴 서버 별명🍁"),
-        _climber(power=None, owner=""),
+        _climber(name="LongNickName🍁", power_text="—", gap=""),
+        _climber(name="🍁", power_text="—", gap=""),
     ]
-    _open(render_spec_card(people, frame_ms=180))
+    _open(_card(*people))
 
 
 def test_load_character_rejects_empty_and_broken():
@@ -126,16 +140,44 @@ def test_load_character_rejects_empty_and_broken():
 def test_ornament_outside_the_kept_width_does_not_lift_the_character():
     low = Image.open(io.BytesIO(_frame()))
     low.paste((0, 0, 0, 255), (20, 220, 40, 250))
-    assert foot_y(low, 48) == 200
+    assert span([low], 48) == (140, 200)
 
 
 def test_face_off_center_becomes_silhouette():
     shifted = Image.new("RGBA", (300, 300))
     shifted.paste((*_RED, 255), (10, 140, 50, 200))
     canvas, expected = Canvas(64, 64), Canvas(64, 64)
-    canvas.face(shifted, 0, 0, 64)
-    expected.face(None, 0, 0, 64)
+    canvas.face(shifted, 32, 32, 30)
+    expected.face(None, 32, 32, 30)
     assert canvas.image.tobytes() == expected.image.tobytes()
+
+
+def _hat(top: int) -> Image.Image:
+    """top 까지 올라오는 빨간 모자를 쓴 파란 몸."""
+    image = Image.new("RGBA", (300, 300))
+    image.paste((30, 30, 200, 255), (130, 140, 170, 200))
+    image.paste((*_RED, 255), (140, top, 160, top + 6))
+    return image
+
+
+@pytest.mark.parametrize("top", [130, 60, 20])
+def test_a_tall_hat_is_never_cut(top):
+    """자리를 넘으면 자르지 않고 캐릭터를 줄인다."""
+    canvas = Canvas(300, 300)
+    canvas.character(_hat(top), 150, 280, zoom=3, room=220)
+    left, high, right, low = painted(canvas.image, _RED)
+    assert high >= 280 - 220 - 1
+    _, _, _, floor = painted(canvas.image, (30, 30, 200))
+    assert floor == pytest.approx(280, abs=1)
+    tall = 200 - top
+    assert (right - left) == pytest.approx(20 * min(3, 220 / tall), abs=1)
+
+
+@pytest.mark.parametrize("top", [100, 80])
+def test_a_small_face_holds_the_whole_head(top):
+    canvas = Canvas(64, 64)
+    canvas.face(_hat(top), 32, 32, 30)
+    assert painted(canvas.image, _RED) is not None
 
 
 async def test_walk_frames_is_all_or_nothing():
@@ -156,24 +198,3 @@ async def test_walk_frames_is_all_or_nothing():
     fail = True
     assert await motion.walk_frames(nexon, "https://img/a", "E03") == []
     assert await motion.walk_frames(nexon, None, "E03") == []
-
-
-def test_owner_name_uses_server_nickname():
-    members = {1: SimpleNamespace(display_name="수찬")}
-    guild = SimpleNamespace(get_member=members.get)
-
-    def name(uid, where=guild):
-        return comparison.owner_name(
-            where, Target(guild_id=1, discord_user_id=uid, nickname="닉", ocid="o")
-        )
-
-    assert name(1) == "수찬"
-    assert name(2) == ""  # 서버를 나간 유저
-    assert name(0) == ""  # 미등록 캐릭터
-    assert name(1, None) == ""
-
-
-def test_image_message_without_targets_has_no_legend():
-    embed, _ = comparison.image_message("t", b"GIF", [], filename="spec.gif")
-    assert embed.description is None
-    assert isinstance(embed, discord.Embed)

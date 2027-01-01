@@ -15,7 +15,7 @@
 
 ## 1. 확정 시안 (이 카드가 곧 스펙)
 
-- **시안 파일**: `spike/design_out/scheduler_A_png_card.png` (손바 예시 데이터, 2026-07-03 렌더)
+- **시안 파일**: `spike/design_out/scheduler_A_png_card.png` (단풍이 예시 데이터, 2026-07-03 렌더)
 - **시안 생성 스크립트**: [spike/design_scheduler_mockups.py](../spike/design_scheduler_mockups.py) — 레이아웃 수치·팔레트의 출발점. 렌더러 구현 후 참고용 존치.
 
 레이아웃(위→아래):
@@ -36,7 +36,7 @@
 ## 2. 확정 결정 (그릴링)
 
 1. **매체 = PNG 카드.** Components V2(디스코드 Container)와 실렌더 시안 비교 후 선택 — CV2는 구분선·헤딩까지가 한계라 "텍스트라 안 예쁘다"는 근본 불만을 해소 못 함. 하이브리드(CV2+PNG) 기각.
-2. **발송 형태 = 파일 단독 + content 한 줄**(임베드 셸 없음). 임베드 테두리 없이 이미지가 곧 메시지. `content`는 푸시 알림 미리보기 담당 — 예: `손바 — 남은 숙제 6개 (16/22 완료)`. 제목·부제·상태색·푸터는 전부 PNG 내부로 이관.
+2. **발송 형태 = 파일 단독 + content 한 줄**(임베드 셸 없음). 임베드 테두리 없이 이미지가 곧 메시지. `content`는 푸시 알림 미리보기 담당 — 예: `단풍이 — 남은 숙제 6개 (16/22 완료)`. 제목·부제·상태색·푸터는 전부 PNG 내부로 이관.
 3. **온디맨드 `/스케줄러`·DM 알림 둘 다 PNG.** 산출물 빌더 공유 구조(현행 build_homeworks→build_embed) 유지 — 표현 경로 1개.
 4. **완료 항목 밀도 = A안 그대로.** 완료 항목도 전부 나열(기능 보존 — "뭐 깼는지" 확인 가능), 보스만 2컬럼 압축 + 완료 흐림 처리. "완료 N개 한 줄 접기" 기각(정보 손실).
 5. **웹사이트 반영 포함, 별도 PR.** 봇 PR 머지 후 `render_demo_shots.py`에 스케줄러 샷 추가 → `SchedulerEmbed` CSS 목업을 진짜 렌더러 PNG로 교체(드리프트 0 — 이번 불만의 원인이었던 "사이트≠실물"을 구조적으로 해소).
@@ -79,7 +79,7 @@
 
 **2) 렌더러 신규 `bot/scheduler_card.py` (TDD)**
 `render_scheduler_card(hw: Homework, now: datetime, excluded: frozenset[str]) -> bytes` 순수 함수 + `card_summary_line(hw, excluded) -> str`(content 한 줄). §1 레이아웃 구현. excluded 묶음 생략·visible_remaining 재집계·빈 카테고리 생략 규칙은 build_embed와 동일.
-→ 검증: `tests/test_scheduler_card.py` — 손바 픽스처(시안 데이터) 렌더 성공·치수, 전부완료(그린)·챌린저스 pill·excluded 생략·진행중 게이지 정렬·빈 필드 생략·긴 이름 말줄임 케이스. 눈 확인용 PNG는 qa 하네스로.
+→ 검증: `tests/test_scheduler_card.py` — 단풍이 픽스처(시안 데이터) 렌더 성공·치수, 전부완료(그린)·챌린저스 pill·excluded 생략·진행중 게이지 정렬·빈 필드 생략·긴 이름 말줄임 케이스. 눈 확인용 PNG는 qa 하네스로.
 
 **3) 발송부 교체 `scheduler/broadcast.py`·`commands.py`**
 `build_embed` → `build_card_payload(hw, now, excluded) -> (content, bytes)` 어댑터로 교체. `handle_scheduler`는 `followup.send(content=…, file=…, ephemeral=True)`, 잡은 `send_dm(bot, uid, content=…, file=…)`. 렌더는 `asyncio.to_thread`. 가드 메시지는 불변.

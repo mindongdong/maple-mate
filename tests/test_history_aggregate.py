@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from maple_mate.history import service
 from maple_mate.history.expected_cost import expected_meso
 from maple_mate.history.service import (
     StarforceAttempt,
@@ -11,6 +12,7 @@ from maple_mate.history.service import (
     aggregate_starforce,
     parse_attempts,
 )
+from maple_mate.history.starforce_data import cost
 
 
 def _record(name: str, before: int, after: int, result: str, when: str) -> dict:
@@ -30,20 +32,20 @@ def _record(name: str, before: int, after: int, result: str, when: str) -> dict:
 def test_parse_attempts_returns_all_with_character_name() -> None:
     # 계정 전체화 — 닉 필터 없이 전 캐릭터 반환, character_name 보존(집계 그룹 키).
     records = [
-        _record("손바", 19, 19, "실패(유지)", "2026-05-31T17:46:44+09:00"),
+        _record("단풍이", 19, 19, "실패(유지)", "2026-05-31T17:46:44+09:00"),
         _record("부캐", 10, 11, "성공", "2026-05-31T18:00:00+09:00"),
     ]
     attempts = parse_attempts(records)
     assert len(attempts) == 2
-    assert {a.character_name for a in attempts} == {"손바", "부캐"}
+    assert {a.character_name for a in attempts} == {"단풍이", "부캐"}
 
 
 def test_parse_attempts_keeps_result_suffix_variants() -> None:
     records = [
-        _record("손바", 19, 19, "실패(유지)", "2026-05-31T17:00:00+09:00"),
-        _record("손바", 22, 12, "파괴", "2026-05-31T17:01:00+09:00"),
-        _record("손바", 12, 11, "실패(하락)", "2026-05-31T17:02:00+09:00"),
-        _record("손바", 11, 12, "성공", "2026-05-31T17:03:00+09:00"),
+        _record("단풍이", 19, 19, "실패(유지)", "2026-05-31T17:00:00+09:00"),
+        _record("단풍이", 22, 12, "파괴", "2026-05-31T17:01:00+09:00"),
+        _record("단풍이", 12, 11, "실패(하락)", "2026-05-31T17:02:00+09:00"),
+        _record("단풍이", 11, 12, "성공", "2026-05-31T17:03:00+09:00"),
     ]
     results = [a.result for a in parse_attempts(records)]
     assert results == ["실패(유지)", "파괴", "실패(하락)", "성공"]
@@ -58,7 +60,7 @@ def test_parse_attempts_preserves_all_characters() -> None:
 
 def test_parse_attempts_parses_event_flags_in_range() -> None:
     # 파괴감소·할인이 별 객체로 분리되며, 이 시도의 before_star 가 범위에 들면 적용(ADR-0016).
-    rec = _record("손바", 17, 18, "성공", "2026-05-31T17:00:00+09:00")
+    rec = _record("단풍이", 17, 18, "성공", "2026-05-31T17:00:00+09:00")
     rec["starforce_event_list"] = [
         {
             "destroy_decrease_rate": "30",
@@ -72,7 +74,7 @@ def test_parse_attempts_parses_event_flags_in_range() -> None:
 
 
 def test_parse_attempts_event_out_of_range_not_applied() -> None:
-    rec = _record("손바", 22, 23, "성공", "2026-05-31T17:00:00+09:00")
+    rec = _record("단풍이", 22, 23, "성공", "2026-05-31T17:00:00+09:00")
     rec["starforce_event_list"] = [
         {
             "destroy_decrease_rate": "30",
@@ -86,7 +88,7 @@ def test_parse_attempts_event_out_of_range_not_applied() -> None:
 def test_parse_attempts_guards_non_list_event_list() -> None:
     # 빈 배열·null·비배열 모두 미적용으로 폴백(실측 가드).
     for bad in ([], None, "이상값", 0):
-        rec = _record("손바", 17, 18, "성공", "2026-05-31T17:00:00+09:00")
+        rec = _record("단풍이", 17, 18, "성공", "2026-05-31T17:00:00+09:00")
         rec["starforce_event_list"] = bad
         a = parse_attempts([rec])[0]
         assert a.destroy_reduced is False and a.cost_discount is False
@@ -251,6 +253,67 @@ def test_aggregate_luck_uses_matched_items_only() -> None:
     assert s2.unmatched_items == ("unknown",)
 
 
+# ── 끝낸 구간과 끝내지 못한 구간 (#278) ────────────────────────────────────
+
+
+def _luck(*stars: int, level: int = 200) -> float:
+    """한 장비가 stars 순서로 오르내린 기록의 운."""
+    attempts = [
+        _attempt("itemA", before, after, f"2026-05-01T10:{at:02d}:00+09:00")
+        for at, (before, after) in enumerate(zip(stars, stars[1:]))
+    ]
+    luck = aggregate_starforce(attempts[::-1], lambda item: level).luck_score
+    assert luck is not None
+    return luck
+
+
+def test_failures_after_the_best_star_are_worse_but_not_the_worst() -> None:
+    once = _luck(17, 18)
+    more = [_luck(17, *[18] * n) for n in (2, 6, 21)]  # 18성에서 1, 5, 20번 실패
+    assert [once, *more] == sorted([once, *more], reverse=True)
+    assert once > more[0] and more[-1] > 1
+
+
+def test_climbing_back_after_a_destroy_costs_luck_little_by_little() -> None:
+    back = [22, 22, 12, 13, 14, 14, 15, 16, 16, 17, 17, 17, 18, 18, 18, 18]
+    scores = [_luck(*back[:n]) for n in (3, 8, 12, 16)]
+    assert scores == sorted(set(scores), reverse=True)
+    assert scores[-1] > 1
+
+
+@pytest.mark.parametrize(
+    ("stars", "climb", "finished"),
+    [
+        ([(17, 18)], (17, 18), 1),
+        ([(17, 17)], (17, 17), 0),
+        ([(17, 12)], (17, 17), 0),
+        ([(17, 18), (18, 18)], (17, 18), 1),
+        # 파괴된 뒤 시작 별로 돌아와도 끝낸 구간이 아니다.
+        ([(13, 12), (12, 13)], (13, 13), 0),
+        # 최고 별에 두 번 닿으면 처음까지가 끝낸 구간이다.
+        ([(17, 18), (18, 12), *((s, s + 1) for s in range(12, 18))], (17, 18), 1),
+        # 30성 위는 없다. 이름이 같은 다른 장비의 기록이 뒤에 있어도 한 구간이다.
+        ([(29, 30), (29, 29)], (29, 30), 2),
+    ],
+)
+def test_climbs_are_split_at_the_first_best_star(
+    monkeypatch, stars, climb, finished
+) -> None:
+    """climb 은 끝낸 구간의 시작 별과 최고 별, finished 는 거기에 든 시도 수다."""
+    seen: list = []
+    monkeypatch.setattr(service, "meso_luck_percentile", seen.extend)
+    attempts = [
+        _attempt("itemA", before, after, f"2026-05-01T10:{at:02d}:00+09:00")
+        for at, (before, after) in enumerate(stars)
+    ]
+    aggregate_starforce(attempts, lambda item: 200)
+    [item] = seen
+    paid = [cost(200, before) for before, _ in stars]
+    assert (item.start_star, item.end_star) == climb
+    assert item.actual_meso == sum(paid[:finished])
+    assert item.unfinished_meso == sum(paid[finished:])
+
+
 # ── 10성 필터 · 이벤트 마스크 · 실지불 (ADR-0016) ──────────────────────────
 
 
@@ -338,13 +401,13 @@ def test_parse_attempts_excludes_special_currency_and_voucher_records() -> None:
     # upgrade_item = "사용 주문서 및 특수 재화 명"(넥슨 9/17 — 펄스 인핸서 추가). 빈 값만 메소 강화다.
     # 강화권(실측 '메멘토 방어구 스타포스 18성 강화권 (200제)' 0→18)·펄스 인핸서 기록은 메소를
     # 쓰지 않아 비용·운빨 집계에서 뺀다(넣으면 메소 강화로 오인돼 비용·이벤트 보정이 부풀려짐).
-    meso = _record("손바", 17, 18, "성공", "2026-09-21T10:00:00+09:00")
+    meso = _record("단풍이", 17, 18, "성공", "2026-09-21T10:00:00+09:00")
     voucher = {
-        **_record("손바", 0, 18, "성공", "2026-09-21T10:01:00+09:00"),
+        **_record("단풍이", 0, 18, "성공", "2026-09-21T10:01:00+09:00"),
         "upgrade_item": "메멘토 방어구 스타포스 18성 강화권 (200제)",
     }
     pulse = {
-        **_record("손바", 12, 13, "성공", "2026-09-21T10:02:00+09:00"),
+        **_record("단풍이", 12, 13, "성공", "2026-09-21T10:02:00+09:00"),
         "upgrade_item": "펄스 인핸서",
     }
     attempts = parse_attempts([{**meso, "upgrade_item": ""}, voucher, pulse])
@@ -353,7 +416,7 @@ def test_parse_attempts_excludes_special_currency_and_voucher_records() -> None:
 
 def test_parse_attempts_keeps_meso_records_with_null_upgrade_item() -> None:
     # upgrade_item null·빈 문자열·키 없음은 모두 메소 강화로 유지(과잉 제외 방지).
-    base = _record("손바", 17, 18, "성공", "2026-09-21T10:00:00+09:00")
+    base = _record("단풍이", 17, 18, "성공", "2026-09-21T10:00:00+09:00")
     attempts = parse_attempts(
         [{**base, "upgrade_item": None}, {**base, "upgrade_item": ""}, base]
     )

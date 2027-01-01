@@ -1,6 +1,6 @@
 # ADR-0014 — 스케줄러 숙제 카테고리 필터: opt-out 4묶음 (온디맨드 무상태 + 구독 지속 병합)
 
-- **상태:** 채택 (Accepted)
+- **상태:** 채택 (Accepted) — ⚠️ [ADR-0036](0036-dm-personal-scheduler.md)이 **결정 2를 개정**: 조회·알림이 유저에 저장한 한 값을 함께 쓰고, 명령 옵션 대신 선택 메뉴로 고른다. 제외 집합 저장(결정 4)·전부 끄기 방지(결정 5)는 유효.
 - **일자:** 2026-06-28
 - **관련 문서:** [CONTEXT.md](../../CONTEXT.md)(숙제 카테고리 필터·스케줄러 알리미), [ADR-0012](0012-scheduler-reminder-per-user-dm.md)(per-user DM 구독 모델 — 이 ADR이 구독에 **지속 표시 선호**를 더함), [ADR-0013](0013-scheduler-field-derived-categories.md)(필드 파생 카테고리 — 본 필터의 묶음 대상), [modes.py](../../maple_mate/bot/modes.py)(무상태 파라미터 철학), [service.py](../../maple_mate/scheduler/service.py)·[broadcast.py](../../maple_mate/scheduler/broadcast.py)·[commands.py](../../maple_mate/scheduler/commands.py)·[models.py](../../maple_mate/scheduler/models.py)
 - **이력:** `/grill-with-docs` 그릴링(2026-06-28) — 본 문서로 결정 7건 확정.

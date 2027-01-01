@@ -6,9 +6,13 @@ DB 쿼리(get_targets) 자체는 통합 영역이라 제외. 분기 로직(부�
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from maple_mate.bot import texts
 from maple_mate.error_log.models import ErrorLog
 from maple_mate.nexon.errors import NexonAPIError
 from maple_mate.registration import service
+from maple_mate.registration.models import UserCharacter
 from maple_mate.registration.service import Target, classify_target_error, fetch_each
 
 
@@ -21,10 +25,16 @@ class FakeNexon:
             return self._ocids[name]
         raise NexonAPIError("OPENAPI00004", "invalid", http_status=400)
 
+    async def character_basic(self, ocid):
+        return {"world_name": "스카니아", "character_level": 200}
+
 
 def make_factory():
     """add() 된 객체를 공유 리스트로 노출하는 가짜 async session factory."""
     added: list[object] = []
+    saved = SimpleNamespace(
+        ocid="stale", maple_nickname="닉A", world="스카니아", level=200
+    )
 
     class _Session:
         async def __aenter__(self):
@@ -35,6 +45,9 @@ def make_factory():
 
         async def execute(self, *a, **k):
             return None
+
+        async def get(self, model, key, **k):
+            return saved if model is UserCharacter and key == (1, "stale") else None
 
         async def commit(self):
             return None
@@ -54,17 +67,17 @@ def _target(uid=1, nick="닉A", ocid="oc1"):
 
 def test_classify_data_not_ready():
     exc = NexonAPIError("OPENAPI00009", "wait", http_status=400)
-    assert "준비되지" in classify_target_error(exc)
+    assert classify_target_error(exc) == texts.ME_NOT_UPDATED
 
 
-def test_classify_rate_limit_is_retry_message():
+def test_classify_rate_limit_is_unavailable():
     exc = NexonAPIError("OPENAPI00007", "later", http_status=429)
-    assert "잠시 후" in classify_target_error(exc)
+    assert classify_target_error(exc) == texts.COMPARE_UNAVAILABLE
 
 
 def test_classify_unknown_param_error():
     exc = NexonAPIError("OPENAPI00004", "bad", http_status=400)
-    assert "확인" in classify_target_error(exc)
+    assert classify_target_error(exc) == texts.ME_NOT_FOUND
 
 
 # ── fetch_each 부분 성공 ──────────────────────────────────────────────
@@ -81,12 +94,13 @@ async def test_partial_success_collects_ok_and_failed():
     outcomes = await fetch_each(
         targets=targets,
         nexon=FakeNexon(),
+        cipher=None,
         session_factory=factory,
         command="유니온",
         fetch=fetch,
     )
     assert outcomes[0].ok and outcomes[0].data == {"v": "ok"}
-    assert not outcomes[1].ok and "준비되지" in outcomes[1].error
+    assert not outcomes[1].ok and outcomes[1].error == texts.ME_NOT_UPDATED
 
 
 # ── ocid lazy 갱신 ────────────────────────────────────────────────────
@@ -106,6 +120,7 @@ async def test_lazy_ocid_refresh_recovers_then_succeeds():
     outcomes = await fetch_each(
         targets=[_target(1, "닉A", "stale")],
         nexon=nexon,
+        cipher=None,
         session_factory=factory,
         command="유니온",
         fetch=fetch,
@@ -123,11 +138,12 @@ async def test_lazy_ocid_refresh_exhausted_when_nick_gone():
     outcomes = await fetch_each(
         targets=[_target(1, "없는닉", "stale")],
         nexon=nexon,
+        cipher=None,
         session_factory=factory,
         command="유니온",
         fetch=fetch,
     )
-    assert not outcomes[0].ok and "닉 변경" in outcomes[0].error
+    assert not outcomes[0].ok and outcomes[0].error == texts.ME_NOT_FOUND
 
 
 async def test_only_refreshes_once():
@@ -143,6 +159,7 @@ async def test_only_refreshes_once():
     outcomes = await fetch_each(
         targets=[_target(1, "닉A", "stale")],
         nexon=nexon,
+        cipher=None,
         session_factory=factory,
         command="유니온",
         fetch=fetch,
@@ -162,6 +179,7 @@ async def test_hard_failure_records_error_log():
     outcomes = await fetch_each(
         targets=[_target(1, "닉A", "oc1")],
         nexon=FakeNexon(),
+        cipher=None,
         session_factory=factory,
         command="스펙",
         fetch=fetch,
@@ -182,6 +200,7 @@ async def test_data_not_ready_does_not_record_error_log():
     await fetch_each(
         targets=[_target(1, "닉A", "oc1")],
         nexon=FakeNexon(),
+        cipher=None,
         session_factory=factory,
         command="스펙",
         fetch=fetch,

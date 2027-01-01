@@ -1,11 +1,11 @@
 """스타포스 기대값·운빨 엔진 (순수). 메소 컬럼(기대/실제)과 운빨 백분위 산출.
 
 - expected_meso: 마르코프 흡수 기대비용(시작★→최종★). 파괴→12성 되돌림을 고정점으로 풀이.
-- actual_meso: 이력 시도들의 시도당 정가 비용 합산(파괴 추가비 0). /비틱 등 정가 경로 전용.
-- actual_paid_meso: 실지불(할인 반영) 합산 — /스타포스 운빨·손익의 분자(ADR-0016).
+- actual_paid_meso: 실지불(할인 반영) 합산 — 운빨·손익의 분자(ADR-0016).
 - net_meso: 총 사용 − 기댓값 (기댓값 대비 손익, CONTEXT.md).
 - meso_luck_percentile: 실제 총 메소가 가능한 결과 분포에서 상위 몇 %인지(ADR-0002).
   손익과 같은 메소 기반 → 정렬 일치, 파괴 손해 반영. 몬테카를로(레벨 무관 시도분포 캐시).
+  아직 다음 별에 닿지 못한 구간은 쓴 만큼까지만 견준다(#278).
 
 이벤트 보정(ADR-0016): 기대값·분포·비용을 강화 당시 이벤트(파괴확률 감소·비용 할인)로 중립화한다 —
 성수별 마스크(destroy_stars·discount_stars)를 주입받아 조정 확률 `(p',m',d')`·조정 비용 `cost'`를 쓴다.
@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
@@ -32,10 +33,11 @@ from .starforce_data import (
 
 
 class ClimbItem(NamedTuple):
-    """운빨 분포 산출 단위 1개 — 레벨 매칭 아이템의 climb + 실지불 + 성수별 이벤트 마스크.
+    """운빨 분포 산출 단위 — 레벨 매칭 아이템 1개의 climb + 실지불 + 성수별 이벤트 마스크.
 
     destroy_stars/discount_stars 가 빈 frozenset 이면 정가·무이벤트(현행과 동일). 4-튜플
     ``(level, start, end, actual)`` 도 ``ClimbItem(*t)`` 로 받아 빈 마스크로 정규화한다(회귀 가드).
+    unfinished_meso 는 end_star 에 닿은 뒤 다음 별을 노리며 썼지만 아직 못 올린 실지불이다(#278).
     """
 
     level: int
@@ -44,6 +46,7 @@ class ClimbItem(NamedTuple):
     actual_meso: float
     destroy_stars: frozenset[int] = frozenset()
     discount_stars: frozenset[int] = frozenset()
+    unfinished_meso: float = 0.0
 
 
 def _prob_row(star: int, destroy_stars: frozenset[int]) -> tuple[float, float, float]:
@@ -110,20 +113,11 @@ def expected_meso(
     return a[start_star] + b[start_star] * x
 
 
-def actual_meso(level: int, before_stars: Iterable[int]) -> int:
-    """이력 시도들의 실제 소모(분자, 정가). 각 행 cost(level, before_star) 합. 파괴 추가비 0.
-
-    재등반 시도는 이력에 별도 행으로 이미 존재(before_star 가 낮아짐) → 자동 반영.
-    /비틱(정가 경로) 전용. /스타포스 는 actual_paid_meso(할인 반영)를 쓴다(ADR-0016).
-    """
-    return sum(cost(level, s) for s in before_stars)
-
-
 def actual_paid_meso(level: int, attempts: Iterable[tuple[int, bool]]) -> float:
     """이력 시도들의 실지불 합(분자, 할인 반영). attempts = [(before_star, 할인적용여부), ...].
 
     각 시도의 **실제** 할인 플래그로 정확 계산(ADR-0016 §3-3): 할인 시 정가×0.7, 아니면 정가.
-    float 유지(표시에서 정수화). 무이벤트(전부 False)면 actual_meso 와 동일.
+    float 유지(표시에서 정수화). 무이벤트(전부 False)면 정가 합산이다.
     """
     return sum(
         discounted_cost(level, s) if discounted else float(cost(level, s))
@@ -185,6 +179,34 @@ def _item_meso_samples(
     )
 
 
+def _unfinished_samples(item: ClimbItem, lead: float, n_sims: int) -> list[float]:
+    """n_sims 명이 end★ 에서 item.unfinished_meso 만큼만 써 봤을 때의 메소.
+
+    못 올렸으면 나와 같은 처지라 내가 쓴 만큼이고, 그 안에 다음 별을 올렸으면 그때까지 쓴 메소에서 lead 를
+    뺀다. 쓴 메소가 저마다 달라 저장하지 않는다. 결정적 시드라 같은 기록이면 같은 값이다.
+    """
+    start, goal, meso = item.end_star, item.end_star + 1, item.unfinished_meso
+    rng = random.Random(start * 100 + goal)
+    rows = [_prob_row(s, item.destroy_stars) for s in range(goal)]
+    costs = [_item_cost(item.level, s, item.discount_stars) for s in range(goal)]
+    log_stay = [math.log(stay) for _, stay, _ in rows]
+    success = [up / (up + destroy) for up, _, destroy in rows]  # 유지가 아닐 때
+    samples: list[float] = []
+    for _ in range(n_sims):
+        star, left = start, meso
+        while star < goal:
+            # 유지가 끝날 때까지의 시도 수를 한 번에 뽑는다(기하분포).
+            tries = 1 + int(math.log(1.0 - rng.random()) / log_stay[star])
+            left -= tries * costs[star]
+            if left < -0.5:  # 다 썼다. 0.5는 할인 금액의 소수 오차
+                samples.append(meso)
+                break
+            star = star + 1 if rng.random() < success[star] else DESTROY_STAR
+        else:
+            samples.append(meso - left - lead)
+    return samples
+
+
 def meso_luck_percentile(
     items: Sequence[ClimbItem | tuple], n_sims: int = DEFAULT_SIMS
 ) -> float | None:
@@ -196,8 +218,11 @@ def meso_luck_percentile(
     표본의 비율(mid-p)을 L 로 반환한다(ADR-0002·0016). 싸게 끝냈으면 L 큼=운 좋음, 비싸게
     썼으면(파괴 출혈 등) L 작음=운 나쁨. 정렬·표시는 손익(메소)과 일관된다.
 
-    무진행(시작★≥최종★)이면 그 아이템 시뮬 비용=0(실제는 그대로 가산) → 헛돈이 불운으로
-    반영. 매칭 아이템이 없으면 None.
+    끝내지 못한 구간(unfinished_meso)은 내가 쓴 만큼까지만 견준다(#278). 그 안에 다음 별을 올린 표본은
+    쓴 메소가 나와 같아도 운이 좋다(0.5). 그 구간뿐이면 값은 50 × (쓴 만큼 안에 못 올릴 확률)이다.
+    여러 장비를 더할 때는 올린 장비가 크게 앞서는 만큼 못 올린 장비도 뒤져야 평균이 50 근처에 남는다. 올린
+    표본이 다음 별의 기댓값 × (1 − 1/장비 수)만큼 더 앞선 것으로 센다. 장비 수에 따른 이 비율은 모의
+    실험으로 골랐다(ADR-0016 개정). 매칭 아이템이 없으면 None.
 
     탈상관: 시뮬 분포는 (시작★,최종★,마스크)별로 캐시 공유한다(성능). 같은 구간 아이템(예: 방어구
     세트를 함께 강화)은 동일 표본열을 보므로, 그대로 인덱스 페어링하면 합 분포가 완전 상관 →
@@ -209,11 +234,10 @@ def meso_luck_percentile(
     climbs = [ClimbItem(*it) for it in items]  # 4-튜플(무이벤트)도 빈 마스크로 정규화
     totals = [0.0] * n_sims
     actual_total = 0.0
-    any_climb = False
     for idx, it in enumerate(climbs):
-        actual_total += it.actual_meso
+        offset = (idx * _DECORR_STRIDE) % n_sims  # 아이템별 고유 회전 → 독립 페어링
+        parts: list[tuple[float, Sequence[float]]] = []
         if it.end_star > it.start_star:
-            any_climb = True
             samples = _item_meso_samples(
                 it.level,
                 it.start_star,
@@ -222,11 +246,21 @@ def meso_luck_percentile(
                 it.discount_stars,
                 n_sims,
             )
-            offset = (idx * _DECORR_STRIDE) % n_sims  # 아이템별 고유 회전 → 독립 페어링
+            parts.append((it.actual_meso, samples))
+        if it.unfinished_meso:
+            ahead = expected_meso(
+                it.level,
+                it.end_star,
+                it.end_star + 1,
+                it.destroy_stars,
+                it.discount_stars,
+            )
+            lead = 0.5 + ahead * (1 - 1 / len(climbs))
+            parts.append((it.unfinished_meso, _unfinished_samples(it, lead, n_sims)))
+        for actual, samples in parts:
+            actual_total += actual
             for k in range(n_sims):
                 totals[k] += samples[(k + offset) % n_sims]
-    if not any_climb:  # 모든 아이템 무진행 → 헛돈만 썼으면 최하위, 아니면 중립
-        return 0.0 if actual_total > 0 else 50.0
 
     greater = sum(1 for t in totals if t > actual_total)
     equal = sum(1 for t in totals if t == actual_total)

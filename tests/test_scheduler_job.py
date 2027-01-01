@@ -1,186 +1,299 @@
-"""run_scheduler_reminder_job 오케스트레이션 + build_homeworks 단위테스트 (작업지시서 #4·#5).
+"""정시 스케줄러 알림 (#183) — 누구에게 무엇을 몇 번 보내는지. 넥슨·디스코드·DB 는 가짜다.
 
-모든 I/O(DB·넥슨·디스코드 DM)를 페이크로 막고 제어흐름만 검증한다. 실제 DM 발송·임베드 시각은
-라이브 1회 확인(작업지시서 테스트 전략).
+실제 Postgres 에서 겹치거나 다시 돈 잡은 `tests/db/test_scheduler_alert.py` 가 본다.
 """
+
+# ruff: noqa: F811  (다른 파일의 픽스처를 쓴다)
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime
 from types import SimpleNamespace
 
-from maple_mate.nexon.errors import ErrorClass, NexonAPIError
-from maple_mate.scheduler import broadcast
+import pytest
+
+from maple_mate.bot import texts
+from maple_mate.nexon.client import KST
+from maple_mate.notification import service as notification
+from maple_mate.scheduler import broadcast, fetch, home
+from maple_mate.scheduler.category_filter import BUCKET_BOSS, BUCKET_GUILD
 from maple_mate.scheduler.service import Subscription
 
+from .test_key_notice import Bot
+from .test_scheduler_fetch import error
+from .test_scheduler_home import (  # noqa: F401
+    ME,
+    REFRESH,
+    RETRY,
+    SETTINGS,
+    WEDNESDAY,
+    _changed,
+    _items,
+    _picture,
+    _state,
+    _states,
+    _words,
+    bot,
+    mine,
+    press,
+)
 
-def _deps(**over):
-    base = dict(
-        session_factory=object(), nexon=SimpleNamespace(), cipher=SimpleNamespace()
+FRIEND = ME + 1
+AS_OF = "-# 2026-12-28 21:00 기준 · NEXON Open API"
+MIDNIGHT = int(datetime(2026, 12, 29, tzinfo=KST).timestamp())
+
+
+def _left(count: int) -> list[str]:
+    """오늘 것이 남은 날의 글. 다음 0시까지 남은 시간은 디스코드가 바꿔 보여 준다."""
+    said = f"오늘 스케줄러가 {count}개 남았어요"
+    return [said, f"-# 일일 초기화 <t:{MIDNIGHT}:R>"]
+
+
+def _said(sent: dict, sent_on: int = 28) -> list[str]:
+    """기준 시각을 뺀 글."""
+    lines = sent["content"].split("\n")
+    if "embed" not in sent:
+        assert lines.pop() == AS_OF.replace("28", str(sent_on))
+    return lines
+
+
+class Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 12, 28, 21, tzinfo=KST)
+
+
+@pytest.fixture
+def job(mine, monkeypatch):
+    """job() 이 21시의 잡을 한 번 돌리고, 그때까지 나간 DM 을 돌려준다. job.due 가 그 시각의 구독자다."""
+
+    async def has_personal_key(session_factory, user_id):
+        return not mine.invalid
+
+    async def forget_alerted(session_factory, now):
+        run.alerted.clear()
+
+    async def subscriptions_at_hour(session_factory, hour):
+        assert hour == 21
+        return [Subscription(user, hour) for user in run.due]
+
+    async def mark_alerted(session_factory, user_id, now):
+        new = user_id not in run.alerted
+        run.alerted.append(user_id)
+        return new and user_id not in run.turned_off
+
+    async def run() -> list[tuple[int, dict]]:
+        await broadcast.run_scheduler_reminder_job(run.bot, run.deps)
+        return run.bot.dms
+
+    async def was_apart(session_factory, user_id):
+        raise AssertionError("도착할 알림에 못 보냈다고 적지 않는다")
+
+    async def written(session_factory, user_id):
+        pass  # 무엇을 적는지는 test_dm_block 이 본다
+
+    for name in ("mark_apart", "clear_apart", "block_dm"):
+        monkeypatch.setattr(notification, name, written)
+    monkeypatch.setattr(notification, "was_apart", was_apart)
+    run.bot, run.due, run.alerted, run.turned_off = Bot(), [ME], [], ()
+    run.deps = SimpleNamespace(
+        session_factory=None,
+        nexon=mine.nexon,
+        cipher=SimpleNamespace(decrypt=lambda encrypted: "개인 키"),
+        config=SimpleNamespace(card_motion=True),
     )
-    base.update(over)
-    return SimpleNamespace(**base)
+    monkeypatch.setattr(broadcast, "datetime", Clock)
+    monkeypatch.setattr(home, "has_personal_key", has_personal_key)
+    for fake in (forget_alerted, subscriptions_at_hour, mark_alerted):
+        monkeypatch.setattr(broadcast.service, fake.__name__, fake)
+    return run
 
 
-# ── build_homeworks: resolve → 복호화 → 캐릭터별 페치 → 파싱 ───────────────────
+# ── 보내는 것 ───────────────────────────────────────────────────────────────
 
 
-async def test_build_homeworks_returns_error_when_resolve_fails(monkeypatch):
-    async def resolve(sf, g, u):
-        return None, [], "개인 키 미등록"
+async def test_one_dm_that_looks_like_the_home(mine, job, press):
+    [(user_id, sent)] = await job()
+    assert user_id == ME
+    assert sent["content"].split("\n") == [*_left(5), AS_OF]
+    assert _picture(sent) == ("scheduler.webp", 1)
+    words = _words(mine)
+    assert {"5개 남음", "주간·월간 9개"} <= set(words)
+    menu, buttons = _items(sent)
+    assert buttons == [REFRESH, SETTINGS]  # 켠 사람이라 `알림 켜기` 는 없다
 
-    monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
-    hws, error = await broadcast.build_homeworks(_deps(), 1, 10)
-    assert hws == [] and error == "개인 키 미등록"
+    opened = _changed(await press())
+    assert _items(opened) == (menu, buttons) and _words(mine) == words
+    assert (opened["content"], opened["embed"]) == (AS_OF, None)
 
 
-async def test_build_homeworks_fetches_each_character(monkeypatch):
-    async def resolve(sf, g, u):
-        return "enc", [("ocid1", "캐릭A"), ("ocid2", "캐릭B")], None
+@pytest.mark.parametrize("count", [1, 25, 30])
+async def test_any_number_of_characters_is_one_dm(mine, job, count):
+    mine.characters = [(f"o{i}", f"이름{i}") for i in range(count)]
+    for ocid, name in mine.characters:
+        mine.nexon.answers[ocid] = _state(name, daily=1)
+    [(_, sent)] = await job()
+    assert _said(sent) == _left(min(count, 25))
 
-    async def scheduler_character_state(api_key, ocid, date_iso=None):
-        assert api_key == "decrypted" and date_iso is None
-        return {"character_name": {"ocid1": "캐릭A", "ocid2": "캐릭B"}[ocid]}
 
-    deps = _deps(
-        nexon=SimpleNamespace(scheduler_character_state=scheduler_character_state),
-        cipher=SimpleNamespace(decrypt=lambda enc: "decrypted"),
+async def test_all_done_is_one_dm(mine, job):
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), _state("끝", done=3))
+    [(_, sent)] = await job()
+    assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
+    assert "다 끝냈어요" in _words(mine)
+    assert _picture(sent) == ("scheduler.webp", 13)
+    assert _items(sent) == (None, [REFRESH, SETTINGS])
+
+
+async def test_only_the_week_left_is_one_dm_too(mine, job):
+    """오늘 것을 끝낸 날에도 보낸다. 오지 않는 날이 생기면 고장과 구별되지 않는다."""
+    left = _state("부캐", weekly=1, boss=2, done=1)
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), left)
+    [(_, sent)] = await job()
+    said = "오늘 스케줄러는 끝냈어요. 주간·월간은 9개 남았어요"
+    assert _said(sent) == [said]
+    assert "오늘은 끝" in _words(mine)
+
+
+async def test_a_wednesday_counts_the_weekly_bosses(mine, job):
+    mine.at = WEDNESDAY
+    [(_, sent)] = await job()
+    assert _said(sent, 30) == _left(11)
+
+
+async def test_the_line_above_goes_away_when_the_message_changes(mine, job, press):
+    """`5개 남았어요` 가 새로 받은 수 위에 남지 않게 한다."""
+    [(_, sent)] = await job()
+    assert _said(sent) == _left(5)
+    assert _changed(await press("mm:sch:refresh"))["content"] == AS_OF
+
+
+async def test_hidden_buckets_are_out_of_the_alert_too(mine, job):
+    mine.nexon.answers["bean"] = _state("핑크빈", daily=2, guild=(0,))
+    mine.nexon.answers["star"] = _state("별사탕", guild=(0, 0))
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_GUILD}))
+    [(_, sent)] = await job()
+    assert _said(sent) == _left(2)
+    assert sent["embed"].description == "길드 숨김"
+
+
+async def test_only_hidden_ones_left_is_done(mine, job):
+    mine.characters = [("bean", "핑크빈")]
+    mine.nexon.answers["bean"] = _state("핑크빈", boss=2, done=1)
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_BOSS}))
+    [(_, sent)] = await job()
+    assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
+
+
+async def test_some_failures_leave_the_rest(mine, job):
+    mine.nexon.answers["star"] = error("OPENAPI00011")
+    [(_, sent)] = await job()
+    assert _said(sent) == _left(3)
+
+
+# ── 보내지 않는 것 ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _state("빈"),
+        _state("길드만", guild=(0,)),
+        error("OPENAPI00003"),
+        error("OPENAPI00004"),
+    ],
+    ids=["등록 없음", "끈 묶음뿐", "00003", "00004"],
+)
+async def test_nothing_to_show_sends_nothing(mine, job, answer):
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), answer)
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_GUILD}))
+    assert await job() == []
+    assert job.alerted == []  # 보내지 않았으니 오늘 다른 시각에 받을 수 있다
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_an_outage_is_told_once_instead(mine, job, known):
+    """오늘 받은 값이 있으면 그 카드, 없으면 오류 (#186). 글은 붙이지 않는다."""
+    if known:
+        await fetch.load(job.deps, ME)
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), error("OPENAPI00011"))
+    [(_, sent)] = await job()
+    assert "content" not in sent and ("file" in sent) is known
+    assert sent["embed"].description == (
+        texts.SCHEDULER_MAINTENANCE if known else texts.SCHEDULER_UNAVAILABLE
     )
-    monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
-    hws, error = await broadcast.build_homeworks(deps, 1, 10)
-    assert error is None
-    assert [hw.character_name for hw in hws] == ["캐릭A", "캐릭B"]  # 캐릭터 전부
+    assert _items(sent) == (None, [RETRY, SETTINGS])
+    assert job.alerted == [ME]
 
 
-async def test_build_homeworks_skips_4xx_character(monkeypatch):
-    async def resolve(sf, g, u):
-        return "enc", [("bad", "저활동"), ("ok", "정상")], None
-
-    async def scheduler_character_state(api_key, ocid, date_iso=None):
-        if ocid == "bad":
-            raise NexonAPIError(
-                "OPENAPI00003",
-                "invalid id",
-                http_status=400,
-                error_class=ErrorClass.INVALID_ID,
-            )
-        return {"character_name": "정상"}
-
-    deps = _deps(
-        nexon=SimpleNamespace(scheduler_character_state=scheduler_character_state),
-        cipher=SimpleNamespace(decrypt=lambda enc: "k"),
-    )
-    monkeypatch.setattr(broadcast.service, "resolve_self_characters", resolve)
-    hws, error = await broadcast.build_homeworks(deps, 1, 10)
-    assert error is None  # 캐릭터별 4xx 는 raise/error 아님(조용히 스킵)
-    assert [hw.character_name for hw in hws] == ["정상"]  # bad 캐릭터만 빠짐
+async def test_without_characters_sends_nothing(mine, job):
+    mine.characters = []
+    assert await job() == [] and mine.nexon.calls == []
 
 
-# ── run_scheduler_reminder_job: 시각 구독 → 구독별 캐릭터당 DM ─────────────────
+async def test_a_key_that_dies_on_the_way_sends_nothing(mine, job):
+    mine.nexon.answers["star"] = error("OPENAPI00005")
+    assert await job() == []
 
 
-async def test_job_skips_when_no_subscriptions(monkeypatch):
-    calls: list[str] = []
-
-    async def subscriptions_at_hour(sf, hour):
-        calls.append("subs")
-        return []
-
-    async def build_homeworks(deps, g, u):
-        calls.append("build")
-        return [], None
-
-    monkeypatch.setattr(
-        broadcast.service, "subscriptions_at_hour", subscriptions_at_hour
-    )
-    monkeypatch.setattr(broadcast, "build_homeworks", build_homeworks)
-    await broadcast.run_scheduler_reminder_job(bot=object(), deps=_deps())
-    assert calls == ["subs"]  # 구독 0 → 넥슨/발송 없음
+async def test_nobody_at_this_hour_asks_nexon_nothing(mine, job):
+    job.due = []
+    assert await job() == [] and mine.nexon.calls == []
 
 
-async def _card_payload(hw, now, excluded):
-    return "content", b"png"  # build_card_payload 스텁(렌더 우회)
+async def test_turned_off_while_waiting_sends_nothing(mine, job):
+    job.due, job.turned_off = [ME, FRIEND], (ME,)
+    assert [user for user, _ in await job()] == [FRIEND]
 
 
-async def test_job_dms_each_character(monkeypatch):
-    subs = [Subscription(1, 10, 21)]
-    dmed: list[int] = []
-
-    async def subscriptions_at_hour(sf, hour):
-        return subs
-
-    async def build_homeworks(deps, g, u):
-        return [SimpleNamespace(is_empty=False) for _ in range(3)], None  # 캐릭터 3개
-
-    async def send_dm(bot, user_id, content, file):
-        dmed.append(user_id)
-        return True
-
-    monkeypatch.setattr(
-        broadcast.service, "subscriptions_at_hour", subscriptions_at_hour
-    )
-    monkeypatch.setattr(broadcast, "build_homeworks", build_homeworks)
-    monkeypatch.setattr(broadcast, "build_card_payload", _card_payload)
-    monkeypatch.setattr(
-        broadcast.service, "is_empty_filtered", lambda hw, excluded: hw.is_empty
-    )
-    monkeypatch.setattr(broadcast, "send_dm", send_dm)
-    await broadcast.run_scheduler_reminder_job(bot=object(), deps=_deps())
-    assert dmed == [10, 10, 10]  # 캐릭터 3개 → 본인 DM 3개(캐릭터당 메시지 1개)
+# ── 한 번만, 한 사람씩 ──────────────────────────────────────────────────────
 
 
-async def test_job_skips_empty_characters(monkeypatch):
-    subs = [Subscription(1, 10, 21)]
-    sent: list = []
-
-    async def subscriptions_at_hour(sf, hour):
-        return subs
-
-    async def build_homeworks(deps, g, u):
-        return [
-            SimpleNamespace(is_empty=False),
-            SimpleNamespace(is_empty=True),  # 빈 캐릭터 → 스킵
-            SimpleNamespace(is_empty=False),
-        ], None
-
-    async def send_dm(bot, user_id, content, file):
-        sent.append(content)
-        return True
-
-    monkeypatch.setattr(
-        broadcast.service, "subscriptions_at_hour", subscriptions_at_hour
-    )
-    monkeypatch.setattr(broadcast, "build_homeworks", build_homeworks)
-    monkeypatch.setattr(broadcast, "build_card_payload", _card_payload)
-    monkeypatch.setattr(
-        broadcast.service, "is_empty_filtered", lambda hw, excluded: hw.is_empty
-    )
-    monkeypatch.setattr(broadcast, "send_dm", send_dm)
-    await broadcast.run_scheduler_reminder_job(bot=object(), deps=_deps())
-    assert len(sent) == 2  # 빈 캐릭터 1개 스킵(빈 DM 금지)
+async def test_everyone_gets_one(mine, job):
+    job.due = [ME, FRIEND]
+    assert [user for user, _ in await job()] == [ME, FRIEND]
 
 
-async def test_job_continues_when_dm_blocked(monkeypatch):
-    subs = [Subscription(1, 10, 21), Subscription(1, 11, 21)]
-    attempted: list[int] = []
+async def test_a_blocked_dm_is_tried_once_and_the_next_goes_on(mine, job):
+    job.due, job.bot = [ME, FRIEND], Bot(ME)
+    assert [user for user, _ in await job()] == [FRIEND]
+    assert job.alerted == [ME, FRIEND]  # 막힌 사람도 오늘은 다시 두드리지 않는다
 
-    async def subscriptions_at_hour(sf, hour):
-        return subs
 
-    async def build_homeworks(deps, g, u):
-        return [SimpleNamespace(is_empty=False)], None
+async def test_the_alert_never_says_it_could_not_come(mine, job):
+    """앞의 알림은 못 갔고 이번 것은 간다. 표시는 보낸 뒤에 지운다 (#283)."""
+    mine.apart, mine.guilds = True, []
+    job.bot.guilds = []
+    [(_, sent)] = await job()
+    assert "embed" not in sent and _items(sent)[1] == [REFRESH, SETTINGS]
 
-    async def send_dm(bot, user_id, content, file):
-        attempted.append(user_id)
-        return user_id != 10  # 10 은 DM 차단(False) — raise 하지 않고 스킵
 
-    monkeypatch.setattr(
-        broadcast.service, "subscriptions_at_hour", subscriptions_at_hour
-    )
-    monkeypatch.setattr(broadcast, "build_homeworks", build_homeworks)
-    monkeypatch.setattr(broadcast, "build_card_payload", _card_payload)
-    monkeypatch.setattr(
-        broadcast.service, "is_empty_filtered", lambda hw, excluded: hw.is_empty
-    )
-    monkeypatch.setattr(broadcast, "send_dm", send_dm)
-    await broadcast.run_scheduler_reminder_job(bot=object(), deps=_deps())
-    assert attempted == [10, 11]  # 차단된 10 이후에도 11 시도(전체 계속)
+async def test_trouble_with_one_does_not_stop_the_next(mine, job, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    job.due, drawn = [ME, FRIEND], home.home
+
+    async def broken(deps, user_id, **kwargs):
+        if user_id == ME:
+            raise RuntimeError("개인 키")
+        return await drawn(deps, user_id, **kwargs)
+
+    monkeypatch.setattr(broadcast.home, "home", broken)
+    assert [user for user, _ in await job()] == [FRIEND]
+    assert "RuntimeError" in caplog.text and "개인 키" not in caplog.text
+
+
+async def test_the_values_are_fresh_and_then_reused(mine, job, press):
+    await press()
+    assert _states(mine) == 3
+    await job()
+    assert _states(mine) == 6  # 방금 받은 값이 있어도 정각에 다시 받는다
+    _changed(await press("mm:sch:char", value="bean"))
+    assert _states(mine) == 6
+
+
+async def test_homework_is_not_said(mine, job):
+    [(_, sent)] = await job()
+    said = [sent["content"], *_words(mine)]
+    said += [str(item.to_component_dict()) for item in sent["view"].children]
+    assert not any("숙제" in text for text in said)

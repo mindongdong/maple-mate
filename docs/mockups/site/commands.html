@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>명령과 버튼 · 메이트</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+<link rel="stylesheet" href="site.css">
+<script>
+  document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
+</script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 바로가기</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="logo" href="index.html"><img src="../../../site/public/mascot.png" alt="" width="30" height="30">메이트</a>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="nav" onclick="this.setAttribute('aria-expanded', document.getElementById('nav').classList.toggle('open'))">메뉴</button>
+    <nav class="nav" id="nav" aria-label="쪽">
+      <a href="getting-started.html">시작하기</a>
+      <a href="commands.html" class="now" aria-current="page">명령과 버튼</a>
+      <a href="privacy.html">개인정보·보안</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap doc">
+  <div class="body">
+    <div class="part">
+      <h1>명령과 버튼</h1>
+      <p class="lead">외울 명령은 둘이에요. 나머지는 버튼으로 이어져요.</p>
+
+    </div>
+    <section class="part" id="server">
+      <h2>서버에서</h2>
+<p><code class="cmd">/비교</code> <small>채널에 올라와요</small></p>
+<p>친구들의 순위를 카드로 보여 줘요. 버튼을 누르면 그 카드가 바뀌어요.</p>
+<table>
+<thead><tr><th scope="col">버튼</th><th scope="col">보여 주는 것</th></tr></thead>
+<tbody>
+<tr><td><code>전투력</code></td><td>1·2·3위 시상대와 내 자리</td></tr>
+<tr><td><code>레벨</code></td><td>나와 바로 위아래 친구의 격차</td></tr>
+<tr><td><code>강화 운</code></td><td>최근 7일의 스타포스 운. 재미로 봐요</td></tr>
+<tr><td><code>아이템</code></td><td>무기, 보조무기, 엠블렘. 다른 부위도 골라요</td></tr>
+<tr><td><code>전체 순위</code></td><td>모두의 순위 <small>10명부터</small></td></tr>
+<tr><td><code>챌린저스</code></td><td>챌린저스끼리의 순위 <small>참여한 친구가 있을 때</small></td></tr>
+</tbody>
+</table>
+<p class="tip">친구가 연 카드의 버튼을 누르면 결과가 나에게만 보여요.</p>
+    </section>
+    <section class="part" id="dm">
+      <h2>봇 DM에서</h2>
+<p><code class="cmd">/스케줄러</code> <small>나만 봐요</small></p>
+<p>모든 캐릭터의 남은 일일·주간·보스·길드를 한 장으로 보여 줘요. 캐릭터를 고르면 무엇이 남았는지 자세히 나와요.</p>
+    </section>
+    <section class="part" id="menu">
+      <h2>우클릭 메뉴</h2>
+<table>
+<thead><tr><th scope="col">메뉴</th><th scope="col">하는 일</th></tr></thead>
+<tbody>
+<tr><td><code>나와 비교</code></td><td>나와 그 친구 둘만 비교해요</td></tr>
+<tr><td><code>메이트 설정</code></td><td>내 설정을 열어요. 누구를 눌러도 내 것이 열려요</td></tr>
+</tbody>
+</table>
+<p>친구 이름을 우클릭하고 앱을 고르면 나와요. 휴대폰에서는 이름을 눌러 프로필을 열어요.</p>
+    </section>
+    <section class="part" id="moved">
+      <h2>예전 명령</h2>
+<table class="wide">
+<thead><tr><th scope="col">예전</th><th scope="col">지금</th></tr></thead>
+<tbody>
+<tr><td>/스펙, 우클릭 스펙 보기</td><td><code class="cmd">/비교</code>의 <code>전투력</code></td></tr>
+<tr><td>/경험치</td><td><code class="cmd">/비교</code>의 <code>레벨</code></td></tr>
+<tr><td>/스타포스, /잠재</td><td><code class="cmd">/비교</code>의 <code>강화 운</code></td></tr>
+<tr><td>/아이템, 우클릭 아이템 보기</td><td><code class="cmd">/비교</code>의 <code>아이템</code></td></tr>
+<tr><td>/캐릭터등록, /키등록</td><td><code>시작하기</code> 버튼</td></tr>
+<tr><td>/내캐릭터, /캐릭터목록, /대표지정</td><td>내 설정의 캐릭터</td></tr>
+<tr><td>/공지알림, /썬데이알림, /스케줄러알림</td><td>내 설정의 알림</td></tr>
+<tr><td>/소식알림, /소식설정</td><td>내 설정의 참여와 서버 설정</td></tr>
+<tr><td>/경험치알림</td><td>하루 한 번 올라오는 소식</td></tr>
+<tr><td>/패널, /가이드</td><td>초대할 때 올라오는 환영 메시지</td></tr>
+<tr><td>/유니온</td><td>없어졌어요. 유니온 업적은 소식에 나와요</td></tr>
+</tbody>
+</table>
+<p><code class="cmd">/스케줄러</code>는 이제 봇 DM에서만 열려요.</p>
+    </section>
+  </div>
+  <nav class="toc" aria-label="이 페이지">
+    <b>이 페이지</b>
+    <a href="#server">서버에서</a>
+    <a href="#dm">봇 DM에서</a>
+    <a href="#menu">우클릭 메뉴</a>
+    <a href="#moved">예전 명령</a>
+  </nav>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>메이플스토리 및 관련 자산의 저작권은 넥슨에 있습니다. 데이터는 넥슨 오픈 API를 통해 제공됩니다.</p>
+    <button class="theme" type="button" onclick="document.documentElement.classList.toggle('dark')">밝기 바꾸기</button>
+  </div>
+</footer>
+</body>
+</html>

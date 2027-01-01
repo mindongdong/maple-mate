@@ -7,16 +7,20 @@ expected_meso(level, 0, N) 는 기댓값 이미지 "누적기댓값"(정가 plai
 
 from __future__ import annotations
 
+import random
+import time
+
 import pytest
 
 from maple_mate.history.expected_cost import (
     ClimbItem,
-    actual_meso,
     actual_paid_meso,
     expected_meso,
     meso_luck_percentile,
     net_meso,
 )
+from maple_mate.history.service import StarforceAttempt, aggregate_starforce
+from maple_mate.history.starforce_data import DESTROY_STAR, STARFORCE_PROB, cost
 
 # 기댓값/200레벨_기댓값.png "누적기댓값" (reach N → 메소). 16~20성 = 파괴 구간.
 _CUM_200 = {
@@ -69,12 +73,6 @@ def test_expected_meso_interval_uses_absorbing_start() -> None:
     # 구간 시작이 0 이 아니어도 흡수 비용으로 계산된다(파괴는 12로 되돌림).
     v = expected_meso(200, 15, 18)
     assert v > 0
-
-
-def test_actual_meso_sums_per_attempt_cost() -> None:
-    # cost(200,0)+cost(200,1) = 223_200 + 445_400.
-    assert actual_meso(200, [0, 1]) == 223_200 + 445_400
-    assert actual_meso(200, []) == 0
 
 
 def test_net_meso_rounds_difference() -> None:
@@ -131,13 +129,94 @@ def test_meso_luck_same_bucket_items_are_decorrelated() -> None:
     assert five > one + 5  # 압축이 풀려 유의하게 더 높은 행운 백분위
 
 
-def test_meso_luck_null_climb_with_spend_is_worst() -> None:
-    # 시작★=최종★(별 못 올림)인데 메소를 썼으면 최하위(0.0).
-    assert meso_luck_percentile([(200, 17, 17, 5_000_000)]) == 0.0
+def test_finished_climbs_keep_their_values() -> None:
+    """끝내지 못한 구간이 없으면 #278 전과 같은 값이다."""
+    destroy, every = frozenset(range(15, 22)), frozenset(range(30))
+    once = float(cost(200, 17))
+    for items, score in (
+        ([(200, 17, 18, once)], 92.46),
+        ([(200, 17, 18, once * 10)], 36.2),
+        ([(200, 15, 19, 2e9, destroy, every), (160, 12, 17, 4e8)], 71.14),
+        ([(200, 21, 22, 3e9), (200, 21, 22, 1e9)], 74.52),
+    ):
+        assert meso_luck_percentile(items) == pytest.approx(score)
 
 
-def test_meso_luck_null_climb_no_spend_is_neutral() -> None:
-    assert meso_luck_percentile([(200, 17, 17, 0)]) == 50.0
+# ── 끝내지 못한 구간 (#278) ─────────────────────────────────────────────────
+
+
+def _unfinished(star: int, tries: int) -> ClimbItem:
+    """star 에서 tries 번 눌러 별이 그대로인 장비."""
+    paid = float(cost(200, star) * tries)
+    return ClimbItem(200, star, star, 0, unfinished_meso=paid)
+
+
+@pytest.mark.parametrize("star", [10, 17, 22])
+def test_one_failure_is_half_of_the_chance_to_fail(star: int) -> None:
+    fail = 1 - STARFORCE_PROB[star][0]
+    score = meso_luck_percentile([_unfinished(star, 1)])
+    assert score == pytest.approx(50 * fail, abs=2)
+
+
+def test_more_failures_are_worse_but_never_the_worst() -> None:
+    scores = [meso_luck_percentile([_unfinished(17, n)]) for n in (1, 3, 10, 20)]
+    assert scores == sorted(scores, reverse=True) and scores[-1] > 1
+
+
+def test_a_discount_does_not_change_the_luck_of_failures() -> None:
+    """할인한 금액에 소수가 남아도 같은 횟수만큼 쓴 것으로 센다."""
+    every = frozenset(range(30))
+    for level in range(100, 251, 10):
+        paid = [actual_paid_meso(level, [(17, off)] * 3) for off in (False, True)]
+        full = ClimbItem(level, 17, 17, 0, unfinished_meso=paid[0])
+        cheap = ClimbItem(level, 17, 17, 0, frozenset(), every, paid[1])
+        assert meso_luck_percentile([cheap]) == meso_luck_percentile([full])
+
+
+def _average_luck(*gear: tuple[int, int], people: int) -> float:
+    """gear = (시작 별, 시도 수)대로 누른 people 명의 평균 백분위. 씨앗은 고정이다."""
+    rng = random.Random(278)
+    scores = []
+    for _ in range(people):
+        attempts = []
+        for item, (star, tries) in enumerate(gear):
+            for second in range(tries):
+                up, stay, _ = STARFORCE_PROB[star]
+                roll = rng.random()
+                after = star if roll < up + stay else DESTROY_STAR
+                after = star + 1 if roll < up else after
+                when = f"2026-05-01T10:00:{second:02d}+09:00"
+                attempts.append(StarforceAttempt(f"{item}", star, after, "", when))
+                star = after
+        score = aggregate_starforce(attempts, lambda item: 200).luck_score
+        assert score
+        scores.append(score)
+    return sum(scores) / people
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("gear", [(17, 1), (17, 5), (17, 30), (22, 5), (22, 30)])
+def test_people_in_the_same_condition_average_fifty(gear: tuple[int, int]) -> None:
+    """백분위가 맞으면 같은 별에서 같은 횟수를 누른 사람들의 평균은 50이다."""
+    assert 45 < _average_luck(gear, people=300) < 55
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "gear",
+    [[(17, 1)] * 10, [(17, 10)] * 3, [(15, 20), (17, 20), (21, 20)], [(22, 10)] * 5],
+)
+def test_many_items_do_not_make_everyone_lucky(gear: list[tuple[int, int]]) -> None:
+    """장비가 여럿이면 올린 장비가 크게 앞서는 만큼 못 올린 장비도 뒤진 것으로 센다."""
+    assert 40 < _average_luck(*gear, people=150) < 60
+
+
+def test_a_long_streak_is_quick_even_the_first_time() -> None:
+    """25성에서 300번 실패. 다른 작업과 CPU를 나눠 써도 흔들리지 않게 쓴 CPU 시간을 잰다."""
+    started = time.thread_time()
+    score = meso_luck_percentile([_unfinished(25, 300)])
+    assert time.thread_time() - started < 1
+    assert score is not None and 0 < score < 50
 
 
 # ── 이벤트 보정 (ADR-0016) ─────────────────────────────────────────────────
@@ -198,6 +277,6 @@ def test_actual_paid_meso_applies_discount_per_attempt() -> None:
     # 실지불 = 시도별 실제 할인 플래그. 할인 시도는 0.7배, 정가 시도는 그대로.
     cost_11, cost_12 = 20_891_500, 38_048_200  # cost(200,11)·cost(200,12)
     full = actual_paid_meso(200, [(11, False), (12, False)])
-    assert full == float(actual_meso(200, [11, 12]))
+    assert full == float(cost_11 + cost_12)
     half_disc = actual_paid_meso(200, [(11, True), (12, False)])
     assert half_disc == pytest.approx(cost_11 * 0.7 + cost_12)

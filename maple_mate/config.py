@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # 비어 있으면 안 되는 문자열 키
 _REQUIRED_STR_KEYS = (
@@ -26,6 +26,14 @@ _OPTIONAL_INT_KEYS = ("DEV_GUILD_ID",)
 # 앱 키 넥슨 호출 간격(초). 개발단계 기본 0.25(4/s), 서비스단계 등록 후 0.02 로 하향(ADR-0004).
 _NEXON_THROTTLE_KEY = "NEXON_THROTTLE"
 DEFAULT_NEXON_THROTTLE = 0.25
+# `/비교` 의 값 미리 받기. 하루 1,000회인 개발 단계 앱 키에서는 0 으로 끈다(#142).
+_COMPARE_WARM_KEY = "COMPARE_WARM"
+# 한 번 움직이고 멈추는 카드. 0 이면 마지막 장만 보낸다(#295).
+_CARD_MOTION_KEY = "CARD_MOTION"
+# 메이플 업적 소식. 0 이면 조회, 저장, 소식, 동의 화면의 업적이 모두 없다(#309).
+_GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
+# 기존 서버에 한 번 올리는 개편 안내. 소유자가 글을 본 뒤 1 로 켠다(#275).
+_RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
 
 
 class ConfigError(RuntimeError):
@@ -46,14 +54,19 @@ class ConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class Config:
-    discord_bot_token: str
-    nexon_app_key: str
-    fernet_master_key: str
-    operator_token: str
-    database_url: str
+    # 비밀은 repr 에서 뺀다 — 객체가 로그나 오류에 찍혀도 값이 나오지 않는다.
+    discord_bot_token: str = field(repr=False)
+    nexon_app_key: str = field(repr=False)
+    fernet_master_key: str = field(repr=False)
+    operator_token: str = field(repr=False)
+    database_url: str = field(repr=False)
     admin_channel_id: int
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
+    compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
+    card_motion: bool  # 카드를 움직이는지. 끄면 모두 멈춘 그림이다. 기본은 켬
+    game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
+    renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -101,6 +114,19 @@ class Config:
             except ValueError:
                 invalid.append(_NEXON_THROTTLE_KEY)
 
+        # 선택 스위치: 비어 있으면 기본값. 0 과 1 만 받는다.
+        switches: dict[str, bool] = {}
+        for key, default in (
+            (_COMPARE_WARM_KEY, "1"),
+            (_CARD_MOTION_KEY, "1"),
+            (_GAME_ACHIEVEMENTS_KEY, "1"),
+            (_RENEWAL_NOTICE_KEY, "0"),
+        ):
+            raw = (env.get(key) or "").strip() or default
+            if raw not in ("0", "1"):
+                invalid.append(key)
+            switches[key] = raw == "1"
+
         if missing or invalid:
             raise ConfigError(missing, invalid)
 
@@ -113,6 +139,10 @@ class Config:
             admin_channel_id=ints["ADMIN_CHANNEL_ID"],
             dev_guild_id=opt_ints["DEV_GUILD_ID"],
             nexon_throttle=nexon_throttle,
+            compare_warm=switches[_COMPARE_WARM_KEY],
+            card_motion=switches[_CARD_MOTION_KEY],
+            game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
+            renewal_notice=switches[_RENEWAL_NOTICE_KEY],
         )
 
 

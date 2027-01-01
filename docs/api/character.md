@@ -111,6 +111,13 @@
 
 인증된 계정의 업적 달성 정보를 반환한다.
 
+**실제로 확인한 것 (2026-12-30)**
+
+- 키 주인의 계정이 **지금까지 이룬 업적 전체**가 온다. 다른 사람의 것은 부를 수 없고, 어느 캐릭터가 이뤘는지도 없다.
+- 업적마다 이름과 설명뿐이다. **달성 시각, 등급, 점수, 달성률, 식별자가 없다.** 새 달성은 앞뒤 목록을 견줘 찾는다(`maple_mate/news/game_achievements.py`).
+- 확인할 때마다 전부 받는다. 참여자마다 하루 68회다([ADR-0031](../adr/0031-server-news.md) 결정 17). 응답의 크기와 걸린 시간은 아직 재지 않았다. `scripts/check_game_achievements.py`가 끝 줄에 찍는다.
+- 같은 이름을 쓰는 업적이 여러 개 있어 이름만으로 가려지지 않는 것이 있다.
+
 **요청 파라미터**
 
 없음 (인증 헤더 필수)
@@ -440,7 +447,7 @@
 |---|---|---|
 | `date` | datetime \| null | 조회 기준일 (KST) |
 | `character_gender` | string | 캐릭터 성별 |
-| `character_class` | string | 직업 |
+| `character_class` | string | 직업. 전직을 마친 직업은 48개다(예: `캐논마스터`, `듀얼블레이더`). 전직 전 캐릭터는 `시티즌` 등으로 온다 |
 | `preset_no` | integer \| null | 현재 활성 프리셋 번호 |
 | `item_equipment` | array | 현재 착용 장비 목록 |
 | `item_equipment_preset_1` | array | 프리셋 1 장비 목록 |
@@ -456,7 +463,7 @@
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `item_equipment_part` | string | 장비 파츠 명 |
-| `item_equipment_slot` | string | 장비 슬롯 위치 |
+| `item_equipment_slot` | string | 장비 슬롯 위치. 제로는 `보조무기`에 대검과 아스트라 아워글라스가 함께 올 수 있다. `item_equipment_part`로 나눈다. 제로의 이 칸은 게임의 전투력에 들어가지 않는다(실측, [ADR-0032](../adr/0032-best-preset-combat-power.md)) |
 | `item_name` | string | 장비 명 |
 | `item_icon` | string | 장비 아이콘 이미지 URL |
 | `item_description` | string \| null | 장비 설명 |
@@ -465,18 +472,18 @@
 | `item_shape_icon` | string | 외형 장비 아이콘 URL |
 | `item_total_option` | object | 장비 최종 옵션 |
 | `item_base_option` | object | 장비 기본 옵션 |
-| `item_exceptional_option` | object | 익셉셔널 강화 옵션 |
+| `item_exceptional_option` | object | 익셉셔널 강화 옵션. `item_total_option`에 들어 있지 않다 |
 | `item_add_option` | object | 추가 옵션 |
 | `item_etc_option` | object | 기타 옵션 |
 | `item_starforce_option` | object | 스타포스 옵션 |
 | `starforce` | string | 스타포스 강화 단계 |
 | `starforce_scroll_flag` | string | 놀라운 장비 강화 주문서 사용 여부 |
-| `potential_option_flag` | string \| null | 잠재능력 설정 여부 |
+| `potential_option_flag` | string \| null | 잠재능력 봉인 여부. 보통 `"false"` |
 | `potential_option_grade` | string \| null | 잠재능력 등급 |
 | `potential_option_1` | string \| null | 잠재능력 첫 번째 옵션 |
 | `potential_option_2` | string \| null | 잠재능력 두 번째 옵션 |
-| `potential_option_3` | string \| null | 잠재능력 세 번째 옵션 |
-| `additional_potential_option_flag` | string \| null | 에디셔널 잠재능력 설정 여부 |
+| `potential_option_3` | string \| null | 잠재능력 세 번째 옵션. 도전자의 장비는 `null`일 수 있다 |
+| `additional_potential_option_flag` | string \| null | 에디셔널 잠재능력 봉인 여부. 보통 `"false"` |
 | `additional_potential_option_grade` | string \| null | 에디셔널 잠재능력 등급 |
 | `additional_potential_option_1` | string \| null | 에디셔널 잠재능력 첫 번째 옵션 |
 | `additional_potential_option_2` | string \| null | 에디셔널 잠재능력 두 번째 옵션 |
@@ -490,9 +497,8 @@
 | `scroll_upgradeable_count` | string | 업그레이드 가능한 횟수 |
 | `soul_name` | string \| null | 소울 명 |
 | `soul_option` | string \| null | 소울 옵션 |
-| `special_ring_level` | integer | 특수 반지 레벨 |
-| `date_expire` | datetime \| null | 유효 기간 만료일 |
-| `is_expired` | boolean \| null | 만료 여부 |
+| `special_ring_level` | integer | 특수 반지 레벨. 반지가 아닌 `극한의 포스실드`에도 11이 온다 |
+| `date_expire` | datetime \| null | 유효 기간 만료일. 끝났으면 `"expired"` |
 | `cuttable_count` | integer | 가위 사용 가능 횟수 (255 = 무제한) |
 | `freestyle_flag` | string \| null | 자유 장착 여부 (`"1"` = 자유) |
 
@@ -617,16 +623,16 @@
       },
       "starforce": "22",
       "starforce_scroll_flag": "사용",
-      "potential_option_flag": "해제",
+      "potential_option_flag": "false",
       "potential_option_grade": "레전드리",
-      "potential_option_1": "INT : +12%",
-      "potential_option_2": "INT : +9%",
-      "potential_option_3": "마력 : +9",
-      "additional_potential_option_flag": "해제",
+      "potential_option_1": "INT +12%",
+      "potential_option_2": "INT +9%",
+      "potential_option_3": "마력 +9",
+      "additional_potential_option_flag": "false",
       "additional_potential_option_grade": "에픽",
-      "additional_potential_option_1": "INT : +6%",
-      "additional_potential_option_2": "INT : +6%",
-      "additional_potential_option_3": "마력 : +6",
+      "additional_potential_option_1": "INT +6%",
+      "additional_potential_option_2": "INT +6%",
+      "additional_potential_option_3": "마력 +6",
       "equipment_level_increase": 0,
       "growth_exp": 0,
       "growth_level": 0,
@@ -638,7 +644,6 @@
       "soul_option": "마력 +20",
       "special_ring_level": 0,
       "date_expire": null,
-      "is_expired": false,
       "cuttable_count": 255,
       "freestyle_flag": null
     }
@@ -652,7 +657,9 @@
 
 **봇 활용:** `/아이템` — 슬롯별 장비 표시, 잠재능력, 에디셔널 잠재능력, 스타포스, 옵션 수치 전체 활용.
 
-> ⚠️ **실호출로 확정(2026-06-04) — "0성 vs 스타포스 불가 부위" 구분 신호 없음:** 25개 부위 실측 결과 `starforce` 값이 **`"0"`인 경우가 ① 실제 0성 강화 장비와 ② 스타포스 불가 부위(훈장/뱃지/포켓 아이템/엠블렘/특수 반지 등)에 공통**으로 나타난다. 두 경우를 구분하는 전용 불리언 필드는 **응답에 존재하지 않는다.** → 봇은 `item_equipment_part`(부위명) 기반 **정적 "스타포스 가능 부위" 표**로 보정해야 한다(설계의 동적+정적 하이브리드 정당화). 참고: 잠재능력 미설정/불가 부위는 `potential_option_grade`/`potential_option_flag`가 `null`.
+> ⚠️ **실호출로 확정(2026-12-30, 48개 직업 632명) — 옵션 읽기:** 잠재 문장에는 콜론이 없다. 합에 쓰는 문장은 `STR +12%`, `공격력 +12`, `보스 몬스터 데미지 +40%`, `크리티컬 데미지 +8%`, `몬스터 방어율 무시 +40%`, `스킬 재사용 대기시간 -2초`, `캐릭터 기준 9레벨 당 STR +2`, `메소 획득량 +20%`, `아이템 드롭률 +20%`다. `item_total_option` = 기본 + 추옵 + 작(`item_etc_option`) + 스타포스라 추옵과 작을 따로 읽어도 된다. 놀장(`starforce_scroll_flag`가 `사용`)은 별의 수치가 `item_etc_option`에 섞여 온다. 요약하는 규칙은 `character/item_summary.py`에 있다.
+
+> ⚠️ **실호출로 확정(2026-06-04) — "0성 vs 스타포스 불가 부위" 구분 신호 없음:** 25개 부위 실측 결과 `starforce` 값이 **`"0"`인 경우가 ① 실제 0성 강화 장비와 ② 스타포스 불가 부위(훈장/뱃지/포켓 아이템/엠블렘/특수 반지 등. 기계 심장은 스타포스가 된다)에 공통**으로 나타난다. 두 경우를 구분하는 전용 불리언 필드는 **응답에 존재하지 않는다.** → 봇은 `item_equipment_part`(부위명) 기반 **정적 "스타포스 가능 부위" 표**로 보정해야 한다(설계의 동적+정적 하이브리드 정당화). 참고: 잠재능력 미설정/불가 부위는 `potential_option_grade`/`potential_option_flag`가 `null`.
 
 ---
 

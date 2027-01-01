@@ -1,6 +1,6 @@
 [project]
 name = "maple-mate"
-version = "0.1.0"
+version = "0.2.0"
 description = "친구 그룹용 메이플스토리 디스코드 봇 (discord.py + FastAPI 단일 프로세스)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -43,6 +43,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 markers = [
     "live: 실제 넥슨 API를 호출하는 테스트 (기본 비활성, `-m live`로 실행)",
+    "db: 실제 Postgres가 필요한 테스트 (기본 비활성, `TEST_DATABASE_URL`을 주고 `-m db`로 실행)",
     "slow: 부하 시뮬 등 수초 단위 테스트 (CI 포함, `-m 'not slow'`로 제외 가능)",
 ]
-addopts = "-m 'not live'"
+addopts = "-m 'not live and not db'"

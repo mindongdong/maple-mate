@@ -2,9 +2,15 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, renewal, "epic/*"]
   push:
-    branches: [main]
+    branches: [main, renewal, "epic/*"]
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.32"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -14,9 +20,12 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run ruff check .
@@ -25,21 +34,24 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
-      # 표 이미지 렌더링 테스트용 한글 폰트 (table_image._FONT_CANDIDATES 리눅스 경로)
+      # 표 이미지 렌더링 테스트용 한글 폰트 (canvas._FONT_CANDIDATES 리눅스 경로)
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
       - run: uv sync --frozen
-      # live 마커는 pyproject addopts(-m 'not live')로 기본 제외 — 오프라인 실행
+      # live·db 마커는 pyproject addopts로 기본 제외 — 오프라인 실행
       - run: uv run pytest
 
   migrations:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18  # 운영 DB와 같은 버전
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -53,10 +65,87 @@ jobs:
       # raw postgresql:// 로 주입 — env.py 의 normalize_db_url(asyncpg 정규화)을 실연결로 검증
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
+      # QA 순회가 카드에 그린 이름을 읽는다. 한글 글꼴이 없으면 이름이 잘린다 (#151)
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
       - run: uv sync --frozen
       - run: uv run alembic upgrade head
       - run: uv run alembic check
+      # 백업 이미지로 가짜 저장소에 올렸다가 새 DB에 복구해 본다
+      - run: bash ops/backup/ci_test.sh
+        env:
+          S3_IMAGE: motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+      # 저장소 비밀 없이 빌드하고, 올리지 않는다
+      - run: docker build -t maple-mate .
+      - name: 이미지가 root가 아닌 사용자로 뜬다
+        run: |
+          run() { docker run --rm --network host -e DATABASE_URL maple-mate "$@"; }
+          uid=$(run id -u)
+          [ "$uid" != 0 ] || { echo "::error::root로 돈다"; exit 1; }
+          run uv run --no-sync python -c "from maple_mate.bot.canvas import _load_font as f; assert [f(20, w).getname()[0] for w in ('Bold', 'Hanja')] == ['Pretendard', 'NanumGothic']"
+          # 운영 명령을 그대로 실행한다. 마이그레이션을 지나 설정 확인에서 멈춰야 맞다
+          out=$(run 2>&1) || true
+          echo "$out"
+          grep -q "기동 거부" <<< "$out"
+      - run: TEST_DATABASE_URL="$DATABASE_URL" uv run pytest -m db
+
+  secrets:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # 규칙이 망가지면 아무것도 못 찾고 초록이 된다. 방금 만든 가짜 키를 잡는지 먼저 본다
+      - name: 가짜 키로 규칙 확인
+        run: |
+          fake=$(mktemp -d)
+          echo "live_$(openssl rand -hex 48)" > "$fake/nexon-api-key"
+          openssl rand -base64 32 | tr '+/' '-_' > "$fake/fernet-key"
+          for rule in nexon-api-key fernet-key; do
+            code=0
+            docker run --rm -v "$PWD:/repo:ro" -v "$fake:/fake:ro" "$IMAGE" \
+              dir "/fake/$rule" --config /repo/.github/gitleaks.toml \
+              --enable-rule "$rule" --redact --exit-code 9 || code=$?
+            # 9는 찾았다는 뜻이다. 0은 못 찾은 것, 나머지는 실행 오류다
+            [ "$code" = 9 ] || { echo "::error::$rule: $code"; exit 1; }
+          done
+      - name: 이 브랜치의 기록 전체
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
+          git /repo --log-opts=HEAD --config /repo/.github/gitleaks.toml
+          --ignore-gitleaks-allow --redact -v
+
+  # PR에서만 돈다. 새 취약점이 공개된 날 main의 CI가 빨개져 배포를 막지 않게 한다
+  deps:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - run: >-
+          docker run --rm -v "$PWD:/repo:ro" "$IMAGE"
+          scan source --config /repo/.github/osv-scanner.toml
+          --lockfile /repo/uv.lock --lockfile /repo/site/package-lock.json
+
+  # 마이그레이션이 든 PR은 승인받아도 빨갛다. 푸시에서 돌면 머지한 뒤의 브랜치까지 빨개진다
+  migration-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 2  # PR의 머지 커밋과 그 부모
+          persist-credentials: false
+      - run: bash ops/migration_gate.sh

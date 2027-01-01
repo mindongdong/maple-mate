@@ -1,110 +1,133 @@
-"""서버 소식 카드 PNG 렌더 (전달-무관 순수 렌더, `asyncio.to_thread` 호출 전제, ADR-0031).
+"""순위 소식 카드 — 앞지르는 장면이 보이는 역전, 전과 지금의 차이를 적는 추격과 벌리기 (순수 렌더, ADR-0031).
 
-캐릭터들이 바닥선 위에 나란히 서고, 아래 막대에 실제 값의 위치를 찍는다. 앞선 사람이 항상
-오른쪽이다. 두 명(추격·역전·벌리기)과 세 명(내 위치)이 같은 함수를 쓴다.
+뒤처진 사람이 왼쪽, 앞선 사람이 오른쪽이다. 바닥선 아래의 배치는 `/비교` 의 두 사람 레벨 카드와 같다.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from PIL import Image
+
+from . import texts
 from .canvas import (
     ACCENT,
-    CHALLENGERS,
-    DARK,
     IMG_BG,
-    LINE,
-    MUTED,
-    NAME,
-    PANEL,
+    SIZE_BODY,
+    SIZE_MOMENT,
+    SIZE_NAME,
     TEXT,
+    WIDTH,
     Canvas,
     load_character,
+    span,
 )
+from .card_parts import play_once, steady_zoom, title_row
+from .level_card import PAIR_FLOOR, PAIR_X, Racer, pair_gap, pair_stage
 
-_GRAY = (148, 155, 164)
-_BADGE_BG = (72, 60, 24)
+# ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
+(_BEHIND, _AHEAD), _CENTER = PAIR_X, WIDTH / 2
+_ZOOM, _TALL = 3, PAIR_FLOOR - 60
+_HALF = 60  # 캐릭터의 남길 좌우 폭(원본 px)
 
-# ── 치수(논리 픽셀) ────────────────────────────────
-_W, _H = 780, 420
-_BASE_Y = 254  # 바닥선
-_BAR_Y = 364
-_BAR_X1, _BAR_X2 = 60, 720
-_ZOOM = 3  # 도트 그림 확대(정수배·최근접)
-_CENTERS = {2: (180, 600), 3: (138, 390, 642)}
-_HALF = {2: 60, 3: 42}  # 몸 중심에서 좌우로 남길 폭(원본 px) — 이웃·글자와 겹치지 않게
-_HEIGHT = 78  # 높은 장식은 패널 위로 넘치지 않게 자른다(원본 px)
-_NAME_WIDTH = {2: 300, 3: 236}
+# 앞선 사람은 왼쪽 끝에서 점점 느리게 걸어와(장마다의 x) 한 번 폴짝 뛴다(가장 높을 때)
+_STEPS = tuple(_AHEAD * (1.55 * t - 0.55 * t * t) for t in (i / 8 for i in range(8)))
+_HOP = 24
+_MS = (260, *[95] * 7, *[80] * 3, 80)
 
 
 @dataclass(frozen=True)
-class Runner:
-    """카드에 서는 캐릭터 1명. image = 자세 이미지 PNG(300×300)."""
+class Passing:
+    """앞지르는 동안에만 쓰는 그림. 하나라도 없으면 움직이지 않는다."""
 
-    name: str
-    detail: str  # "Lv.288 (34%) · 1위"
-    value: float  # 막대 위 위치
-    image: bytes
-    alt_name: str = ""  # name 에 그릴 수 있는 글자가 없을 때
+    before: bytes | None  # 아직 앞서 있던 때의 뒤처진 사람
+    walk: Sequence[bytes]
+    jump: bytes | None
 
 
-@dataclass(frozen=True)
-class RaceCard:
-    runners: Sequence[Runner]  # 뒤 → 앞(왼쪽 → 오른쪽), 2명 또는 3명
-    gaps: Sequence[str]  # 이웃 사이 문구 — runners 보다 1개 적다
-    caption: str = ""  # 막대 아래 한 줄
-    badge: str | None = None  # "챌린저스"
-    focus: int | None = None  # 강조할 사람(내 위치). None 이면 맨 앞
+def render_overtake(
+    behind: Racer,
+    ahead: Racer,
+    passing: Passing | None,
+    *,
+    again: bool = False,
+    note: str = "",
+    motion: bool,
+    **marks,
+) -> bytes:
+    """앞선 사람이 왼쪽 끝에서 걸어와 상대를 지나 제자리에서 멈춘다. 약 1.2초다.
+
+    두 사람의 image 는 멈춘 뒤의 자세, note 는 `67일 만에`, marks 는 `title_row` 에 넘기는 표시다.
+    passing 이 없거나 motion 이 꺼졌으면 마지막 장만 보낸다.
+    """
+    base = pair_stage((behind, ahead))
+    title_row(base, "레벨", **marks)
+    lost, stand = load_character(behind.image), load_character(ahead.image)
+    sizes = _ZOOM, _ZOOM  # 뒤처진 사람과 앞선 사람의 배율
+
+    def frame(rival, image, x: float, *, up: int = 0, reach=None) -> Canvas:
+        c = base.copy()
+        _body(c, rival, _BEHIND, zoom=sizes[0])
+        _body(c, image, x, up=up, zoom=sizes[1], reach=reach)
+        # 뒤로 지나가는 캐릭터에 글이 묻히지 않게 어둠을 한 겹 깐다
+        c.glow(_CENTER, 160, 130, IMG_BG, 0.75, 84)
+        if again:
+            word = texts.NEWS_CARD_AGAIN
+            c.text(_CENTER, 112, word, SIZE_NAME, ACCENT[1], bold=True, anchor="ms")
+        word = texts.NEWS_CARD_OVERTAKE
+        c.text(_CENTER, 176, word, SIZE_MOMENT, ACCENT[:2], bold=True, anchor="ms")
+        c.text(_CENTER, 212, note, SIZE_BODY, TEXT, anchor="ms")
+        return c
+
+    frames = []
+    if motion and passing:
+        before, jump = load_character(passing.before), load_character(passing.jump)
+        walk = [load_character(image) for image in passing.walk]
+        if walk and None not in (lost, stand, before, jump, *walk):
+            reach = span(walk, _HALF)
+            sizes = (
+                steady_zoom((lost, before), _HALF, _ZOOM, _TALL),
+                steady_zoom((stand, jump), _HALF, _ZOOM, _TALL, walk),
+            )
+            for i, x in enumerate(_STEPS):
+                rival = before if x < _BEHIND else lost
+                frames.append(frame(rival, walk[i % len(walk)], x, reach=reach))
+            for up in (_HOP - 10, _HOP, _HOP - 10):
+                frames.append(frame(lost, jump, _AHEAD, up=up))
+    moves = bool(frames)
+    frames.append(frame(lost, stand, _AHEAD))
+    return play_once(frames, _MS[-len(frames) :], motion=moves)
 
 
-def render_race_card(card: RaceCard) -> bytes:
-    """카드 → PNG 바이트. 캐릭터 이미지가 깨졌으면 예외(호출자가 글로 대신한다)."""
-    count = len(card.runners)
-    centers = _CENTERS[count]
-    focus = count - 1 if card.focus is None else card.focus
-    c = Canvas(_W, _H, IMG_BG)
-    c.box(8, 8, _W - 8, _H - 8, 16, PANEL)
-    c.box(40, _BASE_Y - 1, 740, _BASE_Y + 2, 1, LINE)
+def render_gap(
+    behind: Racer, ahead: Racer, title: str, before: str, now: str, **marks
+) -> bytes:
+    """before 와 now 는 `0.8레벨` 이나 `거의 동률`. 움직이지 않는다. title 은 `추격`."""
+    c = pair_stage((behind, ahead))
+    _body(c, load_character(behind.image), _BEHIND)
+    _body(c, load_character(ahead.image), _AHEAD)
+    pair_gap(c, now, before)
+    title_row(c, "레벨", note=title, **marks)
+    return c.still()
 
-    for runner, x in zip(card.runners, centers, strict=True):
-        image = load_character(runner.image)
-        if image is None:
-            raise ValueError("빈 캐릭터 이미지")
-        c.character(image, x, _BASE_Y, zoom=_ZOOM, half=_HALF[count], height=_HEIGHT)
-    for i, runner in enumerate(card.runners):
-        highlight = card.focus is not None and i == focus
-        limit = _NAME_WIDTH[count]
-        name = c.printable(runner.name) or runner.alt_name
-        name = c.fit(name, 27, True, limit)
-        c.text(
-            centers[i], _BASE_Y + 14, name, 27, ACCENT if highlight else NAME, bold=True
-        )
-        c.text(centers[i], _BASE_Y + 49, runner.detail, 20 if count == 2 else 19, TEXT)
 
-    size = 28 if count == 2 else 20
-    for i, gap in enumerate(card.gaps):
-        # 내 위치에서는 바로 위와의 격차만 강조한다.
-        color = ACCENT if count == 2 or i == focus else _GRAY
-        c.pill((centers[i] + centers[i + 1]) / 2, 30, gap, size, DARK, color)
-    if card.badge:  # 세 명이면 위쪽에 자리가 없어 막대 아래에 둔다
-        y = 84 if count == 2 else _BAR_Y + 12
-        c.pill(_W / 2, y, card.badge, 17, CHALLENGERS, _BADGE_BG)
-
-    values = [r.value for r in card.runners]
-    low, high = math.floor(min(values)), math.floor(max(values)) + 1
-
-    def bar_x(value: float) -> float:
-        return _BAR_X1 + (value - low) / (high - low) * (_BAR_X2 - _BAR_X1)
-
-    c.box(_BAR_X1, _BAR_Y - 5, _BAR_X2, _BAR_Y + 5, 5, LINE)
-    if count == 2:
-        c.box(bar_x(values[0]), _BAR_Y - 5, bar_x(values[1]), _BAR_Y + 5, 0, ACCENT)
-    for i in sorted(range(count), key=lambda i: i == focus):  # 강조할 점을 위에
-        c.dot(bar_x(values[i]), _BAR_Y, 10, ACCENT if i == focus else _GRAY)
-    c.text(_BAR_X1, _BAR_Y + 16, f"Lv.{low}", 18, MUTED, anchor="la")
-    c.text(_BAR_X2, _BAR_Y + 16, f"Lv.{high}", 18, MUTED, anchor="ra")
-    c.text(_W / 2, _BAR_Y + 16, card.caption, 18, TEXT)
-
-    return c.png()
+def _body(
+    c: Canvas,
+    image: Image.Image | None,
+    x: float,
+    *,
+    up: int = 0,
+    zoom: float = _ZOOM,
+    reach=None,
+) -> None:
+    c.character(
+        image,
+        x,
+        PAIR_FLOOR + 1,
+        zoom=zoom,
+        room=_TALL,
+        half=_HALF,
+        reach=reach,
+        up=up,
+    )

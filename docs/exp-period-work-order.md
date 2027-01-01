@@ -55,7 +55,7 @@
 
 **`maple_mate/leaderboard/broadcast.py`**
 - `build_targets_payload(..., period_days: int = DEFAULT_PERIOD_DAYS)`: 순위 → Top10 확정 → **표시 대상만 `backfill(dates=sample_dates)`**(D7 ②) → `history_progress(dates)` → 라이브 점 → `gains` → 렌더.
-- `_rank_line`에 증가량을 붙인다: `🥇 **동민** — Lv.287 (79%) · +132%`(None이면 생략).
+- `_rank_line`에 증가량을 붙인다: `🥇 **예린** — Lv.287 (79%) · +132%`(None이면 생략).
 - `_footer_text`에 `증가량: 최근 N일`을 추가한다.
 - `build_payload` / `build_specified_payload`에 `period_days`를 관통시킨다. `run_leaderboard_job`은 기본값(30)을 쓴다.
 
@@ -93,7 +93,7 @@
 - `site/data/commands.json:27`: `/내캐릭터` tip 경험치 부분에 기간 언급(필요 시).
 - `site/components/CommandGroup.tsx:47`: 샷 캡션 "최근 7일" → "최근 30일".
 - `site/content/privacy.mdx:20`: 용도 "리더보드 7일 추이" → "리더보드 레벨 추이"(보관 90일은 그대로).
-- 데모 샷 `site/public/shots/exp.png`를 30일 실렌더로 다시 생성한다(`render_demo_shots.py`, 예시 유저명 수찬·동민·진혁 컨벤션 유지).
+- 데모 샷 `site/public/shots/exp.png`를 30일 실렌더로 다시 생성한다(`render_demo_shots.py`, 예시 유저명 서준·예린·지훈 컨벤션 유지).
 - 튜토리얼 카피와 애니메이션에 "7일" 표현이 있는지 grep해서 함께 정리한다.
 
 ---

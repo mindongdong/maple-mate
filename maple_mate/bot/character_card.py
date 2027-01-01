@@ -1,4 +1,4 @@
-"""`/캐릭터목록`·등록 완료 그림 — 나란히 선 캐릭터 (순수 렌더, ADR-0033)."""
+"""캐릭터 목록 그림 — 바닥선 위에 나란히 선 캐릭터 (순수 렌더, ADR-0033)."""
 
 from __future__ import annotations
 
@@ -7,19 +7,22 @@ from dataclasses import dataclass
 
 from .canvas import (
     ACCENT,
-    CHALLENGERS,
-    DARK,
+    GRADE_COLORS,
+    IMG_BG,
     MUTED,
     NAME,
-    TILE,
+    PAD,
+    SIZE_NOTE,
+    SIZE_TITLE,
+    TEXT,
+    WIDTH,
     Canvas,
     load_character,
 )
+from .card_parts import one_line, title_row
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_W = 780
-_PAD, _GAP = 26, 10
-_HEADER = 62
+_TOP = 66
 _PER_ROW = 5
 
 
@@ -33,62 +36,52 @@ class CharacterTile:
 
 
 def _level(level: int | None) -> str:
-    return f"Lv.{level}" if level is not None else "Lv.—"
+    return str(level) if level is not None else "—"
 
 
 def render_character_list(tiles: Sequence[CharacterTile], limit: int) -> bytes:
-    """등록 캐릭터 1~10명 → PNG. 한 줄에 5명, 3명 이하면 크게."""
+    """등록 캐릭터. 한 줄에 5명, 3명 이하면 크게. limit 을 넘으면(자동 저장, 옛 등록) 개수만 적는다."""
     large = len(tiles) <= 3
-    columns = 3 if large else _PER_ROW
-    zoom = 3 if large else 2
-    body_h = 258 if large else 172  # 캐릭터가 서는 자리
-    tile_h = body_h + 72
-    tile_w = (_W - _PAD * 2 - _GAP * (columns - 1)) / columns
-    rows = -(-len(tiles) // columns)
-    c = Canvas(_W, _HEADER + rows * (tile_h + _GAP) - _GAP + _PAD)
-
-    c.text(_PAD, 22, "내 캐릭터", 24, NAME, bold=True, anchor="la")
-    x = _PAD + c.width("내 캐릭터", 24, True) + 10
-    c.text(x, 28, f"{len(tiles)} / {limit}", 18, MUTED, anchor="la")
-
-    for i, tile in enumerate(tiles):
-        x = _PAD + (i % columns) * (tile_w + _GAP)
-        y = _HEADER + (i // columns) * (tile_h + _GAP)
-        center = x + tile_w / 2
-        outline = ACCENT if tile.representative else None
-        c.box(x, y, x + tile_w, y + tile_h, 12, TILE, outline=outline)
-        c.character(
-            load_character(tile.image),
-            center,
-            y + body_h,
-            zoom=zoom,
-            half=int(tile_w / 2 / zoom) - 2,  # 옆 칸으로 넘치지 않게
-            height=int((body_h - 6) / zoom),
-        )
-        if tile.representative:
-            c.box(x + 8, y + 8, x + 52, y + 31, 11, ACCENT)
-            c.text(x + 30, y + 19.5, "대표", 14, DARK, bold=True, anchor="mm")
-        name = c.fit(tile.name, 18, True, int(tile_w) - 8)
-        c.text(center, y + body_h + 12, name, 18, NAME, bold=True)
-        level = _level(tile.level)
-        if tile.challengers:
-            left = center - c.width(f"{level} 챌린저스", 16, False) / 2
-            c.text(left, y + body_h + 38, level, 16, MUTED, anchor="la")
-            left += c.width(f"{level} ", 16, False)
-            c.text(left, y + body_h + 38, "챌린저스", 16, CHALLENGERS, anchor="la")
-        else:
-            c.text(center, y + body_h + 38, level, 16, MUTED)
-    return c.png()
+    tall, zoom = (214, 2.7) if large else (150, 2)  # 캐릭터가 서는 높이, 배율
+    below = 104 if any(tile.challengers for tile in tiles) else 80
+    lines = [tiles[i : i + _PER_ROW] for i in range(0, len(tiles), _PER_ROW)]
+    height = _TOP + len(lines) * (tall + below) + 6
+    c = Canvas(WIDTH, height, ((300, 130, 380, 0.14),))
+    count = f"{len(tiles)} / {limit}" if len(tiles) <= limit else f"{len(tiles)}개"
+    title_row(c, "내 캐릭터", note=count)
+    slot = (WIDTH - PAD * 2) / (max(map(len, lines)))
+    for i, line in enumerate(lines):
+        floor = _TOP + i * (tall + below) + tall
+        c.hair(PAD, WIDTH - PAD, floor, 1)
+        for j, tile in enumerate(line):
+            x = PAD + slot * (j + 0.5)
+            if tile.representative:
+                _spotlight(c, x, floor)
+            half = min(44, int(slot / 2 / zoom) - 2)  # 옆 사람에게 넘치지 않게
+            body = load_character(tile.image)
+            c.character(body, x, floor + 1, zoom=zoom, room=tall - 6, half=half)
+            _label(c, tile, x, floor, slot)
+    return c.still()
 
 
-def render_registered(
-    name: str, level: int | None, world: str | None, image: bytes | None
-) -> bytes:
-    """방금 등록한 캐릭터 한 명 → PNG."""
-    c = Canvas(_W, 320)
-    c.character(load_character(image), 150, 290, zoom=3.5, half=36, height=78)
-    c.text(290, 104, "등록 완료!", 20, ACCENT, bold=True, anchor="la")
-    c.text(290, 134, name, 32, NAME, bold=True, anchor="la")
-    detail = " · ".join(filter(None, [_level(level), world]))
-    c.text(290, 182, detail, 20, MUTED, anchor="la")
-    return c.png()
+def _spotlight(c: Canvas, x: float, floor: float) -> None:
+    """대표의 발밑에 들어오는 빛."""
+    c.glow(x, floor - 60, 100, ACCENT[1], 0.26)
+    colors = (IMG_BG, ACCENT[1], IMG_BG)
+    c.box(x - 60, floor - 1.5, x + 60, floor + 1.5, 1.5, colors, angle=0)
+
+
+def _label(c: Canvas, tile: CharacterTile, x: float, floor: float, slot: float) -> None:
+    """이름, 레벨과 `대표`, `챌린저스`."""
+    name = c.fit(tile.name, SIZE_TITLE, True, slot - 10)
+    c.text(x, floor + 36, name, SIZE_TITLE, NAME, bold=True, anchor="ms")
+    parts = [
+        ("Lv.", SIZE_NOTE, MUTED, False),
+        (_level(tile.level), SIZE_NOTE, TEXT, True),
+    ]
+    if tile.representative:
+        parts.append(("  대표", SIZE_NOTE, ACCENT[1], True))
+    one_line(c, x, floor + 62, parts)
+    if tile.challengers:
+        color = GRADE_COLORS["유니크"]
+        c.text(x, floor + 86, "챌린저스", SIZE_NOTE, color, anchor="ms")

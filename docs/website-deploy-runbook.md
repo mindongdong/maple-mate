@@ -1,8 +1,7 @@
 # 메이트 웹사이트 배포 런북 (`site/` · Nextra v4 → Vercel)
 
 > 코드: `site/` (Next.js 15 + Nextra 4 App Router). 디자인 결정: [website-design-decisions.md](./website-design-decisions.md).
-> ⚠️ **공개 조율(D5)**: 사이트는 **post-#36 상태**(권한제거·알림통일·비틱숨김)를 문서화한다.
-> #36 배포가 **라이브가 된 뒤에만** 사이트를 공개하라(안 나간 기능 서술 방지). #36 은 이미 머지됨(커밋 `771db88`).
+> **공개 시점**: 사이트는 봇과 함께 내보낸다. 사이트만 먼저 나가면 아직 없는 화면을 안내하게 된다.
 
 ## 로컬 개발
 
@@ -24,7 +23,7 @@ Vercel 은 이 저장소의 **하위 디렉터리** `site/` 를 루트로 배포
    | 키 | 값(예) | 용도 |
    |---|---|---|
    | `NEXT_PUBLIC_SITE_URL` | `https://<확정도메인>` | OG·canonical URL 절대경로 |
-   | `NEXT_PUBLIC_INVITE_URL` | `https://discord.com/oauth2/authorize?client_id=<봇ID>&scope=bot%20applications.commands` | 히어로/시작하기 초대 CTA |
+   | `NEXT_PUBLIC_INVITE_URL` | `https://discord.com/oauth2/authorize?client_id=<봇ID>&scope=bot%20applications.commands&permissions=52224` | `서버에 초대하기`. `내 계정에 추가` 링크도 이 값의 `client_id`로 만든다 |
    두 값은 `site/lib/site.ts` 가 읽는다. 미설정 시 플레이스홀더로 폴백(빌드는 통과하나 초대 링크가 동작 안 함).
 5. Deploy.
 
@@ -41,10 +40,14 @@ Vercel 은 이 저장소의 **하위 디렉터리** `site/` 를 루트로 배포
 - **zod 핀**: `nextra@4.6.1` 은 `zod ^4.1.12` 를 선언하지만, 최신 `zod@4.4.x` 에서 `z.custom()` 의
   `undefined` 처리가 바뀌어 Nextra `Layout` 의 `children` 스키마가 `"expected nonoptional, received undefined"`
   로 깨진다. → `site/package.json` 의 `overrides.zod = "4.1.12"` 로 고정. Nextra 상향 시 재검토.
+- **postcss 덮어쓰기**: Next 15가 취약한 `postcss@8.4.31`에 묶여 있어 `overrides.postcss = "^8.5.23"`으로 올린다.
+  Next가 스스로 올리면 지운다.
 - **검색 비활성**: MVP 는 `next.config.mjs` 에서 `search: false`(Pagefind 미도입). 후속 활성 시
   `-D pagefind` 추가 + postbuild 인덱싱.
-- **스크린샷**: 명령 카드/히어로의 디스코드 임베드는 현재 **CSS 목업 플레이스홀더**(실데이터 금지 원칙 준수).
-  데모 서버 재캡처 PNG 로 교체 예정 — [website-screenshot-capture.md](./website-screenshot-capture.md) 참조.
+- **카드 그림**: `site/public/shots/`의 카드는 `uv run python site/scripts/render_demo_shots.py`로 뽑는다. 카드가 바뀌면
+  `tests/test_site.py`가 실패하므로 다시 뽑아 함께 커밋한다.
+- **옛 주소**: `/tutorial`은 옛 봇 메시지의 버튼이 연다. `next.config.mjs`가 `/getting-started`로 넘기며, 지우지 않는다.
+  시작하기의 절 id(`#api-key` 등)도 봇이 가리키므로 바꾸지 않는다.
 
 ## 유입 (website-docs-plan 미니결정)
 

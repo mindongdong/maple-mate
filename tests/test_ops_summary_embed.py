@@ -8,7 +8,8 @@ from __future__ import annotations
 from datetime import date
 
 from maple_mate.bot.embeds import BRAND_COLOR
-from maple_mate.error_log.summary import HealthEntry, OpsSummary
+from maple_mate.error_log.models import ErrorLog
+from maple_mate.error_log.summary import HealthEntry, OpsSummary, aggregate
 from maple_mate.notification.scheduler import build_ops_summary_embed
 
 _REF = date(2026, 6, 8)
@@ -201,3 +202,12 @@ def test_footer_contains_ref_date():
     assert embed is not None
     assert "2026-06-08" in embed.footer.text
     assert "KST" in embed.footer.text
+
+
+def test_missing_sunday_field():
+    row = ErrorLog(
+        error_type="sunday_missing", command="썬데이", detail="아직 보내지 못했어요"
+    )
+    [field] = build_ops_summary_embed(aggregate([row]), _REF).fields
+    assert field.name == "⚠️ sunday_missing"
+    assert field.value == "1건\n썬데이 1\n최근: 아직 보내지 못했어요"

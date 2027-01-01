@@ -1,27 +1,31 @@
 """스케줄러 알리미 비즈니스 로직 (전달-무관: 순수 + DB). discord/넥슨 타입 비의존.
 
 - 순수: `parse_homework`(응답 → DTO, registration_flag 필터)·카테고리 파생·집계·필터.
-- DB: 구독 토글/조회(scheduler_subscription)·`resolve_self_characters`(키 + 등록 캐릭터 전부).
-DB 함수는 pg_insert/delete 통합 영역이라 단위테스트에서 제외한다(작업지시서 #5, 기존 방침).
+- DB: 구독 토글/조회(user_scheduler_subscription)·`resolve_self_characters`(키 + 등록 캐릭터 전부).
+DB 함수는 pg_insert/update 통합 영역이라 단위테스트에서 제외한다(작업지시서 #5, 기존 방침).
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.sql import func
 
-from ..history.service import get_history_targets
+from ..bot import texts
+from ..history.service import get_my_history_target
+from ..notification.models import NoticeState, UserDmBlock
+from ..registration.key_state import KeyState, key_state
+from ..registration.models import UserProfile
 from ..registration.service import get_characters
 from . import category_filter
 from .category_filter import BUCKET_BOSS, BUCKET_DAILY, BUCKET_GUILD, BUCKET_WEEKLY
-from .models import SchedulerSubscription
+from .models import ALERTED_KEY, UserSchedulerSubscription
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +36,7 @@ DEFAULT_HOUR = 21
 
 
 # 콘텐츠 카테고리 — 이름 특수케이스 없이 필드+구조프리픽스로 파생(ADR-0013, 라이브 9캐릭 조사).
-# quest=완료/미완료(quest_state), [길드]프리픽스=길드 콘텐츠(점수제·완료개념 없음),
+# quest=완료/미완료(quest_state), [길드]프리픽스=길드 콘텐츠(점수제, 이번 주 점수가 있으면 완료),
 # max>1=회수형(몬스터파크), 그 외(max 0/1)=완료/미완료(에픽던전·무릉 포함, done=now>0).
 CAT_QUEST = "quest"
 CAT_GUILD = "guild"
@@ -47,10 +51,6 @@ _GUILD_PREFIX_RE = re.compile(r"^\s*\[길드\]")
 CYCLE_WEEKLY = "bossWeekly"
 CYCLE_DAILY = "bossDaily"
 CYCLE_MONTHLY = "bossMonthly"
-_KNOWN_CYCLES = frozenset({CYCLE_WEEKLY, CYCLE_DAILY, CYCLE_MONTHLY})
-
-# 주간 보스 처치 한도 — 실 API 는 12 를 반환하나 (0,0) 캐릭 관측 → 0/이상값이면 12 폴백.
-WEEKLY_BOSS_LIMIT_FALLBACK = 12
 
 # 보스 난이도 영문 enum → 한글(라이브: easy/normal/hard/chaos; extreme 대비).
 _DIFFICULTY_KO = {
@@ -65,11 +65,6 @@ _DIFFICULTY_KO = {
 def difficulty_ko(difficulty: str) -> str:
     """보스 난이도 영문 → 한글(미상은 원문 유지). 순수."""
     return _DIFFICULTY_KO.get(difficulty.lower(), difficulty)
-
-
-def weekly_boss_limit(value: int) -> int:
-    """주간 보스 처치 한도 — API값 우선, 0/이상값이면 12 폴백(ADR-0013). 순수."""
-    return value if value > 0 else WEEKLY_BOSS_LIMIT_FALLBACK
 
 
 @dataclass(frozen=True)
@@ -99,25 +94,13 @@ class ContentItem:
 
     @property
     def done(self) -> bool:
-        """완료 판정 — 퀘스트=quest_state '2', 길드=완료개념 없음(False), 회수형=now>=max,
-        그 외(완료미완료)=now>0(상한 없는 에픽던전·무릉 포함)."""
+        """완료 판정 — 퀘스트=quest_state '2', 회수형=now>=max,
+        그 외=now>0(상한 없는 에픽던전·무릉, 점수제인 길드 포함)."""
         if self.category == CAT_QUEST:
             return self.quest_state == "2"
-        if self.category == CAT_GUILD:
-            return False
         if self.category == CAT_COUNT:
             return self.now_count >= self.max_count
         return self.now_count > 0
-
-    @property
-    def in_progress(self) -> bool:
-        """게이지로 개별 표시할 부분 진행 — 회수형(max>1)의 0<now<max 만(퀘/길드/이진 제외)."""
-        return self.category == CAT_COUNT and 0 < self.now_count < self.max_count
-
-    @property
-    def counts(self) -> bool:
-        """전체 '남은/완료' 집계 대상 — 길드(점수제, 완료개념 없음)·제외(qs0)는 빠진다."""
-        return not self.excluded and self.category != CAT_GUILD
 
 
 @dataclass(frozen=True)
@@ -150,10 +133,8 @@ class Homework:
 
     @property
     def remaining_total(self) -> tuple[int, int]:
-        """(완료, 집계대상 총) — 점수형·qs0 제외, 보스는 전부 집계. 부제/상태색 신호용."""
-        items = [c for c in (*self.daily, *self.weekly) if c.counts]
-        done = sum(1 for c in items if c.done) + sum(1 for b in self.boss if b.done)
-        return done, len(items) + len(self.boss)
+        """(완료, 집계대상 총) — qs0 제외, 보스는 전부 집계. 부제/상태색 신호용."""
+        return visible_remaining(self, frozenset())
 
 
 # ── 파싱 (순수) ───────────────────────────────────────────────────────────────
@@ -227,7 +208,7 @@ def parse_homework(data: dict) -> Homework:
 # ── 표시 이름 정규화 (순수 — 렌더러가 픽셀 폭 말줄임 전 프리픽스 제거) ─────────
 #
 # 콘텐츠명 앞 `[..]` 구조 프리픽스(`[일일 퀘스트]`·`[길드]`)를 떼어 표시명만 남긴다. 실제 말줄임·
-# 정렬·todo-first 는 표현 매체(scheduler_card PNG 렌더러)가 담당한다(ADR-0013 매체 전환).
+# 정렬·todo-first 는 표현 매체(카드 렌더러)가 담당한다(ADR-0013 매체 전환).
 
 _PREFIX_RE = re.compile(r"^\s*\[[^\]]*\]\s*")  # 선두 `[..]` 한 그룹
 
@@ -237,75 +218,86 @@ def strip_prefix(name: str) -> str:
     return _PREFIX_RE.sub("", name, count=1).strip()
 
 
-# ── 카테고리 버킷·집계(순수) ─────────────────────────────────────────────────
-
-
-def by_category(items: Sequence[ContentItem], category: str) -> list[ContentItem]:
-    """그 카테고리의 등록 항목(qs0 기타 제외). 순수."""
-    return [c for c in items if c.category == category and not c.excluded]
-
-
-def bosses_by_cycle(bosses: Sequence[BossItem], cycle: str) -> list[BossItem]:
-    """그 cycle 보스. 순수."""
-    return [b for b in bosses if b.cycle == cycle]
-
-
-def bosses_other_cycle(bosses: Sequence[BossItem]) -> list[BossItem]:
-    """알려진 3 cycle(일/주/월) 밖의 보스(폴백 필드용). 순수."""
-    return [b for b in bosses if b.cycle not in _KNOWN_CYCLES]
-
-
-def field_counts(items: Sequence[ContentItem]) -> tuple[int, int]:
-    """(완료 수, 집계 수) — 카테고리 필드 헤더용(qs0 제외). 순수."""
-    active = [c for c in items if not c.excluded]
-    return sum(1 for c in active if c.done), len(active)
-
-
-def boss_counts(items: Sequence[BossItem]) -> tuple[int, int]:
-    """(처치 수, 전체 수). 순수."""
-    return sum(1 for b in items if b.done), len(items)
-
-
 # ── 카테고리 필터 재집계(순수, ADR-0014) ──────────────────────────────────────
 
 
+def by_bucket(
+    hw: Homework, excluded: frozenset[str]
+) -> dict[str, list[ContentItem | BossItem]]:
+    """보이는 묶음 → 셀 항목(qs0 제외). 일일·주간 목록에 있어도 `[길드]` 항목은 길드 묶음이다. 순수."""
+    daily = [c for c in hw.daily if not c.excluded]
+    weekly = [c for c in hw.weekly if not c.excluded]
+    buckets = {
+        BUCKET_DAILY: [c for c in daily if c.category != CAT_GUILD],
+        BUCKET_WEEKLY: [c for c in weekly if c.category != CAT_GUILD],
+        BUCKET_BOSS: list(hw.boss),
+        BUCKET_GUILD: [c for c in (*daily, *weekly) if c.category == CAT_GUILD],
+    }
+    return {name: items for name, items in buckets.items() if name not in excluded}
+
+
 def visible_remaining(hw: Homework, excluded: frozenset[str]) -> tuple[int, int]:
-    """보이는 묶음만 (완료, 집계대상 총) 재집계 — 헤드라인·상태색 신호(ADR-0014 결정 3). 순수.
+    """보이는 묶음만 (완료, 집계대상 총) 재집계 — 화면과 헤드라인이 일치한다(ADR-0014 결정 3). 순수."""
+    items = [item for kept in by_bucket(hw, excluded).values() for item in kept]
+    return sum(1 for item in items if item.done), len(items)
 
-    길드는 점수제라 원래 집계 비대상(제외 여부 무관). 일일/주간/보스 묶음이 꺼지면 그 항목이
-    헤드라인에서도 빠져 화면과 일치한다. excluded 가 비면 remaining_total 과 동일.
+
+# ── 홈의 줄(순수, ADR-0036 결정 4) ───────────────────────────────────────────
+
+
+def due_today(bucket: str, item: ContentItem | BossItem, day: date) -> bool:
+    """day 가 그 항목의 마지막 날인지. 순수.
+
+    초기화는 일일과 일간 보스가 매일 0시, 주간 보스가 목요일 0시, 월간 보스가 매월 1일 0시다. 주간과 길드,
+    모르는 주기의 보스는 넥슨이 초기화 요일을 주지 않아 어느 날도 아니다.
     """
-    items: list[ContentItem] = []
-    if BUCKET_DAILY not in excluded:
-        items += [c for c in hw.daily if c.counts]
-    if BUCKET_WEEKLY not in excluded:
-        items += [c for c in hw.weekly if c.counts]
-    bosses = [] if BUCKET_BOSS in excluded else list(hw.boss)
-    done = sum(1 for c in items if c.done) + sum(1 for b in bosses if b.done)
-    return done, len(items) + len(bosses)
+    if bucket == BUCKET_BOSS:
+        tomorrow = day + timedelta(days=1)
+        resets = {
+            CYCLE_DAILY: True,
+            CYCLE_WEEKLY: tomorrow.weekday() == 3,
+            CYCLE_MONTHLY: tomorrow.day == 1,
+        }
+        return resets.get(item.cycle, False)
+    return bucket == BUCKET_DAILY
 
 
-def is_empty_filtered(hw: Homework, excluded: frozenset[str]) -> bool:
-    """보이는 묶음에 표시할 항목이 없으면 True — is_empty 의 필터 버전(ADR-0014 결정 5). 순수.
+@dataclass(frozen=True)
+class HomeRow:
+    """홈에서 캐릭터 하나. 남은 수는 마감이 오늘인 today 와 그 밖의 later 로 나눈다."""
 
-    카드 렌더러가 실제 그리는 섹션의 존재 여부를 묶음별로 본다(일일/주간=비길드 항목 qs0 제외,
-    길드=[길드] 항목, 보스=전체). 제외된 묶음은 건너뛴다.
+    ocid: str
+    name: str
+    today: int
+    later: int
+    done: int
+
+    @property
+    def left(self) -> int:
+        return self.today + self.later
+
+
+def home_rows(
+    characters: Iterable[tuple[str, Homework]], excluded: frozenset[str], day: date
+) -> list[HomeRow]:
+    """(ocid, 받은 값)들 → 마감이 오늘인 것, 그 밖의 것이 많은 순서의 줄. day = 값을 받은 날.
+
+    수가 같으면 받은 순서, 보여 줄 것이 없으면 뺀다. 순수.
     """
-    daily_visible = BUCKET_DAILY not in excluded and bool(
-        by_category(hw.daily, CAT_QUEST)
-        or by_category(hw.daily, CAT_COUNT)
-        or by_category(hw.daily, CAT_BINARY)
-    )
-    weekly_visible = BUCKET_WEEKLY not in excluded and bool(
-        by_category(hw.weekly, CAT_QUEST)
-        or by_category(hw.weekly, CAT_COUNT)
-        or by_category(hw.weekly, CAT_BINARY)
-    )
-    guild_visible = BUCKET_GUILD not in excluded and bool(
-        by_category(hw.daily, CAT_GUILD) or by_category(hw.weekly, CAT_GUILD)
-    )
-    boss_visible = BUCKET_BOSS not in excluded and bool(hw.boss)
-    return not (daily_visible or weekly_visible or guild_visible or boss_visible)
+    rows = []
+    for ocid, hw in characters:
+        done, total = visible_remaining(hw, excluded)
+        if not total:
+            continue
+        today = sum(
+            due_today(bucket, item, day)
+            for bucket, items in by_bucket(hw, excluded).items()
+            for item in items
+            if not item.done
+        )
+        later = total - done - today
+        rows.append(HomeRow(ocid, hw.character_name, today, later, done))
+    return sorted(rows, key=lambda row: (-row.today, -row.later))
 
 
 # ── 구독(DB) ─────────────────────────────────────────────────────────────────
@@ -313,84 +305,110 @@ def is_empty_filtered(hw: Homework, excluded: frozenset[str]) -> bool:
 
 @dataclass(frozen=True)
 class Subscription:
-    """구독 1건(전달/잡 공유). excluded 는 숨김 묶음 집합(ADR-0014). realm 제거(ADR-0017)."""
+    """구독 1건(전달/잡 공유). 유저에 하나다. excluded 는 숨김 묶음 집합(ADR-0014)."""
 
-    guild_id: int
     discord_user_id: int
     hour: int
     excluded: frozenset[str] = frozenset()
+    enabled: bool = True
 
 
-async def get_subscription(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
-) -> Subscription | None:
-    """(guild, user) 구독 1건 — 켜기 병합의 베이스 읽기(없으면 None=빈 제외집합)."""
-    async with session_factory() as session:
-        row = (
-            await session.execute(
-                select(SchedulerSubscription).where(
-                    SchedulerSubscription.guild_id == guild_id,
-                    SchedulerSubscription.discord_user_id == discord_user_id,
-                )
-            )
-        ).scalar_one_or_none()
-    if row is None:
-        return None
+def _to_subscription(row: UserSchedulerSubscription) -> Subscription:
     return Subscription(
-        guild_id=row.guild_id,
         discord_user_id=row.discord_user_id,
         hour=row.hour,
         excluded=category_filter.from_csv(row.excluded_categories),
+        enabled=row.enabled,
     )
+
+
+async def get_subscription(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> Subscription | None:
+    """저장된 알림 설정. 꺼져 있어도 시각과 묶음이 남아 있다. 켠 적이 없으면 None."""
+    async with session_factory() as session:
+        row = await session.get(UserSchedulerSubscription, discord_user_id)
+    return _to_subscription(row) if row is not None else None
 
 
 async def set_subscription(
     session_factory: async_sessionmaker[AsyncSession],
     *,
-    guild_id: int,
     discord_user_id: int,
     hour: int,
     excluded: frozenset[str] = frozenset(),
 ) -> None:
-    """구독 켜기 upsert — (guild, user) 에 hour·제외집합 저장(재호출 = 갱신)."""
-    excluded_csv = category_filter.to_csv(excluded)
+    """알림 켜기 upsert — 시각·제외집합 저장(재호출 = 갱신)."""
+    values = {
+        "hour": hour,
+        "excluded_categories": category_filter.to_csv(excluded),
+        "enabled": True,
+    }
     async with session_factory() as session:
-        stmt = (
-            pg_insert(SchedulerSubscription)
-            .values(
-                guild_id=guild_id,
-                discord_user_id=discord_user_id,
-                hour=hour,
-                excluded_categories=excluded_csv,
-            )
-            .on_conflict_do_update(
-                index_elements=["guild_id", "discord_user_id"],
-                set_={
-                    "hour": hour,
-                    "excluded_categories": excluded_csv,
-                    "updated_at": func.now(),
-                },
-            )
+        await session.execute(
+            pg_insert(UserSchedulerSubscription)
+            .values(discord_user_id=discord_user_id, **values)
+            .on_conflict_do_update(index_elements=["discord_user_id"], set_=values)
         )
-        await session.execute(stmt)
         await session.commit()
 
 
-async def clear_subscription(
+async def turn_on(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
+) -> None:
+    """알림만 켠다. 저장된 시각(없으면 21시)과 끈 묶음은 그대로 둔다(ADR-0036 결정 9)."""
+    saved = await get_subscription(session_factory, discord_user_id)
+    await set_subscription(
+        session_factory,
+        discord_user_id=discord_user_id,
+        hour=saved.hour if saved else DEFAULT_HOUR,
+        excluded=saved.excluded if saved else frozenset(),
+    )
+
+
+async def _keep(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int, **values
+) -> None:
+    """준 열만 바꾼다. 행이 없으면 꺼진 채로 만든다 — 고르기만 해서는 알림이 켜지지 않는다."""
+    new = {"hour": DEFAULT_HOUR, "enabled": False, **values}
+    async with session_factory() as session:
+        await session.execute(
+            pg_insert(UserSchedulerSubscription)
+            .values(discord_user_id=discord_user_id, **new)
+            .on_conflict_do_update(index_elements=["discord_user_id"], set_=values)
+        )
+        await session.commit()
+
+
+async def set_hour(
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int, hour: int
+) -> None:
+    """알림 시각만 바꾼다."""
+    await _keep(session_factory, discord_user_id, hour=hour)
+
+
+async def set_excluded(
     session_factory: async_sessionmaker[AsyncSession],
-    *,
-    guild_id: int,
     discord_user_id: int,
+    excluded: frozenset[str],
+) -> None:
+    """숨길 묶음만 바꾼다. 알림과 화면에 함께 적용된다(ADR-0036 결정 10)."""
+    csv = category_filter.to_csv(excluded)
+    await _keep(session_factory, discord_user_id, excluded_categories=csv)
+
+
+async def clear_subscription(
+    session_factory: async_sessionmaker[AsyncSession], *, discord_user_id: int
 ) -> bool:
-    """구독 끄기 delete. 실제로 지운 행이 있으면 True(없던 구독 끄기는 False → 안내 분기)."""
+    """알림 끄기 — 시각과 묶음은 남긴다. 켜져 있었으면 True(아니면 False → 안내 분기)."""
     async with session_factory() as session:
         result = await session.execute(
-            delete(SchedulerSubscription).where(
-                SchedulerSubscription.guild_id == guild_id,
-                SchedulerSubscription.discord_user_id == discord_user_id,
+            update(UserSchedulerSubscription)
+            .where(
+                UserSchedulerSubscription.discord_user_id == discord_user_id,
+                UserSchedulerSubscription.enabled.is_(True),
             )
+            .values(enabled=False)
         )
         await session.commit()
     return (result.rowcount or 0) > 0
@@ -399,53 +417,82 @@ async def clear_subscription(
 async def subscriptions_at_hour(
     session_factory: async_sessionmaker[AsyncSession], hour: int
 ) -> list[Subscription]:
-    """그 시각(hour) 구독 전체(cron 디스패치 조회). (guild, user)별 1행."""
+    """그 시각(hour)에 받을 구독 전체(cron 디스패치 조회). 유저별 1행. 키가 없거나 무효이거나 DM 이 막힌 동안은 쉰다.
+
+    오늘 이미 보낸 사람은 뺀다 — 화면을 받느라 넥슨을 다시 부르지 않는다. 지난 날의 표시는 먼저 지워 둔다.
+    """
+    ready = select(UserProfile.discord_user_id).where(
+        UserProfile.api_key_encrypted.is_not(None),
+        UserProfile.key_invalid_at.is_(None),
+    )
+    user_id = UserSchedulerSubscription.discord_user_id
+    alerted = exists().where(NoticeState.category == func.concat(ALERTED_KEY, user_id))
     async with session_factory() as session:
-        rows = (
-            await session.execute(
-                select(SchedulerSubscription).where(SchedulerSubscription.hour == hour)
+        rows = await session.execute(
+            select(UserSchedulerSubscription).where(
+                UserSchedulerSubscription.hour == hour,
+                UserSchedulerSubscription.enabled.is_(True),
+                user_id.in_(ready),
+                user_id.not_in(select(UserDmBlock.discord_user_id)),
+                ~alerted,
             )
-        ).scalars()
-        subs = [
-            Subscription(
-                guild_id=r.guild_id,
-                discord_user_id=r.discord_user_id,
-                hour=r.hour,
-                excluded=category_filter.from_csv(r.excluded_categories),
-            )
-            for r in rows
-        ]
-    return subs
+        )
+        return [_to_subscription(row) for row in rows.scalars()]
 
 
-# ── 본인 키 + 등록 캐릭터 전체 해석 (DB, bitik _self_target 패턴) ──────────────
+async def forget_alerted(
+    session_factory: async_sessionmaker[AsyncSession], now: datetime
+) -> None:
+    """오늘(KST) 보낸 것이 아닌 표시를 지운다."""
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    async with session_factory() as session:
+        await session.execute(
+            delete(NoticeState).where(
+                NoticeState.category.startswith(ALERTED_KEY),
+                NoticeState.updated_at < today,
+            )
+        )
+        await session.commit()
+
+
+async def mark_alerted(
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    now: datetime,
+) -> bool:
+    """오늘 알림을 보낸다고 적는다. 이미 적혀 있거나, 그 사이 알림을 껐거나 키를 지웠으면 False."""
+    async with session_factory() as session:
+        saved = await session.get(UserSchedulerSubscription, discord_user_id)
+        if saved is None or not saved.enabled:
+            return False
+        marked = await session.scalar(
+            pg_insert(NoticeState)
+            .values(category=f"{ALERTED_KEY}{discord_user_id}", updated_at=now)
+            .on_conflict_do_nothing()
+            .returning(NoticeState.category)
+        )
+        await session.commit()
+    return marked is not None
+
+
+# ── 본인 키 + 등록 캐릭터 전체 해석 (DB) ──────────────
 
 
 async def resolve_self_characters(
-    session_factory: async_sessionmaker[AsyncSession],
-    guild_id: int,
-    discord_user_id: int,
+    session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
 ) -> tuple[str | None, list[tuple[str, str]], str | None]:
     """(개인 키 암호문, [(ocid, 닉네임) … 등록 캐릭터 전부], 에러 메시지).
 
     성공이면 에러 None, 실패면 앞 둘이 None/빈 리스트. 개인 키는 계정 단위, 캐릭터는 등록한
-    전부(본+챌, realm 무관 — ADR-0017, 레벨 내림차순). 가드 순서: 미등록 → 키 미등록 →
-    캐릭터 0개(fail fast 구독 가드·온디맨드 공통, 결정 7).
+    전부(본+챌, realm 무관 — ADR-0017, 레벨 내림차순). 가드 순서: 캐릭터 0개 → 키 미등록
+    (fail fast 구독 가드·온디맨드 공통, 결정 7).
     """
-    history_targets = await get_history_targets(
-        session_factory, guild_id, [discord_user_id]
-    )
-    if not history_targets:
-        return None, [], "이 서버에 등록되지 않았어요. `/캐릭터등록` 먼저 해주세요."
-    key_encrypted = history_targets[0].api_key_encrypted
-    if key_encrypted is None:
-        return (
-            None,
-            [],
-            "개인 키 미등록이라 스케줄러를 볼 수 없어요. `/키등록`으로 키를 추가해 주세요.",
-        )
-    characters = await get_characters(session_factory, guild_id, discord_user_id)
-    if not characters:
-        return None, [], "등록된 캐릭터가 없어요. `/캐릭터등록` 먼저 해주세요."
-    chars = [(c.ocid, c.nickname) for c in characters]
-    return key_encrypted, chars, None
+    target = await get_my_history_target(session_factory, discord_user_id)
+    if target is None:
+        return None, [], texts.ME_CHARACTER_EMPTY
+    if target.api_key_encrypted is None:
+        if await key_state(session_factory, discord_user_id) is KeyState.INVALID:
+            return None, [], texts.KEY_DEAD
+        return None, [], texts.ME_ALERT_NEEDS_KEY
+    characters = await get_characters(session_factory, discord_user_id)
+    return target.api_key_encrypted, [(c.ocid, c.nickname) for c in characters], None

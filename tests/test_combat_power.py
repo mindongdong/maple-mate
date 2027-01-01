@@ -14,6 +14,7 @@ from maple_mate.character import combat_power as cp
 from maple_mate.character import commands as char_commands
 from maple_mate.character import service
 from maple_mate.character.combat_power import (
+    Estimate,
     EstimateError,
     PowerMaterials,
     count_sets,
@@ -24,6 +25,8 @@ from maple_mate.nexon import client as client_module
 from maple_mate.nexon.client import NexonClient
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration.service import Target, TargetOutcome
+
+from .time_limit import within
 
 
 def _item(name: str, slot: str = "모자", *, options=(), star: int = 0, **stats) -> dict:
@@ -112,9 +115,13 @@ def _with_power(m: PowerMaterials, power: int) -> PowerMaterials:
 _HUNT_POWER = 61560
 
 
+def _best(m: PowerMaterials) -> int:
+    return estimate_best_power(m).power
+
+
 def test_best_preset_scales_actual_power_by_ratio():
     m = _with_power(_materials(), _HUNT_POWER)
-    assert estimate_best_power(m) == pytest.approx(_HUNT_POWER * 1.5, abs=2)
+    assert _best(m) == pytest.approx(_HUNT_POWER * 1.5, abs=2)
 
 
 def test_best_preset_combines_all_dimensions():
@@ -147,7 +154,28 @@ def test_best_preset_combines_all_dimensions():
     )
     # 장비 1.5배 × 하이퍼 2배 × 어빌리티 부스탯 100/4000 × 유니온 크뎀 2배
     expected = _HUNT_POWER * 1.5 * 2 * 1.025 * 2
-    assert estimate_best_power(m) == pytest.approx(expected, rel=1e-4)
+    assert _best(m) == pytest.approx(expected, rel=1e-4)
+
+
+_SAME_BOSS = [_item("다른 보스 모자", attack_power=1500)]  # _BOSS 와 점수가 같다
+
+
+@pytest.mark.parametrize(
+    ("active", "presets", "chosen"),
+    [
+        (1, (_HUNT, _BOSS, None), 2),
+        (1, (_HUNT, _HUNT, _BOSS), 3),
+        (3, (_BOSS, _HUNT, _SAME_BOSS), 3),  # 동점이면 지금 켜 둔 것
+        (2, (_HUNT, _HUNT, None), 2),
+        (1, (_HUNT, _BOSS, _SAME_BOSS), 2),  # 켜 둔 것이 동점에 없으면 작은 번호
+    ],
+)
+def test_the_preset_of_the_best_power(active, presets, chosen):
+    gear = {f"item_equipment_preset_{n}": items for n, items in enumerate(presets, 1)}
+    gear |= {"preset_no": active, "item_equipment": presets[active - 1]}
+    power = _HUNT_POWER * (1 if presets[active - 1] is _HUNT else 1.5)
+    m = _with_power(_materials(equipment=gear), round(power))
+    assert estimate_best_power(m).preset == chosen
 
 
 def test_never_lower_than_actual_power():
@@ -162,15 +190,15 @@ def test_never_lower_than_actual_power():
         ),
         92000,
     )
-    assert estimate_best_power(m) == 92000
+    assert estimate_best_power(m) == Estimate(92000, 2)
 
 
 def test_missing_guild_effect_is_detected_and_restored():
     # 길드 보뎀 100% 가 빠진 채 기록된 날 → 길드 포함 기준(2배)으로 되돌려 계산한다.
     off = _with_power(_materials(guild=_GUILD), _HUNT_POWER)
     on = _with_power(_materials(guild=_GUILD), _HUNT_POWER * 2)
-    assert estimate_best_power(off) == pytest.approx(_HUNT_POWER * 3, abs=3)
-    assert estimate_best_power(on) == pytest.approx(_HUNT_POWER * 3, abs=3)
+    assert _best(off) == pytest.approx(_HUNT_POWER * 3, abs=3)
+    assert _best(on) == pytest.approx(_HUNT_POWER * 3, abs=3)
 
 
 def test_low_but_normal_ratio_is_not_mistaken_for_missing_guild_effect():
@@ -179,7 +207,7 @@ def test_low_but_normal_ratio_is_not_mistaken_for_missing_guild_effect():
     guild = {"guild_skill": [{"skill_name": "", "skill_effect": "데미지 30% 증가"}]}
     power = round(54000 * 1.3) + 1
     m = _with_power(_materials(equipment=only, guild=guild), power)
-    assert estimate_best_power(m) == power
+    assert _best(m) == power
 
 
 def test_liberation_final_damage_follows_each_preset_weapon():
@@ -210,14 +238,14 @@ def test_liberation_final_damage_follows_each_preset_weapon():
                 else []
             },
         )
-        best = estimate_best_power(_with_power(m, round(power)))
+        best = _best(_with_power(m, round(power)))
         assert best == pytest.approx(expected, abs=2)
 
 
 def test_zero_attack_becomes_estimate_error():
     bare = {"preset_no": 1, "item_equipment": [_item("맨손 모자")]}
     with pytest.raises(EstimateError, match="ZeroDivisionError"):
-        estimate_best_power(_with_power(_materials(equipment=bare), 1000))
+        _best(_with_power(_materials(equipment=bare), 1000))
 
 
 @pytest.mark.parametrize(
@@ -232,15 +260,15 @@ def test_unknown_equipment_set_is_rejected_but_pet_set_is_not(option, known):
     }
     m = _with_power(_materials(set_effect={"set_effect": [entry]}), _HUNT_POWER)
     if known:
-        assert estimate_best_power(m) > _HUNT_POWER
+        assert _best(m) > _HUNT_POWER
     else:
         with pytest.raises(EstimateError, match="처음 보는 세트"):
-            estimate_best_power(m)
+            _best(m)
 
 
 def test_self_check_rejects_ratio_out_of_range():
     with pytest.raises(EstimateError, match="비율 이탈"):
-        estimate_best_power(_with_power(_materials(), _HUNT_POWER * 3))
+        _best(_with_power(_materials(), _HUNT_POWER * 3))
 
 
 def test_self_check_rejects_set_count_mismatch():
@@ -257,12 +285,12 @@ def test_self_check_rejects_set_count_mismatch():
         }
     )
     with pytest.raises(EstimateError, match="세트 개수 불일치"):
-        estimate_best_power(_with_power(m, _HUNT_POWER))
+        _best(_with_power(m, _HUNT_POWER))
 
 
 def test_unexpected_response_becomes_estimate_error():
     with pytest.raises(EstimateError, match="해석 실패"):
-        estimate_best_power(_materials(stat={}))
+        _best(_materials(stat={}))
 
 
 # ── 옵션 문구 해석 ───────────────────────────────────────────────────────────
@@ -364,10 +392,125 @@ def test_weapon_attack_is_converted_to_bow(name, base, add, total, expected):
     assert adjusted == pytest.approx(expected, abs=1)
 
 
-def test_zero_counts_only_one_weapon():
-    items = [_item("라즐리", "무기"), _item("라피스", "보조무기")]
-    m = _materials(job="제로", equipment={"preset_no": 1, "item_equipment": items})
-    assert [i["item_name"] for i in cp._preset_items(m, 1)] == ["라즐리"]
+def _zero_items(*subs: tuple[str, str], attack: int = 1000) -> list[dict]:
+    """태도(무기 칸)와, 보조무기 칸에 함께 오는 (이름, 부위)."""
+    items = [("라즐리", "무기", "태도"), *((n, "보조무기", part) for n, part in subs)]
+    return [
+        _item(name, slot, attack_power=attack) | {"item_equipment_part": part}
+        for name, slot, part in items
+    ]
+
+
+_LAPIS = ("라피스", "대검")
+_HOURGLASS = ("아스트라 아워글라스", "모래시계")
+
+
+@pytest.mark.parametrize("subs", [[_LAPIS], [_LAPIS, _HOURGLASS], [_HOURGLASS, _LAPIS]])
+def test_zero_counts_only_the_long_sword(subs):
+    items = _zero_items(*subs)
+    m = _materials(
+        job="제로",
+        equipment={
+            "preset_no": 1,
+            "item_equipment": items,
+            "item_equipment_preset_2": items,
+        },
+    )
+    for preset in (1, 2):
+        assert [i["item_name"] for i in cp._preset_items(m, preset)] == ["라즐리"]
+
+
+def test_other_jobs_keep_their_secondary_weapon():
+    items = [_item("앱솔랩스 블레이드", "보조무기")]
+    m = _materials(equipment={"preset_no": 1, "item_equipment": items})
+    assert cp._preset_items(m, 1) == items
+
+
+@pytest.mark.parametrize("glass_in", [(1,), (2,), (1, 2)])
+@pytest.mark.parametrize(
+    ("other_hat", "expected"),
+    [
+        (400, Estimate(96000, 2)),  # 공격력 1000 → 1200
+        (200, Estimate(80000, 1)),  # 같은 세팅은 지금 켜 둔 것
+        (0, Estimate(80000, 1)),
+    ],
+)
+def test_hourglass_never_changes_the_estimate(other_hat, expected, glass_in):
+    def zero(hat: int, *glasses: int) -> PowerMaterials:
+        """태도 800. 1번 세팅의 모자는 200, 2번 세팅의 모자는 hat."""
+        worn = {}
+        for preset, attack in ((1, 200), (2, hat)):
+            subs = [_LAPIS, _HOURGLASS] if preset in glasses else [_LAPIS]
+            items = _zero_items(*subs, attack=800)
+            worn[preset] = [*items, _item("모자", attack_power=attack)]
+        equipment = {
+            "preset_no": 1,
+            "item_equipment": worn[1],
+            "item_equipment_preset_2": worn[2],
+        }
+        return _with_power(_materials(job="제로", equipment=equipment), 80000)
+
+    assert estimate_best_power(zero(other_hat)) == expected
+    assert estimate_best_power(zero(other_hat, *glass_in)) == expected
+
+
+# ── 익셉셔널 강화 ────────────────────────────────────────────────────────────
+
+
+def _exceptional(**stats) -> dict:
+    """넥슨은 `item_total_option` 과 따로, 문자열로 준다."""
+    return {"item_exceptional_option": {k: str(v) for k, v in stats.items()}}
+
+
+def _two_presets(worn: dict, other: dict) -> PowerMaterials:
+    equipment = {
+        "preset_no": 1,
+        "item_equipment": [worn],
+        "item_equipment_preset_2": [other],
+    }
+    return _with_power(_materials(equipment=equipment), _HUNT_POWER)
+
+
+@pytest.mark.parametrize(
+    ("option", "gain"),
+    [
+        ({"attack_power": 100, "magic_power": 100}, 1.1),  # 1000 → 1100
+        ({"str": 400}, 1.4),  # 주스탯 4000 → 5600
+        ({"str": 400, "dex": 400, "int": 400, "luk": 400}, 1.5),  # 부스탯 DEX +400
+        ({"max_hp": 5000, "max_mp": 5000, "exceptional_upgrade": 1}, 1),
+    ],
+)
+def test_exceptional_in_one_preset_changes_that_preset(option, gain):
+    plain = _item("모자", attack_power=1000)
+    m = _two_presets(plain, plain | _exceptional(**option))
+    assert _best(m) == pytest.approx(_HUNT_POWER * gain, abs=2)
+
+
+def test_exceptional_only_in_worn_preset_lowers_the_other():
+    # 공격력: 지금 1000+500, 다른 세팅 1200. 익셉셔널을 빼고 보면 다른 세팅이 1.2배로 나온다.
+    worn = _item("모자", attack_power=1000) | _exceptional(attack_power=500)
+    m = _two_presets(worn, _item("다른 모자", attack_power=1200))
+    power = round(_HUNT_POWER * 1.5)
+    assert _best(_with_power(m, power)) == power
+
+
+def test_exceptional_hp_counts_for_demon_avenger():
+    total = cp._exceptional_total(_exceptional(max_hp=750))
+    assert total.flat["HP"] == 750
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {},
+        {"item_exceptional_option": None},
+        {"item_exceptional_option": {}},
+        {"item_exceptional_option": {"str": None, "attack_power": None}},
+    ],
+)
+def test_missing_exceptional_option_counts_as_zero(missing):
+    plain = _item("모자", attack_power=1000)
+    assert _best(_two_presets(plain | missing, plain | missing)) == (_HUNT_POWER)
 
 
 # ── 조회 + 대체 ──────────────────────────────────────────────────────────────
@@ -431,6 +574,7 @@ async def test_fetch_best_power_estimates_without_weekly_calls():
     assert best.estimated and best.issue is None
     assert best.value == pytest.approx(_HUNT_POWER * 1.5, abs=2)
     assert nexon.dated == 0
+    assert (best.preset, best.complete) == (2, True)
 
 
 async def test_fetch_best_power_falls_back_to_weekly_max_with_issue():
@@ -438,16 +582,18 @@ async def test_fetch_best_power_falls_back_to_weekly_max_with_issue():
     best = await fetch_best_power(nexon, "o", _TODAY)
     assert (best.value, best.estimated) == (90000, False)
     assert "비율 이탈" in best.issue
+    assert (best.preset, best.complete) == (None, True)  # 재료는 모두 받았다
 
 
 @pytest.mark.parametrize(
-    "basic", [{"world_name": "챌린저스2"}, {"access_flag": "false"}]
+    ("basic", "complete"),
+    [({"world_name": "챌린저스2"}, False), ({"access_flag": "false"}, True)],
 )
-async def test_expected_fallbacks_are_not_reported(basic):
+async def test_expected_fallbacks_are_not_reported(basic, complete):
     best = await fetch_best_power(
         _Nexon(_with_power(_materials(), 1000), **basic), "o", _TODAY
     )
-    assert best == BestPower(90000, estimated=False, issue=None)
+    assert best == BestPower(90000, estimated=False, issue=None, complete=complete)
 
 
 async def test_material_fetch_failure_falls_back():
@@ -459,6 +605,7 @@ async def test_material_fetch_failure_falls_back():
     nexon.union_raider = broken
     best = await fetch_best_power(nexon, "o", _TODAY)
     assert best.value == 90000 and not best.estimated and best.issue
+    assert (best.preset, best.complete) == (None, False)
     assert nexon.forgotten == ["o"]  # 일부만 받은 재료는 다음 조회에 섞지 않는다
 
 
@@ -471,32 +618,17 @@ async def test_stalled_material_falls_back_within_time_limit(monkeypatch):
 
     nexon.union_raider = stalled
     best = await fetch_best_power(nexon, "o", _TODAY)
-    assert best.value == 90000 and not best.estimated
+    assert best.value == 90000 and not best.estimated and not best.complete
     assert "시간 초과" in best.issue
 
 
 # ── 표시·운영 기록 ───────────────────────────────────────────────────────────
 
 
-def _info(best: BestPower | None, power: str = "200000000") -> SimpleNamespace:
-    return SimpleNamespace(combat_power=power, best_power=best)
-
-
-def test_render_power_shows_basis_and_current_setting():
-    text = char_commands._render_power(_info(BestPower(600000000, estimated=True)))
-    assert text == "전투력 **6억**\n최고 프리셋 기준(계산값) · 현재 세팅 2억"
-    same = char_commands._render_power(_info(BestPower(200000000, estimated=True)))
-    assert same.endswith("최고 프리셋 기준(계산값)")
-    weekly = char_commands._render_power(_info(BestPower(300000000, estimated=False)))
-    assert "최근 7일 최고값" in weekly
-
-
 async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
-    info = service.SpecInfo(
-        280, "히어로", "스카니아", "1", None, (), None, (), (), (), (), None
-    )
+    info = PowerInfo(date=None, image_url=None)
 
-    async def fake_spec(nexon, ocid):
+    async def fake_info(nexon, ocid):
         return info
 
     async def fake_best(nexon, ocid, today, *, cache=None):
@@ -509,7 +641,7 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
     async def fake_record(session_factory, **fields):
         recorded.append(fields)
 
-    monkeypatch.setattr(service, "fetch_power_info", fake_spec)
+    monkeypatch.setattr(service, "fetch_power_info", fake_info)
     monkeypatch.setattr(service, "fetch_best_power", fake_best)
     monkeypatch.setattr(char_commands.error_log, "record", fake_record)
     targets = [
@@ -517,20 +649,23 @@ async def test_fetch_spec_outcomes_records_issue_for_ops(monkeypatch):
         for n, o in enumerate(("good", "bad"))
     ]
     deps = SimpleNamespace(
-        nexon=object(), session_factory=object(), combat_power_cache={}
+        nexon=object(), cipher=None, session_factory=object(), combat_power_cache={}
     )
-    outcomes = await char_commands.fetch_spec_outcomes(deps, targets, detail=False)
+    outcomes = await char_commands.fetch_spec_outcomes(
+        deps, targets, command="내 캐릭터 전투력"
+    )
     assert [o.data.best_power.value for o in outcomes] == [5, 5]
     [row] = recorded
     assert (row["error_type"], row["target_ocid"]) == ("power_estimate", "bad")
     assert len(row["detail"]) == 500  # 운영 요약 임베드 필드 상한(1,024자) 보호
 
 
-async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch):
+@pytest.mark.parametrize("moves", [True, False])
+async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch, moves):
     captured = {}
 
-    def fake_render(climbers, *, frame_ms):
-        captured["climbers"] = climbers
+    def fake_render(climbers, *, frame_ms, motion):
+        captured["climbers"], captured["motion"] = climbers, motion
         return b"GIF"
 
     async def fake_walk(nexon, image_url, emotion):
@@ -550,28 +685,29 @@ async def test_comparison_sorts_by_best_power_and_puts_unknown_last(monkeypatch)
         outcome("높음", BestPower(200000000, estimated=True)),
     ]
     embed, file = await char_commands.build_spec_comparison(
-        SimpleNamespace(nexon=object()),
+        SimpleNamespace(nexon=object(), config=SimpleNamespace(card_motion=moves)),
         outcomes,
         outcomes,
-        title="t",
         footer="최신 기준",
         caption=lambda t: f"@{t.nickname}",
     )
+    assert captured["motion"] is moves
     climbers = captured["climbers"]
-    assert [(c.name, c.owner, c.power_text) for c in climbers] == [
-        ("높음", "@높음", "2억"),
-        ("낮음", "@낮음", "1억"),  # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
-        ("미상", "@미상", "—"),
+    assert [(c.name, c.world, c.power_text, c.gap) for c in climbers] == [
+        ("높음", "@높음", "2억", ""),
+        # 7일 최고값이어도 표시를 붙이지 않는다(ADR-0033)
+        ("낮음", "@낮음", "1억", "−1억"),
+        ("미상", "@미상", "—", ""),
     ]
     assert climbers[0].frames == ["높음:E09".encode()]  # 1위는 환호
-    assert file.filename == "spec.gif" and embed.image.url == "attachment://spec.gif"
+    assert file.filename == "spec.webp" and embed.image.url is None
     assert embed.description is None and embed.footer.text == "최신 기준"
 
 
 async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
     monkeypatch,
 ):
-    """`/캐릭터목록`이 받아 둔 옛 basic 과 새 재료를 섞지 않는다(ADR-0032).
+    """캐릭터 목록이 받아 둔 옛 basic 과 새 재료를 섞지 않는다(ADR-0032).
 
     섞이면 새 묶음에 basic 이 빠져, 다음 조회가 재료 전부를 다시 부른다.
     """
@@ -590,7 +726,7 @@ async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
 
     def fake_estimate(materials):
         levels.append(materials.level)
-        return 5
+        return Estimate(5, 1)
 
     monkeypatch.setattr(client_module.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(service, "estimate_best_power", fake_estimate)
@@ -609,3 +745,10 @@ async def test_comparison_starts_a_new_snapshot_instead_of_mixing_old_basic(
     await compare()
     assert calls == []  # 30분 안에는 다시 부르지 않는다
     await nexon.aclose()
+
+
+def test_long_texts_are_read_quickly():
+    with within(0.5):
+        cp._Total().add_text("1" * 50_000 + "레벨 당", 280)
+        cp._Total().add_text(("1" * 900 + "\n") * 2000, 280)
+        assert cp._set_label("(" * 50_000)

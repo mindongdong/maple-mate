@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from maple_mate.news.rules import (
     Entry,
@@ -10,8 +10,9 @@ from maple_mate.news.rules import (
     PairState,
     days_until_overtake,
     detect,
-    level_place,
+    news_day,
 )
+from maple_mate.nexon.client import KST
 
 DAY = date(2027, 1, 8)
 
@@ -20,13 +21,12 @@ def e(progress: float) -> Entry:
     return Entry(level=int(progress), progress=progress)
 
 
-def run(prev, cur, pairs=None, today=DAY, level_from=999):
+def run(prev, cur, pairs=None, today=DAY):
     return detect(
         {k: e(v) for k, v in prev.items()},
         {k: e(v) for k, v in cur.items()},
         pairs or {},
         today=today,
-        level_from=level_from,
     )
 
 
@@ -35,6 +35,15 @@ def kinds(events):
 
 
 AB = ("a", "b")
+
+
+def test_a_news_day_changes_at_eight():
+    def day(*args):
+        return news_day(datetime(*args, tzinfo=KST))
+
+    assert day(2027, 1, 8, 0, 45) == day(2027, 1, 8, 7, 59) == date(2027, 1, 7)
+    assert day(2027, 1, 8, 8, 0) == day(2027, 1, 8, 23, 59) == date(2027, 1, 8)
+    assert day(2027, 1, 1, 0, 45) == date(2026, 12, 31)
 
 
 def test_first_check_only_seeds_state():
@@ -48,7 +57,6 @@ def test_newcomer_is_silent_even_when_ahead_of_everyone():
         {"a": 288.0, "b": 287.0},
         {"a": 288.0, "b": 287.0, "c": 295.0},
         {AB: PairState("a", 1.0)},
-        level_from=285,
     )
     assert events == []
     # 이웃이 아닌 쌍도 선두는 기억하고, 기준 격차는 비워 둔다.
@@ -180,16 +188,11 @@ def test_becoming_neighbors_resets_the_anchor():
     assert pairs[AB].anchor == 1.9
 
 
-def test_level_up_threshold_and_skips():
-    def ups(before, after, level_from=285):
-        events, _ = run({"a": before}, {"a": after}, level_from=level_from)
-        return [ev.level for ev in events]
-
-    assert ups(283.9, 284.1) == []
-    assert ups(284.9, 285.1) == [285]
-    assert ups(279.9, 280.0, level_from=280) == [280]
-    assert ups(284.0, 288.5) == [288]  # 한 번에 여러 레벨 → 하나만
-    assert ups(286.1, 286.9) == []
+def test_a_level_up_alone_is_not_news_of_the_moment():
+    """레벨업과 기록은 하루 한 번 일일 소식에만 나온다(#126)."""
+    before, after = {"a": 290.0, "b": 284.9}, {"a": 290.0, "b": 285.1}
+    assert run(before, after, {AB: PairState("a", 5.1)})[0] == []
+    assert run({"a": 259.9}, {"a": 260.0})[0] == []
 
 
 def test_events_are_sorted_by_priority():
@@ -201,18 +204,14 @@ def test_events_are_sorted_by_priority():
             ("a", "c"): PairState("a", 3.0),
             ("c", "d"): PairState("c", 2.0),
         },
-        level_from=285,
     )
     assert [ev.kind for ev in events] == [
         Kind.OVERTAKE,
-        Kind.LEVEL_UP,
-        Kind.LEVEL_UP,
         Kind.APPROACH,
     ]
 
 
 def test_helpers():
-    assert level_place([e(290.0), e(288.0), e(285.0)], 288) == 2
     assert days_until_overtake(0.79, 0.08) == 10
     assert days_until_overtake(0.01, 0.5) == 1
     assert days_until_overtake(0.5, 0.0) is None
@@ -221,17 +220,15 @@ def test_helpers():
 class _Sim:
     """여러 회차를 이어서 돌린다. 값에 None 을 주면 그 회차 조회 실패."""
 
-    def __init__(self, today=DAY, level_from=999) -> None:
+    def __init__(self, today=DAY) -> None:
         self.entries, self.pairs = {}, {}
-        self.today, self.level_from = today, level_from
+        self.today = today
 
     def check(self, **values):
         cur = {k: e(v) for k, v in values.items() if v is not None}
         self.entries = {k: v for k, v in self.entries.items() if k in values}
         self.pairs = {k: v for k, v in self.pairs.items() if set(k) <= set(values)}
-        events, changed = detect(
-            self.entries, cur, self.pairs, today=self.today, level_from=self.level_from
-        )
+        events, changed = detect(self.entries, cur, self.pairs, today=self.today)
         self.entries.update(cur)
         self.pairs.update(changed)
         return kinds(events)
