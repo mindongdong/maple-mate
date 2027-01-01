@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from maple_mate.api.core import create_app
 from maple_mate.notification import views
 
 TOKEN = "tok"
@@ -70,3 +71,39 @@ def test_bad_token_returns_401():
         headers={"Authorization": "Bearer nope"},
     )
     assert resp.status_code == 401
+
+
+def test_token_is_checked_before_the_body():
+    resp = _client().post(
+        "/sunday/broadcast",
+        content=b"{" * 100,
+        headers={
+            "Authorization": "Bearer nope",
+            "Content-Type": "application/json",
+        },
+    )
+    assert resp.status_code == 401
+
+
+def test_any_character_in_token_returns_401():
+    resp = _client().post(
+        "/sunday/broadcast",
+        json={"title": "x"},
+        headers={"Authorization": "Bearer 토큰".encode()},
+    )
+    assert resp.status_code == 401
+
+
+def test_body_over_limit_returns_413():
+    resp = _client().post(
+        "/sunday/broadcast",
+        json={"title": "x" * 70_000},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert resp.status_code == 413
+
+
+def test_api_schema_is_not_served():
+    client = TestClient(create_app(SimpleNamespace()))
+    assert client.get("/health").status_code == 200
+    assert client.get("/openapi.json").status_code == 404
