@@ -60,7 +60,10 @@ def pair(places: Sequence[Place], users: Sequence[int]) -> list[Place]:
 
 
 def neighbors(places: Sequence[Place], me: int) -> list[Place]:
-    """레벨 카드에 나란히 설 나와 바로 위아래 친구. 뒤 → 앞. 내가 없으면 상위 세 명."""
-    i = index_of(places, me)
-    line = places[:3] if i is None else places[max(i - 1, 0) : i + 2]
-    return list(reversed(line))
+    """레벨 카드에 나란히 설 세 명. 뒤 → 앞. 나와 바로 위아래 친구이고, 1위면 나와 아래 둘, 꼴찌면 나와 위 둘이다.
+
+    내가 없으면 상위 세 명이다. 값이 있는 사람이 둘이면 둘만 선다.
+    """
+    i = index_of(places, me) or 0
+    start = max(0, min(i - 1, len(places) - 3))
+    return list(reversed(places[start : start + 3]))
