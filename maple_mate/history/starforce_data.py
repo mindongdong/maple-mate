@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import math
 
+# 강화 운 순위에 서는 가장 적은 횟수. 1년이면 5번은 적다(ADR-0016). `bot/texts.py` 의 글도 이 값으로 만든다.
+MIN_TRIES = 30
+
 # 0~29성 각 행 = 현재 성수에서 1회 시도 결과 (성공, 유지, 파괴). 2025-03-20 부터의 기본 확률.
 STARFORCE_PROB: tuple[tuple[float, float, float], ...] = (
     (0.95, 0.05, 0.0),

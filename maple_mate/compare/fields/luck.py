@@ -1,4 +1,4 @@
-"""강화 운 분야 — 최근 7일 스타포스 운의 시상대 (#117)."""
+"""강화 운 분야 — 최근 1년 스타포스 운의 시상대 (#117, #400)."""
 
 from __future__ import annotations
 
@@ -93,7 +93,7 @@ async def build(ctx: Context) -> Screen:
 
 
 async def load(ctx: Context) -> data.Loaded:
-    """참여자들의 값. 설 사람이 아무도 강화하지 않았거나 적게 했으면 이름을 적지 않는다."""
+    """참여자들의 값. 설 사람이 모두 강화하지 않았거나, 적게 했거나, 받는 중이면 이름을 적지 않는다."""
     try:
         return await data.load(ctx, KEY, HISTORY_PER)
     except data.Nothing as exc:
@@ -104,6 +104,8 @@ async def load(ctx: Context) -> data.Loaded:
                 exc.text = texts.LUCK_NOBODY
             elif not ctx.only:  # 두 사람 카드면 순위에 다른 친구가 있을 수 있다
                 exc.text = texts.LUCK_FEW_TRIES
+        elif reasons == {Missing.LOADING} and len(exc.missing) > 1 and not ctx.only:
+            exc.text = texts.LUCK_LOADING
         raise
 
 
@@ -131,20 +133,27 @@ def label(luck: data.Luck) -> str:
     return texts.LUCK_WORST if top == 100 else texts.LUCK_TOP.format(top=top)
 
 
-def _count(value: int) -> str:
-    return f"{value}" if value <= 999 else "999+"
+def _counted(text: str, luck: data.Luck, most: int) -> str:
+    tries, wins = (
+        f"{value:,}" if value <= most else f"{most:,}+"
+        for value in (luck.tries, luck.wins)
+    )
+    return text.format(tries=tries, wins=wins)
 
 
 def sub(luck: data.Luck) -> str:
-    """단상, 한 명 카드, 전체 순위 목록의 값 아래에 적는 성공 횟수."""
-    return texts.LUCK_WINS.format(tries=_count(luck.tries), wins=_count(luck.wins))
+    """단상과 한 명 카드의 값 아래에 적는 성공 횟수."""
+    return _counted(texts.LUCK_WINS, luck, 9999)
+
+
+def listed(luck: data.Luck) -> str:
+    """전체 순위 목록의 것. 네 자리면 별명이 두 글자도 남지 않는다."""
+    return _counted(texts.LUCK_WINS, luck, 999)
 
 
 def cell(luck: data.Luck) -> str:
-    """시상대 밑의 좁은 칸에서 값 아래에 적는 성공 횟수."""
-    return texts.LUCK_WINS_SHORT.format(
-        tries=_count(luck.tries), wins=_count(luck.wins)
-    )
+    """시상대 밑의 좁은 칸의 것. 네 자리 둘은 칸을 넘는다."""
+    return _counted(texts.LUCK_WINS_SHORT, luck, 999)
 
 
 def behind(ahead: int, other: int) -> str:

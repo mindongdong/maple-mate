@@ -85,7 +85,7 @@ def test_one_long_value_makes_all_values_smaller(monkeypatch):
 @pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
 def test_the_longest_words_stay_on_their_own_stand(monkeypatch, count):
     stages, boxes = _stages(monkeypatch), text_boxes(monkeypatch)
-    sub = "999+번 중 500번 성공"
+    sub = "9,999+번 중 9,999+번 성공"
     given = {"value": _BIG, "sub": sub, "owner": "W" * 32, "place": "서버 119위"}
     _podium(*(_stand("W" * 12, i + 1, **given) for i in range(count)))
     centers = [x for x, *_ in stages]

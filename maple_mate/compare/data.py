@@ -23,8 +23,9 @@ from ..character.item import Worn, choose_worn
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
 from ..error_log import service as error_log
-from ..history.luck import MIN_TRIES, StillFilling, summarize
+from ..history.luck import StillFilling, summarize
 from ..history.service import get_history_targets
+from ..history.starforce_data import MIN_TRIES
 from ..news.rules import Entry
 from ..news.service import to_entry
 from ..nexon.client import KST, NexonClient

@@ -48,7 +48,7 @@ def luck(server, monkeypatch):
     async def summarize(deps, target, now):
         if target.ocid in server.nexon.fail:
             raise RuntimeError("x")
-        return Summary(target.discord_user_id * 5, 7, 3)
+        return Summary(target.discord_user_id * 5, 37, 18)
 
     monkeypatch.setattr(data, "summarize", summarize)
 

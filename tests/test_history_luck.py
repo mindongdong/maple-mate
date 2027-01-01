@@ -14,6 +14,7 @@ from maple_mate.bot.status import Missing
 from maple_mate.compare import data
 from maple_mate.compare.context import Player
 from maple_mate.history import luck, service
+from maple_mate.history.starforce_data import MIN_TRIES
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 
@@ -52,8 +53,10 @@ async def test_only_today_of_starforce_is_asked(server):
 async def test_a_year_of_records_counts(server):
     server.fill(1)
     days = (0, 1, 100, 200, 364, 365)
-    server.strengthen(1, *(attempt(17, 18, day=_days_ago(day)) for day in days))
-    assert (await _ask(server)).value.tries == 5  # 365일 전의 것은 빠진다
+    server.strengthen(
+        1, *(attempt(17, 18, day=_days_ago(day)) for day in days for _ in range(6))
+    )
+    assert (await _ask(server)).value.tries == 30  # 365일 전의 것은 빠진다
 
 
 @pytest.mark.parametrize("gap", [7, 8])
@@ -165,7 +168,7 @@ async def test_the_same_character_does_not_share_the_account(server):
             server.targets[Realm.MAIN][index], ocid="o1"
         )
     server.strengthen(1, *LUCKY)
-    server.strengthen(2, *[attempt(15, 15, result="실패(유지)")] * 9, attempt(15, 16))
+    server.strengthen(2, *[attempt(15, 15, result="실패(유지)")] * 29, attempt(15, 16))
     server.nexon.fail[personal_key(4)] = "OPENAPI00005"
     everyone = (1, 2, 3, 4)
     for _ in range(2):  # 두 번째는 받아 둔 값이다
@@ -184,7 +187,7 @@ async def test_only_ten_stars_and_up_count(server):
     server.strengthen(1)
     server.strengthen(2, attempt(3, 4), attempt(9, 10))
     server.strengthen(3, attempt(0, 0), kind="cube")  # 잠재만 돌렸다
-    server.strengthen(4, *[attempt(10, 11)] * 5)
+    server.strengthen(4, *[attempt(10, 11)] * 30)
     for user_id in (1, 2, 3):
         assert (await _ask(server, user_id)).value is Missing.NO_HISTORY
     assert isinstance((await _ask(server, 4)).value, data.Luck)
@@ -204,19 +207,19 @@ async def test_tries_are_the_ones_the_luck_was_made_of(server):
         attempt(9, 10),
         *[attempt(15, 16, item=ODD)] * 3,
         attempt(15, 16),
-        *[attempt(16, 16, result="실패(유지)")] * 4,
+        *[attempt(16, 16, result="실패(유지)")] * 34,
         attempt(16, 12, result="파괴"),
         attempt(12, 13),
     )
-    assert (await _ask(server)).value.tries == 7
+    assert (await _ask(server)).value.tries == 37
 
 
-async def test_five_tries_are_enough(server):
+async def test_thirty_tries_are_enough(server):
     server.fill(2)
-    server.strengthen(1, *LUCKY[:4], attempt(9, 10))
+    server.strengthen(1, *LUCKY[:29], attempt(9, 10))
     server.strengthen(2, *LUCKY)
     assert (await _ask(server, 1)).value is Missing.FEW_TRIES
-    assert (await _ask(server, 2)).value.tries == luck.MIN_TRIES == 5
+    assert (await _ask(server, 2)).value.tries == MIN_TRIES == 30
     _age(39)  # 적은 것도 답이다. 바로 다시 묻지 않는다
     assert (await _ask(server, 1)).value is Missing.FEW_TRIES
     assert server.asked == [1, 2]
@@ -252,7 +255,7 @@ async def test_worn_gear_is_read_only_for_an_unknown_level(server):
     server.nexon.worn["o2"] = [
         {"item_name": ODD, "item_base_option": {"base_equipment_level": 200}}
     ]
-    server.strengthen(2, *[attempt(15, 16, item=ODD)] * 5)
+    server.strengthen(2, *[attempt(15, 16, item=ODD)] * 30)
     # 최초 등록 캐릭터가 아니라 카드에 서는 대표의 장비다.
     assert isinstance((await _ask(server, 2)).value, data.Luck)
     assert server.nexon.calls == {"o2": 1}
@@ -313,11 +316,11 @@ async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives)
         nonlocal passed
         passed = seconds
         await asyncio.sleep(0.01)
-        return luck.Summary(8, 5, 2)
+        return luck.Summary(8, 35, 17)
 
     monkeypatch.setattr(data, "summarize", summarize)
     value = (await _ask(server)).value
-    assert value == (data.Luck(92, 5, 2) if arrives else Missing.UNAVAILABLE)
+    assert value == (data.Luck(92, 35, 17) if arrives else Missing.UNAVAILABLE)
 
 
 async def test_people_who_quit_are_not_read(server):

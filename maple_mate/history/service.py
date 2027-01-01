@@ -51,8 +51,6 @@ HISTORY_CACHE_RETENTION_DAYS = 400
 
 # ── 기간 분해 (순수) ───────────────────────────────────────────────────────
 
-DEFAULT_PRESET = "최근7일"
-
 
 def _preset_range(preset: str, today: date) -> tuple[date, date]:
     """프리셋 → (시작일, 종료일) 모두 포함. 알 수 없는 프리셋은 기본(최근7일)."""

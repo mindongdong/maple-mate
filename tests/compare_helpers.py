@@ -278,8 +278,8 @@ def attempt(
     }
 
 
-# 운이 좋은 사람의 강화 다섯 번. 순위에 서는 가장 적은 횟수다.
-LUCKY = [attempt(star, star + 1) for star in range(15, 20)]
+# 운이 좋은 사람의 강화 서른 번. 순위에 서는 가장 적은 횟수다. 장비 여섯 개를 한 번에 올렸다.
+LUCKY = [attempt(star, star + 1) for _ in range(6) for star in range(15, 20)]
 
 
 def remember_powers(server: Server) -> None:
