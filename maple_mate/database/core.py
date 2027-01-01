@@ -80,6 +80,8 @@ def make_engine(database_url: str) -> AsyncEngine:
             "timeout": DB_WAIT,
             "command_timeout": DB_WAIT,
             "connection_class": _Connection,
+            # 옛 테이블의 트리거가 이 이름이 아닌 연결의 쓰기를 막는다(리비전 b4d9e2c7a615)
+            "server_settings": {"application_name": "maple-mate"},
         },
     )
     event.listen(engine.sync_engine, "handle_error", _hide_values)

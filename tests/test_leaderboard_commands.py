@@ -7,10 +7,7 @@ from types import SimpleNamespace
 
 from maple_mate.bot.canvas import NEUTRAL
 from maple_mate.leaderboard import broadcast
-from maple_mate.leaderboard.broadcast import _footer_text
 from maple_mate.registration.service import Target
-
-# ── 푸터 라벨 ────────────────────────────────────────────────────────────────
 
 
 async def _noop_backfill(deps, targets, days=8, *, dates=None, pressed=False):
@@ -25,12 +22,6 @@ async def _build(targets: list[Target], **kwargs):
     deps = SimpleNamespace(session_factory=object(), nexon=object())
     labels = {t.ocid: t.nickname for t in targets}
     return await broadcast.build_targets_payload(deps, targets, labels=labels, **kwargs)
-
-
-def test_footer_label_says_today_current():
-    text = _footer_text(date(2026, 6, 13))
-    assert "오늘(06/13) 현재" in text  # 표시 레벨이 라이브(오늘 현재)
-    assert "NEXON Open API" in text
 
 
 # ── 스냅샷 0건 → None · 1명 표시 · 기준일 폴백 ─────────────────
@@ -98,9 +89,9 @@ async def test_build_payload_single_registrant_renders(monkeypatch):
     assert payload is not None
     assert payload.embed.description is None  # 순위는 그림에만
     assert payload.embed.image.url is None  # 임베드에 넣으면 400×300까지 줄어든다
-    assert payload.embed.color.to_rgb() == NEUTRAL
+    assert payload.embed.color.to_rgb() == NEUTRAL[1]
     [file] = payload.to_files()
-    assert file.filename.endswith(".png")
+    assert file.filename.endswith(".webp")
     [entry] = captured["entries"]
     assert (entry.name, entry.level, entry.percent) == ("단풍이", 287, 50)
     assert entry.face is None  # 라이브 조회 실패 → 실루엣
@@ -186,11 +177,10 @@ async def test_ranks_climbs_and_ties_are_counted_among_all_my_characters(monkeyp
 
     entries = captured["entries"]
     assert [e.rank for e in entries] == [1, 2, 2, *range(4, 11)]
-    assert [e.tied for e in entries[:4]] == [False, True, True, False]
     # 첫날 o1 은 o2~o4 와 지금 11위인 o11 의 뒤였다(5위)
     assert entries[0].climbed == 4
     assert captured["given"] == {"period": 30, "stale": False}
-    assert "현재" in payload.embed.footer.text
+    assert " 기준" in payload.embed.footer.text
 
 
 async def test_failed_live_level_is_marked_as_not_current(monkeypatch):

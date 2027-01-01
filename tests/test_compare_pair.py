@@ -5,22 +5,23 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime
-from itertools import pairwise
 from types import SimpleNamespace
 
 import discord
 import pytest
+from PIL import Image
 
 from maple_mate.bot import texts
 from maple_mate.bot.canvas import ACCENT, NAME
 from maple_mate.compare import commands, data
 from maple_mate.compare.context import Screen
-from maple_mate.compare.fields import luck
+from maple_mate.compare.fields import luck, power
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 
 from .card_helpers import texts as drawn_texts
-from .compare_helpers import Click, custom_ids, files, labels
+from .compare_helpers import LUCKY, Click, attempt, custom_ids, files, labels
+from .test_spec_card import _WALK
 
 MAIN, CHAL = Realm
 
@@ -63,13 +64,6 @@ class Drawn:
         at = {m[0]: x for v, x, *_ in self.seen if (m := re.search(r"캐릭\d+", v))}
         return sorted(at, key=at.get)
 
-    @property
-    def mine(self) -> set[str]:
-        """바로 뒤에 `(나)` 가 붙은 별명."""
-        return {
-            before[0] for before, (word, *_) in pairwise(self.seen) if word == " (나)"
-        }
-
     def color(self, word: str) -> set:
         return {color for value, *_, color in self.seen if value == word}
 
@@ -87,16 +81,13 @@ async def test_two_participants_stand_side_by_side(server, drawn, me):
     server.fill(2)
     click = await _compare(server, me)
     assert click.steps == ["send", "followup", "delete"]
-    # 내가 앞서든 뒤지든 앞선 사람이 오른쪽이고 1위만 주황이다.
+    # 내가 앞서든 뒤지든 앞선 사람이 오른쪽이고 주황이다.
     assert drawn.names == ["캐릭2", "캐릭1"]
-    assert drawn.color("1위") == {ACCENT} and ACCENT not in drawn.color("2위")
-    assert drawn.mine == {f"별명{me}"}
+    assert drawn.color("+1억") == {ACCENT[:2]}
 
     drawn.seen.clear()
     await _press(server, me, "mm:compare:level:main", opened_by=me)
     assert drawn.names == ["캐릭2", "캐릭1"]
-    assert drawn.color("별명1") == {ACCENT} and drawn.color("별명2") == {NAME}
-    assert drawn.mine == {f"별명{me}"}
 
 
 async def test_field_buttons_are_the_same_as_with_three(server):
@@ -121,6 +112,34 @@ async def test_field_buttons_are_the_same_as_with_three(server):
         assert set(styles.values()) == {discord.ButtonStyle.secondary}
 
 
+@pytest.mark.parametrize("motion", [True, False])
+@pytest.mark.parametrize(
+    ("count", "button"),
+    [
+        (2, "mm:compare:power:main"),
+        (3, "mm:compare:power:main"),
+        (2, "mm:compare:luck:-"),
+        (3, "mm:compare:luck:-"),
+        (10, "mm:rank:power:main:0"),
+        (10, "mm:rank:level:main:0"),
+    ],
+)
+async def test_people_walk_only_with_motion(server, monkeypatch, count, button, motion):
+    """`CARD_MOTION=0` 이면 시상대도 멈춘다."""
+
+    async def walk_frames(*args):
+        return _WALK
+
+    monkeypatch.setattr(power, "walk_frames", walk_frames)
+    server.fill(count)
+    for uid in range(1, count + 1):
+        server.strengthen(uid, *LUCKY)
+    server.deps.config.card_motion = motion
+    click = await _press(server, 1, button)
+    [file] = files(click.result)
+    assert Image.open(file.fp).n_frames == (4 if motion else 1)
+
+
 # ── 우클릭 `나와 비교` ──────────────────────────────────────────────────────
 
 
@@ -130,12 +149,11 @@ async def test_versus_posts_a_card_of_the_two(server, drawn):
     assert click.steps == ["send", "followup", "delete"]
     assert click.log[0][1]["ephemeral"] is True
     assert not click.log[1][1].get("ephemeral")
-    assert files(click.result)[0].filename == "compare.gif"
-    # 둘만 서고, 순위는 서버 전체에서 센다. 1위가 없으니 주황도 없다.
+    assert files(click.result)[0].filename == "compare.webp"
+    # 둘만 서고, 순위는 서버 전체에서 센다. 1위가 없어도 앞선 쪽이 주황이다.
     assert drawn.names == ["캐릭7", "캐릭6"]
-    assert {"7위", "6위", "별명6"} <= drawn.words and drawn.mine == {"별명7"}
-    assert not any(ACCENT == color for *_, color in drawn.seen)
-    assert "1억 차" in drawn.words  # 둘 사이에는 두 사람의 차이를 적는다
+    assert {"서버 7위 · 캐릭7", "서버 6위 · 캐릭6", "별명6"} <= drawn.words
+    assert drawn.color("+1억") == {ACCENT[:2]}  # 둘 사이에는 두 사람의 차이를 적는다
     assert not {"승", "패", "나"} & drawn.words
     assert not click.result["embed"].description
 
@@ -144,7 +162,6 @@ async def test_versus_posts_a_card_of_the_two(server, drawn):
     assert level.steps == ["defer", "edit"]
     assert drawn.names == ["캐릭7", "캐릭6"]
     assert drawn.color("별명6") == drawn.color("별명7") == {NAME}
-    assert "6위" in drawn.words and drawn.mine == {"별명7"}
 
 
 @pytest.mark.parametrize(("me", "other"), [(1, 5), (5, 1)])
@@ -152,7 +169,22 @@ async def test_the_leader_is_orange_and_stands_on_the_right(server, drawn, me, o
     server.fill(5)
     await _versus(server, me, other)
     assert drawn.names == ["캐릭5", "캐릭1"]
-    assert drawn.color("1위") == {ACCENT} and ACCENT not in drawn.color("5위")
+    assert drawn.color("+4억") == {ACCENT[:2]}
+
+
+@pytest.mark.parametrize("owner", ["🔥🔥", "𝓕𝓪𝓷𝓬𝔂"])
+@pytest.mark.parametrize("field", ["power:main", "luck:-"])
+async def test_the_leader_is_called_by_a_name_that_can_be_drawn(
+    server, drawn, field, owner
+):
+    """별명에 그릴 글자가 없으면 가운데 줄도 캐릭터 이름으로 부른다."""
+    server.fill(2)
+    server.members[1] = owner
+    server.strengthen(1, *LUCKY)
+    server.strengthen(2, *[attempt(star, star, result="실패") for star in (15,) * 9])
+    await _press(server, 2, f"mm:pair:{field}:1.2")
+    [line] = {word for word in drawn.words if " 님" in word}
+    assert line.startswith("캐릭1 님")
 
 
 async def test_versus_shows_the_same_two_to_everyone(server, drawn):
@@ -160,12 +192,11 @@ async def test_versus_shows_the_same_two_to_everyone(server, drawn):
     level = custom_ids((await _versus(server, 4, 5)).result)["레벨"]
     power = custom_ids((await _versus(server, 4, 5)).result)["전투력"]
     data._values.clear()  # 재시작해도 버튼에 적힌 값만으로 그린다
-    for user_id, mine in ((4, {"별명4"}), (5, {"별명5"}), (2, set())):
+    for user_id in (4, 5, 2):
         drawn.seen.clear()
         click = await _press(server, user_id, power, opened_by=4, at=60)
         assert click.steps == (["defer", "edit"] if user_id == 4 else ["send", "edit"])
         assert drawn.names == ["캐릭5", "캐릭4"]
-        assert drawn.mine == mine
         assert custom_ids(click.result)["레벨"] == level
 
 
@@ -326,7 +357,7 @@ async def test_only_the_two_are_reported_missing(server, drawn, field):
     server.fill(5)
     server.nexon.fail |= dict.fromkeys(("o2", "o4"), "OPENAPI00001")
     click = await _press(server, 1, f"mm:pair:{field}:main:1.2", opened_by=1)
-    assert files(click.result)[0].filename == "compare.png"
+    assert files(click.result)[0].filename == "compare.webp"
     assert drawn.names == ["캐릭1"]
     lines = click.result["embed"].description
     assert lines == "별명2 님 기록은 지금 불러올 수 없어요"

@@ -1,8 +1,8 @@
 """서버 소식 확인·발송 잡 (ADR-0031).
 
 15분마다 참여자의 현재 경험치를 직전 확인과 비교해, 소식이 생긴 서버의 채널에 보낸다.
-확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서, 넥슨 장애 동안의 변화는 복구 뒤 첫 확인에서
-한 메시지로 묶인다. 같은 확인에서 참여자의 강화 이력도 받아 성공·레전드리·파괴를 함께 보낸다(#125).
+한 건에 메시지 하나이고 시간순으로 올린다. 확인을 쉬는 새벽(01~08시)의 변화는 08:00 첫 확인에서 소리 없이,
+넥슨 장애 동안의 변화는 복구 뒤 첫 확인에서 올린다. 같은 확인에서 참여자의 강화 이력도 받아 성공·레전드리·파괴를 보낸다(#125).
 메이플 업적도 이때 확인하고 큰 것은 바로, 나머지는 일일 소식에 싣는다(#309, #310).
 레벨업, 기록, 전투력 역전은 여기서 보내지 않고, 10시 이후의 첫 확인이 끝에서 일일 소식으로 모아 보낸다(#126).
 """
@@ -63,13 +63,10 @@ FORECAST_GAP = 1.0  # 역전 예보: 1레벨 이내, 14일 안일 때만
 FORECAST_DAYS = 14
 _CHUNK_TIMEOUT = 30.0
 _ONLY_ONE_LIMIT = 5.0  # 하나뿐인지 보려고 모두의 장비를 기다리는 시간(#294, 임시값)
-# 모두의 조회가 실패한 서버 → 일부만 복구됐을 때 나머지를 이미 한 번 기다렸는지.
-# 재시작으로 잊어도 소식은 빠지거나 겹치지 않는다 — 직전 값이 DB 에 그대로 있다.
-_outages: dict[int, bool] = {}
 # 서버 → (소식 날, 그날 즉시 소식이 된 업적의 id). 같은 파티라도 넥슨에 반영되는 시각이 달라, 뒤에 잡힌
-# 친구에게는 몇 번째인지 말하지 않는다(#310). 재시작으로 잊으면 `두 번째로` 가 나오고, 틀린 말은 아니다.
+# 친구에게는 몇 번째인지 말하지 않는다(#310). 재시작으로 잊으면 `두 번째` 가 나오고, 틀린 말은 아니다.
 _achieved_today: dict[int, tuple[date, set[str]]] = {}
-# 한 확인의 소식을 싣는 순서. 업적은 다시 역전 뒤, 강화 앞이다
+# 확인한 시각이 같은 소식의 순서. 업적은 다시 역전 뒤, 강화 앞이다
 _after_races = daily.INSTANT.index(FeatKind.STAR)
 _ORDER = (
     *daily.INSTANT[:_after_races],
@@ -131,6 +128,8 @@ class Check:
     # 유저 → 어제와 오늘의 20성 이상 성공. 이력을 받지 않는 유저는 없고, 받지 못했으면 None
     stars: Mapping[int, Sequence[enhance.Success] | None] = field(default_factory=dict)
     only_one: Counter[int] = field(default_factory=Counter)  # 막은 조건 → 소식 수(#294)
+    # 캐릭터 → 이번 확인에서 새로 받기 전의 장비 값. 앞의 소식이 새로 받으면 덮여서 따로 적어 둔다
+    worn_before: dict[str, compare_data.Got | None] = field(default_factory=dict)
     # 서버 → 유저 → 새로 이룬 메이플 업적. achieved 는 `still_here` 가 한 서버의 소식으로 바꾼 것이다
     found: Mapping[int, Mapping[int, Sequence[Achievement]]] = field(
         default_factory=dict
@@ -163,7 +162,7 @@ async def _forecast(deps: Deps, event: Event, scene: Scene, check: Check) -> str
 
 
 async def _caption(deps: Deps, event: Event, scene: Scene) -> str:
-    """역전 카드의 `역전!` 아래 한 줄. 날짜는 두 사람 사이의 순위만 센 것이다."""
+    """역전 카드의 `역전` 아래 한 줄. 날짜는 두 사람 사이의 순위만 센 것이다."""
     days = event.days
     if event.kind is Kind.OVERTAKE:
         days = await service.days_led(
@@ -215,6 +214,7 @@ async def _judge_race(
         current=current,
         roster={**prev, **entries},
         now=now,
+        guild_id=guild_id,
     )
     return events, scene
 
@@ -225,63 +225,92 @@ async def check_realm(
     plan: RealmPlan,
     check: Check,
     *,
-    recovered: bool,
     enhanced: Sequence[Enhanced] = (),
     achieved: Sequence[Achieved] = (),
     members: int = 0,
-) -> Message | None:
-    """순위 소식, 메이플 업적, 강화 소식을 합친다. 보낼 소식이 있으면 메시지.
+) -> list[Message]:
+    """순위 소식, 메이플 업적, 강화 소식 → 한 건에 메시지 하나.
 
     members = 이 월드의 참여 인원. 많은 월드에서 오늘의 카드를 다 썼으면 일일 소식으로 넘긴다(#128).
     """
     now = check.now
     events: list[Event] = []
-    scene = Scene(plan.realm, {}, {}, {}, now)
+    scene = Scene(plan.realm, {}, {}, {}, now, guild_id)
     if plan.names:
         events, scene = await _judge_race(deps, guild_id, plan, check)
     news = _arrange(events, enhanced, achieved)
-    if not news:
-        return None
-    sf = deps.session_factory
-    if members >= CAP_FROM and not await service.take_card(
-        sf, guild_id, plan.realm, news_day(now), CARDS_PER_DAY
-    ):
-        spilled = [feat for item in news for feat in _spilled(plan.realm, item)]
-        await service.add_overflow(sf, guild_id, spilled, now)
-        return None
+    if members >= CAP_FROM:
+        news = await _within_cap(deps, guild_id, plan.realm, news, now)
+    messages = []
+    for item in news:
+        try:
+            messages.append(await _message(deps, plan, check, scene, item))
+        except Exception:  # 한 건의 오류가 다른 소식을 막지 않는다
+            log.exception("소식 만들기 실패 (guild=%s)", guild_id)
+    return messages
 
-    overnight = now.hour == DAY_START_HOUR and now.minute < 15
-    bundled = (overnight or recovered) and len(news) > 1
-    top = news[0]
-    if isinstance(top, Enhanced):
+
+def _overnight(now: datetime) -> bool:
+    """새벽을 쉬고 처음 하는 확인인지."""
+    return now.hour == DAY_START_HOUR and now.minute < 15
+
+
+async def _within_cap(
+    deps: Deps,
+    guild_id: int,
+    realm: Realm,
+    news: Sequence[Event | Enhanced | Achieved],
+    now: datetime,
+) -> list[Event | Enhanced | Achieved]:
+    """오늘 카드로 올릴 소식. 넘친 것은 일일 소식의 줄로 남긴다. 밤사이 소식은 모두 합쳐 한 장으로 센다."""
+    sf = deps.session_factory
+
+    async def take() -> bool:
+        return await service.take_card(
+            sf, guild_id, realm, news_day(now), CARDS_PER_DAY
+        )
+
+    if not news:
+        return []
+    if _overnight(now):
+        allowed = len(news) if await take() else 0
+    else:
+        allowed = 0
+        while allowed < len(news) and await take():
+            allowed += 1
+    if over := [feat for item in news[allowed:] for feat in _spilled(realm, item)]:
+        await service.add_overflow(sf, guild_id, over, now)
+    return list(news[:allowed])
+
+
+async def _message(
+    deps: Deps,
+    plan: RealmPlan,
+    check: Check,
+    scene: Scene,
+    news: Event | Enhanced | Achieved,
+) -> Message:
+    """소식 하나에 그림 주소와 덧붙이는 말을 채워 만든다."""
+    if isinstance(news, Enhanced):
         only = ""
-        if top.feat.kind is FeatKind.STAR:
-            only = await _only_one(deps, plan, check, top, bundled=bundled)
-        image_url = await _picture(deps, top.ocid, check)
-        news[0] = replace(top, image_url=image_url, only=only)
-    elif isinstance(top, Achieved):
+        if news.feat.kind is FeatKind.STAR:
+            only = await _only_one(deps, plan, check, news)
+        image_url = await _picture(deps, news.ocid, check)
+        news = replace(news, image_url=image_url, only=only)
+    elif isinstance(news, Achieved):
         people = [
             replace(p, image_url=await _picture(deps, p.ocid, check))
-            for p in top.people[:MAX_TOGETHER]
+            for p in news.people[:MAX_TOGETHER]
         ]
-        news[0] = replace(top, people=(*people, *top.people[MAX_TOGETHER:]))
-    elif top.kind in (Kind.OVERTAKE, Kind.RECLAIM):
-        scene = replace(scene, caption=await _caption(deps, top, scene))
-    elif top.kind is Kind.APPROACH:
-        scene = replace(scene, forecast=await _forecast(deps, top, scene, check))
-    return await build_message(
-        deps.nexon,
-        news,
-        scene,
-        overnight=overnight,
-        recovered=recovered,
-        motion=deps.config.card_motion,
-    )
+        news = replace(news, people=(*people, *news.people[MAX_TOGETHER:]))
+    elif news.kind in (Kind.OVERTAKE, Kind.RECLAIM):
+        scene = replace(scene, caption=await _caption(deps, news, scene))
+    elif news.kind is Kind.APPROACH:
+        scene = replace(scene, forecast=await _forecast(deps, news, scene, check))
+    return await build_message(deps.nexon, news, scene, motion=deps.config.card_motion)
 
 
-async def _only_one(
-    deps: Deps, plan: RealmPlan, check: Check, top: Enhanced, *, bundled: bool
-) -> str:
+async def _only_one(deps: Deps, plan: RealmPlan, check: Check, top: Enhanced) -> str:
     """성공 소식의 하나뿐 한 줄 (#294). 조금이라도 모르면 빈 글이고, 응원이 나간다.
 
     누구 때문에 말하지 않았는지는 남기지 않는다. 로그에는 조건마다의 수만 적는다.
@@ -289,7 +318,7 @@ async def _only_one(
     slot = ""
     try:
         async with asyncio.timeout(_ONLY_ONE_LIMIT):
-            why, slot = await _judge_only_one(deps, plan, check, top, bundled=bundled)
+            why, slot = await _judge_only_one(deps, plan, check, top)
     except Exception as exc:  # 이 문장 때문에 소식을 막지 않는다
         log.warning("하나뿐 문장을 만들지 못함: %s", type(exc).__name__)
         why = only_one.BROKEN
@@ -302,12 +331,10 @@ async def _only_one(
 
 
 async def _judge_only_one(
-    deps: Deps, plan: RealmPlan, check: Check, top: Enhanced, *, bundled: bool
+    deps: Deps, plan: RealmPlan, check: Check, top: Enhanced
 ) -> tuple[int, str]:
     """(막은 조건의 번호, 부위). 번호가 0 이면 말해도 된다. 주인공부터 받아, 막히면 친구의 장비는 묻지 않는다."""
     feat = top.feat
-    if bundled:
-        return 1, ""
     if plan.joined or len(plan.targets) < only_one.MIN_FRIENDS:
         return 4, ""
     players = [Player(**vars(target)) for target in plan.targets]
@@ -322,7 +349,10 @@ async def _judge_only_one(
             deps, player, "item", max_age=max_age, background=True
         )
 
-    before = compare_data.remembered("item", hero)
+    for player in players:
+        if player.ocid not in check.worn_before:
+            check.worn_before[player.ocid] = compare_data.remembered("item", player)
+    before = check.worn_before[hero.ocid]
     got = await gear(hero, compare_data.age_since("item", feat.at))
     if isinstance(got.value, Missing):
         return 3, ""
@@ -385,33 +415,16 @@ async def _picture(deps: Deps, ocid: str, check: Check) -> str | None:
     return check.pictures[ocid]
 
 
-def _race_ready(plan: GuildPlan, check: Check) -> tuple[bool, bool]:
-    """(순위를 지금 비교할지, 장애 뒤의 첫 비교인지)."""
-    wanted = [ocid for realm in plan.realms for ocid in realm.names]
-    if not wanted:
-        return False, False
-
-    received = sum(ocid in check.current for ocid in wanted)
-    if not received:  # 넥슨 장애. 직전 값을 그대로 두어 복구 뒤에 한꺼번에 비교한다
-        _outages.setdefault(plan.guild_id, False)
-        return False, False
-    if _outages.get(plan.guild_id) is False and received < len(wanted):
-        _outages[plan.guild_id] = True  # 나머지를 한 번만 기다려 한 메시지로 묶는다
-        return False, False
-    return True, _outages.pop(plan.guild_id, None) is not None
-
-
 async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message]:
-    """한 서버를 확인한다. 돌려준 소식(realm 마다 하나까지)은 한 메시지로 보낸다.
+    """한 서버를 확인한다. 돌려준 소식은 시간순이고 한 건씩 보낸다.
 
-    순위를 비교하지 않는 회차에도 이미 받은 강화 소식과 업적은 보낸다. 표시를 옮겨 다음에는 나오지 않는다.
+    경험치를 받지 못해 순위를 비교하지 못한 회차에도 이미 받은 강화 소식과 업적은 보낸다. 표시를 옮겨 다음에는
+    나오지 않는다. 직전 값은 그대로라 순위의 변화는 복구 뒤에 나온다.
     """
     await _save_for_daily(deps, plan.guild_id, check)
-    ready, recovered = _race_ready(plan, check)
-    members = {race.realm: len(race.targets) for race in plan.realms}
-    # 비교할 친구가 있는 월드의 대표 캐릭터. 순위를 비교하지 않는 회차에도 같다
+    # 비교할 친구가 있는 월드의 대표 캐릭터. 순위를 비교하지 못한 회차에도 같다
     compared = {ocid for race in plan.realms for ocid in race.names}
-    races = {race.realm: race for race in plan.realms} if ready else {}
+    races = {race.realm: race for race in plan.realms}
     messages: list[Message] = []
     for realm in Realm:
         race = races.get(realm)
@@ -424,22 +437,21 @@ async def check_guild(deps: Deps, plan: GuildPlan, check: Check) -> list[Message
         if race is None and not mine and not own:
             continue
         try:
-            message = await check_realm(
+            messages += await check_realm(
                 deps,
                 plan.guild_id,
                 race or RealmPlan(realm, {}, ()),
                 check,
-                recovered=recovered,
                 enhanced=mine,
                 achieved=own,
-                members=members.get(realm, 0),
+                members=len(race.targets) if race else 0,
             )
         except Exception:  # 한 서버의 오류가 다른 서버의 소식을 막지 않는다
             log.exception("소식 확인 실패 (guild=%s realm=%s)", plan.guild_id, realm)
-            continue
-        if message is not None:
-            messages.append(message)
-    return messages
+    messages.sort(key=lambda message: message.as_of)
+    # 밤사이 소식은 소리가 없고, 낮에 여러 건이면 첫 건만 소리가 난다
+    quiet = _overnight(check.now)
+    return [replace(m, silent=quiet or i > 0) for i, m in enumerate(messages)]
 
 
 async def _save_for_daily(deps: Deps, guild_id: int, check: Check) -> None:
@@ -505,17 +517,29 @@ async def find_enhanced(
 async def find_achieved(
     bot: discord.Client, deps: Deps, plans: Sequence[GuildPlan], now: datetime
 ) -> dict[int, dict[int, list[Achievement]]]:
-    """서버 → 유저 → 새로 이룬 업적. 유저마다 한 번 묻고, 켜고 끈 것은 서버마다 본다."""
+    """서버 → 유저 → 새로 이룬 업적. 유저마다 한 번 묻는다.
+
+    소식을 끈 참여자도 몇 번째인지 세려고 묻는다. 소식에서는 `_celebrate` 가 뺀다.
+    """
+    from ..onboarding import renewal_notice  # 순환 import 회피
+
     sf = deps.session_factory
     ready = {plan.guild_id for plan in plans}
     kept: set[int] = set()
     asked: dict[int, set[int]] = {}
+    # 전부터 참여하던 사람에게 묻는 범위가 는 것을 알리지 않은 서버에서는 켠 사람만 묻는다
+    told = await renewal_notice.told(bot, sf)
     # 업적 소식을 닫았으면(`GAME_ACHIEVEMENTS=0`) 모두 끈 것과 같다. 묻지 않고 저장한 것을 지운다
     for guild_id in await _channels(deps) if deps.config.game_achievements else ():
-        on = await service.achievement_members(sf, guild_id)
-        if guild_id in ready:
-            on = asked[guild_id] = {*member_names(bot.get_guild(guild_id), list(on))}
-        kept |= on  # 멤버 목록을 못 받은 서버의 참여자는 묻지 않지만 저장한 것은 남긴다
+        members = await service.achievement_members(sf, guild_id)
+        if guild_id not in ready:
+            kept |= (
+                members.keys()
+            )  # 멤버 목록을 못 받았다. 묻지 않고 저장한 것은 남긴다
+            continue
+        wanted = [uid for uid, on in members.items() if on or guild_id in told]
+        asked[guild_id] = {*member_names(bot.get_guild(guild_id), wanted)}
+        kept |= asked[guild_id]
     await service.prune_achievements(sf, kept)
     found = await service.fetch_achievements(deps, set().union(*asked.values()), now)
     return {
@@ -537,12 +561,15 @@ async def _seats(
     return seats
 
 
-async def _achievers(deps: Deps, guild: discord.Guild) -> dict[int, str]:
-    """업적 소식을 켜고 지금 서버에 있는 참여자 → 서버 별명."""
+async def _achievers(
+    deps: Deps, guild: discord.Guild
+) -> tuple[dict[int, str], set[int]]:
+    """(업적 소식을 켜고 지금 서버에 있는 참여자 → 서버 별명, 끈 사람까지 지금 서버에 있는 참여자)."""
     if not deps.config.game_achievements:
-        return {}
-    on = await service.achievement_members(deps.session_factory, guild.id)
-    return member_names(guild, list(on))
+        return {}, set()
+    members = await service.achievement_members(deps.session_factory, guild.id)
+    here = member_names(guild, list(members))
+    return {uid: name for uid, name in here.items() if members[uid]}, {*here}
 
 
 async def _celebrate(
@@ -554,7 +581,7 @@ async def _celebrate(
     """이번에 새로 이룬 업적 → 한 서버의 소식. 모두의 상태를 저장한 뒤에 부른다 (#310)."""
     if not found:
         return []
-    names = await _achievers(deps, guild)
+    names, everyone = await _achievers(deps, guild)
     seats = await _seats(deps, guild.id, found.keys() & names.keys())
     groups: dict[tuple[str, Realm, int], list[Achiever]] = {}
     for uid, (realm, target) in seats.items():
@@ -566,9 +593,9 @@ async def _celebrate(
     if not groups:
         return []
 
-    saved = await service.load_achievements(deps.session_factory, names)
-    # 이번 확인에서 이룬 사람 수
-    times = Counter(item.id for uid in seats for item in found[uid])
+    saved = await service.load_achievements(deps.session_factory, everyone)
+    # 이번 확인에서 이룬 사람 수. 소식을 끈 사람도 센다
+    times = Counter(item.id for uid in found.keys() & everyone for item in found[uid])
     day, told = _achieved_today.get(guild.id, (None, set()))
     if day != news_day(now):
         told = set()
@@ -577,7 +604,7 @@ async def _celebrate(
             BY_ID[item_id],
             realm,
             tuple(people),
-            _place(item_id, names, saved)
+            _place(item_id, everyone, saved)
             if times[item_id] == 1 and item_id not in told
             else 0,
         )
@@ -589,15 +616,16 @@ async def _celebrate(
     return sorted(news, key=lambda a: -order.index(a.item.id))
 
 
-def _place(item_id: str, on: Collection[int], saved: Mapping[int, Saved]) -> int:
-    """업적 소식을 켠 친구 중 몇 번째로 이뤘는지. 말하지 않을 때는 0.
+def _place(item_id: str, everyone: Collection[int], saved: Mapping[int, Saved]) -> int:
+    """이 서버의 참여자 중 몇 번째로 이뤘는지. 업적 소식을 끈 사람도 이름 없이 센다. 말하지 않을 때는 0.
 
-    켠 사람이 세 명보다 적거나 네 번째부터는 말하지 않는다. 기준을 아직 못 잡은 친구가 있어도 같다.
-    그 친구가 먼저 이뤘을 수 있다.
+    참여자가 세 명보다 적으면 끈 사람이 누구인지 드러나 말하지 않는다. 네 번째부터와, 기준을 아직 못 잡은
+    참여자가 있을 때도 같다. 그 사람이 먼저 이뤘을 수 있다.
     """
-    if len(on) < 3 or any(uid not in saved or not saved[uid].accounts for uid in on):
+    known = (uid in saved and saved[uid].accounts for uid in everyone)
+    if len(everyone) < 3 or not all(known):
         return 0
-    place = sum(saved[uid].states.get(item_id, False) for uid in on)
+    place = sum(saved[uid].states.get(item_id, False) for uid in everyone)
     return place if place <= len(texts.NEWS_GAME_PLACES) else 0
 
 
@@ -648,22 +676,33 @@ async def _send(
     deps: Deps,
     channels: Sequence[tuple[int, int]],
     messages: Sequence[Message],
+    *,
+    apart: bool = False,
 ) -> int:
-    """보낸 채널 수. 보낼 수 없는 채널은 멈추고, 일시 오류면 이번만 건너뛴다. 다시 보내지는 않는다."""
+    """보낸 수. apart 면 한 건씩, 아니면 한 메시지에 담는다.
+
+    보낼 수 없는 채널은 멈추고, 일시 오류면 이번만 건너뛴다. 다시 보내지는 않는다.
+    """
+    posts = [[message] for message in messages] if apart else [messages]
     sent = 0
     for guild_id, channel_id in channels:
-        try:
-            if await _post(bot, channel_id, messages):
+        for post in posts:
+            try:
+                if not await _post(bot, channel_id, post):
+                    log.info("소식을 멈춤 (guild=%s channel=%s)", guild_id, channel_id)
+                    await service.stop_channel(
+                        deps.session_factory, guild_id, channel_id
+                    )
+                    break
                 sent += 1
-            else:
-                log.info("소식을 멈춤 (guild=%s channel=%s)", guild_id, channel_id)
-                await service.stop_channel(deps.session_factory, guild_id, channel_id)
-        except Exception as exc:  # 한 채널의 오류가 다른 채널·서버를 막지 않는다
-            log.warning(
-                "소식 발송 실패 (channel=%s): %s",
-                channel_id,
-                exc if isinstance(exc, discord.HTTPException) else type(exc).__name__,
-            )
+            except Exception as exc:  # 한 건의 오류가 다른 소식과 채널을 막지 않는다
+                log.warning(
+                    "소식 발송 실패 (channel=%s): %s",
+                    channel_id,
+                    exc
+                    if isinstance(exc, discord.HTTPException)
+                    else type(exc).__name__,
+                )
     if sent:
         await metrics.count(deps.session_factory, metrics.Item.NEWS_SENT, sent)
     return sent
@@ -672,7 +711,7 @@ async def _send(
 def payload(messages: Sequence[Message]) -> dict[str, Any]:
     """소식 메시지의 모양(`channel.send` 의 인자). 본문, 첨부, 버튼, 알림 소리를 모두 여기서 정한다.
 
-    한 건이면 본문 글과 큰 첨부 그림, 여러 건이거나 두 월드가 함께면 임베드다.
+    본문 글과 큰 첨부 그림이고, 두 월드의 일일 소식이 함께거나 소식이 아닌 안내면 임베드다.
     """
     from .commands import message_view  # 순환 import 회피
 
@@ -941,6 +980,7 @@ async def _daily_messages(
                 realm,
                 people,
                 now,
+                guild_id=guild.id,
                 place=place,
                 motion=deps.config.card_motion,
             )
@@ -959,7 +999,8 @@ async def _settle_achievements(
     settled = [f for f in feats if f.kind != daily.GAME]
     if not lines:
         return settled
-    seats = await _seats(deps, guild.id, (await _achievers(deps, guild)).keys())
+    names, _ = await _achievers(deps, guild)
+    seats = await _seats(deps, guild.id, names.keys())
     owners = await service.owners(deps.session_factory, seats, {f.ocid for f in lines})
     moved = []
     for line in lines:
@@ -1055,7 +1096,7 @@ async def run_news_job(bot: discord.Client, deps: Deps) -> None:
             log.exception("소식 대상 다시 읽기 실패 (guild=%s)", plan.guild_id)
             continue
         if still and (messages := await check_guild(deps, *still)):
-            sent += await _send(bot, deps, plan.channels, messages)
+            sent += await _send(bot, deps, plan.channels, messages, apart=True)
     if plans:
         log.info(
             "소식 확인: 서버 %d · 캐릭터 %d · 발송 %d",

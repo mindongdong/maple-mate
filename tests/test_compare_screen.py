@@ -8,12 +8,14 @@ import discord
 import pytest
 
 from maple_mate.bot import texts
+from maple_mate.bot.canvas import ACCENT, BRONZE, GOLD, NAME, SILVER
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import commands, data
 from maple_mate.compare.fields import level, luck, power
 from maple_mate.registration.realm import Realm
 
 from .card_helpers import texts as drawn_texts
+from .card_helpers import tinted
 from .compare_helpers import Click, custom_ids, files, labels
 
 CHAL = Realm.CHALLENGERS
@@ -80,25 +82,25 @@ async def test_command_posts_the_podium_with_me(server, monkeypatch, count):
     assert texts.COMPARE_LOADING in click.log[0][1]["embed"].description
     assert not click.log[1][1].get("ephemeral")
     [file] = files(click.result)
-    assert file.filename == "compare.gif"
+    assert file.filename == "compare.webp"
     assert {f"별명{i}" for i in range(1, count + 1)} <= words.all()
-    assert (" (나)" in words) is (count == 3)
-    assert ("나" in words) is (count > 3)
 
 
-@pytest.mark.parametrize("me", [1, 4, 7])
-async def test_everyone_is_on_the_card_whoever_asks(server, monkeypatch, me):
-    """9명까지는 4위부터 모두가 칸으로 나온다. `나` 표시만 부른 사람을 따른다(#277)."""
+async def test_the_card_does_not_depend_on_who_asks(server, monkeypatch):
+    """9명까지는 모두가 나오고, 부른 사람을 따로 표시하지 않는다(#277)."""
     server.fill(7)
     drawn = drawn_texts(monkeypatch)
-    await _run(server, me)
-    at = {value: (x, y) for value, x, y, *_ in drawn}
-    cells = sorted((y, x, name) for name, (x, y) in at.items() if y > 480)
-    assert [n for *_, n in cells if n.startswith("별")] == [
-        f"별명{i}" for i in range(4, 8)
-    ]
-    marks = [value for value in at if value in ("나", " (나)")]
-    assert marks == ["나" if me > 3 else " (나)"]
+    seen = []
+    for me in (1, 4, 7):
+        drawn.clear()
+        await _run(server, me)
+        seen.append([*drawn])
+    assert seen[0] == seen[1] == seen[2]
+    assert not {"나", " (나)"} & {value for value, *_ in seen[0]}
+
+
+def _gaps(words) -> set[str]:
+    return {word for word in words.all() if word.startswith("−")}
 
 
 async def test_the_gap_is_what_is_left_after_the_first(server, monkeypatch):
@@ -106,10 +108,7 @@ async def test_the_gap_is_what_is_left_after_the_first(server, monkeypatch):
     server.nexon.power |= {"o1": 482_100_000, "o2": 410_500_000, "o3": 324_000_000}
     words = _written(monkeypatch)
     await _run(server, 1)
-    assert {w for w in words.all() if w.startswith("1위와")} == {
-        "1위와 7160만 차",
-        "1위와 1억 5810만 차",
-    }
+    assert _gaps(words) == {"−7160만", "−1.6억"}
 
 
 async def test_shared_first_has_no_gap(server, monkeypatch):
@@ -117,27 +116,26 @@ async def test_shared_first_has_no_gap(server, monkeypatch):
     server.nexon.power["o2"] = server.nexon.power["o1"]
     words = _written(monkeypatch)
     await _run(server, 1)
-    assert {w for w in words.all() if w.startswith("1위와")} == {"1위와 2억 차"}
+    assert _gaps(words) == {"−2억"}
 
 
-@pytest.mark.parametrize(("second", "gap"), [(1, "1억 차"), (2, "동률")])
+@pytest.mark.parametrize(("second", "gap"), [(1, "+1억"), (2, "동률")])
 async def test_the_gap_of_two_is_between_them(server, monkeypatch, second, gap):
     server.join(1, 200_000_000)
     server.join(2, second * 100_000_000)
     words = _written(monkeypatch)
     await _run(server, 1)
-    assert gap in words and not [w for w in words.all() if w.startswith("1위와")]
+    assert gap in words and _gaps(words) == set()
 
 
-async def test_only_the_leader_is_orange(server, monkeypatch):
+async def test_the_first_three_are_gold_silver_and_bronze(server, monkeypatch):
     server.fill(6)
     words = _written(monkeypatch)
     await _run(server, 5)
-    from maple_mate.bot.canvas import ACCENT, TEXT
-
-    assert words.color("1위") == words.color("별명1") == {ACCENT}
-    assert words.color("2위") == words.color("3위") == {TEXT}
-    assert words.color("5") == {TEXT}
+    for number, metal in (("1", GOLD), ("2", SILVER), ("3", BRONZE)):
+        assert all(tinted(color, (*metal, NAME)) for color in words.color(number))
+    assert words.color("별명1") == words.color("별명5") == {NAME}
+    assert not any(tinted(c, ACCENT) for w in words.all() for c in words.color(w))
 
 
 async def test_result_tells_the_time_and_the_source(server):
@@ -171,11 +169,11 @@ async def test_two_people_and_one_person(server, monkeypatch):
     server.fill(2)
     words = _written(monkeypatch)
     click = await _run(server, 2)
-    assert "별명2" in words and " (나)" in words
+    assert "별명2" in words
     assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
     server.targets[Realm.MAIN].pop()
     alone = await _run(server, 1)
-    assert files(alone.result)[0].filename == "compare.png"
+    assert files(alone.result)[0].filename == "compare.webp"
     assert labels(alone.result) == [texts.INVITE_BUTTON]
 
 
@@ -246,7 +244,7 @@ async def test_a_field_that_is_not_ready_opens_power(server, monkeypatch):
     server.fill(3)
     words = _written(monkeypatch)
     click = await _press(server, 1, "mm:compare:luck:-", opened_by=1)
-    assert click.steps == ["defer", "edit"] and "1위" in words
+    assert click.steps == ["defer", "edit"] and "전투력" in words
     assert labels(click.result) == ["전투력", "레벨", "아이템"]
 
 
@@ -256,10 +254,10 @@ async def test_my_button_changes_that_message(server, monkeypatch):
     # 메모리에 아무것도 없어도(재시작) 메시지에 적힌 값만으로 그린다.
     click = await _press(server, 3, "mm:compare:level:main", opened_by=3)
     assert click.steps == ["defer", "edit"]
-    assert [f.filename for f in files(click.result)] == ["compare.png"]
+    assert [f.filename for f in files(click.result)] == ["compare.webp"]
     assert {"별명2", "별명3", "별명4"} <= words.all()
     assert not {"별명1", "별명5"} & words.all()
-    assert {"3위", "Lv.288", "  95%"} <= words.all()
+    assert {"288", "  95%"} <= words.all()
 
 
 @pytest.mark.parametrize("opened_by", [1, None])
@@ -272,7 +270,7 @@ async def test_a_button_on_another_message_answers_me_only(
     assert click.steps == ["send", "edit"]
     assert click.log[0][1]["ephemeral"] is True
     # 연 사람이 아니라 누른 사람 기준이다.
-    assert {"별명4", "별명5", "별명6", "나"} <= words.all()
+    assert {"별명4", "별명5", "별명6"} <= words.all()
 
 
 async def test_my_private_message_changes_in_place(server):
@@ -313,7 +311,7 @@ async def test_an_id_in_the_button_does_not_change_who_is_asking(server, monkeyp
     words = _written(monkeypatch)
     click = await _press(server, 6, "mm:compare:power:main:1", opened_by=1)
     assert click.steps == ["send", "edit"]
-    assert {"별명5", "별명6"} <= words.all() and "나" in words
+    assert {"별명5", "별명6"} <= words.all()
     outsider = await _press(server, 99, "mm:compare:power:main", opened_by=1)
     assert outsider.result["embed"].description == texts.COMPARE_NO_KEY
 
@@ -339,8 +337,7 @@ async def test_world_button(server, monkeypatch):
         "본서버": "mm:compare:power:main",
     }
     # 내 캐릭터가 없는 쪽은 나 없이 순위만 나오고, 챌린저스 표시가 붙는다.
-    assert "챌린저스" in words and "나" not in words and "별명3" not in words
-    assert " (나)" not in words and "별명1" in words
+    assert "챌린저스" in words and "별명3" not in words and "별명1" in words
 
 
 async def test_opens_the_world_i_play_in(server, monkeypatch):
@@ -360,29 +357,12 @@ async def test_a_world_that_became_empty_falls_back(server):
 # ── 레벨 ────────────────────────────────────────────────────────────────────
 
 
-async def test_level_card_accents(server, monkeypatch):
-    from maple_mate.bot.canvas import ACCENT, NAME
-
+async def test_level_card_words(server, monkeypatch):
     server.fill(5)
     words = _written(monkeypatch)
     await _press(server, 2, "mm:compare:level:main", opened_by=2)
-    assert words.color("별명1") == {ACCENT}
-    assert words.color("별명2") == words.color("별명3") == {NAME}
-    assert {"1위", "2위", "3위", " · 캐릭1", " · 캐릭2", " (나)"} <= words.all()
-
-
-async def test_only_the_one_who_pressed_is_me(server, monkeypatch):
-    """`(나)` 는 카드를 부른 사람 한 명이다."""
-    server.fill(5)
-    seen = drawn_texts(monkeypatch)
-    await _press(server, 2, "mm:compare:level:main", opened_by=2)
-    [(x, y)] = [(x, y) for value, x, y, *_ in seen if value == " (나)"]
-    [(name, _)] = [
-        (value, left)
-        for value, left, top, *_ in seen
-        if top == y and left < x and x - left < 124
-    ]
-    assert name == "별명2"
+    assert words.color("별명1") == words.color("별명3") == {NAME}
+    assert {"캐릭1", "캐릭2"} <= words.all()
 
 
 async def test_level_tie_is_said_plainly(server, monkeypatch):
@@ -390,7 +370,7 @@ async def test_level_tie_is_said_plainly(server, monkeypatch):
     server.join(2, 1, 280.5)
     words = _written(monkeypatch)
     await _press(server, 1, "mm:compare:level:main", opened_by=1)
-    assert {"동률", "공동 1위", "Lv.280", "50%"} <= {w.strip() for w in words.all()}
+    assert {"동률", "280", "50%"} <= {w.strip() for w in words.all()}
 
 
 async def test_level_card_tells_my_week(server, monkeypatch):
@@ -399,6 +379,15 @@ async def test_level_card_tells_my_week(server, monkeypatch):
     words = _written(monkeypatch)
     await _press(server, 1, "mm:compare:level:main", opened_by=1)
     assert "별명1 님은 7일 동안 0.4레벨 올랐어요" in words
+
+
+async def test_my_week_calls_me_by_a_name_that_can_be_drawn(server, monkeypatch):
+    server.fill(3)
+    server.members[1] = "🔥🔥"
+    server.weekly = server.nexon.level["o1"] - 0.4
+    words = _written(monkeypatch)
+    await _press(server, 1, "mm:compare:level:main", opened_by=1)
+    assert "캐릭1 님은 7일 동안 0.4레벨 올랐어요" in words
 
 
 @pytest.mark.parametrize("weekly", [None, 289.65])
@@ -418,7 +407,7 @@ async def test_level_without_me_shows_the_top_three(server, monkeypatch):
     words = _written(monkeypatch)
     await _press(server, 9, "mm:compare:level:chal", opened_by=9)
     assert {"별명5", "별명4", "별명3"} <= words.all()
-    assert not {"별명2", "별명1", " (나)"} & words.all()
+    assert not {"별명2", "별명1"} & words.all()
     assert not any("7일" in word for word in words.all())
 
 
@@ -443,7 +432,6 @@ async def test_a_missing_friend_is_left_out_with_a_reason(
     assert click.steps == ["defer", "edit"]
     assert click.result["embed"].description == line
     assert "별명2" not in words
-    assert any(word.endswith("2위") for word in words.all())  # 순위는 있는 사람끼리
 
 
 async def test_reasons_take_two_lines_at_most(server):
@@ -465,7 +453,7 @@ async def test_only_one_person_left_gets_the_solo_card(server, monkeypatch):
     for field in ("power", "level"):
         words = _written(monkeypatch)
         click = await _press(server, 1, f"mm:compare:{field}:main", opened_by=1)
-        assert files(click.result)[0].filename == "compare.png"
+        assert files(click.result)[0].filename == "compare.webp"
         assert "별명1" in words
         assert labels(click.result, 0) == ["전투력", "레벨", "강화 운", "아이템"]
     assert {"Lv.289", "65%"} <= words.all()  # 레벨은 값과 막대로 나뉜다
@@ -519,7 +507,7 @@ async def test_slow_pictures_become_silhouettes(server, monkeypatch):
     monkeypatch.setattr(data, "PICTURE_LIMIT", 0.05)
     server.nexon.picture_latency = 1.0
     click = await _run(server, 1)
-    assert files(click.result)[0].filename == "compare.gif"
+    assert files(click.result)[0].filename == "compare.webp"
 
 
 # ── 간격과 겹침 ─────────────────────────────────────────────────────────────

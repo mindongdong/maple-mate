@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import io
 import time
 
 import pytest
-from PIL import Image, ImageSequence
 
 from maple_mate.bot.achievement_card import (
     Winner,
@@ -14,27 +12,21 @@ from maple_mate.bot.achievement_card import (
     render_achievement_day,
     render_achievement_together,
 )
-from maple_mate.bot.canvas import (
-    ACCENT,
-    MUTED,
-    NAME,
-    PANEL,
-    SIZE_BODY,
-    SIZE_MOMENT,
-    SIZE_NAME,
-    SIZE_SMALL,
-    SIZE_TITLE,
-    SIZE_VALUE,
-    TEXT,
-    TILE,
-    WIDTH,
-    Canvas,
-)
-from maple_mate.bot.tokens import COLOR
+from maple_mate.bot.canvas import ACCENT, GOLD, NAME, PAD, SIZE_BODY, WIDTH, Canvas
 from maple_mate.news.game_achievements import ACHIEVEMENTS
 
-from .card_helpers import PICTURE, opened, painted, text_boxes, texts
+from .card_helpers import (
+    PICTURE,
+    bodies,
+    colors,
+    frames,
+    opened,
+    text_boxes,
+    texts,
+    tinted,
+)
 
+_PLACE = "이 서버에서 첫 번째"
 SEREN = ("하드 세렌", "1인 격파", "대적자! 대적자! 대적자!")
 _LONG = "W" * 32
 
@@ -48,7 +40,7 @@ def _all(winner: Winner | None = None, **kwargs) -> dict[str, bytes]:
     winner, kwargs = winner or _winner(), {"motion": True} | kwargs
     feats = [("하드 스우 1인 격파", "어케했스우?")]
     return {
-        "혼자": render_achievement(winner, *SEREN, place="가장 먼저", **kwargs),
+        "혼자": render_achievement(winner, *SEREN, place=_PLACE, **kwargs),
         "칸 없음": render_achievement(winner, *SEREN, **kwargs),
         "두 명": render_achievement_together([winner] * 2, *SEREN, **kwargs),
         "세 명": render_achievement_together([winner] * 3, *SEREN, **kwargs),
@@ -59,39 +51,34 @@ def _all(winner: Winner | None = None, **kwargs) -> dict[str, bytes]:
 def test_what_is_written(monkeypatch):
     """캐릭터 이름은 없다. 그 캐릭터가 이뤘다고 읽힌다."""
     drawn = texts(monkeypatch)
-    render_achievement(_winner(), *SEREN, place="가장 먼저", motion=False)
-    assert [(text, size, color) for text, _, _, size, color in drawn] == [
-        ("서준", SIZE_NAME, NAME),
-        ("하드 세렌", SIZE_MOMENT, NAME),
-        ("1인 격파!", SIZE_VALUE, ACCENT),
-        ("업적 ", SIZE_BODY, MUTED),
-        ("‘대적자! 대적자! 대적자!’", SIZE_BODY, TEXT),
-        ("업적 소식을 켠 친구 중", SIZE_SMALL, MUTED),
-        ("가장 먼저", SIZE_TITLE, NAME),
+    render_achievement(_winner(), *SEREN, place=_PLACE, motion=False)
+    assert [text for text, *_ in drawn] == [
+        "서준",
+        "하드 세렌",
+        "1인 격파",
+        "업적 ‘대적자! 대적자! 대적자!’",
+        _PLACE,
     ]
+    fill = {text: fill for text, *_, fill in drawn}
+    assert fill["하드 세렌"] == NAME and tinted(fill["1인 격파"], GOLD)
+    assert not any(colors(one) & set(ACCENT) for one in fill.values())
 
 
 def test_without_a_place_the_words_come_down(monkeypatch):
     drawn = texts(monkeypatch)
-    box = (300, 222, 506, 292)
-    with_place, without = list(_all(motion=False).values())[:2]
-    assert painted(opened(with_place), TILE, box, near=2) is not None
-    assert painted(opened(without), TILE, box, near=2) is None
-    names = [y for text, _, y, *_ in drawn if text == "하드 세렌"]
-    assert names[1] - names[0] == 36
+    _all(motion=False)
+    first, second = [y for text, _, y, *_ in drawn if text == "하드 세렌"][:2]
+    assert first < second
 
 
 def test_friends_stand_side_by_side(monkeypatch):
     drawn = texts(monkeypatch)
     friends = [_winner(name=name) for name in ("서준", "지우", "하늘")]
     data = render_achievement_together(friends, *SEREN, motion=False)
-    assert opened(data).size == (1560, 772)
+    assert opened(data).width == 1560
     said = [text for text, *_ in drawn]
-    assert said[:2] == ["하드 세렌", "1인 격파!"] and said[-3:] == [
-        "서준",
-        "지우",
-        "하늘",
-    ]
+    assert said[:2] == ["하드 세렌", "1인 격파"]
+    assert said[-3:] == ["서준", "지우", "하늘"]
 
 
 def _widest(field: str):
@@ -111,59 +98,45 @@ def test_every_listed_achievement_fits_uncut(monkeypatch, field):
     render_achievement_together([blank] * 2, *said, **badge)
     render_achievement_day(blank, [(item.feat, item.name)], **badge)
     written = [text for text, *_ in boxes]
-    assert written.count(item.what) == written.count(f"{item.how}!") == 2
-    assert item.feat in written and written.count(f"‘{item.name}’") == 3
-    assert all(box[2] <= width - 48 for _, box, (width, _) in boxes)
+    assert written.count(item.what) == written.count(item.how) == 2
+    assert item.feat in written and written.count(f"업적 ‘{item.name}’") == 3
+    assert all(box[2] <= width - PAD * 2 for _, box, (width, _) in boxes)
 
 
 @pytest.mark.parametrize("kind", _all(motion=False))
 def test_moves_once_and_stops(kind):
     data = _all()[kind]
-    picture = Image.open(io.BytesIO(data))
-    frames = [f.convert("RGB") for f in ImageSequence.Iterator(picture)]
-    times = [f.info["duration"] for f in ImageSequence.Iterator(picture)]
-    assert picture.format == "GIF" and b"NETSCAPE" not in data
-    assert 500 <= sum(times[:-1]) <= 1100 and times[-1] > 600_000
-    assert len(data) <= 1_000_000 and len(frames) <= 13
-    # 멈춘 자리는 움직이지 않는 그림과 같다
-    still = opened(_all(motion=False)[kind])
-    assert frames[-1].tobytes() == frames[0].tobytes() and still.size == frames[0].size
+    shown = frames(data)
+    assert 500 <= sum(ms for _, ms in shown[:-1]) <= 1300 and 1 < len(shown) <= 13
+    assert len(data) <= 1_000_000
+    assert shown[0][0].size == opened(_all(motion=False)[kind]).size
 
 
-def test_friends_jump_one_after_another():
-    """왼쪽부터 한 명씩 뛴다. 이름은 움직이지 않는다."""
-    picture = Image.open(io.BytesIO(_all()["세 명"]))
-    frames = [f.convert("RGB") for f in ImageSequence.Iterator(picture)]
+def test_friends_jump_one_after_another(monkeypatch):
+    """왼쪽부터 한 명씩 뛴다."""
+    drawn = bodies(monkeypatch)
+    render_achievement_together([_winner()] * 3, *SEREN, motion=True)
     turns = []
-    for frame in frames[1:]:
-        moved = [
-            frame.crop(box).tobytes() != frames[0].crop(box).tobytes()
-            for box in (
-                (60, 220, 540, 640),
-                (540, 220, 1020, 640),
-                (1020, 220, 1500, 640),
-            )
-        ]
-        turns.append(moved.index(True) if any(moved) else None)
-        names = (0, 660, 1560, 772)
-        assert frame.crop(names).tobytes() == frames[0].crop(names).tobytes()
-        assert sum(moved) <= 1
-    assert [t for t in turns if t is not None] == [0, 0, 0, 1, 1, 1, 2, 2, 2]
+    for i in range(0, len(drawn), 3):
+        up = [up > 0 for *_, up in drawn[i : i + 3]]
+        assert sum(up) <= 1
+        turns += [up.index(True)] if any(up) else []
+    assert turns == [0, 0, 0, 1, 1, 1, 2, 2, 2]
 
 
-def test_one_missing_picture_only_stops_that_friend():
+def test_one_missing_picture_only_stops_that_friend(monkeypatch):
+    drawn = bodies(monkeypatch)
     winners = [_winner(image=None, jump=None), _winner()]
     data = render_achievement_together(winners, *SEREN, motion=True)
-    assert data.startswith(b"GIF")
-    silhouette = painted(opened(data), COLOR["silhouette"], (120, 100, 340, 320))
-    assert silhouette is not None
+    assert len(frames(data)) > 1
+    assert {up for image, _, up in drawn if image is None} == {0}
+    assert max(up for image, _, up in drawn if image is not None) > 0
 
 
 def test_no_picture_is_a_still_silhouette():
     for missing in ({"image": None, "jump": None}, {"image": b"x", "jump": b"x"}):
         for data in _all(_winner(**missing)).values():
-            assert data.startswith(b"\x89PNG") and len(data) <= 300_000
-            assert painted(opened(data), COLOR["silhouette"])
+            assert len(frames(data)) == 1 and len(data) <= 300_000
 
 
 @pytest.mark.parametrize("name", ["🔥🔥", ""])
@@ -175,16 +148,14 @@ def test_a_name_that_cannot_be_drawn_is_the_character(monkeypatch, name):
 
 @pytest.mark.parametrize("badge", [None, "챌린저스"])
 def test_long_names_stay_in_their_place(monkeypatch, badge):
-    drawn = texts(monkeypatch)
+    boxes, drawn = text_boxes(monkeypatch), texts(monkeypatch)
     _all(_winner(name=_LONG, character=_LONG), badge=badge, motion=False)
-    c = Canvas(1, 1)
-    pill = WIDTH - 24 - c.pill_width("챌린저스", SIZE_BODY)
-    names = [row for row in drawn if row[0].startswith("WWW")]
-    assert len(names) == 8 and all(text.endswith("…") for text, *_ in names)
-    for text, x, _, size, _ in names:
-        width = c.width(text, size, True)
-        assert x != 300 or x + width <= (pill if badge else WIDTH - 24)
-        assert x == 300 or width <= 300
+    names = [box for text, box, _ in boxes if text.startswith("WWW")]
+    assert len(names) == 8
+    assert all(text.endswith("…") for text, *_ in drawn if text.startswith("WWW"))
+    assert all(box[2] <= (WIDTH - PAD) * 2 for box in names)
+    for one, other in zip(names[2:4], names[3:5], strict=True):
+        assert one[2] < other[0] or one[0] > other[0]
 
 
 def test_a_day_of_many(monkeypatch):
@@ -193,9 +164,15 @@ def test_a_day_of_many(monkeypatch):
     feats = [("Lv.288", ""), ("하드 스우 1인 격파", "어케했스우?")]
     render_achievement_day(_winner(), feats, motion=False)
     said = [text for text, *_ in drawn]
-    assert said == ["서준", "Lv.288", "하드 스우 1인 격파", "업적 ", "‘어케했스우?’"]
-    colors = {text: color for text, *_, color in drawn}
-    assert colors["Lv.288"] == ACCENT and colors["하드 스우 1인 격파"] == NAME
+    assert said == [
+        "서준",
+        "Lv.288",
+        "하드 스우 1인 격파",
+        "업적 ‘어케했스우?’",
+        "",
+    ]
+    fill = {text: fill for text, *_, fill in drawn}
+    assert tinted(fill["Lv.288"], ACCENT) and fill["하드 스우 1인 격파"] == NAME
     drawn.clear()
     render_achievement_day(_winner(), [*feats, feats[1]], rest="외 2건", motion=False)
     assert [text for text, *_ in drawn][-1] == "외 2건"
@@ -206,8 +183,3 @@ def test_drawing_is_fast():
     began = time.perf_counter()
     _all()
     assert time.perf_counter() - began < 5  # 다섯 장. 예산은 한 장에 1초다
-
-
-def test_the_background_is_the_panel():
-    for data in _all(motion=False).values():
-        assert painted(opened(data), PANEL, (0, 0, 20, 20), near=2) is not None

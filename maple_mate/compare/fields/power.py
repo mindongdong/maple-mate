@@ -8,11 +8,16 @@ from dataclasses import replace
 from typing import Any
 
 from ...bot import drawing, texts
+from ...bot.canvas import Canvas
 from ...bot.cooldowns import SPEC_PER
 from ...bot.podium_card import Stand, render_podium
 from ...bot.rank_card import RankCell
 from ...character.motion import FRAME_MS, pose_image, walk_frames
-from ...character.service import format_eok, format_power_gap
+from ...character.service import (
+    format_eok,
+    format_power_behind,
+    format_power_lead,
+)
 from .. import cast, data, solo
 from ..context import Context, Player, Screen
 from . import level
@@ -27,7 +32,17 @@ def label(power: data.Power) -> str:
     return format_eok(power.value)
 
 
-gap = format_power_gap
+behind = format_power_behind
+
+
+def lead(ahead: cast.Place, other: cast.Place) -> tuple[str, str]:
+    """`+2637만` 과 `서준 님이 7% 높아요`."""
+    gap = format_power_lead(ahead.value, other.value)
+    if ahead.value == other.value:
+        return gap, ""
+    percent = round((ahead.value / other.value - 1) * 100) if other.value else 0
+    more = texts.PAIR_POWER.format(percent=percent) if percent else texts.PAIR_AHEAD
+    return gap, more
 
 
 async def build(ctx: Context) -> Screen:
@@ -52,7 +67,14 @@ async def build(ctx: Context) -> Screen:
         )
     else:
         picture = await draw(
-            ctx, loaded.values, stands, cells, title=LABEL, label=label, gap=gap
+            ctx,
+            loaded.values,
+            stands,
+            cells,
+            title=LABEL,
+            label=label,
+            behind=behind,
+            lead=lead,
         )
     mine = [p for p in cells if p.player.discord_user_id == ctx.me]
     return Screen(
@@ -72,15 +94,17 @@ async def draw(
     *,
     title: str,
     label: Callable[[Any], str],
-    gap: Callable[[Any, Any], str],
+    behind: Callable[[Any, Any], str],
+    lead: Callable[[cast.Place, cast.Place], tuple[str, str]],
     sub: Callable[[Any], str] | None = None,
+    cell: Callable[[Any], str] | None = None,
     count: int = 0,
 ) -> bytes:
     """stands 를 왼쪽부터 단상에, cells 를 그 밑에 세운다. 어느 분야든 이 카드를 쓴다.
 
-    label 은 값을 적는 법, gap 은 (앞선 값, 뒤의 값)의 차이를 적는 법이고 빈 글이면 적지 않는다.
-    차이는 셋이 서면 1위가 아닌 사람의 단상에, 둘이 서면 사이에 놓는다. sub 는 차이 대신 모두의 단상과
-    칸에 적는 글, count 는 제목 옆의 인원수다.
+    label 은 값을 적는 법이다. 셋이 서면 1위가 아닌 사람의 단상에 behind(1위 값, 이 사람 값)를, 둘이 서면
+    가운데에 lead(앞선 사람, 다른 사람)의 (차이, 앞선 이름에 이어 적을 말)를 놓는다. sub 는 차이 대신 모두의
+    단상에 적는 글, cell 은 밑의 칸에서 값 아래에 적는 글, count 는 제목 옆의 인원수다.
     """
     nexon = ctx.deps.nexon
     walks, faces = await asyncio.gather(
@@ -93,7 +117,7 @@ async def draw(
                 for p in stands
             )
         ),
-        draw_cells(ctx, values, cells, label, sub),
+        draw_cells(ctx, values, cells, label, sub=cell),
     )
     first = min(stands, key=lambda place: place.rank)
 
@@ -103,8 +127,11 @@ async def draw(
             return sub(values[place.player])
         if len(stands) != 3 or place.rank == first.rank:
             return ""
-        behind = gap(first.value, place.value)
-        return texts.COMPARE_BEHIND.format(gap=behind) if behind else ""
+        return behind(first.value, place.value)
+
+    gap, note = lead(stands[1], stands[0]) if len(stands) == 2 else ("", "")
+    ahead = stands[-1].player
+    owner = Canvas(1, 1).printable(ahead.owner) or ahead.nickname
 
     return await drawing.draw(
         render_podium,
@@ -114,19 +141,21 @@ async def draw(
                 place.player.owner,
                 label(values[place.player]),
                 rank=place.rank,
-                tied=place.tied,
-                accent=place.rank == 1,
-                mine=place.player.discord_user_id == ctx.me,
                 sub=under(place),
+                place=texts.PAIR_PLACE.format(
+                    rank=f"{'공동 ' if place.tied else ''}{place.rank}"
+                ),
                 frames=frames,
             )
             for place, frames in zip(stands, walks, strict=True)
         ],
         title=title,
         cells=faces,
-        gap=gap(stands[1].value, stands[0].value) if len(stands) == 2 else "",
+        gap=gap,
+        gap_note=(owner, note),
         count=count,
         frame_ms=FRAME_MS,
+        motion=ctx.deps.config.card_motion,
         **ctx.marks,
     )
 
@@ -138,7 +167,9 @@ async def draw_cells(
     label: Callable[[Any], str],
     sub: Callable[[Any], str] | None = None,
 ) -> list[RankCell]:
-    """순위 얼굴 칸에 넣을 사람들. sub 는 값 아래에 적는 글이다."""
+    """순위 얼굴 칸에 넣을 사람들. cell 은 좁은 칸에만 다르게 적을 글과 그것이 넘칠 때의 짧은 글,
+    sub 는 넓은 칸의 값 아래에 적는 글이다.
+    """
     faces = await asyncio.gather(
         *(
             data.picture(
@@ -158,9 +189,6 @@ async def draw_cells(
                 place.player.owner,
                 label(got),
                 face,
-                tied=place.tied,
-                accent=place.rank == 1,
-                mine=place.player.discord_user_id == ctx.me,
                 sub=sub(got) if sub else "",
             )
         )

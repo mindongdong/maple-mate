@@ -1,6 +1,6 @@
 """내 캐릭터 레벨 그래프 + 매일 기록 잡 + 주간 경험치 그래프 (작업지시서 빌드 단위 #5, #269).
 
-`build_targets_payload` 는 기간(기본 30일) 경험치 그래프 PNG 를 만든다.
+`build_targets_payload` 는 기간(기본 30일) 경험치 그래프 그림을 만든다.
 `run_exp_snapshot_job` 은 매일 10시에 캐릭터별 멱등 백필 → D-1 적재를 하고, 이번 주의 그래프를 아직 끝내지
 않은 서버가 있으면 소식 채널에 올린다(보통 월요일, ADR-0034 결정 14). prune 는 09:00 운영 잡에 편승.
 """
@@ -39,12 +39,12 @@ from . import service
 log = logging.getLogger(__name__)
 
 
-_GRAPH_FILE = "exp_graph.png"
+_GRAPH_FILE = "exp_graph.webp"
 
 
 @dataclass(frozen=True)
 class LeaderboardPayload:
-    """`내 캐릭터 레벨` 산출물. 기간 경험치 그래프 PNG 원시 바이트 + 그 밑의 임베드 + 기준일.
+    """`내 캐릭터 레벨` 산출물. 기간 경험치 그래프 그림의 원시 바이트 + 그 밑의 임베드 + 기준일.
 
     `discord.File` 은 `BytesIO` 를 소비하므로 채널당 신규 파일 객체가 필요하다.
     `to_files()` 로 매 발송마다 fresh `discord.File` 을 생성한다.
@@ -59,11 +59,6 @@ class LeaderboardPayload:
         return [discord.File(io.BytesIO(self.graph_png), filename=_GRAPH_FILE)]
 
 
-def _footer_text(now_date: date) -> str:
-    """기준일 라벨 — 표시 레벨이 character/basic 라이브(오늘 현재)임을 명시 + 넥슨 출처표시(ADR-0011)."""
-    return append_source(f"오늘({now_date:%m/%d}) 현재")
-
-
 # 그래프에 나오는 인원 상한. 1위만 환호하고 나머지는 웃는다(ADR-0033).
 _TOP_N = 10
 _FIRST_POSE = ("A00", "E09")
@@ -72,7 +67,7 @@ _POSE = ("A00", "E02")
 
 def _build_embed(footer: str) -> discord.Embed:
     """그림 밑의 기준 시각. 그림은 임베드에 넣으면 400×300까지 줄어 첨부로 보낸다."""
-    return make_embed(color=discord.Color.from_rgb(*NEUTRAL), footer=footer)
+    return make_embed(color=discord.Color.from_rgb(*NEUTRAL[1]), footer=footer)
 
 
 async def _face(
@@ -122,7 +117,6 @@ async def _entries(
             rank=row.rank,
             points=points[i],
             face=face,
-            tied=ranks.count(row.rank) > 1,
             climbed=climbed[i],
             challengers=row.ocid in challengers,
             character=(characters or {}).get(row.ocid, ""),
@@ -204,9 +198,8 @@ async def build_targets_payload(
         period=period_days,
         stale=stale,
     )
-    footer = (
-        append_source(format_footer(ref_date, now)) if stale else _footer_text(today)
-    )
+    # 표시 레벨은 지금 값이다. 받지 못한 사람이 있으면 어제 마감 값이 섞인다
+    footer = append_source(format_footer(ref_date if stale else now, now))
 
     return LeaderboardPayload(
         graph_png=graph_png,
@@ -317,7 +310,7 @@ async def _send_week(
     if not await end_graph_week(deps.session_factory, guild_id, week):
         return 0  # 그리는 사이에 껐다
     # 그림 둘을 한 메시지에 붙이면 나란히 놓여 작아진다
-    return sum([await news._send(bot, deps, channels, [m]) for m in messages])
+    return await news._send(bot, deps, channels, messages, apart=True)
 
 
 async def _weekly_messages(
@@ -379,14 +372,14 @@ async def _weekly_message(
     motion = deps.config.card_motion
     with drawing.patient():
         picture = await drawing.draw(graph.picture, motion=motion)
-    kind = "gif" if picture.startswith(b"GIF") else "png"
     crowded = len(rows) > _TOP_N
     return Message(
         realm_title(texts.GRAPH_WEEKLY, realm),
         (texts.GRAPH_WEEKLY_TOP.format(count=_TOP_N),) if crowded else (),
         # 받지 못한 사람이 있으면 어제 마감 값이 섞인다
         datetime.combine(today, time(), KST) if stale else now,
-        ((f"exp_graph.{kind}", picture),),
+        texts.NEWS_AS_OF,
+        (("exp_graph.webp", picture),),
         compare_id("level", realm),
         silent=True,
         graph=graph_id(realm, service.DEFAULT_PERIOD_DAYS, 0, news=True),

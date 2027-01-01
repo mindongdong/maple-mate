@@ -17,7 +17,7 @@ from ..nexon.client import KST
 from ..nexon.recent import Recent
 from ..registration import service as reg
 from . import motion, service
-from .service import PowerInfo, format_eok, format_power_gap
+from .service import PowerInfo, format_eok, format_power_behind, format_power_lead
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ async def build_spec_comparison(
     footer: str,
     caption: Callable[[reg.Target], str],
 ) -> tuple[discord.Embed, discord.File]:
-    """단상 카드 GIF 의 (그 밑의 임베드, 첨부) (ADR-0033).
+    """단상 카드의 (그 밑의 임베드, 첨부) (ADR-0033).
 
     최고 프리셋 전투력(ADR-0032) 내림차순으로 단상에 세운다. 미상은 맨 뒤. caption = 캐릭터
     이름 아래 순위 옆의 작은 글씨(월드). 그림을 못 받은 사람은 실루엣이 된다.
@@ -117,8 +117,9 @@ async def build_spec_comparison(
         )
     )
     top, *others = map(_power, ranked)
+    format_gap = format_power_lead if len(ranked) == 2 else format_power_behind
     gaps = [
-        format_power_gap(top, power) if top is not None and power is not None else ""
+        format_gap(top, power) if top is not None and power is not None else ""
         for power in others
     ]
     climbers = [
@@ -132,9 +133,12 @@ async def build_spec_comparison(
         for o, gap, walk in zip(ranked, ["", *gaps], frames, strict=True)
     ]
     # 렌더(CPU)는 워커 스레드로 — 이벤트루프 비차단(D6).
-    gif = await drawing.draw(
-        spec_card.render_spec_card, climbers, frame_ms=motion.FRAME_MS
+    picture = await drawing.draw(
+        spec_card.render_spec_card,
+        climbers,
+        frame_ms=motion.FRAME_MS,
+        motion=deps.config.card_motion,
     )
     return comparison.image_message(
-        gif, footer=footer, outcomes=outcomes, filename="spec.gif"
+        picture, footer=footer, outcomes=outcomes, filename="spec.webp"
     )

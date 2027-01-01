@@ -77,8 +77,10 @@ async def build(ctx: Context) -> Screen:
             cells,
             title=LABEL,
             label=label,
-            gap=gap,
+            behind=behind,
+            lead=lead,
             sub=sub,
+            cell=cell,
         )
     mine = [p for p in cells if p.player.discord_user_id == ctx.me]
     return Screen(
@@ -129,13 +131,30 @@ def label(luck: data.Luck) -> str:
     return texts.LUCK_WORST if top == 100 else texts.LUCK_TOP.format(top=top)
 
 
+def _count(value: int) -> str:
+    return f"{value}" if value <= 999 else "999+"
+
+
 def sub(luck: data.Luck) -> str:
-    """단상, 순위 얼굴 칸, 한 명 카드의 값 아래에 적는 강화 횟수."""
-    many = luck.tries > 999
-    count = texts.LUCK_TRIES_COUNT.format(count=luck.tries)
-    return texts.LUCK_TRIES.format(tries=texts.LUCK_TRIES_MANY if many else count)
+    """단상, 한 명 카드, 전체 순위 목록의 값 아래에 적는 성공 횟수."""
+    return texts.LUCK_WINS.format(tries=_count(luck.tries), wins=_count(luck.wins))
 
 
-def gap(ahead: int, behind: int) -> str:
-    """운은 차이를 적지 않는다. 같을 때만 알린다."""
-    return texts.COMPARE_TIED if ahead == behind else ""
+def cell(luck: data.Luck) -> str:
+    """시상대 밑의 좁은 칸에서 값 아래에 적는 성공 횟수."""
+    return texts.LUCK_WINS_SHORT.format(
+        tries=_count(luck.tries), wins=_count(luck.wins)
+    )
+
+
+def behind(ahead: int, other: int) -> str:
+    """시상대에는 차이 대신 성공 횟수를 적는다(`sub`)."""
+    return ""
+
+
+def lead(ahead: cast.Place, other: cast.Place) -> tuple[str, str]:
+    """`34%p` 와 `서준 님의 운이 더 좋아요`. 양 끝의 `1% 미만` 과 `99% 초과` 는 1과 99로 센다."""
+    if ahead.value == other.value:
+        return texts.COMPARE_TIED, ""
+    top, low = (min(max(place.value, 1), 99) for place in (ahead, other))
+    return f"{top - low}%p" if top > low else "", texts.PAIR_LUCK

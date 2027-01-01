@@ -48,7 +48,7 @@ def luck(server, monkeypatch):
     async def summarize(deps, target, now):
         if target.ocid in server.nexon.fail:
             raise RuntimeError("x")
-        return Summary(target.discord_user_id * 5, 7)
+        return Summary(target.discord_user_id * 5, 7, 3)
 
     monkeypatch.setattr(data, "summarize", summarize)
 
@@ -161,7 +161,7 @@ async def test_before_joining_i_see_only_my_card(server, words, custom_id):
     else:
         click = await _run(server, 50)
     assert click.steps == ["send", "edit"]
-    assert files(click.result)[0].filename == "compare.png"
+    assert files(click.result)[0].filename == "compare.webp"
     mine = {"별명50", "2억 8700만", "참여하면 친구들과 비교할 수 있어요"}
     assert mine <= words()
     assert not any("캐릭1" in word or "별명1" in word for word in words())
@@ -266,7 +266,7 @@ async def test_an_outage_with_one_person(server, words):
     _age(hours=1)
     _break(server, DOWN, 1)
     click = await _run(server, 1, at=60)
-    assert files(click.result)[0].filename == "compare.png"
+    assert files(click.result)[0].filename == "compare.webp"
     assert any("지금 값이 아니에요" in word for word in words())
     assert labels(click.result) == [texts.INVITE_BUTTON, texts.RETRY]
 

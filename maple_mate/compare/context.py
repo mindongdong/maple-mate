@@ -66,7 +66,7 @@ class Context:
 class Screen:
     """카드 한 장과 그 밑의 글."""
 
-    picture: bytes  # PNG 나 GIF
+    picture: bytes
     cast: Sequence[Player]  # `아이템` 이 비교할 사람
     missing: Sequence[tuple[str, Missing]]
     as_of: datetime

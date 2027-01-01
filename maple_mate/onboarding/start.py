@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 SETTINGS_ID = "mm:me:home"  # 내 설정(`settings/me.py`)
 OPEN_ID = "mm:start:open"
 JOIN_ID, LATER_ID = "mm:start:join", "mm:start:later"
+_PUBLIC_URL = "https://maplemate.site/privacy#out"  # 채널에 올라가는 값의 표
 SUBMIT_ID = "mm:start:submit"  # 입력창 제출
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
 _MODAL_TIMEOUT = 600.0
@@ -106,7 +107,7 @@ def _screen(
         view = discord.ui.View(timeout=_VIEW_TIMEOUT)
         for button in buttons:
             view.add_item(button)
-    files = [discord.File(io.BytesIO(picture), "characters.png")] if picture else []
+    files = [discord.File(io.BytesIO(picture), "characters.webp")] if picture else []
     return {"content": None, "embed": embed, "attachments": files, "view": view}
 
 
@@ -155,19 +156,16 @@ async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
         lines.append(texts.START_TWO_WORLDS)
     if len(characters) >= service.MAX_CHARACTERS_PER_USER:
         lines.append(texts.START_TOP_LEVELS)
-    parts = [*texts.START_CONSENT_PARTS]
-    if deps.config.game_achievements:
-        parts.insert(-1, texts.START_CONSENT_ACHIEVEMENT)
     return _screen(
         make_embed(
             texts.START_CONSENT_TITLE,
-            texts.START_CONSENT,
+            texts.START_CONSENT[deps.config.game_achievements],
             footer=" · ".join(lines),
-            parts=parts,
         ),
         [
             _button(texts.START_JOIN, JOIN_ID),
             _button(texts.START_LATER, LATER_ID, primary=False),
+            discord.ui.Button(label=texts.START_CONSENT_MORE, url=_PUBLIC_URL),
             settings_button(),
         ],
         await render_list(deps, characters, {}),

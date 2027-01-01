@@ -221,8 +221,8 @@ def world(monkeypatch):
 async def test_monday_posts_the_last_seven_days_once(world):
     assert await world.run() == {9: [TITLE]}
     [message] = world.sent[9]
-    as_of = int(MONDAY.timestamp())
-    assert message["content"].endswith(f"\n-# <t:{as_of}:R> 기준 · NEXON Open API")
+    when = "2027년 1월 11일 오전 10:00 기준"
+    assert message["content"].endswith(f"\n-# {when} · NEXON Open API")
     assert "embeds" not in message and message["silent"] is True
     buttons = {b.label: b.custom_id for b in message["view"].children}
     assert [*buttons.items()] == [
@@ -231,13 +231,13 @@ async def test_monday_posts_the_last_seven_days_once(world):
         ("내 설정", "mm:me:home"),
     ]
     [file] = message["files"]
-    assert file.filename == "exp_graph.gif"
+    assert file.filename == "exp_graph.webp"
     image = Image.open(io.BytesIO(file.fp.read()))
-    assert image.n_frames == 21 and "loop" not in image.info
+    assert image.n_frames == 14 and image.info["loop"] == 1
 
     [graph] = world.graphs
     assert [e.name for e in graph.entries] == ["별명1", "별명2"]
-    assert not any(e.mine or e.challengers for e in graph.entries)
+    assert not any(e.challengers for e in graph.entries)
     days = [day for day, _ in graph.entries[0].points]
     assert days == [date(2027, 1, 4) + i * DAY for i in range(8)]
     assert None not in [value for _, value in graph.entries[0].points]
@@ -294,8 +294,7 @@ async def test_without_motion_the_picture_is_still(world):
     world.motion = False
     await world.run()
     [file] = world.sent[9][0]["files"]
-    assert file.filename == "exp_graph.png"
-    assert Image.open(io.BytesIO(file.fp.read())).format == "PNG"
+    assert Image.open(io.BytesIO(file.fp.read())).n_frames == 1
 
 
 async def test_a_name_that_can_not_be_drawn_becomes_the_character(world):
@@ -381,8 +380,7 @@ async def test_a_friend_without_the_current_level_stands_with_yesterdays(world):
     [graph] = world.graphs
     assert world.names() == ["별명1", "별명2"] and graph.stale
     assert graph.entries[1].points[-1] == (MONDAY.date(), None)
-    midnight = int(datetime(2027, 1, 11, tzinfo=KST).timestamp())
-    assert f"<t:{midnight}:R> 기준" in world.sent[9][0]["content"]
+    assert "2027년 1월 11일 오전 12:00 기준" in world.sent[9][0]["content"]
 
 
 async def test_a_friend_without_yesterday_stands_with_the_current_level(

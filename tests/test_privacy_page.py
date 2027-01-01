@@ -209,6 +209,7 @@ def test_named_marks_are_the_ones_on_the_page():
         "GUILD_KEY",
         "FIRST_PAIR_KEY",
         "GRAPH_KEY",
+        "COUNTED_KEY",
         "NEWS_OFF_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
         "CATCH_UP_KEY",  # 위와 같다 (#157)
@@ -216,7 +217,12 @@ def test_named_marks_are_the_ones_on_the_page():
     for mark in ("오늘 스케줄러 알림을 보냈다는", "알림을 보내지 못했다는"):
         assert f"{mark} 표시" in _rows(ME)[_ALERT]
         assert f"{mark} 표시" in _rows("period")
-    for mark in ("메이트가 있는 서버인지", "첫 비교 카드", "소식 없이 쓰기로 했는지"):
+    for mark in (
+        "메이트가 있는 서버인지",
+        "첫 비교 카드",
+        "소식 없이 쓰기로 했는지",
+        "개편 안내를 올렸는지",
+    ):
         assert mark in _rows(SERVER)[_SERVER]
 
 
@@ -227,12 +233,12 @@ def test_the_number_of_saved_characters_is_real():
 
 
 def test_the_page_tells_about_achievements():
-    """동의 화면의 `메이플 업적` 과 같은 말을 한다(#309)."""
     row = _rows(ME)["메이플 업적을 이뤘는지"]
     assert f"업적 {len(ACHIEVEMENTS)}개" in row
     assert "강화·파괴·업적 소식을" in _rows(SERVER)["참여 여부"]
     assert "새로 이룬 업적" in _section("out")
-    assert "업적 소식을 켠 친구 중 몇 번째인지" in _section("out")  # (#310)
+    assert "이 서버에서 몇 번째인지" in _section("out")  # (#310)
+    assert "업적 소식을 꺼도" in _section("out")
     assert "업적" in _rows(SERVER)["보낼 소식"]
     assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
 
@@ -367,11 +373,10 @@ def test_backups_keep_what_the_page_says():
 
 
 def test_the_page_tells_where_the_last_backup_before_the_renewal_is():
-    """`docs/release-1.0.0.md` 의 배포 직전 백업. 두는 곳과 기간이다(#355)."""
-    assert (
-        "리뉴얼 직전의 백업 하나는 운영자의 컴퓨터에 2027년 1월 24일까지 따로 보관해요"
-        in _section("period")
-    )
+    """0.2.0 베타는 배포 직전 백업을 따로 받지 않는다. 남는 것은 Railway 가 떠 둔 하나다(#152)."""
+    period = _section("period")
+    assert "Railway의 백업 하나는 2027년 1월 12일에 지워져요" in period
+    assert "운영자의 컴퓨터" not in period
 
 
 def test_memory_is_kept_as_long_as_the_page_says():

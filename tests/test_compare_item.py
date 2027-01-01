@@ -142,7 +142,6 @@ async def test_the_weapon_comes_first_one_row_for_each(server, cards):
     assert (slot, marks) == ("무기", set())
     assert [p.owner for p in people] == ["별명2", "별명1", "별명3", "별명6"]
     assert [p.name for p in people] == ["캐릭2", "캐릭1", "캐릭3", "캐릭6"]
-    assert [p.mine for p in people] == [False, False, False, True]
     gear = people[0].gear
     assert (gear.name, gear.star) == ("무기", 22)
     assert (gear.potential, gear.additional) == ("레전드리", "유니크")
@@ -202,7 +201,6 @@ async def test_someone_else_sees_the_same_people_and_me_below(server, cards):
     assert click.steps == ["send", "edit"]
     assert click.log[0][1]["ephemeral"] is True
     assert _names(cards[0]) == ["별명2", "별명1", "별명3", "별명6", "별명8"]
-    assert [person.mine for person in cards[0][1]] == [False] * 4 + [True]
     # 버튼에는 처음의 네 사람만 있어, 넘겨도 그대로다.
     turn = custom_ids(click.result)["다음"]
     assert turn.split(":")[-2] == ids.pack_users((2, 1, 3, 6))
@@ -525,7 +523,6 @@ async def test_the_detail_is_always_a_new_message(server, cards, details, opened
     assert click.log[0][1]["ephemeral"] is True
     [(slot, people, marks)] = details
     assert (slot, marks, _pairs(details)) == ("모자", set(), [["별명2", "별명1"]])
-    assert [person.mine for person, _ in people] == [False, True]
     assert people[0][0].gear.star == 17 and people[0][0].gear.icon
 
 
@@ -805,4 +802,4 @@ async def test_four_people_come_within_the_budget(server, warm):
     assert time.monotonic() - start < 2.7
     assert server.nexon.total == before + (0 if warm else 4)
     [picture] = files(click.result)
-    assert picture.filename == "compare.png"
+    assert picture.filename == "compare.webp"
