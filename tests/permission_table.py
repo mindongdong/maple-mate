@@ -241,6 +241,8 @@ BUTTONS = [
         values=("hat",),
         members=True,
     ),
+    Button("mm:item:", MEMBER, SERVER, sample="open:luck:-:2u:weapon", members=True),
+    Button("mm:item:", MEMBER, SERVER, sample="top:level:main:2t.2u:hat", members=True),
     Button(
         "mm:info:", MEMBER, SERVER, sample="pair:power:main:2t.2u:hat", members=True
     ),
