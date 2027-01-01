@@ -155,7 +155,7 @@ async def test_a_newcomer_is_welcomed_with_their_card(server, news, cards, frien
     await news.join()
     assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
     [message] = news.sent
-    assert _files(message) == ["newcomer.gif"]
+    assert _files(message) == ["newcomer.webp"]
     assert custom_ids(message) == {
         "비교하기": "mm:compare:power:-",
         "축하하기": "mm:news:cheer",
@@ -163,7 +163,9 @@ async def test_a_newcomer_is_welcomed_with_their_card(server, news, cards, frien
     }
     first, second, last = message["content"].split("\n")
     assert (first, second) == ("**민지 님이 참여했어요**", LINE)
-    assert re.fullmatch(r"-# <t:\d+:R> 기준 · NEXON Open API", last)  # 레벨의 시각
+    assert re.fullmatch(
+        r"-# \d{4}년 .+ 오[전후] .+ 확인 · NEXON Open API", last
+    )  # 레벨의 시각
     assert "embeds" not in message and message["silent"] is False
     assert cards == [("민지", f"캐릭{ME}", 280, None)]
 
@@ -204,7 +206,7 @@ async def test_the_main_world_comes_before_challengers(
 async def test_a_still_picture_without_motion(server, news):
     server.deps.config.card_motion = False
     await news.join()
-    assert _files(news.sent[0]) == ["newcomer.png"]
+    assert _files(news.sent[0]) == ["newcomer.webp"]
 
 
 async def _no_character(server, monkeypatch):
@@ -280,13 +282,10 @@ async def test_the_second_person_brings_the_first_card(server, news, monkeypatch
     [file] = message["files"]
     assert "embeds" not in message
     last = message["content"].split("\n")[-1]
-    assert re.fullmatch(r"-# <t:\d+:R> 기준 · NEXON Open API", last)
+    assert re.fullmatch(r"-# \d{4}년 .+ 오[전후] .+ 확인 · NEXON Open API", last)
     assert len(file.fp.read()) < 1_000_000
     assert custom_ids(message)["비교하기"] == "mm:compare:power:main"
-    # 내 화면에는 (나)가 있고 채널의 카드에는 없다. 앞선 사람이 오른쪽이다
-    mine, public = drawn
-    assert [stand.mine for stand in mine] == [True, False]
-    assert [stand.mine for stand in public] == [False, False]
+    _, public = drawn  # 내 화면과 채널의 카드
     assert [stand.owner for stand in public] == ["별명9", "별명1"]
     assert calls == [server.nexon.total] * 2  # 방금 받은 값으로 그린다
 
@@ -301,7 +300,7 @@ async def test_the_first_card_is_once_per_server(server, news):
         ("민지 님이 참여했어요", PAIR, 1),
         ("하늘 님이 참여했어요", LINE, 1),
     ]
-    assert [_files(m) for m in news.sent] == [["first-pair.gif"], ["newcomer.gif"]]
+    assert [_files(m) for m in news.sent] == [["first-pair.webp"], ["newcomer.webp"]]
 
 
 async def _far_apart(server, monkeypatch):
@@ -328,7 +327,7 @@ async def test_without_the_first_pair_it_is_my_own_card(
     await trouble(server, monkeypatch)
     await news.join()
     assert news.lines == [("민지 님이 참여했어요", LINE, 1)]
-    assert _files(news.sent[0]) == ["newcomer.gif"]
+    assert _files(news.sent[0]) == ["newcomer.webp"]
     assert news.first_pairs == set()  # 다음에 둘이 되면 올릴 수 있다
 
 
@@ -496,9 +495,9 @@ async def test_two_friends_get_the_card_they_missed(server, late):
     who = "지금 별명1 님, 별명9 님이 참여하고 있어요"
     assert late.lines == [(OPENED, f"{who}\n이제 둘이 비교할 수 있어요", 1)]
     [message] = late.sent
-    assert _files(message) == ["first-pair.gif"]
+    assert _files(message) == ["first-pair.webp"]
     [embed] = message["embeds"]
-    assert embed.image.url == "attachment://first-pair.gif"
+    assert embed.image.url == "attachment://first-pair.webp"
     assert "NEXON Open API" in embed.footer.text
     assert custom_ids(message)["비교하기"] == "mm:compare:power:main"
     assert late.first_pairs == {GUILD_ID}

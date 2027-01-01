@@ -192,9 +192,10 @@ async def test_two_people_get_everything(town):
     now = await pair.fill()
     pair.nexon.level["o2"] = 287.1
     pair.success(1, now)
-    [title] = await pair.news(now)  # 여섯째도 나간다
-    assert title == "하늘 님이 민지 님의 경험치를 앞질렀어요"
-    assert "**22성 성공** 민지 님" in _described(pair)
+    assert await pair.news(now) == [  # 여섯째도 나간다
+        "민지 님이 22성에 성공했어요",
+        "하늘 님이 민지 님의 경험치를 앞질렀어요",
+    ]
     assert await pair.news(TEN) == ["하늘 님 Lv.287 달성!"]
     assert pair.cards == {} and pair.pending == []
 
@@ -223,6 +224,20 @@ async def test_a_new_day_starts_at_eight(town):
     many.success(3, morning)
     assert await many.news(morning) == ["지우 님이 22성에 성공했어요"]
     assert many.sent[9][-1]["silent"] is True  # 밤사이 소식은 소리 없이
+
+
+async def test_overnight_news_is_one_card_however_many(town):
+    """밤사이 소식은 하나씩 소리 없이 올리지만 하루 상한에는 한 장으로 센다."""
+    many = town(10)
+    morning = ELEVEN.replace(hour=8, minute=0) + DAY
+    await many.news(morning - DAY)
+    for uid in (1, 2, 3):
+        many.success(uid, morning)
+    assert len(await many.news(morning)) == 3
+    assert all(message["silent"] for message in many.sent[9][-3:])
+    now = await many.fill(morning + QUARTER, count=CARDS_PER_DAY - 1)
+    many.success(2, now)
+    assert await many.news(now) == [] and len(many.pending) == 1
 
 
 async def test_a_card_is_one_check_no_matter_how_many_channels_or_news(town):

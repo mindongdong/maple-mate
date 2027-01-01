@@ -8,7 +8,7 @@ from maple_mate.bot import cooldowns
 from maple_mate.character import commands as spec
 from maple_mate.character import service as character
 from maple_mate.leaderboard import service as leaderboard
-from maple_mate.news import newcomer
+from maple_mate.news import messages, newcomer
 from maple_mate.onboarding import renewal_notice, start
 from maple_mate.registration import realm
 from maple_mate.scheduler import commands as scheduler
@@ -66,6 +66,13 @@ def forget_presses():
 def forget_startup(monkeypatch):
     """앞 테스트가 `setup_hook` 으로 켠 첫날 안내를 끈다. 켜진 채면 소식 테스트가 안내까지 확인한다."""
     monkeypatch.setattr(renewal_notice, "_here", renewal_notice._Process())
+
+
+@pytest.fixture(autouse=True)
+def first_titles(monkeypatch):
+    """소식의 제목을 늘 첫 문구로 고른다. 돌려 쓰는 것은 `test_news_messages.py` 가 본다."""
+    for module in (messages, newcomer):
+        monkeypatch.setattr(module, "pick_title", lambda guild, kind, titles: titles[0])
 
 
 @pytest.fixture

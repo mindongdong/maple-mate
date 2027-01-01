@@ -40,20 +40,26 @@ def _css_rgb(name: str) -> tuple[int, ...]:
         ("IMG_BG", "bg"),
         ("PANEL", "panel"),
         ("TILE", "tile"),
+        ("TRACK", "track"),
         ("LINE", "line"),
-        ("STAND", "stand"),
         ("NAME", "name"),
         ("TEXT", "text"),
         ("MUTED", "muted"),
-        ("DARK", "on-accent"),
-        ("ACCENT", "accent"),
-        ("NEUTRAL", "neutral"),
-        ("CHALLENGERS", "badge"),
-        ("BADGE_BG", "badge-bg"),
     ],
 )
 def test_canvas_colors_come_from_the_css(constant, name):
     assert getattr(canvas, constant) == _css_rgb(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["accent", "gold", "silver", "bronze", "neutral", "legend", "destroy"],
+)
+def test_metals_go_from_light_to_dark(name):
+    light, middle, dark = getattr(canvas, name.upper())
+    assert light == _css_rgb(f"{name}-light")
+    assert (middle, dark) == (_css_rgb(name), _css_rgb(f"{name}-dark"))
+    assert _luminance(light) > _luminance(middle) > _luminance(dark)
 
 
 def test_embed_and_grade_colors_come_from_the_css():
@@ -173,21 +179,13 @@ def _contrast(a: str, b: str) -> float:
     [
         *(
             (text, background)
-            for text in ("name", "text", "muted", "accent")
-            for background in ("bg", "panel", "tile")
+            for text in ("name", "text", "muted", "accent", "gold", "legend", "destroy")
+            for background in ("bg", "panel")
         ),
-        *((text, "panel") for text in ("starforce", "potential", "destroy")),
-        *(
-            ("on-accent", background)
-            for background in tokens.COLOR
-            if background in ("accent", "neutral") or background.startswith("grade-")
+        *((text, "track") for text in ("name", "text", "muted")),
+        *(  # 아이템의 등급 글자
+            (grade, "panel") for grade in tokens.COLOR if grade.startswith("grade-")
         ),
-        *(  # 아이템 표의 등급 글자
-            (grade, "bg") for grade in tokens.COLOR if grade.startswith("grade-")
-        ),
-        ("name", "line"),  # 단상 숫자
-        *((text, "stand") for text in ("name", "text")),
-        ("badge", "badge-bg"),
     ],
 )
 def test_text_is_readable_on_its_background(text, background):
@@ -206,7 +204,7 @@ def test_smallest_text_reads_on_a_phone():
 # ── 카드 코드 ───────────────────────────────────────────────────────────────
 
 _BOT = Path(canvas.__file__).parent
-_CANVAS_ONLY = {"ImageFont", "ImageDraw", "_load_fonts", "draw"}
+_CANVAS_ONLY = {"ImageFont", "ImageDraw", "_load_font", "draw"}
 
 
 def _strays(source: str) -> list[str]:
@@ -238,6 +236,8 @@ def test_new_cards_use_only_tokens():
         strays = _strays((_BOT / name).read_text(encoding="utf-8"))
         if name == "canvas.py":  # 글꼴과 그리기는 여기에만 있다
             strays = [s for s in strays if s.split(".")[-1] not in _CANVAS_ONLY]
+            # `tint("gold")` 의 이름은 토큰이지 색 이름이 아니다
+            strays = [s for s in strays if s.strip("'") not in tokens.COLOR]
         assert strays == [], name
 
 
@@ -252,7 +252,7 @@ def test_new_cards_use_only_tokens():
         "discord.Color.from_rgb(255, 156, 56)",
         "from PIL import ImageFont",
         "PIL.ImageDraw.Draw(image)",
-        "from .canvas import _load_fonts",
+        "from .canvas import _load_font",
         "c.draw.text((0, 0), '글')",
     ],
 )
@@ -262,8 +262,8 @@ def test_stray_style_is_caught(code):
 
 def test_text_is_placed_the_same_everywhere():
     """시스템에 `libfribidi` 가 있는지에 따라 글자 자리가 달라지지 않는다."""
-    engines = {font.layout_engine for font in canvas._load_fonts(32)}
-    assert engines == {ImageFont.Layout.BASIC}
+    runs = canvas._runs("단풍 楓 33%", 20, True)
+    assert {font.layout_engine for _, font in runs} == {ImageFont.Layout.BASIC}
 
 
 def test_news_card_has_no_outer_frame():
@@ -275,13 +275,15 @@ def test_news_card_has_no_outer_frame():
 
 
 def test_level_and_world_fit_the_character_tile():
-    tile = (tokens.PX["width"] - 24 * 2 - 8 * 4) / 5  # 한 줄에 다섯 칸
+    tile = (tokens.PX["width"] - canvas.PAD * 2) / 5  # 한 줄에 다섯 명
     size = tokens.PX["size-note"]
-    assert Canvas(1, 1).width("Lv.300 챌린저스", size, False) <= tile
+    assert Canvas(1, 1).width("챌린저스", size, False) <= tile
 
 
-def test_nanum_gothic_is_tried_first():
-    """맥에서도 운영과 같은 글꼴로 그린다."""
-    apple = [i for i, c in enumerate(canvas._FONT_CANDIDATES) if "/System/" in c[0]]
-    nanum = [i for i, c in enumerate(canvas._FONT_CANDIDATES) if "Nanum" in c[0]]
-    assert max(nanum) < min(apple)
+def test_the_font_is_packaged_with_the_bot():
+    """서버에 깔린 글꼴과 상관없이 어디서나 같게 그린다."""
+    folder = Path(canvas.__file__).parent / "assets/fonts"
+    assert (folder / "LICENSE.txt").exists()
+    for bold, size in ((False, 20), (True, 20), (True, 56)):
+        [(_, font)] = canvas._runs("단풍이 Lv.288", size, bold)
+        assert Path(font.path).parent == folder

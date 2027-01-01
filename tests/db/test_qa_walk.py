@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 
 import discord
 import pytest
+from PIL import Image
 
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
@@ -194,8 +196,9 @@ def look(where: str, message: dict, *, beside: bool = False) -> None:
         words.append("\n".join(x for x in content if not x.startswith("-# ")))
         assert all(len(word.split("\n")) <= 3 for word in words)
     for file in files:
+        moving = Image.open(io.BytesIO(file.fp.getvalue())).is_animated
         size = file.fp.getbuffer().nbytes
-        assert size <= (1_000_000 if file.filename.endswith("gif") else 300_000)
+        assert size <= (1_000_000 if moving else 300_000)
     settings = [i.custom_id for i in (view.children if view else ()) if _mine_only(i)]
     assert where != "모두" or not settings, f"설정 화면이 채널에 올라갔다: {settings}"
 

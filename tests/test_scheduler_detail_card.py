@@ -12,14 +12,13 @@ from maple_mate.bot.canvas import (
     NAME,
     SIZE_BODY,
     SIZE_TITLE,
-    SIZE_VALUE,
     TEXT,
     WIDTH,
 )
 from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
 from maple_mate.scheduler.service import HomeRow
 
-from .card_helpers import PICTURE, opened, painted, text_boxes, texts
+from .card_helpers import PICTURE, opened, painted, text_boxes, texts, tinted
 
 MONDAY = date(2026, 12, 28)
 INFO = "Lv.287 · 스카니아"
@@ -39,14 +38,11 @@ def test_what_is_due_today_comes_first_and_bigger(monkeypatch):
     drawn = texts(monkeypatch)
     _draw(today=TODAY, later=LATER, picture=PICTURE)
     at = {value: (x, y) for value, x, y, *_ in drawn}
-    first, second, third = at["유령선 EX"], at["몬스터파크"], at["셋"]
-    assert first[1] == second[1] and first[0] < WIDTH / 2 < second[0]
-    assert third[0] == first[0] and third[1] > first[1]
     order = [
-        "오늘의 스케줄러 · 12월 28일 월요일",
         "핑크빈",
         "오늘까지",
         "유령선 EX",
+        "몬스터파크",
         "셋",
         "주간·월간 1개",
         "루시드",
@@ -54,12 +50,21 @@ def test_what_is_due_today_comes_first_and_bigger(monkeypatch):
     ]
     tops = [at[word][1] for word in order]
     assert tops == sorted(tops) and len(set(tops)) == len(tops)
-    assert at["7/14"][1] == second[1] and at["7/14"][0] > second[0]
+    assert at["7/14"][1] == at["몬스터파크"][1]
+    assert at["7/14"][0] > at["몬스터파크"][0]
     assert at["수요일까지"][1] == at["루시드"][1]
     look = {value: tuple(rest) for value, _, _, *rest in drawn}
-    assert look["오늘까지"] == look["유령선 EX"] == (SIZE_TITLE, NAME)
-    assert look["루시드"] == (SIZE_BODY, TEXT)
-    assert look["주간·월간 1개"] == look["수요일까지"] == (SIZE_BODY, MUTED)
+    assert look["유령선 EX"] == (SIZE_TITLE, NAME) and tinted(
+        look["오늘까지"][1], ACCENT
+    )
+    assert look["루시드"] == (SIZE_BODY, TEXT) and look["수요일까지"][1] == MUTED
+
+
+def test_many_things_stand_in_two_columns(monkeypatch):
+    drawn = texts(monkeypatch)
+    _draw(today=[Item(f"할 일 {i}") for i in range(20)])
+    lefts = {x for value, x, *_ in drawn if value.startswith("할 일")}
+    assert len(lefts) == 2 and min(lefts) < WIDTH / 2 < max(lefts)
 
 
 def test_an_empty_block_has_no_title(monkeypatch):
@@ -72,11 +77,9 @@ def test_an_empty_block_has_no_title(monkeypatch):
 
 def test_accent_is_only_what_is_left(monkeypatch):
     drawn = texts(monkeypatch)
-    image = _draw(today=TODAY, later=LATER, picture=PICTURE)
-    assert [(d[0], d[3]) for d in drawn if d[4] == ACCENT] == [("3개 남음", SIZE_VALUE)]
-    assert max(d[3] for d in drawn) == SIZE_VALUE
-    left, top, right, bottom = painted(image, ACCENT)
-    assert left > WIDTH / 2 and right <= WIDTH - 24 and 50 <= top and bottom <= 100
+    _draw(today=TODAY, later=LATER, picture=PICTURE)
+    assert {d[0] for d in drawn if tinted(d[4], ACCENT)} == {"3개 남음", "오늘까지"}
+    assert max(drawn, key=lambda d: d[3])[0] == "3개 남음"
 
 
 def test_only_the_week_left_has_no_accent(monkeypatch):
@@ -84,24 +87,21 @@ def test_only_the_week_left_has_no_accent(monkeypatch):
     row = HomeRow("bean", "핑크빈", today=0, later=1, done=9)
     image = _draw(row, later=LATER)
     look = {value: tuple(rest) for value, _, _, *rest in drawn}
-    assert look["오늘은 끝"] == (SIZE_VALUE, NAME) and "오늘까지" not in look
-    assert painted(image, ACCENT) is None
+    assert look["오늘은 끝"][1] == NAME and "오늘까지" not in look
+    assert painted(image, ACCENT[1]) is None
 
 
 def test_a_finished_character(monkeypatch):
     drawn = texts(monkeypatch)
     image = _draw(DONE)
     assert [d[0] for d in drawn] == [
-        "오늘의 스케줄러 · 12월 28일 월요일",
         "다 끝냈어요",
+        "12월 28일 월요일",
         "초록달팽이",
         INFO,
         "완료 11개",
     ]
-    assert drawn[1][3:] == (SIZE_VALUE, NAME)
-    assert painted(image, ACCENT) is None
-    bar = painted(image, TEXT, (160, 137, WIDTH, 141))
-    assert bar[2] == pytest.approx(WIDTH - 24, abs=1)
+    assert drawn[0][4] == NAME and painted(image, ACCENT[1]) is None
 
 
 @pytest.mark.parametrize("today", [True, False])
@@ -110,7 +110,7 @@ def test_a_long_name_is_cut_before_its_value(monkeypatch, extra, today):
     """긴 이름은 말줄임표로 줄고, 난이도와 마감은 잘리지 않는다. 옆 칸으로 넘치지 않는다."""
     drawn = text_boxes(monkeypatch)
     when = "" if today else "이달 말까지"
-    items = [Item(LONG_BOSS, extra, when), Item("옆")]
+    items = [Item(LONG_BOSS, extra, when)] * 20
     _draw(today=items) if today else _draw(later=items)
     boxes = {value: box for value, box, _ in drawn}
     [name] = [value for value in boxes if value.startswith("이름이")]
@@ -118,7 +118,7 @@ def test_a_long_name_is_cut_before_its_value(monkeypatch, extra, today):
     line = [boxes[value] for value in (name, extra, when) if value]
     for a, b in zip(line, line[1:], strict=False):
         assert a[2] < b[0]
-    assert line[-1][2] / 2 <= 24 + 362 - 16 + 1
+    assert line[-1][2] / 2 <= WIDTH
 
 
 def test_names_that_cannot_be_drawn_leave_no_broken_box(monkeypatch):
@@ -128,9 +128,9 @@ def test_names_that_cannot_be_drawn_leave_no_broken_box(monkeypatch):
 
 
 @pytest.mark.parametrize("row", [BEAN, HomeRow("a", "가", 0, 1, 0)])
-def test_the_badge_is_under_everything(monkeypatch, row):
+def test_the_badge_is_above_everything(monkeypatch, row):
     drawn = text_boxes(monkeypatch)
     _draw(row, later=LATER, badge="09:40 기준 · 지금 값이 아니에요")
-    *others, (badge, box, size) = drawn
-    assert "지금 값이 아니에요" in badge and box[3] <= size[1] - 16
-    assert max(other[1][3] for other in others) + 16 <= box[1]
+    [(_, badge, _)] = [d for d in drawn if "지금 값이 아니에요" in d[0]]
+    others = [box for value, box, _ in drawn if "지금 값이" not in value]
+    assert badge[3] < min(box[1] for box in others)

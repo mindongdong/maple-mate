@@ -183,7 +183,7 @@ async def test_one_character_is_a_card_too(monkeypatch):
     await handle_my_spec(_deps(), interaction, [])
 
     [sent] = interaction.followup.sent
-    assert sent["file"].filename == "spec.gif"
+    assert sent["file"].filename == "spec.webp"
     # 임베드에 넣은 그림은 PC에서 400×300까지 줄어 첨부로만 보낸다. 글은 기준 시각뿐이다(#354)
     embed = sent["embed"]
     assert embed.image.url is embed.title is embed.description is None
@@ -206,7 +206,7 @@ async def test_power_says_who_is_missing_in_one_line(monkeypatch):
     await handle_my_spec(_deps(), interaction, [])
 
     [sent] = interaction.followup.sent
-    assert sent["file"].filename == "spec.gif"
+    assert sent["file"].filename == "spec.webp"
     assert sent["embed"].description == "별사탕 외 1개는 지금 불러올 수 없어요"
     assert sent["embed"].title is None and sent["embed"].fields == []
 

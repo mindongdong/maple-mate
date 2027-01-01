@@ -72,7 +72,7 @@ async def test_alone_i_see_my_card_and_the_invite_button(server, drawn):
     server.join(1, 287_000_000, 285.34)
     click = await _run(server, 1)
     assert click.steps == ["send", "followup", "delete"]
-    assert files(click.result)[0].filename == "compare.png"
+    assert files(click.result)[0].filename == "compare.webp"
     [(args, kwargs)] = drawn
     assert args == ("캐릭1", "별명1", "2억 8700만")
     assert (kwargs["title"], kwargs["detail"]) == ("전투력", "Lv.285 34%")

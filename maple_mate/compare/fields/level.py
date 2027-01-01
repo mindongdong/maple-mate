@@ -12,7 +12,7 @@ from ...bot import drawing, texts
 from ...bot.cooldowns import SPEC_PER
 from ...bot.level_card import Racer, render_level
 from ...character.motion import pose_image
-from ...news.messages import format_gap, gap_label, percent
+from ...news.messages import format_gap, percent
 from ...nexon.client import KST
 from .. import cast, data, people, solo
 from ..context import Context, Player, Screen
@@ -31,7 +31,18 @@ def label(got: data.Level | data.Power) -> str:
 
 
 def gap(ahead: float, behind: float) -> str:
-    return gap_label(ahead - behind) if ahead != behind else texts.COMPARE_TIED
+    return format_gap(ahead - behind) if ahead != behind else texts.COMPARE_TIED
+
+
+def behind(first: float, other: float) -> str:
+    """단상에 적는 1위와의 차이. `−0.8레벨`."""
+    text = gap(first, other)
+    return f"−{text}" if text[0].isdigit() else text
+
+
+def lead(ahead: cast.Place, other: cast.Place) -> tuple[str, str]:
+    more = "" if ahead.value == other.value else texts.PAIR_AHEAD
+    return gap(ahead.value, other.value), more
 
 
 async def build(ctx: Context) -> Screen:
@@ -68,9 +79,9 @@ async def draw(
     ctx: Context,
     levels: Mapping[Player, data.Level],
     line: Sequence[cast.Place],
-    week: str = "",
+    week: tuple[str, str] | None = None,
 ) -> bytes:
-    """line 을 뒤 → 앞(왼쪽 → 오른쪽)으로 세운다. 두 명이나 세 명. week 는 내가 7일 동안 오른 만큼."""
+    """line 을 뒤 → 앞(왼쪽 → 오른쪽)으로 세운다. 두 명이나 세 명. week 는 7일 동안 오른 (내 별명, 만큼)."""
     mine = cast.index_of(line, ctx.me)
     images = await asyncio.gather(
         *(
@@ -91,12 +102,10 @@ async def draw(
             place.player.owner,
             levels[place.player].entry.level,
             _ratio(levels[place.player]),
-            rank=f"{'공동 ' if place.tied else ''}{place.rank}위",
-            accent=place.rank == 1,
-            mine=i == mine,
+            rank=place.rank,
             image=image,
         )
-        for i, (place, image) in enumerate(zip(line, images, strict=True))
+        for place, image in zip(line, images, strict=True)
     ]
     # 나와 바로 위 친구의 격차만 강조한다.
     gaps = [
@@ -119,11 +128,11 @@ def _pose(i: int, mine: int | None, count: int) -> tuple[str, str]:
     return _AHEAD if leading else _BEHIND
 
 
-async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> str:
-    """내가 7일 동안 오른 만큼. 내가 없거나, 기록이 없거나, 오르지 않았으면 비운다."""
+async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> tuple[str, str] | None:
+    """7일 동안 오른 (내 별명, 만큼). 내가 없거나, 기록이 없거나, 오르지 않았으면 비운다."""
     mine = cast.index_of(line, ctx.me)
     if mine is None:
-        return ""
+        return None
     before = await people.progress_on(
         ctx.deps.session_factory,
         line[mine].player,
@@ -131,5 +140,6 @@ async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> str:
     )
     gain = line[mine].value - before if before is not None else 0
     if gain < 0.01:
-        return ""
-    return format_gap(gain)
+        return None
+    me = line[mine].player
+    return me.owner or me.nickname, format_gap(gain)

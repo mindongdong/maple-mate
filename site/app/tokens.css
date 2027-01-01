@@ -9,57 +9,73 @@
 :root {
   /* ── 카드 (봇의 maple_mate/bot/tokens.py 가 읽는다. #RRGGBB 와 px 만 쓴다) ── */
 
-  /* 바탕 */
-  --card-bg:         #1E1F22;
-  --card-panel:      #2B2D31;
-  --card-tile:       #232428;
-  --card-line:       #42454C;
-  --card-stand:      #4E525B;
+  /* 바탕 — 위에서 아래로 panel → bg. light 는 캐릭터 뒤로 번지는 빛 */
+  --card-panel:      #18191E;
+  --card-bg:         #0F1013;
+  --card-light:      #788096;
+  --card-shade:      #000000;
+  --card-tile:       #34363E;
+  --card-track:      #2C2E35;
+  --card-line:       #4A4D57;
+  --card-silhouette: #42454E;
 
   /* 글자 */
-  --card-name:       #F0F2F5;
-  --card-text:       #D6D9DE;
-  --card-muted:      #969AA2;
-  --card-on-accent:  #1E1F22;
+  --card-name:       #F5F6F8;
+  --card-text:       #C4C8D0;
+  --card-muted:      #959BA7;
 
-  /* 강조 */
-  --card-accent:     #FF9C38;
-  --card-neutral:    #949BA4;
-  --card-silhouette: #4A4D55;
+  /* 강조할 하나 */
+  --card-accent-light: #FFD0A0;
+  --card-accent:       #FF9C38;
+  --card-accent-dark:  #B05C12;
 
-  /* 표시 */
-  --card-badge:      #FACC15;
-  --card-badge-bg:   #483C18;
+  /* 금속 — 1·2·3위와 축하 소식 */
+  --card-gold-light:   #FFF4CE;
+  --card-gold:         #ECC870;
+  --card-gold-dark:    #B0822E;
+  --card-silver-light: #FAFCFE;
+  --card-silver:       #C4CBD5;
+  --card-silver-dark:  #7A8390;
+  --card-bronze-light: #FADCC4;
+  --card-bronze:       #CF946A;
+  --card-bronze-dark:  #865232;
 
-  /* 분야 (즉시 카드에서만. 레벨은 accent) */
-  --card-starforce:  #FACC15;
-  --card-potential:  #79C940;
-  --card-destroy:    #F47272;
+  /* 순위도 강조도 아닌 것 */
+  --card-neutral-light: #E8EBF0;
+  --card-neutral:       #A5ACB8;
+  --card-neutral-dark:  #5C626E;
+
+  /* 강화 소식 (성공은 gold) */
+  --card-legend-light:  #E2FABE;
+  --card-legend:        #86CD4E;
+  --card-legend-dark:   #3E7A22;
+  --card-destroy-light: #FFCCC4;
+  --card-destroy:       #F07068;
+  --card-destroy-dark:  #94302E;
 
   /* 잠재 등급 */
-  --card-grade-legendary: #79C940;
-  --card-grade-unique:    #F0BE34;
-  --card-grade-epic:      #9F70D8;
-  --card-grade-rare:      #4AA5E1;
+  --card-grade-legendary: #86CD4E;
+  --card-grade-unique:    #E8B83E;
+  --card-grade-epic:      #A985E0;
+  --card-grade-rare:      #54AAE2;
 
   /* 글자 크기 */
-  --card-size-note:  18px;
-  --card-size-small: 18px;
-  --card-size-body:  20px;
-  --card-size-title: 24px;
-  --card-size-name:  28px;
-  --card-size-hero:  32px;
-  --card-size-value: 36px;
+  --card-size-note:   18px;
+  --card-size-body:   20px;
+  --card-size-title:  22px;
+  --card-size-name:   25px;
+  --card-size-value:  32px;
+  --card-size-big:    40px;
   --card-size-moment: 56px;
+  --card-size-hero:   84px;
 
   /* 간격, 모서리, 폭 */
   --card-space-1:    4px;
   --card-space-2:    8px;
   --card-space-3:    16px;
-  --card-space-4:    24px;
+  --card-space-4:    32px;
   --card-radius-sm:  8px;
   --card-radius-md:  12px;
-  --card-radius-lg:  16px;
   --card-width:      780px;
 
   /* ── 사이트 ── */

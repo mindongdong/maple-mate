@@ -7,21 +7,17 @@ import time
 from itertools import combinations
 
 import pytest
-from PIL import Image, ImageSequence
+from PIL import Image
 
 from maple_mate.bot.canvas import (
     ACCENT,
-    BADGE_BG,
-    LINE,
+    GOLD,
     MUTED,
     NAME,
-    PANEL,
+    PAD,
     SCALE,
-    SIZE_BODY,
     SIZE_MOMENT,
-    SIZE_NAME,
-    SIZE_SMALL,
-    TEXT,
+    TRACK,
     WIDTH,
     Canvas,
     load_character,
@@ -29,12 +25,24 @@ from maple_mate.bot.canvas import (
 from maple_mate.bot.card_parts import (
     corner_badge,
     exp_bar,
+    hop_in_turn,
+    hop_once,
+    moment_stage,
     name_tag,
     play_once,
     title_row,
 )
 
-from .card_helpers import PICTURE, painted, text_boxes, texts
+from .card_helpers import (
+    PICTURE,
+    far,
+    frames,
+    painted,
+    tall,
+    text_boxes,
+    texts,
+    zooms,
+)
 
 LONG = "WWMMWWMMWWMM"  # 가장 넓은 영문 12자
 STALE = "지금 값이 아니에요"
@@ -54,50 +62,52 @@ def _apart(boxes, left: float, right: float) -> None:
 
 def _tag(monkeypatch, room=236, **person) -> list[tuple]:
     drawn = texts(monkeypatch)
-    name_tag(Canvas(WIDTH, 120), 390, 20, room, **person)
-    return [(value.strip(), size, color) for value, _, _, size, color in drawn]
+    name_tag(Canvas(WIDTH, 120), 390, 40, room, **person)
+    return [(value, size, color) for value, _, _, size, color in drawn]
 
 
 def test_owner_is_big_and_character_is_small(monkeypatch):
-    assert _tag(monkeypatch, owner="지우", name="돌의정령", rank="2위", mine=True) == [
-        ("지우", SIZE_NAME, NAME),
-        ("(나)", SIZE_BODY, MUTED),
-        ("2위", SIZE_SMALL, TEXT),
-        ("· 돌의정령", SIZE_SMALL, MUTED),
-    ]
+    owner, name = _tag(monkeypatch, owner="지우", name="돌의정령")
+    assert (owner[0], owner[2], name[0], name[2]) == ("지우", NAME, "돌의정령", MUTED)
+    assert owner[1] > name[1]
 
 
-def test_first_place_is_orange(monkeypatch):
-    drawn = _tag(monkeypatch, owner="서준", name="핑크빈", rank="1위", accent=True)
-    assert [color for *_, color in drawn] == [ACCENT, ACCENT, MUTED]
+@pytest.mark.parametrize("rank", [1, 2, 3, 4, 120])
+def test_the_first_three_have_a_medal_and_the_rest_a_number(monkeypatch, rank):
+    medals = []
+    monkeypatch.setattr(
+        Canvas, "medal", lambda self, x, y, r, rank: medals.append(rank)
+    )
+    words = [v for v, *_ in _tag(monkeypatch, owner="서준", name="핑크빈", rank=rank)]
+    assert medals == ([rank] if rank <= 3 else [])
+    assert (str(rank) in words) is (rank > 3)
 
 
 @pytest.mark.parametrize(
     ("person", "shown"),
     [
-        ({"owner": "단풍이", "name": "단풍이", "rank": "3위"}, ["단풍이", "3위"]),
         ({"owner": "단풍이", "name": "단풍이"}, ["단풍이"]),
         ({"owner": "민지", "name": "단풍이"}, ["민지", "단풍이"]),
         # 별명이 없거나 그릴 수 없으면 캐릭터 이름을 크게 쓴다
-        ({"owner": "🔥", "name": "단풍이", "rank": "3위"}, ["단풍이", "3위"]),
+        ({"owner": "🔥", "name": "단풍이"}, ["단풍이"]),
         ({"owner": "", "name": "단풍이"}, ["단풍이"]),
-        # 그릴 수 있는 캐릭터 이름이 없으면 순위만 남는다
-        ({"owner": "민지", "name": "🔥", "rank": "2위"}, ["민지", "2위"]),
+        ({"owner": "민지", "name": "🔥"}, ["민지"]),
     ],
 )
 def test_same_name_is_written_once(monkeypatch, person, shown):
     assert [value for value, *_ in _tag(monkeypatch, **person)] == shown
 
 
-@pytest.mark.parametrize("rank", ["1위", "공동 100위", ""])
+@pytest.mark.parametrize("rank", [0, 1, 120])
 def test_long_names_stay_in_a_narrow_room(monkeypatch, rank):
     boxes = text_boxes(monkeypatch)
-    c = Canvas(WIDTH, 120)
-    name_tag(c, 390, 20, 200, owner=LONG, name=LONG[::-1], rank=rank, mine=True)
-    _apart(boxes, 290, 490)
-    values = [value for value, *_ in boxes]
-    assert values[0].endswith("…") and " (나)" in values
-    assert values[-1].endswith("…")
+    name_tag(
+        Canvas(WIDTH, 120), 390, 40, 200, owner=LONG, name=LONG[::-1] * 2, rank=rank
+    )
+    if rank == 1:  # 메달 안의 숫자는 메달과 겹친다
+        boxes = [one for one in boxes if one[0] != "1"]
+    _apart(boxes, 289, 491)
+    assert sum(value.endswith("…") for value, *_ in boxes) == 2
 
 
 # ── 제목 줄 ─────────────────────────────────────────────────────────────────
@@ -108,7 +118,7 @@ def test_title_row_order(monkeypatch):
     title_row(Canvas(WIDTH, 64), "강화 운", challengers=True, note="최근 7일", count=13)
     ordered = [value for value, box, _ in sorted(boxes, key=lambda b: b[1][0])]
     assert ordered == ["강화 운", "챌린저스", "최근 7일", "13명"]
-    assert boxes[0][1][0] >= 24 * SCALE
+    assert boxes[0][1][0] >= (PAD - 1) * SCALE
 
 
 @pytest.mark.parametrize("note", ["최근 7일 · 재미로 봐요", "재미로 봐요 " * 20])
@@ -116,14 +126,9 @@ def test_full_title_row_stays_apart(monkeypatch, note):
     boxes = text_boxes(monkeypatch)
     c = Canvas(WIDTH, 64)
     title_row(c, "전투력 전체 순위", challengers=True, note=note, count=20, stale=True)
-    _apart(boxes, 24, WIDTH - 24)
+    _apart(boxes, PAD - 1, WIDTH - PAD)
     values = {value for value, *_ in boxes}
     assert {"전투력 전체 순위", "챌린저스", "20명", STALE} <= values
-    # 알약 둘만 표시 바탕이고 글과 떨어져 있다
-    plain = [box for value, box, _ in boxes if value not in ("챌린저스", STALE)]
-    for x1, y1, x2, y2 in plain:
-        area = [v / SCALE for v in (x1, y1, x2, y2)]
-        assert painted(c.image, BADGE_BG, area, near=2) is None
 
 
 def test_note_is_cut_first_and_then_dropped(monkeypatch):
@@ -132,114 +137,87 @@ def test_note_is_cut_first_and_then_dropped(monkeypatch):
     title_row(c, "전투력", note="아주 긴 덧붙이는 말 " * 9, stale=True)
     assert any(value.endswith("…") for value, *_ in boxes)
     boxes.clear()
-    title_row(c, "가" * 22, note="덧붙이는 말", stale=True)
-    assert [value for value, *_ in boxes] == [STALE, "가" * 22]
+    title_row(c, "가" * 30, note="덧붙이는 말", stale=True)
+    assert [value for value, *_ in boxes] == [STALE, "가" * 30]
 
 
-def test_corner_badge_ends_at_the_card_margin():
-    c = Canvas(WIDTH, 64)
-    left = corner_badge(c, "챌린저스")
-    x1, y1, x2, y2 = painted(c.image, BADGE_BG, near=2)
-    assert (round(x1), round(x2)) == (round(left), WIDTH - 24)
-    assert (y1 + y2) / 2 == pytest.approx(32, abs=1)
+def test_corner_badge_ends_at_the_card_margin(monkeypatch):
+    drawn = []
+    monkeypatch.setattr(Canvas, "box", lambda self, *box, **_: drawn.append(box))
+    left = corner_badge(Canvas(WIDTH, 64), "챌린저스")
+    assert (drawn[0][0], drawn[0][2]) == (left, WIDTH - PAD)
 
 
 # ── 경험치 막대 ─────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
-    ("ratio", "length"), [(0, 0), (0.01, 10), (0.5, 100), (1, 200), (1.2, 200)]
+    ("ratio", "length"), [(0, 0), (0.01, 5), (0.5, 100), (1, 200), (1.2, 200)]
 )
-def test_exp_bar_stays_on_its_track(ratio, length):
-    c = Canvas(300, 60)
-    exp_bar(c, 50, 250, 20, ratio, ACCENT)
-    filled = painted(c.image, ACCENT)
-    x1, y1, x2, y2 = painted(c.image, LINE) or filled
-    if filled:
-        x1, x2 = min(x1, filled[0]), max(x2, filled[2])
-        assert filled[0] == 50 and filled[2] - 50 == pytest.approx(length, abs=1)
-    assert bool(filled) is bool(length)
-    assert (x1, x2) == (50, pytest.approx(250, abs=1))
-    assert 20 <= y1 and y2 <= 31
+def test_exp_bar_stays_on_its_track(monkeypatch, ratio, length):
+    drawn = []
+    monkeypatch.setattr(Canvas, "box", lambda self, *box, **_: drawn.append(box))
+    exp_bar(Canvas(300, 60), 50, 250, 20, ratio, ACCENT)
+    track, *filled = drawn
+    assert (track[0], track[2], track[5]) == (50, 250, TRACK)
+    assert [(x1, x2 - x1) for x1, _, x2, *_ in filled] == (
+        [(50, length)] if length else []
+    )
+    assert all(set(fill) == set(ACCENT) for *_, fill in filled)
 
 
 # ── 작은 도형 ───────────────────────────────────────────────────────────────
 
 
-def test_star_and_arrow_are_where_they_are_asked():
+def test_a_star_is_where_it_is_asked():
     c = Canvas(100, 100)
-    c.star(30, 30, 10, ACCENT)
-    x1, y1, x2, y2 = painted(c.image, ACCENT)
-    assert 20 <= x1 < x2 <= 41 and y1 == 20 and y2 <= 41
-    c = Canvas(100, 100)
-    c.arrow_down(50, 40, MUTED)
-    x1, y1, x2, y2 = painted(c.image, MUTED)
-    assert (x1, y1) == (39, 40) and x2 <= 62 and y2 <= 53
+    c.star(30, 30, 10, ACCENT[0])
+    x1, y1, x2, y2 = painted(c.image, ACCENT[0])
+    assert 19 <= x1 < x2 <= 41 and 19 <= y1 < y2 <= 41
 
 
-def test_outlined_text_reads_over_a_picture(monkeypatch):
-    drawn = texts(monkeypatch)
-    c = Canvas(300, 100, NAME)
-    c.outlined(150, 20, "역전!", SIZE_MOMENT, ACCENT)
-    assert [(value, size) for value, *_, size, _ in drawn] == [("역전!", SIZE_MOMENT)]
-    border, letters = painted(c.image, PANEL), painted(c.image, ACCENT)
-    assert border[0] < letters[0] and letters[2] < border[2]
+@pytest.mark.parametrize("rank", [1, 2, 3])
+def test_a_medal_is_round_and_the_three_differ(rank):
+    c = Canvas(100, 100)
+    empty = c.image.copy()
+    c.medal(50, 50, 20, rank)
+    assert far(c.image.crop((0, 0, 40, 40)), empty.crop((0, 0, 40, 40))) == 0
+    others = []
+    for other in {1, 2, 3} - {rank}:
+        d = Canvas(100, 100)
+        d.medal(50, 50, 20, other)
+        others.append(far(c.image, d.image))
+    assert min(others) > 30
 
 
 # ── 한 번 움직이고 멈추는 그림 ──────────────────────────────────────────────
 
 
-def _frame(step: int) -> Image.Image:
-    """소식 카드만 한 780×496. 캐릭터가 움직이고 글은 그대로다."""
-    c = Canvas(WIDTH, 496)
+def _frame(step: int) -> Canvas:
+    """소식 카드만 한 780×460. 캐릭터가 움직이고 글은 그대로다."""
+    c = Canvas(WIDTH, 460, ((390, 130, 300, 0.2),))
     title_row(c, "레벨", challengers=True)
-    c.box(24, 300, WIDTH - 24, 303, 1, LINE)
-    c.character(
-        load_character(PICTURE), 100 + step * 40, 300, zoom=3, half=60, height=78
-    )
-    c.outlined(390, 110, "역전!", SIZE_MOMENT, ACCENT)
-    name_tag(c, 610, 320, 236, owner="민지", name="단풍이", rank="1위", accent=True)
-    exp_bar(c, 490, 730, 400, 0.5, ACCENT)
-    return c.image
+    c.hair(PAD, WIDTH - PAD, 300)
+    c.character(load_character(PICTURE), 100 + step * 40, 300, zoom=3, room=220)
+    c.text(390, 150, "역전", SIZE_MOMENT, ACCENT[:2], bold=True, anchor="ms")
+    name_tag(c, 610, 340, 236, owner="민지", name="단풍이", rank=1)
+    exp_bar(c, 490, 730, 400, 0.5, GOLD)
+    return c
 
 
 @pytest.fixture(scope="module")
-def moving() -> list[Image.Image]:
+def moving() -> list[Canvas]:
     return [_frame(step) for step in range(13)]
-
-
-def _times(data: bytes) -> list[int]:
-    frames = ImageSequence.Iterator(Image.open(io.BytesIO(data)))
-    return [round(frame.info["duration"]) for frame in frames]
 
 
 def test_plays_once_and_holds_the_last_frame(moving):
     data = play_once(moving, [80] * 13, motion=True)
-    assert data.startswith(b"GIF")
-    assert _times(data) == [80] * 12 + [655_350]
-    assert b"NETSCAPE" not in data  # 반복 정보
+    picture = Image.open(io.BytesIO(data))
+    assert picture.format == "WEBP" and picture.info["loop"] == 1
+    shown = frames(data)
+    assert len(shown) == 13 and {ms for _, ms in shown[:-1]} == {80}
+    assert far(shown[-1][0].reduce(4), moving[-1].image.reduce(4)) < 40
     assert len(data) <= 1_000_000
-
-
-def test_token_colors_do_not_drift(moving):
-    data = Image.open(io.BytesIO(play_once(moving, [80] * 13, motion=True)))
-    for number, original in ((0, moving[0]), (12, moving[12])):
-        data.seek(number)
-        shown = data.convert("RGB")
-        spots = {
-            color: next(
-                (x, y)
-                for y in range(original.height)
-                for x in range(original.width)
-                if original.getpixel((x, y)) == color
-            )
-            for color in (PANEL, ACCENT)
-        }
-        assert {color: shown.getpixel(at) for color, at in spots.items()} == {
-            color: color for color in spots
-        }
-        corner = shown.crop((0, 0, 40, 40)).getcolors()
-        assert corner == [(1600, PANEL)]
 
 
 def test_drawing_fits_the_budget(moving):
@@ -252,23 +230,18 @@ def test_drawing_fits_the_budget(moving):
     assert min(spent) < 1
 
 
-def test_same_frames_become_one(moving):
-    a, b, c = moving[:3]
-    data = play_once([a, a, b, c, c], [50, 60, 70, 80, 90], motion=True)
-    assert _times(data) == [110, 70, 655_350]
-    assert _times(play_once([a, a], [50, 60], motion=True)) == [655_350]
-
-
-def test_motion_off_is_the_last_frame_as_png(moving):
+def test_motion_off_is_the_last_frame(moving):
     data = play_once(moving, [80] * 13, motion=False)
-    assert data.startswith(b"\x89PNG") and len(data) <= 300_000
-    shown = Image.open(io.BytesIO(data)).convert("RGB")
-    assert shown.size == moving[-1].size
-    assert shown.getpixel((0, 0)) == PANEL
-    gif = Image.open(io.BytesIO(play_once(moving[-1:], [80], motion=True)))
-    assert shown.tobytes() == gif.convert("RGB").tobytes()
+    [(shown, _)] = frames(data)
+    assert len(data) <= 300_000 and shown.size == moving[-1].image.size
+    assert data == play_once(moving[-1:], [80], motion=True) == moving[-1].still()
 
 
-def test_every_frame_has_a_time(moving):
-    with pytest.raises(ValueError):
-        play_once(moving, [80] * 12, motion=True)
+@pytest.mark.parametrize("stand, jump", [(112, 128), (128, 112)])
+def test_the_size_stays_while_hopping(monkeypatch, stand, jump):
+    """높이를 넘는 모자를 써도 뛰는 동안 몸이 커지거나 작아지지 않는다 (PR 382 검토)."""
+    drawn = zooms(monkeypatch)
+    hop_once(moment_stage(), tall(stand), tall(jump), motion=True)
+    people = [(210, tall(stand), tall(jump)), (570, tall(jump), tall(stand))]
+    hop_in_turn(Canvas(WIDTH, 400), people, 307, zoom=3, room=236, motion=True)
+    assert len(drawn) == 3 and all(len(used) == 1 for used in drawn.values())

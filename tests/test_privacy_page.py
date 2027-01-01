@@ -204,13 +204,19 @@ def test_named_marks_are_the_ones_on_the_page():
         "GUILD_KEY",
         "FIRST_PAIR_KEY",
         "GRAPH_KEY",
+        "COUNTED_KEY",
         "NEWS_OFF_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
     }
     for mark in ("오늘 스케줄러 알림을 보냈다는", "알림을 보내지 못했다는"):
         assert f"{mark} 표시" in _rows(ME)[_ALERT]
         assert f"{mark} 표시" in _rows("period")
-    for mark in ("메이트가 있는 서버인지", "첫 비교 카드", "소식 없이 쓰기로 했는지"):
+    for mark in (
+        "메이트가 있는 서버인지",
+        "첫 비교 카드",
+        "소식 없이 쓰기로 했는지",
+        "개편 안내를 올렸는지",
+    ):
         assert mark in _rows(SERVER)[_SERVER]
 
 
@@ -221,12 +227,12 @@ def test_the_number_of_saved_characters_is_real():
 
 
 def test_the_page_tells_about_achievements():
-    """동의 화면의 `메이플 업적` 과 같은 말을 한다(#309)."""
     row = _rows(ME)["메이플 업적을 이뤘는지"]
     assert f"업적 {len(ACHIEVEMENTS)}개" in row
     assert "강화·파괴·업적 소식을" in _rows(SERVER)["참여 여부"]
     assert "새로 이룬 업적" in _section("out")
-    assert "업적 소식을 켠 친구 중 몇 번째인지" in _section("out")  # (#310)
+    assert "이 서버에서 몇 번째인지" in _section("out")  # (#310)
+    assert "업적 소식을 꺼도" in _section("out")
     assert "업적" in _rows(SERVER)["보낼 소식"]
     assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
 

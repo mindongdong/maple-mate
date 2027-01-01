@@ -1,45 +1,62 @@
-"""자랑 카드 PNG (순수 렌더, `asyncio.to_thread` 호출 전제). 한 사람의 장비 하나를 크게 보여 준다 (#293).
+"""자랑 카드 (순수 렌더, `asyncio.to_thread` 호출 전제). 한 사람의 장비 하나를 크게 보여 준다 (#293).
 
-칭찬도 평가도 적지 않는다. 채널에 공개로 올라가므로 ` (나)` 도 없다.
+칭찬도 평가도 적지 않는다.
 """
 
 from __future__ import annotations
 
-from .canvas import IMG_BG, SIZE_TITLE, TEXT, WIDTH, Canvas, fade_sides, load_character
-from .card_parts import corner_badge
-from .item_compare_card import Wearer, draw_icon, draw_lines, draw_owner, summary_of
-from .tokens import PX
+from .canvas import (
+    GRADE_COLORS,
+    NAME,
+    NEUTRAL,
+    SIZE_NAME,
+    SIZE_TITLE,
+    TEXT,
+    load_character,
+)
+from .card_parts import (
+    MOMENT_END,
+    MOMENT_ROOM,
+    MOMENT_X,
+    both_names,
+    corner_badge,
+    moment_body,
+    moment_stage,
+)
+from .item_compare_card import Wearer, draw_icon, draw_words, has_words
 
-# ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
-_S2, _S3, _S4 = PX["space-2"], PX["space-3"], PX["space-4"]
-_HEIGHT = 276
-_BODY_X, _BODY_ZOOM = 150, 3  # 몸 중심, 배율
-_BODY_HALF = 44  # 남길 좌우(원본 px)
-_X = 290  # 오른쪽 글과 칸의 왼쪽 끝
-_OWNER_Y, _ITEM_Y = 42, 84  # 글자 가운데
-_TILE, _ICON, _SIDE, _TEXT_X = 144, 104, 12, 424  # 칸의 높이, 그림, 그림 옆 여백
+_ICON = 52  # 그림의 절반 크기
+_ICON_X = MOMENT_X + _ICON
+_NAME_X = _ICON_X + _ICON + 20
 
 
 def render_brag(person: Wearer, *, challengers: bool = False) -> bytes:
-    """왼쪽에 전신, 오른쪽에 별명과 아이템의 전체 이름, 그 아래 칸에 장비 그림과 줄 화면의 글(`summary_of`)."""
+    """왼쪽에 전신, 오른쪽에 장비 그림과 별명, 아이템의 전체 이름, 그 아래에 아이템 줄과 같은 글."""
     gear = person.gear
-    c = Canvas(WIDTH, _HEIGHT)
-    body = load_character(person.image)
-    if body is not None:
-        body = fade_sides(body, _BODY_HALF)
-    floor = _HEIGHT - _S4
-    c.character(body, _BODY_X, floor, zoom=_BODY_ZOOM, half=_BODY_HALF, height=78)
-    right = WIDTH - _S4
-    end = corner_badge(c, "챌린저스") - _S2 if challengers else right
-    draw_owner(c, person, _X, _OWNER_Y, end - _X)
-    name = c.fit(gear.name, SIZE_TITLE, False, right - _X)
-    c.text(_X, _ITEM_Y, name, SIZE_TITLE, TEXT, anchor="lm")
-    y = floor - _TILE
-    lines = summary_of(c, gear, _TEXT_X, WIDTH - _S3 - _S2 - _TEXT_X)
-    end = (
-        WIDTH - _S3 if lines else _X + _ICON + _SIDE * 2
-    )  # 적을 것이 없으면 그림만 담는다
-    c.box(_X, y, end, y + _TILE, PX["radius-md"], IMG_BG)
-    draw_icon(c, gear, _X + _SIDE, y + (_TILE - _ICON) / 2, _ICON)
-    draw_lines(c, lines, y, _TILE)
-    return c.png()
+    c = moment_stage(GRADE_COLORS.get(gear.potential, NEUTRAL[1]), 0.1)
+    if challengers:
+        corner_badge(c, "챌린저스")
+    moment_body(c, load_character(person.image))
+    middle = 104 if has_words(gear) else 160
+    draw_icon(c, gear, _ICON_X, middle, _ICON)
+    room = MOMENT_END - _NAME_X
+    owner, _ = both_names(c, person.owner, person.name)
+    owner = c.fit(owner, SIZE_NAME, False, room)
+    lines = _item_lines(c, gear.name, room)
+    y = middle - 4 - (len(lines) - 1) * 14
+    c.text(_NAME_X, y, owner, SIZE_NAME, TEXT)
+    for i, line in enumerate(lines, 1):
+        c.text(_NAME_X, y + 6 + i * 28, line, SIZE_TITLE, NAME, bold=True)
+    if has_words(gear):
+        c.hair(MOMENT_X, MOMENT_END, 178, 0.7)
+        draw_words(c, gear, MOMENT_X, 236, MOMENT_ROOM)
+    return c.still()
+
+
+def _item_lines(c, name: str, room: float) -> list[str]:
+    """아이템의 전체 이름. 한 줄을 넘으면 낱말 단위로 두 줄까지."""
+    words, first = c.printable(name).split(), ""
+    while words and c.width(f"{first} {words[0]}".strip(), SIZE_TITLE, True) <= room:
+        first = f"{first} {words.pop(0)}".strip()
+    lines = [line for line in (first, " ".join(words)) if line]
+    return [c.fit(line, SIZE_TITLE, True, room) for line in lines]

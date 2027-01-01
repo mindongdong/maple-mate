@@ -209,7 +209,7 @@ async def test_picking_changes_the_message_and_back(full, press):
     assert [value for _, value in menu] == ["bean", "star", "snail"]
     assert _picked(screen) == ["핑크빈 · 3개 남음"]
     assert buttons == [("전체 보기", "mm:sch:home"), ("새로고침", "mm:sch:char:bean")]
-    assert screen["content"] == "-# 21:00 기준 · NEXON Open API"
+    assert screen["content"] == "-# 2026-12-28 21:00 기준 · NEXON Open API"
     assert screen["embed"] is None
 
     home = _changed(await press("mm:sch:home", at=2))
@@ -220,8 +220,8 @@ async def test_picking_changes_the_message_and_back(full, press):
 async def test_a_finished_character(mine, press):
     screen = _changed(await press("mm:sch:char", value="snail"))
     assert _words(mine) == [
-        "오늘의 스케줄러 · 12월 28일 월요일",
         "다 끝냈어요",
+        "12월 28일 월요일",
         "초록달팽이",
         "Lv.285 · 스카니아",
         "완료 11개",
