@@ -134,7 +134,10 @@ async def build_spec_comparison(
     ]
     # 렌더(CPU)는 워커 스레드로 — 이벤트루프 비차단(D6).
     picture = await drawing.draw(
-        spec_card.render_spec_card, climbers, frame_ms=motion.FRAME_MS
+        spec_card.render_spec_card,
+        climbers,
+        frame_ms=motion.FRAME_MS,
+        motion=deps.config.card_motion,
     )
     return comparison.image_message(
         picture, footer=footer, outcomes=outcomes, filename="spec.webp"

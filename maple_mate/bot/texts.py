@@ -582,7 +582,7 @@ NEWS_LEGEND = (
 NEWS_DESTROY = (
     "{name} 님의 {star}성이 파괴됐어요",
     "아쉬워요. {name} 님의 {star}성이 파괴됐어요",
-    "{star}성의 벽은 높았어요. {name} 님의 장비가 파괴됐어요",
+    "{star}성에서 멈췄어요. {name} 님의 장비가 파괴됐어요",
 )
 NEWS_STAR_CHEERS = (
     "별이 하나 더 반짝여요. 축하해요!",

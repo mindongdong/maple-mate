@@ -381,6 +381,15 @@ async def test_level_card_tells_my_week(server, monkeypatch):
     assert "별명1 님은 7일 동안 0.4레벨 올랐어요" in words
 
 
+async def test_my_week_calls_me_by_a_name_that_can_be_drawn(server, monkeypatch):
+    server.fill(3)
+    server.members[1] = "🔥🔥"
+    server.weekly = server.nexon.level["o1"] - 0.4
+    words = _written(monkeypatch)
+    await _press(server, 1, "mm:compare:level:main", opened_by=1)
+    assert "캐릭1 님은 7일 동안 0.4레벨 올랐어요" in words
+
+
 @pytest.mark.parametrize("weekly", [None, 289.65])
 async def test_no_week_line_without_a_gain(server, monkeypatch, weekly):
     server.fill(3)

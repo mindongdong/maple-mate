@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from datetime import UTC, date, datetime, timedelta
 
+import asyncpg
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -79,6 +81,19 @@ def assert_untouched(url: str) -> None:
         " WHERE table_name = 'news_member' AND column_name LIKE '%_news'",
     )
     assert columns == []
+
+
+def structure(url: str) -> list[tuple]:
+    """테이블의 열과 인덱스, 트리거, 함수."""
+    return fetch(
+        url,
+        "SELECT concat_ws(' ', table_name, column_name, data_type, is_nullable,"
+        " column_default) FROM information_schema.columns WHERE table_schema = 'public'"
+        " UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'"
+        " UNION ALL SELECT tgname FROM pg_trigger"
+        " UNION ALL SELECT proname FROM pg_proc"
+        " WHERE pronamespace = 'public'::regnamespace ORDER BY 1",
+    )
 
 
 def test_dry_run_checks_the_revision_right_before_this_one():
@@ -217,14 +232,47 @@ def on_create_table(url: str, table: str, ddl: str) -> None:
 
 def test_a_row_lost_on_the_way_stops_the_upgrade(legacy_db):
     hidden = seed(legacy_db)
+    lose_a_row(legacy_db)
+    run = upgrade(legacy_db)
+    assert_stopped(legacy_db, run, hidden, "user_character: 기대 3, 실제 2")
+
+
+def lose_a_row(url: str) -> None:
     on_create_table(
-        legacy_db,
+        url,
         "user_character",
         "CREATE TRIGGER lose BEFORE INSERT ON user_character"
         " FOR EACH ROW WHEN (NEW.ocid = 'o2') EXECUTE FUNCTION skip_row()",
     )
-    run = upgrade(legacy_db)
-    assert_stopped(legacy_db, run, hidden, "user_character: 기대 3, 실제 2")
+
+
+def break_the_last_revision(url: str) -> None:
+    sql = "ALTER TABLE news_member ADD COLUMN luck_shown boolean"
+    on_db(url, lambda conn: conn.exec_driver_sql(sql))
+
+
+@pytest.mark.parametrize(
+    ("prepare", "allowed", "reason"),
+    [
+        (None, 0, "복호화하지 못한 키가 1개다"),
+        (lose_a_row, 1, "user_character: 기대 3, 실제 2"),
+        (break_the_last_revision, 1, "DuplicateColumnError"),
+    ],
+    ids=["unreadable-key", "wrong-count", "last-revision"],
+)
+def test_a_failure_anywhere_undoes_every_revision(legacy_db, prepare, allowed, reason):
+    hidden = seed(legacy_db)
+    if prepare:
+        prepare(legacy_db)
+    everything = (*LEGACY_TABLES, "news_member")
+    before = structure(legacy_db), dump(legacy_db, *everything)
+    run = upgrade(legacy_db, allowed=allowed)
+    assert run.returncode != 0 and reason in run.stderr
+    assert not [secret for secret in hidden if secret[:40] in run.stdout + run.stderr]
+    assert fetch(legacy_db, "SELECT version_num FROM alembic_version") == [
+        (LEGACY_REVISION,)
+    ]
+    assert (structure(legacy_db), dump(legacy_db, *everything)) == before
 
 
 @pytest.mark.parametrize(
@@ -265,6 +313,89 @@ def test_alembic_hides_statement_values(legacy_db, tmp_path):
     run = alembic(legacy_db, "-c", str(ini), "upgrade", "head")
     assert run.returncode != 0 and "INSERT INTO nowhere" in run.stderr
     assert "비밀닉" not in run.stdout + run.stderr
+
+
+# ── 이전 봇이 켜진 채로 ─────────────────────────────────────────────────────
+
+
+def old_bot(url: str, sql: str) -> list[asyncpg.Record]:
+    """이전 봇처럼 이름이 없는 연결로."""
+
+    async def go():
+        conn = await asyncpg.connect(url)
+        try:
+            return await conn.fetch(sql)
+        finally:
+            await conn.close()
+
+    return asyncio.run(go())
+
+
+REJECTED = asyncpg.ObjectNotInPrerequisiteStateError
+
+
+def test_the_old_bot_reads_but_does_not_write_until_rolled_back(legacy_db):
+    seed(legacy_db)
+    before = dump(legacy_db, *LEGACY_TABLES)
+    ok(upgrade(legacy_db))
+    writes = [
+        sql.format(table)
+        for table in LEGACY_TABLES
+        for sql in (
+            "INSERT INTO {0} SELECT * FROM {0} WHERE false",
+            "UPDATE {} SET guild_id = guild_id",
+            "DELETE FROM {}",
+        )
+    ]
+    for sql in writes:
+        with pytest.raises(REJECTED, match="^옮긴 테이블이라 새 봇만 쓸 수 있다$"):
+            old_bot(legacy_db, sql)
+    for table in LEGACY_TABLES:
+        assert len(old_bot(legacy_db, f"SELECT * FROM {table}")) == len(before[table])
+    assert dump(legacy_db, *LEGACY_TABLES) == before
+
+    ok(downgrade(legacy_db))
+    for sql in writes:
+        old_bot(legacy_db, sql)
+    assert not any(dump(legacy_db, *LEGACY_TABLES).values())
+
+
+def test_a_write_during_the_upgrade_waits_and_is_rejected(legacy_db):
+    seed(legacy_db)
+    before = dump(legacy_db, *LEGACY_TABLES)
+    # 복사하기 직전에 멈춘다
+    on_create_table(legacy_db, "user_character", "PERFORM pg_advisory_xact_lock(1)")
+
+    async def go():
+        gate, writer, reader = [await asyncpg.connect(legacy_db) for _ in range(3)]
+
+        async def until_someone_waits_for(kind: str) -> None:
+            async with asyncio.timeout(30):
+                while not await reader.fetchval(
+                    "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = $1",
+                    kind,
+                ):
+                    await asyncio.sleep(0.05)
+
+        await gate.execute("SELECT pg_advisory_lock(1)")
+        moving = asyncio.create_task(asyncio.to_thread(upgrade, legacy_db))
+        await until_someone_waits_for("advisory")
+        write = asyncio.create_task(
+            writer.execute("UPDATE registration SET api_key_encrypted = NULL")
+        )
+        await until_someone_waits_for("relation")
+        for table in (*LEGACY_TABLES, "news_member"):  # 읽기는 기다리지 않는다
+            assert await reader.fetch(f"SELECT * FROM {table}", timeout=1)
+        await gate.execute("SELECT pg_advisory_unlock(1)")
+        ok(await moving)
+        with pytest.raises(REJECTED):
+            await write
+        for conn in (gate, writer, reader):
+            await conn.close()
+
+    asyncio.run(go())
+    assert counts(legacy_db) == EXPECTED
+    assert dump(legacy_db, *LEGACY_TABLES) == before
 
 
 # ── 내리기 ──────────────────────────────────────────────────────────────────

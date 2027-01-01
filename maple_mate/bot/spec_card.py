@@ -23,7 +23,9 @@ class Climber:
     frames: Sequence[bytes] = ()
 
 
-def render_spec_card(climbers: Sequence[Climber], *, frame_ms: int) -> bytes:
+def render_spec_card(
+    climbers: Sequence[Climber], *, frame_ms: int, motion: bool = True
+) -> bytes:
     """순위순 1~5명. 1위와의 차이는 세 명까지만 적는다."""
     stands = [
         Stand(
@@ -42,4 +44,5 @@ def render_spec_card(climbers: Sequence[Climber], *, frame_ms: int) -> bytes:
         title=texts.CARD_POWER,
         gap=climbers[1].gap if len(climbers) == 2 else "",
         frame_ms=frame_ms,
+        motion=motion,
     )

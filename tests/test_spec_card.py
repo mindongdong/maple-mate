@@ -72,6 +72,11 @@ def test_card_walks_and_loops(count):
     assert image.info["loop"] == 0
 
 
+def test_card_is_still_without_motion():
+    image = _open(render_spec_card([_climber()] * 3, frame_ms=180, motion=False))
+    assert image.n_frames == 1
+
+
 def test_the_character_name_is_the_big_name(monkeypatch):
     """모두 내 캐릭터라 별명이 없다. 챌린저스 캐릭터만 월드를 덧붙인다."""
     drawn = texts(monkeypatch)

@@ -403,6 +403,62 @@ async def test_job_sends_and_one_failure_does_not_stop_others(
     assert good.sent[0]["allowed_mentions"].users is False
 
 
+class _Flaky(_Dest):
+    """둘째로 보낸 글만 실패하는 채널."""
+
+    async def send(self, **kwargs):
+        self.tried = getattr(self, "tried", 0) + 1
+        if self.tried == 2:
+            raise self.fail
+        self.sent.append(kwargs)
+
+
+async def _send_four(channel):
+    """한 건씩 네 건. (센 수, 채널에 온 글)"""
+    bot = SimpleNamespace(get_channel=lambda cid: channel)
+    messages = [Message(f"소식{i}", as_of=NOW) for i in range(1, 5)]
+    count = await broadcast._send(bot, DEPS, [(9, 100)], messages, apart=True)
+    return count, [title for sent in channel.sent for title, _ in news_in(sent)]
+
+
+@pytest.fixture
+def stopped(monkeypatch) -> list:
+    """멈춘 채널. 보낸 수는 세지 않는다."""
+    channels = []
+
+    async def stop_channel(sf, guild_id, channel_id):
+        channels.append((guild_id, channel_id))
+
+    async def count(*args):
+        pass
+
+    monkeypatch.setattr(service, "stop_channel", stop_channel)
+    monkeypatch.setattr(broadcast.metrics, "count", count)
+    return channels
+
+
+@pytest.mark.parametrize("status", [400, 429, 500, 503])
+async def test_a_failed_piece_costs_only_itself(stopped, status):
+    channel = _Flaky(fail=_http(discord.HTTPException, status))
+    assert await _send_four(channel) == (3, ["소식1", "소식3", "소식4"])
+    assert stopped == []
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (discord.NotFound, 404, 10003),
+        (discord.Forbidden, 403, 50001),
+        (discord.Forbidden, 403, 50013),
+    ],
+)
+async def test_nothing_more_goes_to_a_closed_channel(stopped, error, status, code):
+    response = SimpleNamespace(status=status, reason="x")
+    channel = _Flaky(fail=error(response, {"code": code, "message": "x"}))
+    assert await _send_four(channel) == (1, ["소식1"])
+    assert channel.tried == 2 and stopped == [(9, 100)]
+
+
 async def _run_job(store, guild=None):
     """잡을 한 번 돌려 채널에 온 메시지를 돌려준다."""
     dest = _Dest()
