@@ -9,7 +9,7 @@
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
 | 봇 배포 | Railway, 싱가포르 지역. main에 병합하면 바로 운영에 배포된다. `Wait for CI`가 켜져 있어 main의 CI가 끝난 뒤에 나간다([설정 3번](release-1.0.0.md#베타-전에-꼭), 2027-01-01 소유자가 켬). 지금 떠 있는 커밋은 `56d3738`(#388) | #178, #136, #137 (2027-01-01 총괄이 Railway에서 확인) |
-| 빌드 | `Dockerfile`(2027-01-01 소유자가 배포 화면에서 확인). `railway.json`의 기한이 이날이라 [배포마다 다시 본다](release-1.0.0.md#6-확인). 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
+| 빌드 | `Dockerfile`(2027-01-01 소유자가 배포 화면에서 확인). `railway.json`의 기한이 이날이라 [배포마다 다시 본다](release-1.0.0.md#6-확인). 1.1.0 배포에서 서비스 설정의 값을 확인한 뒤 `railway.json`을 지운다(#153). 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
 | 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다. 정시 스케줄러 알림만은 사람마다 그날 보냈다는 표시를 남겨 다시 돌아도 한 번만 간다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
 | 마이그레이션 | 컨테이너가 뜰 때 DB에 붙은 뒤 `alembic upgrade head`가 자동으로 돈다. SQL 시간 상한(10초)은 봇의 연결에만 있어 긴 마이그레이션을 끊지 않는다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
 | 헬스체크 | `/health`. DB, 디스코드, 넥슨, 잡별 마지막 실행, 오류 급증(`errors`), 장애 채널에 쓸 수 있는지(`ops_channel`)를 본다. DB와 디스코드가 함께 준비될 때까지 503이라 그 전에는 새 배포로 바뀌지 않는다. 한 번 준비된 뒤에는 고장이 나도 200이고 본문의 `status`가 `degraded`나 `down`이 된다 | [railway.json](../railway.json), [api/health.py](../maple_mate/api/health.py) |
@@ -409,9 +409,6 @@ launchctl bootout gui/$(id -u)/com.maple-mate.agent-loop
 
 `uv run --frozen python ops/agent_loop.py report`가 사실을 모으고 [dev-report](../.claude/skills/dev-report/SKILL.md) 스킬이 글로 다듬는다. 매일 09:00에 총괄 세션이 보낸다. 맥미니는 상한에서 멈출 때 `logs/stopped-<다시 시작할 시각>.md`를 남긴다.
 
-## 낡은 문서
+## 옛 문서
 
-아래는 지금과 다르다. #153에서 정리한다.
-
-- `render.yaml`, `docs/deploy-*.md`, `docs/cicd-*.md`: 예전 배포처인 Render 기준이다.
-- `maple-discord-bot-design.md`: 호스팅이 자체 서버(Mac Mini)로 적혀 있다.
+`docs/`의 계획서, 작업지시서, 핸드오프에 나오는 Render와 Mac Mini는 예전 배포처다. 당시 기록이라 고치지 않는다.

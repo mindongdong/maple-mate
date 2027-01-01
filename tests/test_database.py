@@ -1,4 +1,4 @@
-"""normalize_db_url 순수함수 단위테스트 (배포 1-3: Render DSN → asyncpg 정규화)."""
+"""normalize_db_url 순수함수 단위테스트 (배포 1-3: Railway DSN → asyncpg 정규화)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from maple_mate.database.core import make_engine, normalize_db_url
 
 
 def test_postgresql_scheme_gets_asyncpg():
-    # Render 내부 connectionString 기본형(postgresql://) → asyncpg 명시.
+    # Railway 가 주는 DATABASE_URL 기본형(postgresql://) → asyncpg 명시.
     assert (
         normalize_db_url("postgresql://u:p@host:5432/db")
         == "postgresql+asyncpg://u:p@host:5432/db"

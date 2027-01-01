@@ -457,7 +457,6 @@ GUARDED = re.compile(
 OWNER_FILES = {
     "Dockerfile",
     "railway.json",
-    "render.yaml",
     "pyproject.toml",
     "uv.lock",
     "package.json",

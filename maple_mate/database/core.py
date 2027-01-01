@@ -28,7 +28,7 @@ class Base(DeclarativeBase):
 def normalize_db_url(url: str) -> str:
     """DSN 스킴을 asyncpg 드라이버로 정규화(순수함수).
 
-    Render 등이 주는 기본 URL(`postgres://`·`postgresql://`)을 `postgresql+asyncpg://` 로
+    Railway 등이 주는 기본 URL(`postgres://`·`postgresql://`)을 `postgresql+asyncpg://` 로
     바꾼다. 이미 드라이버가 명시된 경우(`postgresql+asyncpg://`·`postgresql+psycopg://` 등)는
     그대로 둔다. 그 외 스킴(sqlite 등)도 손대지 않는다.
     """
