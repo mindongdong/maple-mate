@@ -16,6 +16,7 @@ from ..leaderboard.models import UserExpSnapshot
 from ..leaderboard.service import progress
 from ..news.models import NewsMember
 from ..news.service import is_member
+from ..registration.models import UserProfile
 from ..registration.realm import Realm
 from ..registration.service import (
     Target,
@@ -53,6 +54,27 @@ async def luck_off(session_factory: SessionFactory, guild_id: int) -> set[int]:
                 )
             )
         )
+
+
+async def luck_on(
+    session_factory: SessionFactory, user_id: int, api_key_encrypted: str
+) -> bool:
+    """강화 운을 켜고 참여한 서버가 하나라도 있고, 개인 키가 그대로인지(#400)."""
+    async with session_factory() as session:
+        found = await session.scalar(
+            select(NewsMember.discord_user_id)
+            .join(
+                UserProfile, UserProfile.discord_user_id == NewsMember.discord_user_id
+            )
+            .where(
+                NewsMember.discord_user_id == user_id,
+                NewsMember.luck_shown,
+                UserProfile.api_key_encrypted == api_key_encrypted,
+                UserProfile.key_invalid_at.is_(None),
+            )
+            .limit(1)
+        )
+    return found is not None
 
 
 async def standing(

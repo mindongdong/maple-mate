@@ -696,7 +696,7 @@ async def test_first_look_within_the_budget(server, count):
     assert not click.result["embed"].description
     assert took < 10
     calls = len(server.nexon.history)
-    assert calls == 7 * count
+    assert calls == count  # 지난 기록은 미리 받아 두었다
 
     started = time.monotonic()
     again = await _press(server, 1, at=60)

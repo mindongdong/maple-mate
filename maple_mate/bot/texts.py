@@ -412,6 +412,7 @@ SCHEDULER_DM_FAILED = (
 
 MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
 MISSING_NEW_CHARACTER = "{who}은 새 캐릭터라 아직 넥슨에 기록이 없어요"
+MISSING_LOADING = "{who}은 지난 강화를 받는 중이에요"
 MISSING_NO_HISTORY = "{who}은 이 기간에 강화 기록이 없어요"
 MISSING_FEW_TRIES = "{who}은 10성 이상 강화가 5번보다 적어 빠졌어요"
 MISSING_LUCK_OFF = "{who}은 강화 운에 나오지 않아요"

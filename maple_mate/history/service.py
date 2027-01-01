@@ -16,9 +16,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import Select, delete, select
+from sqlalchemy import Row, Select, delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from ..dependencies import Deps
 from ..news.models import NewsMember
@@ -316,19 +317,67 @@ def parse_attempts(records: Sequence[dict]) -> list[StarforceAttempt]:
     return attempts
 
 
+async def _rows(
+    session_factory: async_sessionmaker[AsyncSession],
+    account_key: str,
+    dates: Sequence[date],
+    *columns: InstrumentedAttribute,
+) -> Sequence[Row]:
+    """저장해 둔 날짜들을 한 번에 읽는다. (날짜, 받은 시각, *columns)."""
+    async with session_factory() as session:
+        found = await session.execute(
+            select(HistoryCache.date, HistoryCache.fetched_at, *columns).where(
+                HistoryCache.account_key == account_key,
+                HistoryCache.type == CACHE_TYPE,
+                HistoryCache.date.between(min(dates), max(dates)),
+            )
+        )
+        return found.all()
+
+
 async def _cached_records(
     session_factory: async_sessionmaker[AsyncSession],
     account_key: str,
-    query_date: date,
+    dates: Sequence[date],
     now: datetime,
-) -> list[dict] | None:
-    """캐시가 신선하면 그 날짜의 레코드 목록, 아니면 None."""
-    async with session_factory() as session:
-        row = await session.get(HistoryCache, (account_key, CACHE_TYPE, query_date))
-    if row is None or not is_cache_fresh(query_date, row.fetched_at, now):
-        return None
-    page = row.payload.get(CACHE_TYPE) if isinstance(row.payload, dict) else None
-    return page if isinstance(page, list) else []
+) -> dict[date, list[dict]]:
+    """dates 가운데 캐시가 신선한 날짜 → 그 날짜의 레코드 목록."""
+    if not dates:
+        return {}
+    wanted, found = set(dates), {}
+    for day, at, payload in await _rows(
+        session_factory, account_key, dates, HistoryCache.payload
+    ):
+        if day in wanted and is_cache_fresh(day, at, now):
+            page = payload.get(CACHE_TYPE) if isinstance(payload, dict) else None
+            found[day] = page if isinstance(page, list) else []
+    return found
+
+
+async def stored_days(
+    deps: Deps, target: HistoryTarget, dates: Sequence[date], now: datetime
+) -> dict[date, datetime]:
+    """dates 가운데 다시 받지 않아도 되는 날짜 → 받은 시각. 기록은 읽지 않는다."""
+    _, account_key = _keys(deps, target)
+    rows = await _rows(deps.session_factory, account_key, dates)
+    return {day: at for day, at in rows if is_cache_fresh(day, at, now)}
+
+
+async def stored_attempts(
+    deps: Deps, target: HistoryTarget, dates: Sequence[date], now: datetime
+) -> list[StarforceAttempt]:
+    """저장해 둔 것만 읽는다. 넥슨을 부르지 않는다."""
+    _, account_key = _keys(deps, target)
+    cached = await _cached_records(deps.session_factory, account_key, dates, now)
+    return parse_attempts([one for day in dates for one in cached.get(day, ())])
+
+
+def _keys(deps: Deps, target: HistoryTarget) -> tuple[str, str]:
+    """(개인 키, 캐시 이름표). 이름표 = 키(계정), ADR-0024."""
+    if target.api_key_encrypted is None:
+        raise ValueError("개인 키 없는 대상은 호출 전 분리해야 합니다")
+    api_key = deps.cipher.decrypt(target.api_key_encrypted)
+    return api_key, deps.cipher.account_key(api_key)
 
 
 async def _store_records(
@@ -338,13 +387,16 @@ async def _store_records(
     records: list[dict],
     now: datetime,
     target: HistoryTarget,
-) -> None:
-    """history_cache upsert(원본 payload 래퍼, fetched_at 갱신). 받는 사이 키를 바꾸거나 지웠으면 적지 않는다."""
+) -> bool:
+    """history_cache upsert(원본 payload 래퍼, fetched_at 갱신).
+
+    받는 사이 키를 바꾸거나 지웠으면 적지 않고 False.
+    """
     async with session_factory() as session:
         if not await hold_key(
             session, target.discord_user_id, target.api_key_encrypted
         ):
-            return
+            return False
         stmt = (
             pg_insert(HistoryCache)
             .values(
@@ -361,6 +413,7 @@ async def _store_records(
         )
         await session.execute(stmt)
         await session.commit()
+    return True
 
 
 async def fetch_starforce_records(
@@ -373,30 +426,27 @@ async def fetch_starforce_records(
     """기간 내 등록 캐릭터의 스타포스 시도 목록. 날짜별 캐시 → 미스 시 개인 키 호출.
 
     target.api_key_encrypted 가 있어야 한다(호출자가 키 미등록 분리). 하드 실패는
-    NexonAPIError 로 전파(명령 계층이 대상별 부분 성공 처리).
+    NexonAPIError 로 전파(명령 계층이 대상별 부분 성공 처리). 받는 사이 키를 바꾸거나 지웠으면 남은 날짜를
+    부르지 않는다.
     """
-    if target.api_key_encrypted is None:
-        raise ValueError("개인 키 없는 대상은 호출 전 분리해야 합니다")
     now = now or datetime.now(timezone.utc)
-    api_key = deps.cipher.decrypt(target.api_key_encrypted)
-    account_key = deps.cipher.account_key(api_key)  # 캐시 이름표 = 키(계정), ADR-0024
+    api_key, account_key = _keys(deps, target)
+    cached = await _cached_records(deps.session_factory, account_key, dates, now)
 
     records: list[dict] = []
     for query_date in dates:
-        cached = await _cached_records(
-            deps.session_factory, account_key, query_date, now
-        )
-        if cached is not None:
-            records.extend(cached)
+        if query_date in cached:
+            records.extend(cached[query_date])
             continue
         async with watch(
             deps.session_factory, target.discord_user_id, target.api_key_encrypted
         ):
             page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
-        await _store_records(
-            deps.session_factory, account_key, query_date, page, now, target
-        )
         records.extend(page)
+        if not await _store_records(
+            deps.session_factory, account_key, query_date, page, now, target
+        ):
+            break
 
     return parse_attempts(records)  # 계정 전체(닉 필터 없음)
 
