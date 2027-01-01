@@ -103,8 +103,10 @@ def test_same_name_and_value_falls_back_to_the_character():
     ("me", "line"),
     [
         (4, [5, 4, 3]),  # 뒤 → 앞, 오른쪽이 앞선 사람
-        (1, [2, 1]),
-        (7, [7, 6]),
+        (1, [3, 2, 1]),  # 1위면 나와 아래 둘
+        (2, [3, 2, 1]),
+        (6, [7, 6, 5]),
+        (7, [7, 6, 5]),  # 꼴찌면 나와 위 둘
         (99, [3, 2, 1]),  # 내 캐릭터가 없으면 상위 세 명, 1위가 오른쪽 끝
     ],
 )
@@ -117,3 +119,15 @@ def test_level_line_of_two():
     assert _ids(cast.neighbors(places, 1)) == [1, 2]
     assert _ids(cast.neighbors(places, 2)) == [1, 2]
     assert _ids(cast.neighbors(places, 99)) == [1, 2]
+
+
+@pytest.mark.parametrize("me", [1, 2, 3, 99])
+def test_level_line_of_three_is_everyone(me):
+    assert _ids(cast.neighbors(_places(3, 2, 1), me)) == [3, 2, 1]
+
+
+@pytest.mark.parametrize("values", [(5, 5, 5, 5), (9, 9, 5, 5), (9, 5, 5, 1)])
+def test_level_line_has_three_when_ranks_are_shared(values):
+    for me in (1, 2, 3, 4):
+        line = _ids(cast.neighbors(_places(*values), me))
+        assert len(line) == 3 and me in line

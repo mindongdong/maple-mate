@@ -52,7 +52,7 @@ def graph_id(world: Realm | None, days: int, page: int, *, news: bool = False) -
 def item_id(
     screen: str, field: str, world: Realm | None, user_ids: Iterable[int], slot: str
 ) -> str:
-    """screen 은 돌아갈 화면(`compare`, `pair`. 소식에서 열었으면 `news`), slot 은 `item.SLOTS` 의 키나 `pick`.
+    """screen 은 들어온 화면(`item.SCREENS`), slot 은 `item.SLOTS` 의 키나 `pick`.
 
     네 명이면 slot 은 11자까지 든다(`retry_id`). 다섯 명은 들지 않아 누른 사람은 담지 않는다.
     """
