@@ -112,7 +112,7 @@ async def _apply(deps: Deps, plan_id: int, edit: Edit, screen: dict) -> bool:
 async def redraw(bot: discord.Client, plan_id: int, edit: Edit | None = None) -> bool:
     """카드를 지금 값으로 고친다. `held` 안에서 부른다. edit = 누른 메시지를 고치는 길.
 
-    일정이나 카드가 없어졌으면 False. 고치지 못하면 `stale` 에 적고 오류를 그대로 낸다.
+    일정이나 카드가 없어졌으면 False. 잠깐 고치지 못했으면 `stale` 에 적고 오류를 그대로 낸다.
     """
     deps: Deps = bot.deps  # type: ignore[attr-defined]
     stale.discard(plan_id)
@@ -122,6 +122,8 @@ async def redraw(bot: discord.Client, plan_id: int, edit: Edit | None = None) ->
     try:
         screen = card.message(saved, await _names(bot, saved), datetime.now(UTC))
         return await _apply(deps, plan_id, edit or _edit_of(bot, saved), screen)
+    except discord.Forbidden:  # 채널을 볼 수 없게 됐다. 다시 해도 같다
+        raise
     except Exception:
         stale.add(plan_id)
         raise

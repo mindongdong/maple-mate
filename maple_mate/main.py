@@ -29,6 +29,8 @@ logging.basicConfig(
 )
 # 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자, 공유 링크의 코드가 들어 있다.
 logging.getLogger("httpx").setLevel(logging.WARNING)
+# 잡이 돌 때마다 두 줄을 찍는다. 일정의 잡은 매분 돈다(#413). 실패는 그대로 남는다
+logging.getLogger("apscheduler.executors").setLevel(logging.WARNING)
 log = logging.getLogger("maple_mate")
 
 HTTP_HOST = "0.0.0.0"

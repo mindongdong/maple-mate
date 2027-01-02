@@ -768,6 +768,19 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
+    from ..plan.broadcast import run_plan_job  # 순환 import 회피
+
+    # 일정은 정각과 30분에 시작한다. 매분 0초에 돌아 알림과 시작이 제때 나간다(#413)
+    scheduler.add_job(
+        _run_once,
+        trigger=CronTrigger(minute="*", timezone=KST_ZONE),
+        args=["plans", run_plan_job, bot, deps],
+        id="plans",
+        name="일정 알림",
+        misfire_grace_time=30,
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
     log.info(
         "스케줄러 시작: 썬데이(매일 %02d~%02d시 매시 :%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
