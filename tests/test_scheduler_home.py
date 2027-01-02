@@ -36,6 +36,7 @@ from .test_scheduler_open import APP_ID, ME, Press
 
 REFRESH, SETTINGS = ("새로고침", "mm:sch:refresh"), ("설정", "mm:me:home")
 PLAN = ("일정 추가", "mm:plan:new")
+LAST_WEEK = ("지난주", "mm:sch:last:bean")
 ALERT = ("알림 켜기", "mm:sch:alert")
 RETRY = ("다시 시도", "mm:sch:refresh")
 INVITE = ("서버에 초대하기", None)  # 링크 버튼
@@ -307,7 +308,10 @@ async def test_all_done(mine, press):
         "다 끝냈어요"
     }
     assert _picture(screen) == ("scheduler.webp", 9)
-    assert _items(screen) == (None, [REFRESH, SETTINGS, PLAN])  # 고를 것이 없다
+    assert _items(screen) == (
+        None,
+        [REFRESH, SETTINGS, ("지난주", "mm:sch:last:snail"), PLAN],
+    )  # 고를 것이 없다
     [face] = [url for kind, url in mine.nexon.calls if kind == "image"]
     assert "action=A00" in face and "emotion=E09" in face
 
@@ -340,7 +344,7 @@ async def test_one_character_opens_on_the_list(mine, press, others):
     words = _words(mine)
     assert {"몬스터파크", "에픽 던전", "스우", "완료 9개"} <= set(words)
     assert words.count("3개 남음") == 1  # 같은 수를 두 번 적지 않는다
-    assert _items(screen) == (None, [REFRESH, SETTINGS, PLAN])
+    assert _items(screen) == (None, [REFRESH, SETTINGS, LAST_WEEK, PLAN])
 
     again = _changed(await press("mm:sch:refresh", at=1))
     assert _words(mine) == words and _items(again) == _items(screen)
@@ -355,7 +359,7 @@ async def test_one_character_keeps_the_notes(mine, press):
     screen = _changed(await press())
     assert screen["embed"].description == "알림이 꺼져 있어요"
     assert screen["content"] is None
-    assert _items(screen) == (None, [ALERT, REFRESH, SETTINGS, PLAN])
+    assert _items(screen) == (None, [ALERT, REFRESH, SETTINGS, LAST_WEEK, PLAN])
 
 
 async def test_today_is_done_but_the_week_is_not(mine, press):
@@ -649,7 +653,7 @@ async def test_one_character_tells_it_as_well(apart, press):
     for custom_id, value in (("mm:sch:home", None), ("mm:sch:char", "bean")):
         screen = _changed(await press(custom_id, value=value))
         assert screen["embed"].description == texts.ALERT_APART
-        assert _items(screen) == (None, [INVITE, REFRESH, SETTINGS, PLAN])
+        assert _items(screen) == (None, [INVITE, REFRESH, SETTINGS, LAST_WEEK, PLAN])
 
 
 async def test_the_reason_has_its_own_line(apart, press):
@@ -772,3 +776,35 @@ async def test_the_rows_stay_narrow(mine, press, alert):
             "서버 없음": [[], ["서버에 초대하기"], last],
         }[alert]
     )
+
+
+_TOP, _BOTTOM = ["새로고침", "설정"], ["지난주", "일정 추가"]
+
+
+@pytest.mark.parametrize("finished", [False, True], ids=["남음", "다 끝냄"])
+@pytest.mark.parametrize(
+    ("alert", "stopped", "alone", "rows"),
+    [
+        (True, False, False, [_TOP, _BOTTOM]),
+        (False, False, False, [["알림 켜기", *_TOP], _BOTTOM]),
+        (True, True, False, [["알림 다시 켜기"], [*_TOP, *_BOTTOM]]),
+        (True, False, True, [["서버에 초대하기"], [*_TOP, *_BOTTOM]]),
+        (False, False, True, [["알림 켜기", "서버에 초대하기"], [*_TOP, *_BOTTOM]]),
+    ],
+    ids=["켬", "끔", "막힘", "서버 없음", "끄고 서버 없음"],
+)
+async def test_one_character_has_last_week_in_the_second_row(
+    mine, press, alert, stopped, alone, rows, finished
+):
+    """상세가 없어 홈에서 연다. 무엇이 함께 서도 두 줄이다."""
+    mine.characters = [("bean", "핑크빈")]
+    if finished:
+        mine.nexon.answers["bean"] = _state("핑크빈", done=5)
+    mine.subscription = Subscription(ME, 21, frozenset(), enabled=alert)
+    mine.dm_stopped, mine.apart = stopped, alone
+    mine.guilds = [] if alone else mine.guilds
+    view = _changed(await press())["view"]
+    shown = [
+        [part["label"] for part in row["components"]] for row in view.to_components()
+    ]
+    assert shown == rows

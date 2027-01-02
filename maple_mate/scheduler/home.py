@@ -115,6 +115,8 @@ async def home(
 
     fresh = 넥슨에서 다시 받는다. bot = 본인이 연 화면이면 넘긴다. 알림을 보내지 못했으면 그 까닭이 나온다.
     """
+    from .week import LAST_ID  # 순환 import 회피
+
     if not await has_personal_key(deps.session_factory, user_id):
         return await no_key(deps, user_id)
     got = await fetch.load(deps, user_id, fresh=fresh)
@@ -156,6 +158,11 @@ async def home(
         items.append(invite_button(bot))
     if stopped or apart:  # 메뉴와 앞의 버튼 다음 줄
         refresh.row = to_settings.row = to_plan.row = 2
+    last_week = []
+    if len(rows) == 1:  # 상세가 없어 그 둘째 줄이 여기에 온다
+        last = f"{LAST_ID}{rows[0].ocid}"
+        last_week = [card.button(texts.SCHEDULER_LAST_WEEK, last, row=2)]
+        to_plan.row = 2
     notes.append(hidden(excluded))
     if got.hidden:
         notes.append(texts.SCHEDULER_HIDDEN_CHARACTERS.format(count=got.hidden))
@@ -168,7 +175,7 @@ async def home(
     weekly, monthly = service.bosses_due(homeworks, excluded, got.at.date())
     return Screen(
         **under("\n".join(filter(None, lines)), got.at),
-        buttons=[*items, refresh, to_settings, to_plan],
+        buttons=[*items, refresh, to_settings, *last_week, to_plan],
         **drawn,
         plan_today=card.coming(plans, now, today=True),
         today=sum(row.today for row in rows),

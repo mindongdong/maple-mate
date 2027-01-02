@@ -306,6 +306,16 @@ async def test_last_week_then_this_week_and_back(past, press):
     assert LAST_WEEK in _items(screen)[1]
 
 
+async def test_one_character_opens_it_from_the_home_and_comes_back(past, press):
+    """캐릭터가 하나면 상세 대신 홈이 나온다."""
+    past.characters = [("bean", "핑크빈")]
+    assert LAST_WEEK in _items(_changed(await press("mm:sch:home")))[1]
+    screen = _loaded(await press("mm:sch:last:bean", at=1))
+    assert _items(screen) == (None, [THIS_WEEK, BACK, ALL])
+    screen = _changed(await press("mm:sch:back:bean", at=2))
+    assert "오늘까지" in _words(past) and LAST_WEEK in _items(screen)[1]
+
+
 async def test_on_thursday_there_is_no_this_week(past, press):
     past.at = datetime(2026, 12, 31, 20, tzinfo=KST)
     screen = _loaded(await press("mm:sch:last:bean"))
