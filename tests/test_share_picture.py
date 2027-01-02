@@ -1,8 +1,9 @@
-"""공유용 그림 (#366) — 가린 친구의 것은 그리는 데 넘기는 값에도, 글에도 없다."""
+"""공유용 그림 (#366) — 서버 별명과 가린 친구의 것은 그리는 데 넘기는 값에도, 글에도, 로그에도 없다."""
 
 from __future__ import annotations
 
 import io
+import logging
 import re
 from dataclasses import fields as fields_of
 from dataclasses import is_dataclass
@@ -20,12 +21,12 @@ from maple_mate.compare.fields import enter
 from maple_mate.news.rules import Entry
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
-from maple_mate.share import picture
+from maple_mate.share import picture, service
 
 from .card_helpers import PICTURE, opened
 from .compare_helpers import IMAGE_HOST, Click
 
-GAPS = ("−", "+", "차이", "%p", "앞서", "높아요", "더 좋아요", "동률")
+GAPS = ("−", "+", "%p", "앞서", "높아요", "더 좋아요", "동률")
 
 
 @pytest.fixture
@@ -42,9 +43,9 @@ def given(monkeypatch) -> list[tuple]:
 
         monkeypatch.setattr(picture, name, render)
 
-    names = ("render_podium", "render_level", "render_preview")
-    for name in (*names, "render_brag", "render_brag_preview"):
-        spy(name)
+    for name in vars(picture).copy():
+        if name.startswith("render_"):
+            spy(name)
     return seen
 
 
@@ -99,9 +100,15 @@ def _words(value) -> list[str]:
     return [str(value)]
 
 
+def _info(share) -> str:
+    """저장소에 올리는 `info.json`."""
+    at = datetime(2026, 12, 31, 21, 12, tzinfo=KST)
+    return service._info(share, at, at + timedelta(days=30)).decode()
+
+
 def _all(given, share) -> str:
     written = share.title, share.description, share.alt
-    return " | ".join([*_words(given), *written])
+    return " | ".join([*_words(given), *written, _info(share)])
 
 
 def _call(given, name: str) -> tuple:
@@ -111,7 +118,7 @@ def _call(given, name: str) -> tuple:
 
 # ── 가린 친구 ───────────────────────────────────────────────────────────────
 
-# 분야 → (세 사람의 값, 가린 1위와 3위의 정확한 값에서 나오는 글, 어림수)
+# 분야 → (세 사람의 값, 가린 1위와 3위의 정확한 값에서 나오는 글, 어림수). 강화 운은 순위만 나온다
 HIDDEN = {
     "power": (
         {"u2": 482_103_456, "u1": 410_507_777, "u3": 324_009_999},
@@ -125,21 +132,24 @@ HIDDEN = {
     ),
     "luck": (
         {"u2": (8, 4321, 1234), "u1": (21, 42, 16), "u3": (57, 9876, 3456)},
-        ("상위 8%", "92", "4,321", "1,234", "57", "43", "9,876", "3,456"),
-        ("상위 10% 안", "상위 50%대"),
+        ("상위 8%", "92", "4,321", "1,234", "57", "43", "9,876", "3,456", "0%"),
+        (),
     ),
 }
 
 
 @pytest.mark.parametrize("kind", HIDDEN)
-async def test_nothing_exact_about_a_hidden_friend_is_given(server, given, kind):
+async def test_nothing_exact_about_a_hidden_friend_is_given(
+    server, given, caplog, kind
+):
+    caplog.set_level(logging.DEBUG)
     values, secrets, rough = HIDDEN[kind]
     _know(server, kind, **values)
     share = await _share(server, kind)
-    shown = _all(given, share)
-    for secret in ("별명2", "별명3", "캐릭2", "캐릭3", "o2", "o3", *secrets):
-        assert secret not in shown, secret
-    for text in ("별명1", "캐릭1", *rough):
+    shown, logs = _all(given, share), caplog.text
+    for secret in ("별명", "캐릭2", "캐릭3", "o2", "o3", *secrets):
+        assert secret not in shown and secret not in logs, secret
+    for text in ("캐릭1", *rough):
         assert text in shown, text
     assert share.hidden and share.friends == ()
 
@@ -152,29 +162,47 @@ async def test_a_hidden_friend_has_no_picture(server, given, kind):
     got = [
         bool(getattr(p, "frames", None) or getattr(p, "image", None)) for p in people
     ]
-    assert [p.owner for p in people if p.owner == "친구"] == ["친구"] * 2
-    assert got == [p.owner == "별명1" for p in people]
-    [preview], _ = _call(given, "render_preview")
+    assert sorted(p.owner for p in people) == ["친구", "친구", "캐릭1"]
+    assert got == [p.owner == "캐릭1" for p in people]
+    [preview], _ = _call(given, _PREVIEW[kind])
     assert [image is not None for _, image in preview] == got
     assert server.nexon.pictures == 1  # 가린 친구의 그림은 받지도 않는다
 
 
+_PREVIEW = {
+    "power": "render_preview",
+    "level": "render_level_preview",
+    "luck": "render_preview",
+}
+
 NEAR = {
     "power": ({"u2": 401_000_000}, {"u2": 410_500_000}),
     "level": ({"u2": 288.01}, {"u2": 288.99}),
-    "luck": ({"u2": (40, 31, 2)}, {"u2": (49, 999, 777)}),
+    "luck": ({"u2": (12, 31, 2)}, {"u2": (59, 9999, 7777)}),
+}
+
+
+# 이름이 나오는 셋째 사람이 가린 친구의 앞과 뒤에 선다
+THIRD = {
+    "power": (900_000_000, 200_000_000),
+    "level": (291.5, 280.5),
+    "luck": ((2, 42, 16), (80, 42, 16)),
 }
 
 
 @pytest.mark.parametrize("kind", NEAR)
-async def test_the_share_does_not_tell_two_rough_values_apart(server, given, kind):
+@pytest.mark.parametrize("third", [None, 0, 1])
+async def test_the_share_does_not_tell_two_rough_values_apart(
+    server, given, kind, third
+):
     """같은 어림수면 정확한 값이 무엇이든 넘기는 것과 글이 한 글자도 다르지 않다."""
     mine = {"power": 777_000_000, "level": 290.19, "luck": (11, 42, 16)}[kind]
+    more = {} if third is None else {"u3": THIRD[kind][third]}
     results = []
     for friend in NEAR[kind]:
         given.clear()
-        _know(server, kind, u1=mine, **friend)
-        share = await _share(server, kind)
+        _know(server, kind, u1=mine, **friend, **more)
+        share = await _share(server, kind, shown=[3])
         results.append((share, _words(given)))
     assert results[0] == results[1]
 
@@ -187,19 +215,19 @@ async def test_a_hidden_level_has_no_percent_and_no_bar(server, given):
         (288, pytest.approx(0.19)),
         (288, None),
     ]
-    assert list(gaps) == []
+    assert gaps == [("", False)]
 
 
-# ── 켠 친구 ─────────────────────────────────────────────────────────────────
+# ── 이름이 나오는 사람 ─────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("kind", HIDDEN)
-async def test_a_friend_who_turned_it_on_is_only_the_character(server, given, kind):
+async def test_a_friend_who_is_shown_is_only_the_character(server, given, kind):
     _know(server, kind, **HIDDEN[kind][0])
     share = await _share(server, kind, shown=[3, 99])
     shown = _all(given, share)
     assert "캐릭3" in share.alt and "캐릭3" in shown
-    assert not any(name in shown for name in ("별명3", "별명2", "캐릭2"))
+    assert "별명" not in shown and "캐릭2" not in shown
     assert share.friends == (3,) and share.hidden
     assert sorted(share.characters) == [(1, "o1"), (3, "o3")]  # 가린 친구는 없다
 
@@ -217,27 +245,65 @@ async def test_friends_lists_only_people_on_the_card(server, given):
 # ── 차이 ────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("kind", HIDDEN)
-@pytest.mark.parametrize("count", [2, 3])
-@pytest.mark.parametrize("everyone", [True, False])
-async def test_gaps_are_there_only_when_everyone_is(
-    server, given, kind, count, everyone
-):
-    values = dict(list(HIDDEN[kind][0].items())[:count])
-    _know(server, kind, **values)
-    others = [int(who[1:]) for who in values if who != "u1"]
-    share = await _share(server, kind, shown=others if everyone else others[:-1])
-    args, kwargs = _call(given, f"render_{'level' if kind == 'level' else 'podium'}")
+def _gaps(given, kind) -> list[str]:
+    """그림에 넘긴 차이. 단상마다, 또는 이웃 사이마다."""
     if kind == "level":
-        found = bool(args[1])
-    else:
-        drawn = [stand.sub for stand in args[0]] if kind == "power" else []
-        drawn += [kwargs["gap"], kwargs["gap_note"][1]]
-        found = any(mark in text for text in drawn for mark in GAPS)
-        assert everyone or not any(drawn)
-    # 셋이 선 강화 운에는 채널의 카드에도 차이가 없다
-    assert found is (everyone and not (kind == "luck" and count == 3))
+        (_, gaps), _ = _call(given, "render_level")
+        return [text for text, _ in gaps]
+    [stands], kwargs = _call(given, "render_podium")
+    if len(stands) == 2:
+        assert kwargs["close"] is not bool(kwargs["gap"])  # 차이가 없으면 붙어 선다
+        assert bool(kwargs["gap"]) is bool(kwargs["gap_note"][1])
+        return [kwargs["gap"]]
+    return [stand.sub for stand in stands]
+
+
+TWO = {"power": "+7160만", "level": "0.6레벨", "luck": "13%p"}
+
+
+@pytest.mark.parametrize("kind", TWO)
+@pytest.mark.parametrize("everyone", [True, False])
+async def test_two_people_have_a_gap_only_when_both_are_seen(
+    server, given, kind, everyone
+):
+    values = {who: HIDDEN[kind][0][who] for who in ("u1", "u2")}
+    _know(server, kind, **values)
+    share = await _share(server, kind, shown=[2] if everyone else [])
+    assert _gaps(given, kind) == [TWO[kind] if everyone else ""]
     assert share.hidden is not everyone
+
+
+# 왼쪽부터 (2위 나, 1위, 3위). 레벨은 (3위와 나, 나와 1위) 사이다
+THREE = {
+    ("power", (2, 3)): ["−7160만", "", "−1.6억"],
+    ("power", (2,)): ["−7160만", "", ""],
+    ("power", (3,)): ["", "", ""],  # 1위와의 차이를 적으면 가린 1위의 값이다
+    ("power", ()): ["", "", ""],
+    ("level", (2, 3)): ["0.7레벨", "0.6레벨"],
+    ("level", (2,)): ["", "0.6레벨"],
+    ("level", (3,)): ["0.7레벨", ""],
+    ("level", ()): ["", ""],
+}
+
+
+@pytest.mark.parametrize(("kind", "shown"), THREE)
+async def test_a_gap_to_a_hidden_friend_is_not_told(server, given, kind, shown):
+    _know(server, kind, **HIDDEN[kind][0])
+    share = await _share(server, kind, shown=shown)
+    assert _gaps(given, kind) == THREE[kind, shown]
+    assert share.hidden is (len(shown) < 2)
+    assert not any(mark in share.title + share.alt for mark in GAPS)
+
+
+async def test_my_luck_and_my_friends_are_told_with_the_counts(server, given):
+    _know(server, "luck", **HIDDEN["luck"][0])
+    await _share(server, "luck", shown=[2])
+    [stands], _ = _call(given, "render_podium")
+    assert [(s.value, s.sub) for s in stands] == [
+        ("상위 21%", "42번 중 16번 성공"),
+        ("상위 8%", "4,321번 중 1,234번 성공"),
+        ("", ""),
+    ]
 
 
 async def test_my_week_stays(server, given):
@@ -245,8 +311,8 @@ async def test_my_week_stays(server, given):
     server.weekly = 287.79
     share = await _share(server, "level")
     _, kwargs = _call(given, "render_level")
-    assert kwargs["week"] == ("별명1", "0.4레벨")
-    assert "별명1 님은 7일 동안 0.4레벨 올랐어요" in share.alt
+    assert kwargs["week"] == ("캐릭1", "0.4레벨")
+    assert "캐릭1 님은 7일 동안 0.4레벨 올랐어요" in share.alt
 
 
 # ── 공동 순위 ───────────────────────────────────────────────────────────────
@@ -343,7 +409,7 @@ async def test_it_is_drawn_for_everyone(server, given, kind, me, count):
     }
     _know(server, kind, **values)
     share = await _share(server, kind, me=me)
-    assert share.title == f"별명{me} 님은 {_LABELS[kind]} {me}위예요"
+    assert share.title == f"캐릭{me} 님은 {_LABELS[kind]} {me}위예요"
     assert share.description == f"메이트 · {count}명 비교"
     assert len(re.findall(r"\d위 ", share.alt)) == min(count, 3) + (
         me == 6 and kind != "level"
@@ -353,14 +419,15 @@ async def test_it_is_drawn_for_everyone(server, given, kind, me, count):
         assert image.format == "PNG" and not getattr(image, "is_animated", False)
         assert image.width == size and len(data_) <= 300_000
     assert Image.open(io.BytesIO(share.preview)).size == (800, 400)
-    [preview], _ = _call(given, "render_preview")
+    [preview], _ = _call(given, _PREVIEW[kind])
     if kind == "level":
         assert me in [rank for rank, _ in preview] and len(preview) == min(count, 3)
     else:
-        _, kwargs = _call(given, "render_podium")
-        assert [c.rank for c in kwargs["cells"]] == ([6] if me == 6 else [])
-        left = [2, 1, 3][:count]
-        assert [rank for rank, _ in preview] == left + ([6] if me == 6 else [])
+        [stands], _ = _call(given, "render_podium")
+        line = [2, 1, 3][:count] + ([6] if me == 6 else [])  # 네 번째 단상
+        assert [s.rank for s in stands] == [rank for rank, _ in preview] == line
+        if count == 2:
+            assert [s.place for s in stands] == ["2위", "1위"]  # `서버` 를 빼고
 
 
 _LABELS = {"power": "전투력", "level": "레벨", "luck": "강화 운"}
@@ -392,13 +459,18 @@ async def test_challengers_is_written(server):
     assert share.alt.startswith("챌린저스 전투력 비교")
 
 
-async def test_a_nickname_is_plain_text(server):
-    """글은 웹과 메신저로 간다. 디스코드의 역슬래시를 붙이지 않고, 글 방향을 바꾸는 문자는 뺀다."""
-    _know(server, "power", u1=410_500_000, u2=324_000_000)
-    server.members[1] = "*지\u202e우*\n<b>"
-    share = await _share(server, "power")
-    assert share.title == "*지우* <b> 님은 전투력 1위예요"
-    assert "*지우* <b>(캐릭1)" in share.alt
+@pytest.mark.parametrize("kind", HIDDEN)
+async def test_server_names_never_go_out(server, given, caplog, kind):
+    """만든 사람의 별명도 나가지 않는다. 이름 자리에는 캐릭터 이름 하나뿐이다."""
+    caplog.set_level(logging.DEBUG)
+    _know(server, kind, **HIDDEN[kind][0])
+    server.weekly = 287.79
+    server.members |= {1: "지우", 2: "서준", 3: "하늘"}
+    share = await _share(server, kind, shown=[2, 3])
+    shown = _all(given, share) + caplog.text
+    assert not any(name in shown for name in ("지우", "서준", "하늘"))
+    assert share.title.startswith("캐릭1 님은")
+    assert all(f"위 캐릭{i} " in share.alt for i in (1, 2, 3))
 
 
 # ── 어림수 ──────────────────────────────────────────────────────────────────
@@ -420,24 +492,6 @@ async def test_a_nickname_is_plain_text(server):
 )
 def test_rough_power(value, text):
     assert picture.rough_power(value) == text
-
-
-@pytest.mark.parametrize(
-    ("top", "text"),
-    [
-        (0, "상위 10% 안"),
-        (1, "상위 10% 안"),
-        (10, "상위 10% 안"),
-        (11, "상위 10%대"),
-        (19, "상위 10%대"),
-        (20, "상위 20%대"),
-        (21, "상위 20%대"),
-        (99, "상위 90%대"),
-        (100, "상위 90%대"),
-    ],
-)
-def test_rough_luck(top, text):
-    assert picture.rough_luck(100 - top) == text
 
 
 # ── 자랑 ────────────────────────────────────────────────────────────────────
@@ -464,9 +518,10 @@ async def test_brag_is_mine_alone(server, given):
     ctx = await _context(server, "power")
     me = next(p for p in ctx.players if p.discord_user_id == 1)
     share = await picture.of_brag(ctx, me, "hat", worn)
-    assert share.title == "별명1 님이 모자를 자랑해요"
+    assert "별명" not in _all(given, share)
+    assert share.title == "캐릭1 님이 모자를 자랑해요"
     assert share.description == "메이트 · 아이템 자랑"
-    for word in ("별명1", "캐릭1", "모자", "앱솔랩스 헬름", "22성", "잠재 레전드리"):
+    for word in ("캐릭1", "모자", "앱솔랩스 헬름", "22성", "잠재 레전드리"):
         assert word in share.alt
     assert share.friends == () and not share.hidden
     assert share.characters == ((1, "o1"),)
@@ -479,7 +534,11 @@ async def test_brag_is_mine_alone(server, given):
 
 def test_the_preview_is_still_drawn_without_pictures():
     people = [(2, None), (1, b"broken"), (3, None), (117, PICTURE)]
-    assert opened(picture.render_preview(people)).size == (800, 400)
+    for count in (2, 3, 4):
+        assert opened(picture.render_preview(people[:count])).size == (800, 400)
+    for count in (2, 3):
+        drawn = picture.render_level_preview(people[:count])
+        assert opened(drawn).size == (800, 400)
 
 
 async def test_old_values_say_so(server, given):

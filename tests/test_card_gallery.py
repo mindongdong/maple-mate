@@ -57,7 +57,9 @@ def test_sample_fits_the_budget(drawn):
 
 def test_text_uses_only_token_sizes_and_colors(drawn):
     name, sample, written, _ = drawn
-    silent = name == "공유 미리보기, 아이템 자랑"  # 순위도 글도 없는 그림(#366)
+    # 순위를 메달로만 적는 그림(#366)
+    medals = ("두 명", "두 명 가림", "두 명 동률", "레벨", "레벨 두 명", "아이템 자랑")
+    silent = name in {f"공유 미리보기, {kind}" for kind in medals}
     assert bool(written) is (isinstance(sample, bytes) and not silent)
     sizes = {v for k, v in tokens.PX.items() if k.startswith("size-")}
     assert {size for *_, size, _ in written} <= sizes

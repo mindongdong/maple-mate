@@ -182,7 +182,6 @@ def _info(share: Share, as_of: datetime, expires_at: datetime) -> bytes:
         "title": share.title,
         "description": share.description,
         "alt": share.alt,
-        "hidden": share.hidden,
         "as_of": as_of.astimezone(KST).isoformat(timespec="seconds"),
         "expires_at": expires_at.astimezone(KST).isoformat(timespec="seconds"),
     }

@@ -221,7 +221,6 @@ def test_a_link_keeps_its_files_apart_from_who_made_it(db, run):
         "title": "지우 님은 전투력 2위예요",
         "description": "친구 3명의 비교예요",
         "alt": "전투력. 1위 친구 4억대",
-        "hidden": False,
         "as_of": "2026-12-31T21:12:00+09:00",
         "expires_at": until,
     }
