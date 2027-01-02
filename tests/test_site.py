@@ -46,14 +46,14 @@ def test_tagline_is_the_concept():
     assert f"title: 메이트 — {tagline}\n" in TEXTS["content/index.mdx"]
 
 
-def test_only_the_two_commands_are_taught():
+def test_only_the_real_commands_are_taught():
     """없어진 명령의 이름은 `commands.json` 의 `moved` 에 빗금 없이만 있다."""
     names = {
         (path, name)
         for path, text in TEXTS.items()
         for name in re.findall(r"(?<![\w가-힣\]}])/([가-힣]+)", text)
     }
-    assert {name for _, name in names} == {"비교", "스케줄러"}, names
+    assert {name for _, name in names} == {"비교", "일정", "스케줄러"}, names
 
 
 @pytest.mark.parametrize("word", ["숙제", "분발", "조심하세요"])
