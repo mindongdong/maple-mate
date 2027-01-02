@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -18,7 +19,7 @@ from maple_mate.share import service as share
 
 from ..guild_helpers import refusal
 from ..test_settings_server import Channel
-from .helpers import bot, fetch, insert, on_db
+from .helpers import ROOT, bot, fetch, insert, on_db
 from .test_accounts import join
 
 pytestmark = pytest.mark.db
@@ -254,6 +255,65 @@ def test_a_message_that_may_have_gone_out_is_not_sent_twice(world, error, caplog
     world.check()
     assert channel.tried == 1 and world.state() == BEFORE
     assert fetch(world.url, _MARKS) == [("share-told:1", None)]
+
+
+def _start(world: World) -> None:
+    """봇이 켜진다."""
+    bot(world.url, lambda sf: share_notice.start(SimpleNamespace(session_factory=sf)))
+
+
+def test_a_bot_that_died_before_sending_says_so_when_it_starts(world, caplog):
+    """표시만 남은 서버에는 다시 나가지 않는다. 몇 곳인지만 적고 서버 ID 는 적지 않는다."""
+    guild = 987654321
+    channel = world.add(guild)
+    join(world.url, (guild, TOLD))
+    _start(world)
+    assert caplog.text == ""
+
+    async def dies(**message):
+        raise asyncio.CancelledError
+
+    send, channel.send = channel.send, dies
+    with pytest.raises(asyncio.CancelledError):
+        world.check()
+    channel.send = send
+    world.check()
+    assert not channel.tried and world.state(guild) == {TOLD: None}
+
+    _start(world)
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING and "1곳" in record.getMessage()
+    assert str(guild) not in caplog.text
+
+    # 적어 둔 절차대로 지우면 다음 확인에서 나간다. 방금 적은 표시와 나간 서버의 표시는 남는다
+    text = (ROOT / "docs/STATE.md").read_text()
+    [sql] = re.findall(r'psql -X -c "(DELETE FROM notice_state [^"]+)"', text)
+    world.add(GUILD)
+    world.check()
+    on_db(world.url, lambda conn: conn.execute(sa.text(sql)))
+    marks = [(f"share-told:{GUILD}", "sent"), (f"share-told:{guild}", None)]
+    assert fetch(world.url, _MARKS) == marks
+    older = "UPDATE notice_state SET updated_at = now() - interval '2 hours'"
+    on_db(world.url, lambda conn: conn.execute(sa.text(older)))
+    on_db(world.url, lambda conn: conn.execute(sa.text(sql)))
+    assert fetch(world.url, _MARKS) == marks[:1]
+    world.check()
+    assert channel.tried == 1 and world.state(guild) == {TOLD: True}
+
+    caplog.clear()
+    _start(world)
+    assert caplog.text == ""
+
+
+def test_a_mark_with_nobody_waiting_is_not_worth_a_warning(world, caplog):
+    """그 서버의 사람이 모두 스스로 정했다."""
+    world.add(GUILD, fail=TimeoutError())
+    world.check()
+    for user in (TOLD, LATER):
+        _run(world.url, "UPDATE news_member SET share_shown = false", user)
+    caplog.clear()
+    _start(world)
+    assert caplog.text == ""
 
 
 def test_servers_are_told_one_by_one(world):

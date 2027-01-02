@@ -33,6 +33,34 @@ log = logging.getLogger(__name__)
 _SENT = "sent"
 
 
+async def start(deps: Deps) -> None:
+    """봇이 켜질 때 한 번. 안내가 나갔는지 모르는 채로 남은 서버의 수를 알린다. 저절로 다시 나가지 않는다."""
+    try:
+        if unsent := await _unsent(deps.session_factory):
+            log.warning(
+                "공유 링크 안내: 올라갔는지 몰라 가린 채로 둔 서버 %d곳"
+                " (docs/STATE.md 의 `공유 링크 켜기`)",
+                unsent,
+            )
+    except Exception:
+        log.exception("공유 링크 안내의 표시를 읽지 못함")
+
+
+async def _unsent(session_factory: SessionFactory) -> int:
+    """표시만 적고 올라간 것을 확인하지 못했고, 안내 전인 참여자가 남은 서버의 수."""
+    waiting = select(func.concat(SHARE_TOLD_KEY, NewsMember.guild_id)).where(
+        NewsMember.share_shown.is_(None)
+    )
+    async with session_factory() as session:
+        return await session.scalar(
+            select(func.count())
+            .select_from(NoticeState)
+            .where(
+                NoticeState.last_identifier.is_(None), NoticeState.category.in_(waiting)
+            )
+        )
+
+
 async def run(bot: discord.Client, deps: Deps) -> None:
     """소식 확인(15분마다)이 부른다. 여기서 난 오류는 소식을 막지 않는다."""
     if not renewal_notice.settled():

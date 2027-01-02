@@ -58,6 +58,22 @@
 | 새 링크만 막기 | `0`이나 비움 | 이미 나간 링크는 만료될 때까지 열려 있다. 버튼과 내 설정의 공유 링크 칸이 없어진다. 받아 둔 답의 `링크 지우기`는 된다 |
 | 나간 링크까지 모두 닫기 | `close` | 1분 뒤부터 닫고 파일을 지운다. 저장소의 변수 다섯 개는 그대로 둔다 |
 
+### 나가지 않은 안내를 다시 올리기
+
+안내는 표시를 먼저 적고 올린다. 그 사이에 봇이 꺼졌거나 디스코드의 답을 받지 못한 서버에는 다시 나가지 않고, 기존 참여자는 가려진 채로 있다. 그런 서버가 있으면 봇이 켜질 때 로그에 `공유 링크 안내: 올라갔는지 몰라 가린 채로 둔 서버 N곳`이 남는다. 로그는 소유자가 본다.
+
+1. 안내가 두 번 올라가도 괜찮은지 정한다. 그 서버 가운데에는 이미 올라간 곳이 있을 수 있다. 그대로 두면 참여자가 내 설정에서 켤 수 있다.
+2. [실제 복구](db-backup.md#실제-복구)의 4번처럼 임시 주소를 열고, 5번처럼 비밀번호를 읽어 둔 뒤 표시를 지운다. 한 시간 안에 적은 표시와 안내가 나간 서버의 표시는 남는다. 저장된 유저 데이터는 바뀌지 않는다.
+
+   ```bash
+   export PGPASSWORD
+   docker run --rm -e PGHOST=host.docker.internal -e PGPORT=<포트> -e PGUSER=<사용자> -e PGPASSWORD -e PGDATABASE=<DB 이름> \
+     db-backup psql -X -c "DELETE FROM notice_state WHERE category LIKE 'share-told:%' AND last_identifier IS NULL AND updated_at < now() - interval '1 hour'"
+   unset PGPASSWORD
+   ```
+
+3. 봇은 다시 켜지 않아도 된다. `SHARE_LINKS=1`, `SHARE_NOTICE=1`이고 켜진 지 1시간이 지났으면 10~22시의 다음 소식 확인(15분마다)이 올린다.
+
 ## Railway 접근
 
 1.0.0까지 읽기만 한다 (2026-12-29 소유자 결정, #136). 재배포와 되돌리기는 무인 운영을 시작하기 전에 #157에서 더한다.

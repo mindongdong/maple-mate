@@ -66,7 +66,9 @@ export async function readInfo(code) {
   if (!body) return null
   const info = JSON.parse(body)
   if (info?.version !== INFO_VERSION) throw new StoreError('모르는 info.json')
-  return Date.parse(info.expires_at) > Date.now() ? info : null
+  if (!(Date.parse(info.expires_at) > Date.now())) return null
+  if (Number.isNaN(Date.parse(info.as_of))) throw new StoreError('값의 시각이 틀린 info.json')
+  return info
 }
 
 /** 열린 링크의 그림. 끝났으면 null. */

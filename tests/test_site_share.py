@@ -363,6 +363,14 @@ def test_an_unknown_info_is_a_failure(info):
     _nothing_secret(got)
 
 
+@pytest.mark.parametrize("when", ["", "어제", None])
+def test_a_broken_time_of_the_values_is_a_failure(when):
+    got = _ask(PAGE, CARD, files=_files(as_of=when))
+    assert [one["status"] for one in got["answers"]] == [503, 503]
+    assert DOWN in got["answers"][0]["body"] and len(got["logs"]) == 2
+    _nothing_secret(got)
+
+
 @pytest.mark.parametrize("missing", [*ENV, None])
 def test_without_the_variables_nothing_is_asked(missing):
     env = {k: " " if k == missing else v for k, v in ENV.items()} if missing else {}

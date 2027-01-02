@@ -429,6 +429,25 @@ async def test_when_my_value_is_missing_the_reason_is_the_same_as_the_card(
     assert custom_ids(click.result)[texts.RETRY] == "mm:retry:share:c:power:main"
 
 
+async def test_when_my_item_is_missing_the_reason_is_the_same_as_bragging(
+    server, links
+):
+    """친구의 장비만 받았고 내 것은 장애가 아닌 까닭으로 못 받았다."""
+    server.fill(2)
+    _wear(server, 1, 2)
+    server.nexon.fail["o2"] = "OPENAPI00009"
+    said = []
+    for custom_id in ("mm:brag:main:hat", HAT):
+        for store in (data._values, data._failed):
+            store.clear()
+        forget_limits()
+        click = await _press(server, 2, custom_id, ephemeral=True)
+        said.append(_said(click))
+    assert said[0] == said[1] and "별명2 님" in said[1]
+    assert links.made == [] and "content" not in click.result
+    assert custom_ids(click.result) == {texts.RETRY: "mm:retry:share:b:main:hat"}
+
+
 async def test_who_turned_luck_off_hears_it(server, links):
     server.fill(3)
     server.luck_off = {1}

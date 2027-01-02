@@ -109,9 +109,12 @@ async def _brag(ctx: Context, world: Realm, slot: str) -> Notice:
             return None, loaded.as_of
         return await picture.of_brag(ctx, mine[0], slot, worn), loaded.as_of
 
-    return await _make(
-        ctx, service.BRAG, slot, frozenset(), draw, metrics.Item.SHARE_BRAG
-    )
+    try:
+        return await _make(
+            ctx, service.BRAG, slot, frozenset(), draw, metrics.Item.SHARE_BRAG
+        )
+    except data.Nothing as exc:
+        return exc.notice
 
 
 def _only_now(loaded: data.Loaded) -> None:

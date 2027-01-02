@@ -1151,6 +1151,8 @@ async def test_who_was_not_told_sees_it_off_and_can_go_either_way(mine):
         "돌아가기": me.HOME_ID,
     }
     assert texts.ME_SHARE_UNTOLD in shown.text
+    # 안내가 이미 나갔거나 꺼져 있는 서버에서도 사실이어야 한다
+    assert "안내" not in texts.ME_SHARE_UNTOLD
     for state in (True, False):
         mine.member.share_shown = state
         other = await share_press(mine)
