@@ -51,7 +51,7 @@ def test_loading_has_the_moving_mate():
         (Missing.NO_HISTORY, "민지 님은 이 기간에 강화 기록이 없어요"),
         (
             Missing.FEW_TRIES,
-            "민지 님은 10성 이상 강화가 5번보다 적어 빠졌어요",
+            "민지 님은 10성 이상 강화가 30번보다 적어 빠졌어요",
         ),
         (Missing.UNAVAILABLE, "민지 님 기록은 지금 불러올 수 없어요"),
     ],
@@ -90,7 +90,7 @@ def test_too_few_tries_come_after_no_record():
         ("지우", Missing.FEW_TRIES),
     ]
     assert missing_lines(people) == [
-        "민지 님 외 2명은 10성 이상 강화가 5번보다 적어 빠졌어요",
+        "민지 님 외 2명은 10성 이상 강화가 30번보다 적어 빠졌어요",
         "수아 님 기록은 지금 불러올 수 없어요",
     ]
     assert missing_lines([*people, ("서준", Missing.NO_HISTORY)]) == [

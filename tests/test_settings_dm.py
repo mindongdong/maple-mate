@@ -108,6 +108,7 @@ async def test_the_pressed_message_is_changed(mine, custom_id):
         "mm:me:join",
         "mm:me:join:leave",
         "mm:me:join:enhance:off",
+        "mm:me:join:pick",
         "mm:me:char:rep",
         "mm:me:char:level",
         "mm:me:char:power",
@@ -237,6 +238,18 @@ async def test_a_stop_is_the_only_reason_told(mine, custom_id):
     assert texts.ALERT_STOPPED in clicked.text
     assert texts.ALERT_APART not in clicked.text
     assert texts.ALERT_INVITE not in clicked.buttons
+
+
+async def test_stopped_alerts_in_a_server_do_not_lead_to_the_dm(mine):
+    """DM 을 보낼 수 없는 동안에는 `DM에서 스케줄러 열기` 가 없다. 다시 켜면 돌아온다 (#404)."""
+    mine.dm_stopped = True
+    clicked = await press(mine, me.ALERT_ID, guild_id=1)
+    links = [b.label for b in clicked.items if b.row == 3]
+    assert links == [texts.ALERT_RESUME, texts.BACK]
+    mine.dm_stopped = False
+    clicked = await press(mine, me.ALERT_ID, guild_id=1)
+    links = [b.label for b in clicked.items if b.row == 3]
+    assert links == [texts.SCHEDULER_OPEN_IN_DM, texts.BACK]
 
 
 @pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])

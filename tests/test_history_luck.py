@@ -1,11 +1,10 @@
-"""한 사람의 최근 7일 강화 요약과 그 저장 (#117)."""
+"""한 사람의 최근 1년 강화 요약과 그 저장 (#117, #400)."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
-from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -15,6 +14,7 @@ from maple_mate.bot.status import Missing
 from maple_mate.compare import data
 from maple_mate.compare.context import Player
 from maple_mate.history import luck, service
+from maple_mate.history.starforce_data import MIN_TRIES
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
 
@@ -42,42 +42,98 @@ def _age(minutes: float) -> None:
 # ── 부르는 수 ───────────────────────────────────────────────────────────────
 
 
-async def test_seven_days_of_starforce_only(server):
+async def test_only_today_of_starforce_is_asked(server):
+    """지난 1년은 미리 받아 둔 것을 읽는다."""
     server.fill(1)
     server.strengthen(1, *LUCKY)
     await _ask(server)
-    kinds = Counter(kind for _, kind, _ in server.nexon.history)
-    assert kinds == {"starforce": 7}
-    days = {day for *_, day in server.nexon.history}
-    assert days == {_days_ago(i) for i in range(7)}
-    assert {key for key, *_ in server.nexon.history} == {personal_key(1)}
+    assert server.nexon.history == [(personal_key(1), "starforce", _days_ago(0))]
 
 
-async def test_kept_for_fifteen_minutes(server, monkeypatch):
+async def test_a_year_of_records_counts(server):
+    server.fill(1)
+    days = (0, 1, 100, 200, 364, 365)
+    server.strengthen(
+        1, *(attempt(17, 18, day=_days_ago(day)) for day in days for _ in range(6))
+    )
+    assert (await _ask(server)).value.tries == 30  # 365일 전의 것은 빠진다
+
+
+@pytest.mark.parametrize("gap", [7, 8])
+async def test_a_short_gap_is_filled_on_the_spot(server, gap):
+    """오늘까지 gap 일이 비었다. 7일까지는 그 자리에서 받고, 더 비면 넥슨을 부르지 않는다."""
+    server.fill(1)
+    server.unfilled = {1}
+    server.strengthen(1, *LUCKY)
+    account = server.cipher.account_key(personal_key(1))
+    today = datetime.now(KST)
+    for day in range(gap, 365):
+        server.stored[account, today.date() - timedelta(days=day)] = today, []
+    value = (await _ask(server)).value
+    if gap == 7:
+        assert isinstance(value, data.Luck)
+        assert {day for *_, day in server.nexon.history} == {
+            _days_ago(day) for day in range(7)
+        }
+    else:
+        assert value is Missing.LOADING and server.nexon.history == []
+
+
+async def test_kept_for_forty_minutes(server):
     server.fill(1)
     server.strengthen(1, *LUCKY)
     first = await _ask(server)
-    _age(14)
+    _age(39)
     assert (await _ask(server)).value == first.value
-    assert len(server.nexon.history) == 7
-
-    # 지난 날짜는 날마다 저장한 것을 쓰고 오늘만 다시 받는다.
-    async def stored(session_factory, account, *kind_and_day):
-        *_, day, now = kind_and_day
-        return None if day == now.astimezone(KST).date() else []
-
+    assert len(server.nexon.history) == 1
     _age(2)
-    monkeypatch.setattr(service, "_cached_records", stored)
+    server.stored.clear()  # 오늘 받은 것은 5분이 지나 낡았다
     await _ask(server)
-    again = server.nexon.history[7:]
-    assert Counter(day for *_, day in again) == {_days_ago(0): 1}
+    assert [day for *_, day in server.nexon.history] == [_days_ago(0)] * 2
+
+
+async def test_two_people_at_a_time_are_read(server, monkeypatch):
+    """1년 치를 한꺼번에 읽으면 메모리가 튄다."""
+    server.fill(6)
+    running, most = 0, 0
+
+    async def stored_attempts(*args):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return []
+
+    monkeypatch.setattr(luck, "stored_attempts", stored_attempts)
+    await asyncio.gather(*(_ask(server, uid) for uid in range(1, 7)))
+    assert most == 2
+
+
+async def test_the_screen_does_not_wait_for_a_long_background_lookup(
+    server, monkeypatch
+):
+    """봇이 막 떠서 뒤의 계산이 오래 걸려도 화면은 8초까지만 기다린다."""
+    monkeypatch.setitem(data.LIMITS, "luck", 0.05)
+    server.fill(1)
+    server.nexon.latency = 0.3
+    player = Player(**vars(server.targets[Realm.MAIN][0]), owner="별명")
+    behind = asyncio.create_task(
+        data.refresh(server.deps, player, "luck", background=True)
+    )
+    await asyncio.sleep(0.01)
+    started = time.monotonic()
+    assert (await _ask(server)).value is Missing.UNAVAILABLE
+    assert time.monotonic() - started < 0.2
+    assert (await behind).value is Missing.NO_HISTORY  # 뒤의 계산은 끝까지 간다
+    assert (await _ask(server)).value is Missing.NO_HISTORY
 
 
 async def test_two_clicks_share_one_lookup(server):
     server.fill(1)
     server.strengthen(1, *LUCKY)
     one, two = await asyncio.gather(_ask(server), _ask(server))
-    assert one == two and len(server.nexon.history) == 7
+    assert one == two and len(server.nexon.history) == 1
 
 
 async def test_one_account_is_read_once_for_two_characters(server):
@@ -89,14 +145,14 @@ async def test_one_account_is_read_once_for_two_characters(server):
     one, two = await asyncio.gather(
         *(data.refresh(server.deps, player, "luck") for player in (mine, other))
     )
-    assert one == two and len(server.nexon.history) == 7
+    assert one == two and len(server.nexon.history) == 1
 
 
-async def test_no_record_is_an_answer_for_fifteen_minutes(server):
+async def test_no_record_is_an_answer_for_forty_minutes(server):
     """실패처럼 30초 뒤에 다시 묻지 않는다. 묻는지는 참여자를 읽은 수로 본다."""
     server.fill(1)
     assert (await _ask(server)).value is Missing.NO_HISTORY
-    _age(14)
+    _age(39)
     assert (await _ask(server)).value is Missing.NO_HISTORY
     assert server.asked == [1]
     _age(2)
@@ -112,7 +168,7 @@ async def test_the_same_character_does_not_share_the_account(server):
             server.targets[Realm.MAIN][index], ocid="o1"
         )
     server.strengthen(1, *LUCKY)
-    server.strengthen(2, *[attempt(15, 15, result="실패(유지)")] * 9, attempt(15, 16))
+    server.strengthen(2, *[attempt(15, 15, result="실패(유지)")] * 29, attempt(15, 16))
     server.nexon.fail[personal_key(4)] = "OPENAPI00005"
     everyone = (1, 2, 3, 4)
     for _ in range(2):  # 두 번째는 받아 둔 값이다
@@ -131,12 +187,12 @@ async def test_only_ten_stars_and_up_count(server):
     server.strengthen(1)
     server.strengthen(2, attempt(3, 4), attempt(9, 10))
     server.strengthen(3, attempt(0, 0), kind="cube")  # 잠재만 돌렸다
-    server.strengthen(4, *[attempt(10, 11)] * 5)
+    server.strengthen(4, *[attempt(10, 11)] * 30)
     for user_id in (1, 2, 3):
         assert (await _ask(server, user_id)).value is Missing.NO_HISTORY
     assert isinstance((await _ask(server, 4)).value, data.Luck)
     calls = len(server.nexon.history)
-    _age(14)  # 기록이 없는 것도 답이다. 바로 다시 묻지 않는다
+    _age(39)  # 기록이 없는 것도 답이다. 바로 다시 묻지 않는다
     for user_id in (1, 2, 3):
         await _ask(server, user_id)
     assert len(server.nexon.history) == calls
@@ -151,20 +207,20 @@ async def test_tries_are_the_ones_the_luck_was_made_of(server):
         attempt(9, 10),
         *[attempt(15, 16, item=ODD)] * 3,
         attempt(15, 16),
-        *[attempt(16, 16, result="실패(유지)")] * 4,
+        *[attempt(16, 16, result="실패(유지)")] * 34,
         attempt(16, 12, result="파괴"),
         attempt(12, 13),
     )
-    assert (await _ask(server)).value.tries == 7
+    assert (await _ask(server)).value.tries == 37
 
 
-async def test_five_tries_are_enough(server):
+async def test_thirty_tries_are_enough(server):
     server.fill(2)
-    server.strengthen(1, *LUCKY[:4], attempt(9, 10))
+    server.strengthen(1, *LUCKY[:29], attempt(9, 10))
     server.strengthen(2, *LUCKY)
     assert (await _ask(server, 1)).value is Missing.FEW_TRIES
-    assert (await _ask(server, 2)).value.tries == luck.MIN_TRIES == 5
-    _age(14)  # 적은 것도 답이다. 바로 다시 묻지 않는다
+    assert (await _ask(server, 2)).value.tries == MIN_TRIES == 30
+    _age(39)  # 적은 것도 답이다. 바로 다시 묻지 않는다
     assert (await _ask(server, 1)).value is Missing.FEW_TRIES
     assert server.asked == [1, 2]
     _age(2)
@@ -199,7 +255,7 @@ async def test_worn_gear_is_read_only_for_an_unknown_level(server):
     server.nexon.worn["o2"] = [
         {"item_name": ODD, "item_base_option": {"base_equipment_level": 200}}
     ]
-    server.strengthen(2, *[attempt(15, 16, item=ODD)] * 5)
+    server.strengthen(2, *[attempt(15, 16, item=ODD)] * 30)
     # 최초 등록 캐릭터가 아니라 카드에 서는 대표의 장비다.
     assert isinstance((await _ask(server, 2)).value, data.Luck)
     assert server.nexon.calls == {"o2": 1}
@@ -239,7 +295,7 @@ async def test_a_rejected_key_stops_early_and_is_asked_again_later(server):
 async def test_slow_people_are_left_out(server, monkeypatch):
     monkeypatch.setitem(data.LIMITS, "luck", 0.1)
     server.fill(1)
-    server.nexon.latency = 0.03
+    server.nexon.latency = 0.3
     started = time.monotonic()
     assert (await _ask(server)).value is Missing.UNAVAILABLE
     assert time.monotonic() - started < 0.5
@@ -260,11 +316,11 @@ async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives)
         nonlocal passed
         passed = seconds
         await asyncio.sleep(0.01)
-        return luck.Summary(8, 5, 2)
+        return luck.Summary(8, 35, 17)
 
     monkeypatch.setattr(data, "summarize", summarize)
     value = (await _ask(server)).value
-    assert value == (data.Luck(92, 5, 2) if arrives else Missing.UNAVAILABLE)
+    assert value == (data.Luck(92, 35, 17) if arrives else Missing.UNAVAILABLE)
 
 
 async def test_people_who_quit_are_not_read(server):

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from ..history.starforce_data import MIN_TRIES
+
 # ── 여러 화면 ───────────────────────────────────────────────────────────────
 
 TRY_LATER = "잠시 뒤에 다시 눌러 주세요 ({left})"
@@ -227,10 +229,7 @@ ME_JOIN = "참여"
 ME_JOIN_SUMMARY = "참여 중"
 ME_JOIN_SUMMARY_PAUSED = "쉬는 중"
 ME_JOIN_SUMMARY_NONE = "참여 전"
-ME_JOINED = (
-    "이 서버의 비교와 소식에 참여하고 있어요\n"
-    "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요"
-)
+ME_JOINED = "이 서버의 비교와 소식에 참여하고 있어요"
 ME_JOIN_PAUSED = (
     "쓸 수 있는 API 키가 없어 지금은 비교와 소식에 나오지 않아요."
     " 키를 등록하면 참여가 그대로 돌아와요"
@@ -241,11 +240,18 @@ ME_JOIN_ACHIEVEMENT = (
     "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
+ME_JOIN_PICK = "이 서버에서 켤 것"
 ME_JOIN_SWITCHES = {
     "luck": "강화 운",
     "enhance": "강화 소식",
     "destroy": "파괴 소식",
     "achievement": "업적 소식",
+}
+ME_JOIN_NOTES = {  # 메뉴를 열면 이름 밑에 나온다
+    "luck": "끄면 이 서버의 강화 운 순위에서 빠져요",
+    "enhance": "20성 이상 성공과 레전드리",
+    "destroy": "20성 이상에서 파괴",
+    "achievement": "새로 이룬 메이플 업적과 이 서버에서 몇 번째인지",
 }
 ME_LEAVE = "참여 취소"
 
@@ -313,12 +319,13 @@ COMPARE_RANK_NEXT = "다음"
 
 # ── /비교: 강화 운 (#117) ───────────────────────────────────────────────────
 
-LUCK_NOTE = "최근 7일 · 재미로 봐요"
+LUCK_NOTE = "최근 1년 · 재미로 봐요"
 LUCK_TOP = "상위 {top}%"
 LUCK_BEST = "상위 1% 미만"
 LUCK_WORST = "상위 99% 초과"
-LUCK_NOBODY = "최근 7일 동안 강화 기록이 없어요"
-LUCK_FEW_TRIES = "최근 7일 동안 10성 이상 강화를 5번 이상 한 친구가 없어요"
+LUCK_NOBODY = "최근 1년 동안 강화 기록이 없어요"
+LUCK_LOADING = "지난 1년의 강화 기록을 받는 중이에요. 다 받으면 순위가 나와요"
+LUCK_FEW_TRIES = f"최근 1년 동안 10성 이상 강화를 {MIN_TRIES}번 이상 한 친구가 없어요"
 LUCK_OFF = "강화 운을 꺼 두었어요. 켜면 친구들과 함께 볼 수 있어요"
 LUCK_ALL_OFF = "강화 운에 나오는 친구가 없어요"
 LUCK_WINS = "{tries}번 중 {wins}번 성공"
@@ -330,7 +337,6 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "부위 고르기"
 COMPARE_ITEM_NO_JOB = "{who}의 직업을 아직 몰라서 {what} 뺐어요"
 COMPARE_ITEM_DETAIL = "자세히"
-COMPARE_FRIEND_PREVIOUS = "이전 친구"
 COMPARE_FRIEND_NEXT = "다음 친구"
 COMPARE_ITEM_NOW = "{who}은 지금 낀 장비예요"
 # 소식의 `내 것과 비교` (#292). part = 번호를 뗀 부위와 `이에요`, `예요`
@@ -353,6 +359,7 @@ GEAR_BRAG_LEFT = "이 장비를 자랑한 친구는 지금 참여하고 있지 �
 CARD_NOT_WORN = "끼지 않았어요"
 CARD_OVERALL = "한벌옷이에요"
 CARD_NO_POTENTIAL = "잠재 없음"
+CARD_FLAT = "고정값"
 CARD_NONE = "없음"
 CARD_SPECIAL_RING = "특수 반지 {level}레벨"
 
@@ -413,8 +420,9 @@ SCHEDULER_DM_FAILED = (
 
 MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
 MISSING_NEW_CHARACTER = "{who}은 새 캐릭터라 아직 넥슨에 기록이 없어요"
+MISSING_LOADING = "{who}은 지난 강화를 받는 중이에요"
 MISSING_NO_HISTORY = "{who}은 이 기간에 강화 기록이 없어요"
-MISSING_FEW_TRIES = "{who}은 10성 이상 강화가 5번보다 적어 빠졌어요"
+MISSING_FEW_TRIES = f"{{who}}은 10성 이상 강화가 {MIN_TRIES}번보다 적어 빠졌어요"
 MISSING_LUCK_OFF = "{who}은 강화 운에 나오지 않아요"
 MISSING_UNAVAILABLE = "{who} 기록은 지금 불러올 수 없어요"
 MISSING_REST = "외 {count}명은 지금 비교할 수 없어요"

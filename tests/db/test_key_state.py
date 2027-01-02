@@ -34,6 +34,7 @@ from .test_accounts import (
     T0,
     add_characters,
     add_profile,
+    add_year,
     join,
 )
 from .test_auto_sync import Nexon, account
@@ -138,6 +139,7 @@ def test_a_blocked_dm_is_not_tried_again(world):
 def test_two_histories_at_once_tell_once(world):
     """강화 운을 여는 사이 소식이 잠재 기록을 받는다."""
     add_profile(world.url, ME)
+    add_year(world.url, _NOW.date(), f"key-{ME}")
     add_characters(world.url, ME, "a")
     join(world.url, (GUILD, ME))
     world.nexon.accounts = {ME: "OPENAPI00005"}

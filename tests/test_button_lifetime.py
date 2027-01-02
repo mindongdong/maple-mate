@@ -43,7 +43,7 @@ SCREENS = [
 @pytest.fixture(autouse=True)
 def luck(monkeypatch):
     async def summarize(deps, target, now):
-        return Summary(target.discord_user_id * 5, 7, 3)
+        return Summary(target.discord_user_id * 5, 37, 18)
 
     monkeypatch.setattr(data, "summarize", summarize)
 
