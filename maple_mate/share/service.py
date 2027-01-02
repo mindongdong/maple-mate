@@ -1,4 +1,4 @@
-"""공유 링크의 저장과 지우기 (#367, ADR-0037). 디스코드를 모른다.
+"""공유 링크의 저장과 지우기 (#367, ADR-0038). 디스코드를 모른다.
 
 링크가 살아 있는지는 DB 가 정하고, 페이지는 저장소의 `info.json` 이 있어야 열린다. 닫는 쪽은 자기 트랜잭션에서
 `close` 를 부르고, 닫은 것이 있으면 커밋한 뒤 `clear_soon` 을 부른다. 참여와 스위치를 먼저 바꾸고 그다음에 `close` 를 부른다 —
@@ -15,16 +15,26 @@ from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, delete, func, insert, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import SHARE_CLOSE, SHARE_ON
 from ..dependencies import Deps
 from ..news.models import NewsMember
 from ..nexon.client import KST
+from ..registration.models import UserCharacter
 from ..registration.realm import Realm
 from .models import ShareLink
-from .storage import StorageError
+from .storage import NoAnswer, Storage, StorageError
 
 if TYPE_CHECKING:  # 그림은 비교를 거쳐 이 파일을 부르는 `news.service` 를 부른다
     from .picture import Share
@@ -41,6 +51,8 @@ UPLOAD_WAIT = 60.0  # 올리기를 그만두는 시간(초)
 SETTLED = timedelta(minutes=10)
 EVERY = timedelta(minutes=10)
 FIRST = timedelta(minutes=1)  # 봇이 뜨고 첫 확인까지
+BATCH = 200  # 한 번에 지우는 링크. 나머지는 다음 차례에 이어서 지운다
+GIVE_UP = 3  # 이만큼 이어서 답이 없으면 저장소가 멈춘 것으로 보고 다음에 한다
 
 INFO, CARD, PREVIEW = "info.json", "card.png", "preview.png"
 INFO_VERSION = 1  # `info.json` 의 모양. 사이트가 보고 읽는다
@@ -51,6 +63,8 @@ BRAG = "brag"  # 아이템 자랑
 # 닫은 링크가 생겼을 때 할 일. 봇이 켜질 때 `clear` 를 넣는다
 on_closed: Callable[[], Awaitable[None]] | None = None
 _clearing: set[asyncio.Task[None]] = set()
+# `BATCH` 를 채웠을 때 마지막으로 본 (닫은 시각, 코드). 다음에는 그 뒤부터 본다. 처음부터면 None
+_after: tuple[datetime, str] | None = None
 
 
 # ── 닫기 ────────────────────────────────────────────────────────────────────
@@ -141,7 +155,7 @@ async def create(
         async with asyncio.timeout(UPLOAD_WAIT):
             await storage.put(_path(code, CARD), share.card, "image/png")
             await storage.put(_path(code, PREVIEW), share.preview, "image/png")
-            if await _agreed(sf, guild_id, user_id, share.friends, field):
+            if await _agreed(sf, share, guild_id, user_id, field):
                 info = _info(share, as_of, expires_at)
                 await storage.put(_path(code, INFO), info, "application/json")
                 made = await _finish(sf, code, expires_at)
@@ -177,16 +191,19 @@ def _info(share: Share, as_of: datetime, expires_at: datetime) -> bytes:
 
 async def _agreed(
     session_factory: SessionFactory,
+    share: Share,
     guild_id: int,
     user_id: int,
-    friends: Collection[int],
     field: str,
 ) -> bool:
-    """만든 사람과 이름이 보이는 친구가 모두 아직 참여 중이고, 친구는 이름을, 강화 운이면 강화 운도 켜 두었는지.
+    """만든 사람과 이름이 보이는 친구가 모두 아직 참여 중이고, 그림의 캐릭터를 빼지 않았고, 친구는 이름을,
+    강화 운이면 강화 운도 켜 두었는지.
 
-    지금 바꾸는 중인 사람(잠긴 행)은 그만두는 것으로 본다. 기다리지 않아 서로 막히지 않는다.
+    지금 바꾸는 중인 참여(잠긴 행)는 그만두는 것으로 본다. 캐릭터의 행은 매일 갱신도 잠그므로 끝나기를 기다렸다가
+    본다. 캐릭터부터 잠가야 키 삭제와 서로 막히지 않는다(참여를 쥔 채로는 아무것도 기다리지 않는다).
     """
-    people = {user_id, *friends}
+    drawn, people = {*share.characters}, {user_id, *share.friends}
+    character = (UserCharacter.discord_user_id, UserCharacter.ocid)
     asked = [
         NewsMember.guild_id == guild_id,
         NewsMember.discord_user_id.in_(people),
@@ -195,6 +212,13 @@ async def _agreed(
     if field == LUCK:
         asked.append(NewsMember.luck_shown)
     async with session_factory() as session:
+        kept = await session.execute(
+            select(*character)
+            .where(tuple_(*character).in_(drawn), UserCharacter.excluded.is_(False))
+            .with_for_update(read=True)
+        )
+        if {tuple(row) for row in kept} != drawn:
+            return False
         found = await session.scalars(
             select(NewsMember.discord_user_id)
             .where(*asked)
@@ -231,6 +255,8 @@ def clear_soon() -> None:
 async def _clear_quietly(work: Callable[[], Awaitable[None]]) -> None:
     try:
         await work()
+    except StorageError as exc:
+        log.warning("%s", exc)
     except Exception as exc:  # 오류의 원문에는 DB 의 주소가 있어 이름만 남긴다
         log.warning("공유 링크 정리를 미룸: %s", type(exc).__name__)
 
@@ -247,35 +273,68 @@ async def sweep(deps: Deps) -> None:
 
 
 async def clear(deps: Deps) -> None:
-    """닫힌 링크의 파일을 지운다. 없으면 열리지 않는 `info.json` 을 모든 링크에서 먼저 지운다.
+    """닫힌 링크의 파일을 지운다. 지우지 못한 것이 있으면 나머지를 마친 뒤 `StorageError` 를 낸다.
+
+    한 번에 `BATCH` 개까지 먼저 닫은 것부터 보고, 더 있으면 다음 번에 그 뒤부터 잇는다. 그래서 지워지지 않는 것이
+    앞에 있어도 뒤의 것까지 차례가 온다. 저장소를 부르는 동안에는 DB 의 연결을 쥐지 않는다.
 
     행은 닫은 지 `SETTLED` 가 지난 뒤에만 지운다. 그 전에는 만들던 곳이 파일을 더 올릴 수 있다.
     """
-    settled = ShareLink.closed_at <= func.now() - SETTLED
+    global _after
+    at = (ShareLink.closed_at, ShareLink.code)
+    closed = (
+        select(*at, (ShareLink.closed_at <= func.now() - SETTLED).label("settled"))
+        .where(ShareLink.closed_at.is_not(None))
+        .order_by(*at)
+        .limit(BATCH)
+    )
     async with deps.session_factory() as session:
-        rows = await session.execute(
-            select(ShareLink.code, settled)
-            .where(ShareLink.closed_at.is_not(None))
-            .order_by(ShareLink.closed_at)
-        )
-        links = rows.all()
+        links = []
+        if _after is not None:
+            later = closed.where(tuple_(*at) > tuple_(*_after))
+            links = (await session.execute(later)).all()
+        links = links or (await session.execute(closed)).all()
+    _after = (links[-1].closed_at, links[-1].code) if len(links) == BATCH else None
     if not links:
         return
     if deps.share_storage is None:
-        log.error("저장소의 변수가 없어 공유 링크 %d개를 지우지 못함", len(links))
-        return
-    gone = []
-    try:
-        for code, _ in links:
-            await deps.share_storage.delete(_path(code, INFO))
-        for code, old in links:
-            for file in (CARD, PREVIEW):
-                await deps.share_storage.delete(_path(code, file))
-            if old:
-                gone.append(code)
-    except StorageError as exc:
-        log.warning("공유 링크의 파일을 지우지 못해 다음에 다시 지움: %s", exc)
+        raise StorageError(
+            f"저장소의 변수가 없어 공유 링크 {len(links)}개를 지우지 못함"
+        )
+    cleared, why = await _delete_files(deps.share_storage, [row.code for row in links])
+    gone = [row.code for row in links if row.settled and row.code in cleared]
     if gone:
         async with deps.session_factory() as session:
             await session.execute(delete(ShareLink).where(ShareLink.code.in_(gone)))
             await session.commit()
+    if why:
+        raise StorageError(
+            f"공유 링크 {len(links) - len(cleared)}개의 파일을 지우지 못해 다음에 다시 지움: "
+            + ", ".join(sorted(why))
+        )
+
+
+async def _delete_files(
+    storage: Storage, codes: Collection[str]
+) -> tuple[Collection[str], set[str]]:
+    """(파일을 모두 지운 코드, 지우지 못한 까닭). 없으면 열리지 않는 `info.json` 을 모든 링크에서 먼저 지운다.
+
+    하나가 안 되면 그 링크만 그만두고 나머지는 계속한다. 답이 `GIVE_UP` 번 이어서 없으면 모두 다음으로 미룬다.
+    """
+    why: set[str] = set()
+    silent = 0
+    for file in (INFO, CARD, PREVIEW):
+        left = []
+        for code in codes:
+            try:
+                await storage.delete(_path(code, file))
+            except StorageError as exc:
+                why.add(str(exc))
+                silent = silent + 1 if isinstance(exc, NoAnswer) else 0
+                if silent == GIVE_UP:
+                    return (), why
+            else:
+                silent = 0
+                left.append(code)
+        codes = left
+    return codes, why

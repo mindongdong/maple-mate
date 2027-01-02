@@ -20,7 +20,9 @@ HIDDEN = (*vars(BUCKET).values(), "objects.example.com")  # 로그에 나오면 
 FILES = ("card.png", "info.json", "preview.png")
 
 
-def share(*friends: int, hidden: bool = False) -> Share:
+def share(
+    *friends: int, hidden: bool = False, characters: tuple[tuple[int, str], ...] = ()
+) -> Share:
     return Share(
         b"card",
         b"preview",
@@ -28,6 +30,7 @@ def share(*friends: int, hidden: bool = False) -> Share:
         description="친구 3명의 비교예요",
         alt="전투력. 1위 친구 4억대",
         friends=friends,
+        characters=characters,
         hidden=hidden,
     )
 
