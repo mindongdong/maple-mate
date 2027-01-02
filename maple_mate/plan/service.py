@@ -413,12 +413,18 @@ async def cancel(
 
 
 async def _next(session: AsyncSession, plan: Plan) -> Plan | None:
-    """`renew` 가 이 일정에서 만든 다음 주의 것. 사람마다 들어온 때를 그대로 옮겨 적어 그것으로 안다."""
+    """`renew` 가 이 일정에서 만든 다음 주의 것. 사람마다 들어온 때를 그대로 옮겨 적어 그것으로 안다.
+
+    잠그고 읽는다. 지우기 전에 올린 글이 적히면(`posted`) 그 카드를 취소로 고칠 사람이 없다.
+    """
     old, new = aliased(PlanMember), aliased(PlanMember)
     same = old.discord_user_id == new.discord_user_id, old.joined_at == new.joined_at
     made = select(new.plan_id).join(old, and_(*same)).where(old.plan_id == plan.id)
     return await session.scalar(
-        select(Plan).where(Plan.id > plan.id, Plan.id.in_(made)).limit(1)
+        select(Plan)
+        .where(Plan.id > plan.id, Plan.id.in_(made))
+        .limit(1)
+        .with_for_update()
     )
 
 
