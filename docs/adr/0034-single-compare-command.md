@@ -143,7 +143,7 @@ flowchart LR
 
 ### 설정
 
-13. **내 설정에는 캐릭터, 알림(DM), 참여, API 키가 있다.** 내 캐릭터끼리 레벨과 전투력을 보는 화면은 캐릭터 안에 둔다.
+13. **내 설정에는 캐릭터, 알림(DM), 참여, API 키, 공유 링크가 있다.** 내 캐릭터끼리 레벨과 전투력을 보는 화면은 캐릭터 안에 둔다.
     키가 없어도 열리고, 키가 필요한 칸은 시작하기로 이어진다. 강화 운, 강화 소식, 파괴 소식, 업적 소식은 참여의 메뉴 하나에서 각각 켜고 끈다(#404).
 14. **서버 설정은 서버 관리 권한이 있는 사람의 내 설정에만 보인다.** 서버 소식, 공지, 썬데이를 올릴 채널을 고른다. 환영 메시지에서는
     소식 채널만 고른다. 권한은 버튼을 보여 줄 때와 눌렀을 때 모두 확인한다.
@@ -221,6 +221,8 @@ flowchart LR
   | `mm:me:alert:chars` | 스케줄러에 보여 줄 캐릭터 메뉴. 값은 `ocid` 1개 이상이다. 비교와 소식은 바꾸지 않는다(#190) |
   | `mm:me:alert:resume` | DM이 막혀 멈춘 알림을 다시 켠다. 봇 DM에서도 같은 id다(#131) |
   | `mm:me:join:<luck\|enhance\|destroy\|achievement>:<on\|off>`, `mm:me:join:leave` | 강화 운, 강화 소식, 파괴 소식, 업적 소식, 참여 취소 |
+  | `mm:me:share`, `mm:me:share:<on\|off>` | 공유 링크 칸, 친구의 공유 링크에 나오기. 안내 전인 사람의 `계속 꺼 두기`도 `off`다(#370) |
+  | `mm:me:share:pick`, `mm:me:share:clear`, `mm:me:share:clear:yes` | 지울 링크 메뉴(값은 링크의 코드), 모두 지우기의 확인, 모두 지우기. 누른 사람이 만든 것만 지운다 |
   | `mm:me:key:delete`, `mm:me:key:delete:yes` | 삭제 확인, 삭제 |
   | `mm:server:home` | 서버 설정 |
   | `mm:server:news`, `mm:server:notice`, `mm:server:sunday` | 채널 메뉴. 비우면 그 종류를 끈다 |

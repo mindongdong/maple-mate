@@ -388,6 +388,33 @@ def test_what_closes_and_what_stays(db, run, event):
         assert "info.json" not in deleted[len(gone) :]
 
 
+def test_my_list_has_every_open_link_of_mine_and_nothing_else(db, run):
+    """다른 서버에서 만든 것도 지울 수 있다. 만드는 중이거나 기간이 지난 것은 없고, 남의 코드로는 지워지지 않는다 (#370)."""
+
+    async def go(world):
+        await world.execute(sa.insert(ShareLink), made(world))
+        for code, when in (("mine", 1), ("mine-luck", 3), ("mine-away", 2)):
+            await world.execute(
+                f"UPDATE share_link SET created_at = now() - interval '{when} days'"
+                f" WHERE code = '{code}'"
+            )
+        now = datetime.now(UTC)
+        soon = {"created_at": now, "expires_at": now + service.SETTLED}
+        past = {"created_at": now - timedelta(days=40), "expires_at": now}
+        for code, when in (("making", soon), ("over", past)):
+            row = {"code": code, "guild_id": GUILD, "discord_user_id": ME, **when}
+            await world.execute(sa.insert(ShareLink), [row])
+        listed = [link.code for link in await service.opened(world.sf, ME)]
+        none = await service.remove(world.sf, ME, ["seen", "other", "no-such"])
+        every = await service.remove(world.sf, ME)
+        return listed, none, every, await service.opened(world.sf, ME)
+
+    (listed, none, every, after), _ = run(db, go)
+    assert listed == ["mine", "mine-away", "mine-luck"]
+    assert (none, every, after) == (0, 5, [])
+    assert opened(db) == {code for code, (_, maker, *_) in LINKS.items() if maker != ME}
+
+
 def test_a_link_closes_after_thirty_days(db, run):
     async def go(world):
         old, new = await world.create(FRIEND), await world.create(FRIEND)

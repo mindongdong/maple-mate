@@ -60,6 +60,9 @@ INFO_VERSION = 1  # `info.json` 의 모양. 사이트가 보고 읽는다
 LUCK = "luck"  # `compare.fields.luck.KEY`. 부르면 순환 import 다
 BRAG = "brag"  # 아이템 자랑
 
+# 아직 끝나지 않은 링크. 만드는 중인 것도 든다
+_OPEN = (ShareLink.closed_at.is_(None), ShareLink.expires_at > func.now())
+
 # 닫은 링크가 생겼을 때 할 일. 봇이 켜질 때 `clear` 를 넣는다
 on_closed: Callable[[], Awaitable[None]] | None = None
 _clearing: set[asyncio.Task[None]] = set()
@@ -119,15 +122,36 @@ async def close(session: AsyncSession, *which: ColumnElement[bool]) -> int:
 
 
 async def remove(
-    session_factory: SessionFactory, user_id: int, codes: Collection[str]
+    session_factory: SessionFactory,
+    user_id: int,
+    codes: Collection[str] | None = None,
 ) -> int:
-    """만든 사람이 지운다. 지운 수. 남의 코드와 이미 닫힌 코드는 지나친다."""
+    """만든 사람이 지운다. 지운 수. 남의 코드와 이미 닫힌 코드는 지나친다. codes 가 없으면 내 것을 모두 지운다."""
+    which = [made_by(user_id)]
+    if codes is not None:
+        which.append(ShareLink.code.in_(codes))
     async with session_factory() as session:
-        closed = await close(session, made_by(user_id), ShareLink.code.in_(codes))
+        closed = await close(session, *which)
         await session.commit()
     if closed:
         clear_soon()
     return closed
+
+
+async def opened(session_factory: SessionFactory, user_id: int) -> list[ShareLink]:
+    """이 사람이 만든 열린 링크. 어느 서버에서 만들었든 새것부터. 아직 만드는 중인 것은 뺀다."""
+    async with session_factory() as session:
+        return list(
+            await session.scalars(
+                select(ShareLink)
+                .where(
+                    made_by(user_id),
+                    *_OPEN,
+                    ShareLink.expires_at > ShareLink.created_at + SETTLED,
+                )
+                .order_by(ShareLink.created_at.desc(), ShareLink.code)
+            )
+        )
 
 
 # ── 만들기 ──────────────────────────────────────────────────────────────────

@@ -347,6 +347,9 @@ COUNTED = {
     Item.NEWS_REACTION: "소식의 버튼을 누른 횟수",
     Item.ITEM_NEWS: "소식과 자랑 카드의 `내 것과 비교`를 누른 횟수",
     Item.BRAG: "올라간 자랑 카드 수",
+    Item.SHARE_COMPARE: "비교로 만든 공유 링크 수",
+    Item.SHARE_BRAG: "자랑으로 만든 공유 링크 수",
+    Item.SHARE_CLOSED: "만든 사람이 지운 공유 링크 수",
 }
 
 

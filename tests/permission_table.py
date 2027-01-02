@@ -179,6 +179,26 @@ BUTTONS = [
         (_JOIN,),
         before=("mm:me:join:achievement:on",),
     ),
+    # 공유 링크(#370). 목록은 내가 만든 것뿐이고 다른 서버의 이름은 나오지 않는다
+    Button("mm:me:share", ANYONE, SERVER),
+    Button(
+        "mm:me:share:pick",
+        ANYONE,
+        SERVER,
+        ("share_link",),
+        values=(f"made-{ME}",),
+        everywhere=True,
+    ),
+    Button("mm:me:share:clear", ANYONE, SERVER),
+    Button("mm:me:share:clear:yes", ANYONE, SERVER, ("share_link",), everywhere=True),
+    Button("mm:me:share:on", ANYONE, SERVER, (_JOIN,)),
+    Button(
+        "mm:me:share:off",
+        ANYONE,
+        SERVER,
+        (_JOIN, "share_link"),
+        before=("mm:me:share:on",),
+    ),
     Button("mm:me:key", ANYONE, BOTH),
     Button("mm:me:key:delete", ANYONE, BOTH),
     Button(
