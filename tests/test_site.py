@@ -207,6 +207,10 @@ def test_the_bot_links_to_real_pages():
         if Path(page).suffix:  # 쪽이 아니라 그림이다
             assert (SITE / "public" / page[1:]).is_file(), page
             continue
+        if (
+            page == "/s/"
+        ):  # 공유 링크(#368). 코드가 뒤에 붙고 글이 저장소에 있어 content 에 없다
+            continue
         assert page in PAGES, page
         assert not anchor or anchor in _ids(page), (page, anchor)
 

@@ -18,6 +18,7 @@ from ..news.models import (
     FIRST_PAIR_KEY,
     GRAPH_KEY,
     NEWS_OFF_KEY,
+    SHARE_TOLD_KEY,
     GuildWelcome,
     NewsCardDay,
     NewsMember,
@@ -135,7 +136,10 @@ async def forget(
                     delete(table).where(table.guild_id == guild_id)
                 )
                 deleted += result.rowcount
-            keys = (FIRST_PAIR_KEY, GRAPH_KEY, NEWS_OFF_KEY, COUNTED_KEY)
+            keys = (
+                *(FIRST_PAIR_KEY, GRAPH_KEY, NEWS_OFF_KEY, COUNTED_KEY),
+                SHARE_TOLD_KEY,
+            )
             marks = [f"{key}{guild_id}" for key in keys]
             result = await session.execute(
                 delete(NoticeState).where(NoticeState.category.in_(marks))

@@ -362,7 +362,9 @@ def test_coming_back_before_ten_does_not_bring_back_what_was_caught(
     town, monkeypatch, how
 ):
     """전에 이룬 것은 올리지 않는다고 동의 화면에 적혀 있다 (#348)."""
-    config = SimpleNamespace(card_motion=True, game_achievements=True)
+    config = SimpleNamespace(
+        card_motion=True, game_achievements=True, share_links="0", share_notice=False
+    )
     monkeypatch.setitem(globals(), "CONFIG", config)
     feats = [Feat(Realm.MAIN, f"o{user}", "game", id="꿈깨") for user in (ME, FRIEND)]
 

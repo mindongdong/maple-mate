@@ -212,7 +212,9 @@ class Server:
                 luck_backfill=True,
                 game_achievements=True,
                 card_motion=True,
+                share_links="0",
             ),
+            share_storage=None,
         )
         self.asked: list[int] = []  # 개인 키를 읽은 유저
         self.errors: list[dict] = []  # error_log 에 남은 줄

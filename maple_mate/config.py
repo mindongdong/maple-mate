@@ -39,6 +39,8 @@ _GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
 _RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
 # 결과 공유 링크(#367). 0 이면 새로 만들지 않고, close 면 열린 링크도 모두 닫는다. 지우는 일은 늘 돈다.
 _SHARE_LINKS_KEY = "SHARE_LINKS"
+# 기존 참여자에게 공유 링크를 알리는 글. 소유자가 글을 본 뒤 1 로 켠다. 공유 링크도 켜져 있어야 나간다(#369).
+_SHARE_NOTICE_KEY = "SHARE_NOTICE"
 SHARE_OFF, SHARE_ON, SHARE_CLOSE = "0", "1", "close"
 # 공유 링크의 그림을 두는 저장소(S3 호환). `ShareBucket` 의 순서다. 켜거나 모두 닫을 때는 다 있어야 하고,
 # 일부만 적은 것은 언제나 잘못이다.
@@ -99,6 +101,7 @@ class Config:
     card_motion: bool  # 카드를 움직이는지. 끄면 모두 멈춘 그림이다. 기본은 켬
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
     renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
+    share_notice: bool  # 기존 참여자에게 공유 링크를 한 번 알리는지. 기본은 끔
     share_links: str  # SHARE_OFF, SHARE_ON, SHARE_CLOSE. 기본은 SHARE_OFF
     share_bucket: ShareBucket | None  # 저장소의 변수가 없으면 None
 
@@ -156,6 +159,7 @@ class Config:
             (_CARD_MOTION_KEY, "1"),
             (_GAME_ACHIEVEMENTS_KEY, "1"),
             (_RENEWAL_NOTICE_KEY, "0"),
+            (_SHARE_NOTICE_KEY, "0"),
         ):
             raw = (env.get(key) or "").strip() or default
             if raw not in ("0", "1"):
@@ -191,6 +195,7 @@ class Config:
             card_motion=switches[_CARD_MOTION_KEY],
             game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
             renewal_notice=switches[_RENEWAL_NOTICE_KEY],
+            share_notice=switches[_SHARE_NOTICE_KEY],
             share_links=share_links,
             share_bucket=ShareBucket(*bucket.values())
             if all(bucket.values())

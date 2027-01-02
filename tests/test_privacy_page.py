@@ -27,6 +27,7 @@ from maple_mate.notification.scheduler import OPS_SUMMARY_HOUR, OPS_SUMMARY_MINU
 from maple_mate.plan import service as plans
 from maple_mate.registration.auto_sync import MAX_SAVED_CHARACTERS
 from maple_mate.registration.service import _OWNED, MAX_CHARACTERS_PER_USER
+from maple_mate.share.service import KEEP as SHARE_DAYS
 
 _DAILY = f"다음 날 {OPS_SUMMARY_HOUR:02}:{OPS_SUMMARY_MINUTE:02}까지"
 _ROOT = Path(__file__).parents[1]
@@ -137,7 +138,7 @@ TABLES = {
         SERVER, ("보낼 소식",), "id realm ocid kind detail created_at"
     ),
     # 이름이 `scheduler:`·`apart:<유저 ID>` 인 행은 알림 설정, 나머지는 서버 설정이다:
-    # `guild:`·`first-pair:`·`exp-graph:`·`news-off:<서버 ID>`.
+    # `guild:`·`first-pair:`·`exp-graph:`·`news-off:`·`share-told:<서버 ID>`.
     # 나머지는 마지막으로 올린 공지처럼 누구의 것도 아니다. 아래 `test_named_marks…` 가 접두사를 지킨다
     "notice_state": Stored(SERVER, (_SERVER,), "category last_identifier updated_at"),
 }
@@ -219,6 +220,7 @@ def test_named_marks_are_the_ones_on_the_page():
         "GRAPH_KEY",
         "COUNTED_KEY",
         "NEWS_OFF_KEY",
+        "SHARE_TOLD_KEY",
         "JOB_KEY",  # 잡의 이름이라 누구의 것도 아니다
     }
     for mark in ("오늘 스케줄러 알림을 보냈다는", "알림을 보내지 못했다는"):
@@ -229,6 +231,7 @@ def test_named_marks_are_the_ones_on_the_page():
         "첫 비교 카드",
         "소식 없이 쓰기로 했는지",
         "개편 안내를 올렸는지",
+        "공유 링크 안내를 올렸는지",
     ):
         assert mark in _rows(SERVER)[_SERVER]
 
@@ -295,11 +298,47 @@ def test_the_page_tells_about_plans():
 
 
 def test_the_page_tells_what_a_share_link_keeps():
-    """저장하는 것만 먼저 적는다(#367). 보관 기간과 지우는 방법은 #369 가 적는다."""
     assert "친구의 공유 링크에 나오기를 켰는지" in _rows(SERVER)["참여 여부"]
     row = _rows(SERVER)["공유 링크"]
     for told in ("코드", "만든 사람", "이름이 보이는 친구", "만료 시각", "부위"):
         assert told in row, told
+    for told in ("그림", "글"):  # 저장소에 있는 것
+        assert told in row, told
+
+
+def test_the_page_tells_who_sees_a_share_link():
+    """참여한 서버 밖으로 나가는 것은 공유 링크뿐이다 (#369)."""
+    facts = _PAGE.split("mm-facts")[1].split("</div>")[0]
+    assert "서버에만" not in _PAGE and "공유 링크" in facts
+    row = _rows("out")["공유 링크를 받은 사람"]
+    for told in ("캐릭터의 이름", "캐릭터의 모습", "비교한 값", "디스코드가 없어도"):
+        assert told in row, told
+    assert "별명은 나가지 않아요" in row
+    [hidden] = re.findall(r"^- .*가린 친구.*$", _section("out"), re.M)
+    for told in ("순위", "어림수", "꺼 둔", "알리기 전"):
+        assert told in hidden, told
+
+
+def test_the_page_tells_when_a_share_link_closes():
+    """닫히는 때는 `tests/db/test_share_links.py` 의 `EVENTS` 가 실제 DB 에서 본다."""
+    row = _rows("period")["공유 링크"]
+    assert f"{SHARE_DAYS.days}일 뒤" in row
+    for told in ("지우거나", "참여를 취소", "키를 삭제", "캐릭터를 빼", "강화 운"):
+        assert told in row, told
+    how = _rows("delete")
+    assert "`공유 링크`" in how["공유 링크 지우기"]
+    assert f"`{texts.ME_SHARE_SWITCH}`" in how["친구의 공유 링크에서 빠지기"]
+    [left] = re.findall(r"^- 이미 보낸 공유 링크.*$", _section("delete"), re.M)
+    assert "미리보기" in left and "저장한" in left
+    [gone] = re.findall(r"^- 내가 서버를 나가도.*$", _section("delete"), re.M)
+    assert "공유 링크" in gone
+    assert "공유 링크" in _section("site") and "저장소" in _section("site")
+
+
+def test_every_share_sentence_has_the_real_days():
+    said = (*texts.START_SHARE, texts.SHARE_TOLD, texts.ME_SHARE_GUIDE)
+    days = re.findall(r"(\d+)일", "\n".join((*said, texts.SHARE_MADE)))
+    assert len(days) == 4 and {*days} == {str(SHARE_DAYS.days)}
 
 
 def test_the_page_tells_how_many_rolls_go_out():
@@ -341,6 +380,9 @@ COUNTED = {
     Item.BRAG: "올라간 자랑 카드 수",
     Item.PLAN_NEW: "만든 일정 수",
     Item.PLAN_JOIN: "`같이 가기`로 들어간 횟수",
+    Item.SHARE_COMPARE: "비교로 만든 공유 링크 수",
+    Item.SHARE_BRAG: "자랑으로 만든 공유 링크 수",
+    Item.SHARE_CLOSED: "만든 사람이 지운 공유 링크 수",
 }
 
 
@@ -409,6 +451,8 @@ def test_buttons_on_the_page_are_real():
     real = {texts.ME_KEY_DELETE, texts.ME_DATA_DELETE, texts.ME_KEY_CHANGE}
     real |= {texts.ME_LEAVE, texts.ME_SHOW, texts.SCHEDULER_SETTINGS}
     real |= {texts.ME_JOIN_SWITCHES["luck"], texts.NEWS_CHEER}
+    real |= {texts.ME_SHARE, texts.ME_SHARE_PICK, texts.ME_SHARE_CLEAR}
+    real |= {texts.ME_SHARE_SWITCH, texts.ME_SHARE_KEEP_OFF}
     assert named == real
 
 

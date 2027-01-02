@@ -30,6 +30,7 @@ from maple_mate.registration.service import CharacterInfo, KeyRegisterResult
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.security.crypto import KeyCipher
+from maple_mate.share.service import KEEP
 
 from .compare_helpers import GUILD_ID, Click, custom_ids, files, labels
 
@@ -178,9 +179,9 @@ class Account:
             refresh = home.button("새로고침", home.REFRESH_ID)
             return home.Screen(discord.Embed(), [refresh], b"png")
 
-        async def join(session_factory, guild_id, user_id, *, achievements):
+        async def join(session_factory, guild_id, user_id, *, achievements, shared):
             self.joined.append((guild_id, user_id))
-            self.achievements = achievements
+            self.achievements, self.shared = achievements, shared
             server.join(user_id, 90_000_000)
 
         async def chosen_representative(session_factory, user_id):
@@ -324,6 +325,32 @@ async def test_who_did_not_read_about_achievements_joins_with_them_off(
     assert account.achievements is on
 
 
+async def test_who_read_about_share_links_joins_with_them_on(server, account):
+    """공유 링크가 적힌 동의 화면의 버튼만 `나옴` 으로 참여시킨다 (#369)."""
+    server.deps.config.share_links = "1"
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    [(name, text)] = _fields(consent).items()
+    assert name == "공유 링크"
+    for word in ("캐릭터 이름", "비교 값", "디스코드가 없어도", f"{KEEP.days}일"):
+        assert word in text, word
+    join = custom_ids(consent)["참여하기"]
+    await _press(server, join)
+    assert account.joined == [(GUILD_ID, ME)] and account.shared is True
+
+
+@pytest.mark.parametrize("switch", ["0", "close"])
+async def test_who_did_not_read_about_share_links_joins_hidden(server, account, switch):
+    """꺼진 동안에는 동의 화면에 공유 링크가 없다. 그 화면을 켠 뒤에 눌러도 읽은 것이 아니다."""
+    server.deps.config.share_links = switch
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    assert "공유" not in str(consent["embed"].to_dict())
+    server.deps.config.share_links = "1"
+    await _press(server, custom_ids(consent)["참여하기"])
+    assert account.joined == [(GUILD_ID, ME)] and account.shared is False
+
+
 async def test_consent_is_what_who_and_how_to_stop(server, account):
     """무엇이 누구에게 보이는지와 끄는 법만 남긴다. 나머지는 `공개되는 정보` 가 여는 처리방침에 있다."""
     server.has_key.add(ME)
@@ -433,7 +460,8 @@ async def test_the_dialog_opens_before_any_lookup(server, account):
 
 async def test_nothing_happens_outside_a_server_with_the_bot(server, account):
     server.has_key.add(ME)
-    for custom_id in (start.JOIN_ID, start.LATER_ID):  # 봇 DM 에는 참여할 서버가 없다
+    # 봇 DM 에는 참여할 서버가 없다
+    for custom_id in (start.JOIN_ID, start.JOIN_SHARED_ID, start.LATER_ID):
         assert (await _in_dm(server, custom_id)).log == []
     for custom_id in start._STEPS:  # 그룹 DM 은 다른 사람이 함께 본다
         grouped = await _in_dm(server, custom_id, group=True)
@@ -853,7 +881,7 @@ async def test_no_character_notice_fetches_again(server, account):
     from maple_mate.compare import commands as compare
 
     server.has_key.add(ME)
-    await start.join(None, GUILD_ID, ME, achievements=True)
+    await start.join(None, GUILD_ID, ME, achievements=True, shared=False)
     server.targets[Realm.MAIN].clear()
 
     async def standing(*_):

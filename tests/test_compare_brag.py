@@ -131,7 +131,7 @@ async def test_the_detail_ends_with_it_and_says_what_will_be_seen(town):
     click = await _press(town, 2, _info(1, 2, 3))
     assert labels(click.result) == ["다음 친구", "내 모자 자랑하기"]
     button = _button(click)
-    assert (button.custom_id, button.row) == (BRAG, 1)
+    assert (button.custom_id, button.row) == (BRAG, 0)
     assert button.style is discord.ButtonStyle.primary
     assert _said(click) == texts.BRAG_BEFORE
     for word in ("이 채널의 모두", "별명", "캐릭터", "장비"):

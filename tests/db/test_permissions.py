@@ -26,6 +26,8 @@ from maple_mate.news import service as news
 from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me, notices
+from maple_mate.share import commands as share
+from maple_mate.share.service import KEEP
 
 from ..card_helpers import texts as drawn_texts
 from ..compare_helpers import FakeNexon
@@ -50,6 +52,7 @@ from ..permission_table import (
     Who,
     find,
 )
+from ..share_helpers import FakeBucket
 from .conftest import _database
 from .helpers import bot, insert, on_db
 from .test_accounts import CIPHER, add_characters, add_profile, join, seed_everything
@@ -85,6 +88,17 @@ def _seed(url: str) -> None:
         [
             {"guild_id": GUILD, "channel_id": CHANNEL, **on},
             {"guild_id": OTHER_GUILD, "channel_id": OTHER_CHANNEL, **on},
+        ],
+    )
+    # 공유 링크. 을이 만든 것과, 갑이 만들고 을이 나오는 것
+    link = {"field": "power", "realm": "본서버", "guild_id": GUILD}
+    link["expires_at"] = datetime.now(timezone.utc) + KEEP
+    insert(
+        url,
+        "share_link",
+        [
+            {**link, "code": f"made-{maker}", "discord_user_id": maker, "friend_ids": f}
+            for maker, f in ((ME, []), (FRIEND, [ME]))
         ],
     )
     # 소식이 견주는 앞의 값은 다른 서버에도 있다
@@ -140,7 +154,7 @@ def world(seeded, monkeypatch):
             )
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, limits._busy, solo._invited, me._looks
-    kept += (notices._told,)
+    kept += (notices._told, share._count, share._recent)
     for memory in (*kept, brag._posted, scheduler._loaded, scheduler._today):
         memory.clear()
     Press.drawn = drawn_texts(monkeypatch)
@@ -413,8 +427,12 @@ def _act(url: str, press: Press, command=None) -> Press:
                 cipher=CIPHER,
                 combat_power_cache={},
                 config=SimpleNamespace(
-                    card_motion=True, game_achievements=True, luck_backfill=False
+                    card_motion=True,
+                    game_achievements=True,
+                    luck_backfill=False,
+                    share_links="1",
                 ),
+                share_storage=FakeBucket().storage,
             )
             press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다
             press.client = SimpleNamespace(
@@ -473,6 +491,8 @@ def _only_mine(press: Press, button: Button) -> None:
                 # 닫으면 코드와 시각만 남는다(#367). 닫기 전의 행은 아래에서 본다
                 assert _owners(row) == set() and row["guild_id"] is None, row
                 continue
+            elif table == "share_link":  # 내가 만들었거나 내 이름이 나온 것
+                assert press.user.id in _owners(row) | {*row["friend_ids"]}, row
             elif button.who is Who.HOST:  # 그 일정과 거기 들어온 사람들
                 assert row.get("plan_id", row.get("id")) == MY_PLAN, (table, row)
             elif table == "plan" and row["creator_id"] is None:

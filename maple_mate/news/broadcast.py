@@ -1072,11 +1072,12 @@ async def _settle(
 
 async def run_news_job(bot: discord.Client, deps: Deps) -> None:
     """볼 사람을 모아 캐릭터마다 한 번 조회하고, 서버마다 판정해 보낸다 (#130)."""
-    from ..onboarding import renewal_notice  # 순환 import 회피
+    from ..onboarding import renewal_notice, share_notice  # 순환 import 회피
 
     if renewal_notice.settled():  # 지운 것은 되돌려도 돌아오지 않는다 (#355)
         await _remove_boards(bot, deps)
     await renewal_notice.run(bot, deps)
+    await share_notice.run(bot, deps)
     now = datetime.now(KST)
     plans = await collect(bot, deps)
     targets = [t for plan in plans for realm in plan.realms for t in realm.targets]

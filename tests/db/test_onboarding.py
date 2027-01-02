@@ -81,7 +81,11 @@ class Click:
             nexon=nexon,
             cipher=CIPHER,
             config=SimpleNamespace(
-                card_motion=True, game_achievements=True, luck_backfill=False
+                card_motion=True,
+                game_achievements=True,
+                share_links="0",
+                share_notice=False,
+                luck_backfill=False,
             ),
         )
         friend = SimpleNamespace(mutual_guilds=["서버"])

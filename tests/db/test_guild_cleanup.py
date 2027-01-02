@@ -35,7 +35,7 @@ CLOSED = "share_link"
 # 서버 ID 가 없어 일정을 따라 지워진다. 여기에서는 일정의 번호가 서버 ID 다 (#413)
 PEOPLE = "plan_member"
 # `notice_state` 의 이름에 서버가 든 행
-MARKS = ("first-pair", "exp-graph", "news-off", "counted")
+MARKS = ("first-pair", "exp-graph", "news-off", "counted", "share-told")
 
 
 def seed(url: str) -> None:
