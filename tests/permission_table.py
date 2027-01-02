@@ -278,6 +278,9 @@ BUTTONS = [
     Button("mm:sch:refresh", ANYONE, DM),
     Button("mm:sch:char", ANYONE, DM, values=(f"b{ME}",)),
     Button("mm:sch:char:", ANYONE, DM, sample=f"b{ME}"),
+    Button("mm:sch:last:", ANYONE, DM, sample=f"b{ME}"),
+    Button("mm:sch:this:", ANYONE, DM, sample=f"b{ME}"),
+    Button("mm:sch:back:", ANYONE, DM, sample=f"b{ME}"),
     Button("mm:sch:alert", ANYONE, DM, (_SCHEDULER,), before=("mm:me:alert:sch:off",)),
     # 비교. 유저 ID 는 36진수다 — `2t`, `2u` 가 `FRIEND`, `ME`
     Button("mm:compare:", MEMBER, SERVER, sample="power:main", members=True),

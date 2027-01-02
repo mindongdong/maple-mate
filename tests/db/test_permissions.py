@@ -607,6 +607,9 @@ def test_when_nexon_is_down_the_answer_stays_private(world, monkeypatch, button)
         ("mm:me:alert:chars", (f"a{ME}", f"b{FRIEND}"), DM),
         ("mm:sch:char", (f"b{FRIEND}",), DM),
         (f"mm:sch:char:b{FRIEND}", (), DM),
+        (f"mm:sch:last:b{FRIEND}", (), DM),
+        (f"mm:sch:this:b{FRIEND}", (), DM),
+        (f"mm:sch:back:b{FRIEND}", (), DM),
     ],
 )
 def test_a_character_of_someone_else_is_not_mine(world, custom_id, values, place):

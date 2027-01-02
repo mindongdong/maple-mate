@@ -64,6 +64,7 @@ class Press:
             is_done=lambda: bool(self.log),
             send_message=self._first("send"),
             defer=self._first("defer"),
+            edit_message=self._first("loading"),
         )
         self.edit_original_response = self._record("edit")
 

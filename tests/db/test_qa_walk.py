@@ -383,6 +383,8 @@ async def settings_and_dm(w: Walk) -> None:
     assert home.cards
     for step in ("mm:sch:refresh", f"mm:sch:char:a{user}", "mm:me:home"):
         await w.press(step, user, place=DM)
+    last = await w.press(f"mm:sch:last:a{user}", user, place=DM)
+    assert last.cards and "돌아가기" in last.labels
     stranger = await w.command("스케줄러", STRANGER, place=DM)
     assert not stranger.cards and stranger.labels
 

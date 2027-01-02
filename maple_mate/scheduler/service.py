@@ -126,6 +126,9 @@ class Homework:
     boss: list[BossItem]
     weekly_boss_clear_count: int
     weekly_boss_clear_limit: int
+    # 그 캐릭터로 접속해 값이 온 날인지, 주인지(#191). 아니면 안 한 것이 아니라 기록이 없는 것이다
+    daily_seen: bool = True
+    weekly_seen: bool = True
 
     @property
     def is_empty(self) -> bool:
@@ -192,8 +195,26 @@ def _parse_bosses(raw_list: object) -> list[BossItem]:
     return [boss for _, boss in items]
 
 
+def _seen(data: dict) -> tuple[bool, bool]:
+    """(그날의 기록, 그 주의 기록)이 있는지. 등록하지 않은 항목까지 본다. 순수.
+
+    넥슨은 접속하지 않은 날짜에도 200 으로 답하고, 계정이 함께 쓰는 항목만 준다(2027-01-02 실측). 캐릭터마다 있는
+    것은 일일의 퀘스트와 일간 보스, 주간의 보스와 처치 한도다. 이름으로 가르지 않는다(ADR-0013).
+    """
+    daily = [raw for raw in data.get("daily_contents") or [] if isinstance(raw, dict)]
+    bosses = [raw for raw in data.get("boss_contents") or [] if isinstance(raw, dict)]
+    cycles = {raw.get("cycle") for raw in bosses}
+    quests = any(raw.get("type") == CAT_QUEST for raw in daily)
+    return (
+        bool(daily) and (quests or CYCLE_DAILY in cycles),
+        CYCLE_WEEKLY in cycles
+        or _to_int(data.get("weekly_boss_clear_limit_count")) > 0,
+    )
+
+
 def parse_homework(data: dict) -> Homework:
     """넥슨 scheduler/character-state 응답 → Homework(등록 항목만). 순수 — 단위테스트 대상."""
+    daily_seen, weekly_seen = _seen(data)
     return Homework(
         character_name=str(data.get("character_name", "")),
         world_name=str(data.get("world_name") or ""),
@@ -203,6 +224,8 @@ def parse_homework(data: dict) -> Homework:
         boss=_parse_bosses(data.get("boss_contents")),
         weekly_boss_clear_count=_to_int(data.get("weekly_boss_clear_count")),
         weekly_boss_clear_limit=_to_int(data.get("weekly_boss_clear_limit_count")),
+        daily_seen=daily_seen,
+        weekly_seen=weekly_seen,
     )
 
 

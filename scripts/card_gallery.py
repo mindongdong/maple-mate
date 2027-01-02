@@ -73,6 +73,7 @@ from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
 from maple_mate.bot.scheduler_done_card import render_scheduler_done
 from maple_mate.bot.scheduler_home_card import HomePlan, render_scheduler_home
+from maple_mate.bot.scheduler_week_card import Line, render_scheduler_week
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
@@ -1071,6 +1072,55 @@ def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
     return _detail(row, "Lv.300 · 챌린저스4", today, later, **kwargs)
 
 
+def _last_week(
+    blocks: Sequence[Line],
+    days: Sequence[Line],
+    *,
+    who=("돌의정령", "Lv.288 · 스카니아"),
+    look: str | None = "warrior_A00_E02",
+) -> bytes:
+    picture = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
+    span = texts.SCHEDULER_LAST_WEEK, "12월 24일 목 ~ 12월 30일 수"
+    missed = texts.SCHEDULER_MISSED
+    return render_scheduler_week(*who, *span, missed, blocks, days, picture)
+
+
+def _this_week() -> bytes:
+    """말일이 든 주. 지난 말일에 못 한 것만 놓친 것이라고 적는다."""
+    return render_scheduler_week(
+        "돌의정령",
+        "Lv.288 · 스카니아",
+        texts.SCHEDULER_THIS_WEEK,
+        "12월 31일 목 ~ 어제",
+        texts.SCHEDULER_LEFT_TODO,
+        [
+            Line("주간 보스", 11, 12, ("하드 세렌",)),
+            Line("주간", 4, 6, ("몬스터파크", "지하 수로")),
+            Line("12월 월간", 0, 1, ("놓친 것 하드 검은 마법사",)),
+        ],
+        [Line("1/1 금", 17, 17), Line("12/31 목", 16, 17, ("스타포스 필드",))],
+        (_CHARACTERS / "warrior_A00_E02.png").read_bytes(),
+    )
+
+
+_WEEK_DAYS = [f"12/{30 - i} {'수화월일토금목'[i]}" for i in range(7)]
+_AWAY = texts.SCHEDULER_NO_RECORD
+_FIVE_MISSED = ("유령선 EX", "경험치 획득", "스타포스 필드", "몬스터파크", "세르니움")
+
+
+def _hardest_week() -> bytes:
+    """긴 이름과 가장 긴 레벨, 두 자리 수, 하나도 안 들어가는 이름, 못 받은 날, 그림 없음."""
+    boss = "익스트림 최초의 대적자와 함께 오는 아주 긴 이름의 보스"
+    days = [Line(day, 0, 40, (f"{LONG} 퀘스트",) * 40) for day in _WEEK_DAYS]
+    days[3] = Line(_WEEK_DAYS[3], said=texts.SCHEDULER_NOT_FETCHED)
+    blocks = [
+        Line("주간 보스", 12, 14, (boss, boss)),
+        Line("주간", 0, 23, ("무릉",) * 23),
+    ]
+    who = LONG * 2, "Lv.300 · 챌린저스4"
+    return _last_week(blocks, days, who=who, look=None)
+
+
 _TODAY = date(2026, 12, 28)
 # 순위 순서대로 (30일 동안 오른 레벨, 오른 때)
 _GROWTH = [
@@ -1667,6 +1717,28 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "스케줄러 상세, 긴 이름과 그림 없음": lambda: _hardest_detail(
         7, "최초의 대적자와 함께 오는 아주 긴 이름의 보스", look=None
     ),
+    "스케줄러 지난 기록, 지난주": lambda: _last_week(
+        [
+            Line("주간 보스", 10, 12, ("하드 스우", "카오스 벨룸")),
+            Line("주간", 5, 6, ("지하 수로",)),
+        ],
+        [
+            Line(_WEEK_DAYS[0], 15, 17, ("유령선 EX", "스타포스 필드")),
+            Line(_WEEK_DAYS[1], 17, 17),
+            Line(_WEEK_DAYS[2], said=_AWAY),
+            Line(_WEEK_DAYS[3], 17, 17),
+            Line(_WEEK_DAYS[4], 12, 17, _FIVE_MISSED),
+            Line(_WEEK_DAYS[5], 17, 17),
+            Line(_WEEK_DAYS[6], 16, 17, ("스타포스 필드",)),
+        ],
+    ),
+    "스케줄러 지난 기록, 이번 주": _this_week,
+    "스케줄러 지난 기록, 접속하지 않은 주": lambda: _last_week(
+        [Line("주간 보스", said=_AWAY), Line("주간", said=_AWAY)],
+        [Line(day, said=_AWAY) for day in _WEEK_DAYS],
+    ),
+    "스케줄러 지난 기록, 일일 숨김": lambda: _last_week([Line("주간", 6, 6)], []),
+    "스케줄러 지난 기록, 긴 이름과 그림 없음": _hardest_week,
     "스케줄러 홈, 일정": lambda: _home(*_THREE_LEFT[:2], plans=_PLANS),
     "스케줄러 홈, 일정 하나와 다 끝낸 캐릭터": lambda: _home(
         *_THREE_LEFT, plans=_PLANS[:1]

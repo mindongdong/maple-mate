@@ -16,7 +16,7 @@ from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.embeds import Mate
 from maple_mate.nexon.client import KST
 from maple_mate.onboarding import start
-from maple_mate.scheduler import fetch, home
+from maple_mate.scheduler import fetch, home, week
 from maple_mate.scheduler.category_filter import BUCKET_GUILD
 from maple_mate.scheduler.service import Subscription
 
@@ -59,7 +59,7 @@ def clock(monkeypatch):
         move.at = datetime(2026, 12, day, hour, minute, tzinfo=KST)
 
     move(21, 4)
-    for module in (fetch, home):
+    for module in (fetch, home, week):
         monkeypatch.setattr(module, "datetime", Clock)
     return move
 
@@ -149,6 +149,21 @@ async def _broken(mine, press, clock):
     return _changed(await press())
 
 
+async def _wednesday_failed(mine, press, clock):
+    clock(21, 4, day=31)
+    mine.nexon.past["2026-12-30"] = error(_DOWN)
+    screen = (await press("mm:sch:last:bean")).last("edit")
+    assert "받지 못함" in _words(mine)
+    return screen
+
+
+async def _eleventh_character(mine, press, clock):
+    mine.characters = [(f"o{i}", f"이름{i}") for i in range(11)]
+    for i in range(10):
+        await press(f"mm:sch:last:o{i}", at=i)
+    return (await press("mm:sch:last:o10", at=10)).last("edit")
+
+
 # 상황 → (만드는 함수, 버튼의 id 들)
 _SITUATIONS = {
     "키 미등록": (_no_key, ["mm:start:key", None]),
@@ -169,6 +184,14 @@ _SITUATIONS = {
     "일부 캐릭터를 불러오지 못함": (
         _some_failed,
         ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
+    ),
+    "지난 기록의 일부 날을 불러오지 못함": (
+        _wednesday_failed,
+        ["mm:sch:back:bean", "mm:sch:home"],
+    ),
+    "하루에 지난 기록을 볼 수 있는 캐릭터를 다 봄": (
+        _eleventh_character,
+        ["mm:sch:back:o10", "mm:sch:home"],
     ),
     "`DM에서 스케줄러 열기` 실패": (_dm_blocked, ["mm:sch:open"]),
     "DM 차단으로 알림을 못 보냄": (

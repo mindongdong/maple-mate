@@ -210,7 +210,8 @@ async def test_picking_changes_the_message_and_back(full, press):
     assert [value for _, value in menu] == ["bean", "star", "snail"]
     assert _picked(screen) == ["핑크빈 · 3개 남음"]
     again = ("새로고침", "mm:sch:char:bean")
-    assert buttons == [("전체 보기", "mm:sch:home"), again, PLAN]
+    week = ("지난주", "mm:sch:last:bean")
+    assert buttons == [("전체 보기", "mm:sch:home"), again, week, PLAN]
     assert screen["content"] == "-# 2026-12-28 21:00 기준 · NEXON Open API"
     assert screen["embed"] is None
 
