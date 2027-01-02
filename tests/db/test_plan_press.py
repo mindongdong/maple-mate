@@ -219,6 +219,18 @@ def test_where_it_cannot_go_up(run, user_db):
     assert fetch(user_db, "SELECT count(*) FROM plan") == [(0,)]
 
 
+def test_my_plan_opens_where_mate_cannot_write(run):
+    """메이트가 글을 못 쓰게 된 채널에서도 내 일정은 고치거나 지울 수 있다."""
+
+    async def go(world):
+        await world.press(ME, f"mm:plan:make:{_code()}")
+        quiet = discord.Permissions(view_channel=True)
+        return await world.command(ME, mate=quiet)
+
+    seen = run(go)
+    assert "pick" in seen.items and texts.PLAN_CLOSED in seen.said
+
+
 def test_the_limits_are_told(run):
     async def go(world):
         days = [datetime.now(KST).date() + timedelta(days=n) for n in range(1, 5)]
