@@ -31,7 +31,7 @@ def test_every_exception_has_a_row():
         for row in _rows(product, title)
     ]
     rows = _rows(CHECKLIST, "예외")
-    assert len(expected) == 32
+    assert len(expected) == 33
     assert [row[0] for row in rows] == expected
     walked = {row[0].strip("*") for title in WALK for row in _rows(CHECKLIST, title)}
     for situation, by_hand, automatic in rows:

@@ -69,7 +69,11 @@ class Past:
 
 
 class TooMany(Exception):
-    """지난 기록의 하루 몫을 다 썼다."""
+    """지난 기록의 하루 몫을 다 썼다. characters = 캐릭터의 몫인지. 아니면 부르는 수의 몫이다."""
+
+    def __init__(self, *, characters: bool) -> None:
+        super().__init__()
+        self.characters = characters
 
 
 _loaded: dict[int, Loaded] = {}  # 유저마다 마지막으로 받은 것
@@ -124,10 +128,15 @@ def to_ask(user_id: int, ocid: str, days: Sequence[date]) -> list[date]:
         if (ocid, day) not in kept:
             return False
         _, at = kept[ocid, day]
-        settled = at.hour >= SETTLED_HOUR or day < at.date() - timedelta(days=1)
-        return at.date() == now.date() and (settled or now - at < UNSETTLED_FOR)
+        fresh = _settled(day, at) or now - at < UNSETTLED_FOR
+        return at.date() == now.date() and fresh
 
     return [day for day in days if not usable(day)]
+
+
+def _settled(day: date, at: datetime) -> bool:
+    """at 에 물은 day 의 값이 더 바뀌지 않는지."""
+    return at.hour >= SETTLED_HOUR or day < at.date() - timedelta(days=1)
 
 
 async def load_past(
@@ -149,11 +158,11 @@ async def load_past(
             _count(user_id, ocid, len(need), now.date())
             wanted = [(ocid, name, day) for day in need]
             answers = await _homeworks(deps, user_id, key, wanted)
-            # 조회 대상이 아니라는 날은 기록이 없는 날이다
+            # 조회 대상이 아니라는 날은 기록이 없는 날이다. 어제가 막 끝났으면 값이 아직 없는 것일 수 있다
             fresh = {
                 day: answer or service.parse_homework({})
                 for day, answer in zip(need, answers, strict=True)
-                if not isinstance(answer, Exception)
+                if not isinstance(answer, Exception) and (answer or _settled(day, now))
             }
             if lost := len(need) - len(fresh):
                 log.warning("지난 기록 조회 실패 (ocid=%s): %d일", ocid, lost)
@@ -171,15 +180,20 @@ def _count(user_id: int, ocid: str, calls: int, today: date) -> None:
         asked = Counter()
     full = ocid not in asked and len(asked) >= CHARACTERS_A_DAY
     if full or asked.total() + calls > CALLS_A_DAY:
-        raise TooMany
+        raise TooMany(characters=full)
     asked[ocid] += calls
     _asked[user_id] = today, asked
 
 
-def forget(user_id: int) -> None:
-    """키를 지우거나 바꿨을 때, 캐릭터를 빼거나 넣었을 때. 지금 받고 있는 값도 남지 않는다."""
-    for kept in (_loaded, _today, _past, _asked, _locks):
+def forget(user_id: int, *, same_key: bool = False) -> None:
+    """키를 지우거나 바꿨을 때, 캐릭터를 빼거나 넣었을 때. 지금 받고 있는 값도 남지 않는다.
+
+    same_key = 캐릭터만 바꿨는지. 같은 키로 계속 부르니 지난 기록의 하루 몫은 그대로 센다.
+    """
+    for kept in (_loaded, _today, _past, _locks):
         kept.pop(user_id, None)
+    if not same_key:
+        _asked.pop(user_id, None)
 
 
 def forget_old() -> None:

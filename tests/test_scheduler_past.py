@@ -85,9 +85,10 @@ async def test_pressing_twice_asks_once(past, nexon):
     assert len(_asked(nexon)) == 7
 
 
-async def test_a_failed_day_is_left_out_and_asked_again(past, nexon):
+async def test_a_failed_day_is_left_out_and_asked_again(past, nexon, caplog):
     nexon.past["2026-12-28"] = error("OPENAPI00011")
     got = await past()
+    assert "지난 기록 조회 실패 (ocid=a): 1일" in caplog.text
     assert date(2026, 12, 28) not in got and len(got) == 6
     del nexon.past["2026-12-28"]
     assert len(await past()) == 7
@@ -102,6 +103,21 @@ async def test_a_day_nexon_does_not_cover_has_no_record(past, nexon, code):
     assert not got[date(2026, 12, 24)].daily_seen
     await past()
     assert len(_asked(nexon)) == 7
+
+
+@pytest.mark.parametrize("code", ["OPENAPI00003", "OPENAPI00004"])
+async def test_yesterday_may_not_be_ready_before_dawn(past, nexon, clock, code):
+    """자정이 막 지났으면 어제의 값이 아직 없다는 답이다. 기록 없음이 아니라 못 받은 날이고 다시 묻는다."""
+    nexon.past = {"2026-12-30": error(code), "2026-12-24": error(code)}
+    clock.at = datetime(2026, 12, 31, 5, 59, tzinfo=KST)
+    got = await past()
+    assert WEDNESDAY not in got and date(2026, 12, 24) in got
+    await past()
+    assert _asked(nexon)[7:] == ["a 2026-12-30"]
+    clock.at = clock.at.replace(hour=6, minute=0)
+    assert not (await past())[WEDNESDAY].weekly_seen
+    await past()
+    assert len(_asked(nexon)) == 9
 
 
 async def test_a_dead_key_stops_it(past, nexon, monkeypatch):
@@ -123,9 +139,9 @@ async def test_ten_characters_a_day(past, load, nexon, clock):
     load.saved = "암호문", [(f"o{i}", f"이름{i}") for i in range(12)]
     for i in range(10):
         await past(f"o{i}")
-    with pytest.raises(fetch.TooMany):
+    with pytest.raises(fetch.TooMany) as full:
         await past("o10")
-    assert len(_asked(nexon)) == 70
+    assert full.value.characters and len(_asked(nexon)) == 70
     await past("o3")  # 오늘 본 캐릭터는 이번 주도 본다
     await past("o3", this=True)
     assert len(_asked(nexon)) == 72
@@ -138,10 +154,34 @@ async def test_failures_do_not_eat_the_keys_calls(past, nexon):
     """넥슨이 답하지 않는 날 계속 눌러도 하루 1,000번인 키에서 150번까지다."""
     for day in week.days(SATURDAY.date(), this=False):
         nexon.past[day.isoformat()] = error("OPENAPI00011")
-    with pytest.raises(fetch.TooMany):
+    with pytest.raises(fetch.TooMany) as full:
         for _ in range(100):
             assert await past() == {}
+    assert not full.value.characters  # 캐릭터 열을 다 본 것이 아니다
     assert 140 <= len(_asked(nexon)) <= 150
+
+
+async def test_the_last_calls_of_the_day_can_be_used(past, nexon, monkeypatch):
+    monkeypatch.setattr(fetch, "CALLS_A_DAY", 7)
+    assert len(await past()) == 7
+    with pytest.raises(fetch.TooMany):
+        await past(this=True)
+    assert len(_asked(nexon)) == 7
+
+
+async def test_changing_characters_does_not_give_the_share_back(past, load, nexon):
+    """캐릭터를 뺐다 넣으면 값은 다시 받지만 하루 몫은 그대로다. 키를 바꾸면 새로 센다."""
+    load.saved = "암호문", [(f"o{i}", f"이름{i}") for i in range(12)]
+    for i in range(10):
+        await past(f"o{i}")
+    fetch.forget(ME, same_key=True)
+    assert ME not in fetch._past
+    with pytest.raises(fetch.TooMany):
+        await past("o10")
+    await past("o3")
+    assert len(_asked(nexon)) == 77
+    fetch.forget(ME)
+    await past("o10")
 
 
 # ── 14일 전 ─────────────────────────────────────────────────────────────────

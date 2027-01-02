@@ -91,8 +91,12 @@ def week_alt(
     def said(line: Line, missed: str) -> str:
         if line.said:
             return f"{line.label} {line.said}"
-        names = f", {missed} {_names(line.missed, _ALT_NAMES)}" if line.missed else ""
-        return f"{line.label} {line.done}/{line.total}{names}"
+        names = _names(line.missed, _ALT_NAMES)
+        if names and not names.startswith(texts.SCHEDULER_MISSED):
+            names = f"{missed} {names}"  # 지난 말일의 줄은 이름 앞에 이미 적혀 있다
+        return ", ".join(
+            filter(None, [f"{line.label} {line.done}/{line.total}", names])
+        )
 
     parts = [f"{name} {title}", span, *(said(line, heading) for line in blocks)]
     if days:

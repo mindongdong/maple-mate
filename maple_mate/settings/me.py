@@ -407,7 +407,7 @@ async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     chosen = interaction.data.get("values") or []
     await _loading(interaction)
     await service.show_characters(deps.session_factory, me, offered, chosen)
-    fetch.forget(me)
+    fetch.forget(me, same_key=True)
     await _show_characters(deps, interaction)
 
 
@@ -587,7 +587,7 @@ async def _pick_in_scheduler(deps: Deps, interaction: discord.Interaction) -> No
     offered = _offered(interaction, SCHEDULER_SHOW_ID)
     chosen = interaction.data.get("values") or []
     await service.show_in_scheduler(deps.session_factory, me, offered, chosen)
-    fetch.forget(me)
+    fetch.forget(me, same_key=True)
     await _open_alerts(deps, interaction)
 
 

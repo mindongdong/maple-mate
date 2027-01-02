@@ -164,6 +164,13 @@ async def _eleventh_character(mine, press, clock):
     return (await press("mm:sch:last:o10", at=10)).last("edit")
 
 
+async def _asked_too_many_days(mine, press, clock):
+    mine.nexon.answers["bean"] = error(_DOWN)
+    for i in range(21):
+        await press("mm:sch:last:bean", at=i * 10)
+    return (await press("mm:sch:last:bean", at=210)).last("edit")
+
+
 # 상황 → (만드는 함수, 버튼의 id 들)
 _SITUATIONS = {
     "키 미등록": (_no_key, ["mm:start:key", None]),
@@ -192,6 +199,10 @@ _SITUATIONS = {
     "하루에 지난 기록을 볼 수 있는 캐릭터를 다 봄": (
         _eleventh_character,
         ["mm:sch:back:o10", "mm:sch:home"],
+    ),
+    "못 받은 날을 거듭 물어 하루에 부를 수(150회)를 다 씀": (
+        _asked_too_many_days,
+        ["mm:sch:back:bean", "mm:sch:home"],
     ),
     "`DM에서 스케줄러 열기` 실패": (_dm_blocked, ["mm:sch:open"]),
     "DM 차단으로 알림을 못 보냄": (

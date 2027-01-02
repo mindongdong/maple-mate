@@ -172,6 +172,50 @@ def test_hidden_buckets_stay_hidden(hidden, labels, data):
     assert [line[0] for line in _weekly(data, *hidden)] == labels
 
 
+def _ended(*counts: int | str) -> tuple[str | None, str, list[int]]:
+    """목요일부터 그날까지 잡은 수 → (끝 값의 처치 수, 카드 밑의 글, 믿는 날들).
+
+    `-` 는 그 주에 접속한 기록이 없는 값이고 `x` 는 못 받은 날이다.
+    """
+    values = {}
+    for day, count in zip(LAST, counts, strict=True):
+        if count != "x":
+            data = _away_all_week() if count == "-" else _week()
+            hw = parse_homework(data | {"weekly_boss_clear_count": count})
+            values[day] = hw
+    values = week.trusted(values, LAST[-1])
+    end, note = week._end_of_week(values, LAST[-1])
+    said = end and (end.weekly_boss_clear_count if end.weekly_seen else "-")
+    return said, note, [day.day for day in values]
+
+
+@pytest.mark.parametrize(
+    ("counts", "said", "until"),
+    [
+        ((0, 3, 3, 5, 5, 9, 12), 12, ""),
+        ((0, 3, 3, 5, 5, 9, 9), 9, ""),
+        ((0, 3, 3, 5, 5, 2, 9), 9, ""),
+        ((1, "-", "-", "-", "-", "-", "-"), 1, "12/24 목"),  # 목요일 새벽에만 접속했다
+        ((0, "-", "-", "-", "-", "-", "-"), 0, "12/24 목"),
+        ((0, 3, 3, 5, 5, 9, 0), 9, "12/29 화"),  # 초기화된 뒤의 값이 왔다
+        ((0, 3, 3, 5, 5, 9, "-"), 9, "12/29 화"),
+        ((0, 3, 3, 5, 5, 9, "x"), 9, "12/29 화"),
+        ((0, 3, 3, 5, "-", "x", "x"), 5, "12/27 일"),
+        (("-",) * 7, "-", ""),
+        ((*("-",) * 6, "x"), None, ""),  # 그 뒤에 접속했는지 모른다
+    ],
+)
+def test_the_last_day_with_a_record_speaks_for_the_week(counts, said, until):
+    note = f"보스와 주간은 {until}까지의 기록이에요" if until else ""
+    assert _ended(*counts)[:2] == (said, note)
+
+
+def test_a_wednesday_after_the_reset_is_not_believed():
+    """처치 수는 한 주 안에서 줄지 않는다. 일일도 다음 날의 것일 수 있어 그날은 못 받은 것으로 둔다."""
+    assert _ended(0, 3, 3, 5, 5, 9, 0)[2] == [24, 25, 26, 27, 28, 29]
+    assert len(_ended(0, 3, 3, 5, 5, 9, 9)[2]) == 7
+
+
 def test_days_from_yesterday_back():
     """접속하지 않은 날은 놓친 것이 아니고, 못 받은 날은 그 날만 그렇게 적는다."""
     answers = {day: _week() for day in range(24, 31)}
@@ -245,10 +289,11 @@ def test_the_span(shown, this, text):
 
 @pytest.fixture
 def past(mine):
-    """토요일. 핑크빈은 수요일에 스우를 놓쳤고, 말일에 검은 마법사를 잡았다."""
+    """토요일. 핑크빈은 수요일에 윌을 잡아 스우만 놓쳤고, 말일에 검은 마법사를 잡았다."""
     mine.at = SATURDAY
     mine.nexon.answers["bean"] = _week(("유령선 EX",), ("윌",), ("에픽 던전",))
-    mine.nexon.past = {day.isoformat(): _week() for day in LAST}
+    before = _week(missed_boss=("윌", "스우"))
+    mine.nexon.past = {day.isoformat(): before for day in LAST}
     mine.nexon.past |= {
         "2026-12-30": _week(missed_boss=("스우",)),
         "2026-12-31": _week(("경험치 획득",), black=True),
@@ -373,17 +418,59 @@ async def test_without_wednesday_the_day_before_speaks_for_the_week(past, press)
     past.nexon.past["2026-12-30"] = error("OPENAPI00011")
     screen = _loaded(await press("mm:sch:last:bean"))
     assert screen["embed"].description == "보스와 주간은 12/29 화까지의 기록이에요"
-    assert "3/3" in _words(past)
+    assert "1/3" in _words(past)
     past.nexon.past |= {day.isoformat(): _away_all_week() for day in LAST[:-1]}
     fetch.forget(ME)
     _loaded(await press("mm:sch:last:bean", at=1))
     assert _words(past).count("받지 못함") == 3  # 보스, 주간, 수요일
 
 
+async def test_a_week_with_only_a_thursday_dawn(past, press):
+    """목요일 새벽에 접속하고 만 주. 통째로 `기록 없음` 이 되지 않는다."""
+    days = {day.isoformat(): _away_all_week() for day in LAST[1:]}
+    past.nexon.past |= days | {"2026-12-24": _week(missed_boss=("스우",))}
+    screen = _loaded(await press("mm:sch:last:bean"))
+    words = _words(past)
+    assert screen["embed"].description == "보스와 주간은 12/24 목까지의 기록이에요"
+    assert "하드 스우" in words and words.count("기록 없음") == 6
+
+
+async def test_a_reset_wednesday_is_written_as_not_fetched(past, press):
+    reset = _week(("유령선 EX",), ("루시드", "윌", "스우"), black=False)
+    past.nexon.past["2026-12-30"] = reset
+    screen = _loaded(await press("mm:sch:last:bean"))
+    words = _words(past)
+    assert screen["embed"].description == "보스와 주간은 12/29 화까지의 기록이에요"
+    assert words.count("받지 못함") == 1 and "1/3" in words
+    assert not {"유령선 EX", "12월 월간"} & set(words)
+
+
+async def test_wednesday_midnight_while_loading_this_week(past, press, monkeypatch):
+    """수요일 밤에 연 `이번 주` 를 받는 사이에 목요일이 됐다. 지난주의 날과 새 주의 남은 것을 섞지 않는다."""
+    past.at = datetime(2027, 1, 6, 23, 59, 59, tzinfo=KST)
+    past.nexon.past |= {f"2027-01-0{day}": _week() for day in range(1, 7)}
+    answer = past.nexon.scheduler_character_state
+
+    async def midnight(api_key, ocid, date_iso=None):
+        got = await answer(api_key, ocid, date_iso)
+        past.at = datetime(2027, 1, 7, 0, 0, 1, tzinfo=KST)
+        return got
+
+    monkeypatch.setattr(past.nexon, "scheduler_character_state", midnight)
+    screen = _loaded(await press("mm:sch:this:bean"))
+    words = _words(past)
+    assert "지난주" in words and "12월 31일 목 ~ 1월 6일 수" in words
+    assert "수요일까지 남은 것" not in words
+    assert _items(screen) == (None, [BACK, ALL])  # 목요일에는 이번 주가 없다
+
+
 async def test_a_missed_month_is_not_something_left(past, press):
     past.nexon.past["2026-12-31"] = _week(black=False)
-    await press("mm:sch:this:bean")
+    screen = _loaded(await press("mm:sch:this:bean"))
     assert "놓친 것 하드 검은 마법사" in _words(past)
+    alt = screen["attachments"][0].description
+    assert "주간 보스 2/3, 수요일까지 남은 것 하드 윌" in alt
+    assert "12월 월간 0/1, 놓친 것 하드 검은 마법사" in alt
 
 
 async def test_hidden_buckets_are_written_under_the_card(past, press):
@@ -413,6 +500,83 @@ async def test_when_nexon_is_down(past, press):
     assert _items(screen) == (None, [retry, BACK, ALL])
 
 
+async def test_todays_value_speaks_for_this_week_when_the_past_is_down(past, press):
+    """지난 날을 하나도 못 받아도 오늘 받아 둔 보스와 주간은 나온다. 지난주에는 오늘의 값을 쓰지 않는다."""
+    await press("mm:sch:char", value="bean")
+    past.nexon.past = dict.fromkeys(past.nexon.past, error("OPENAPI00011"))
+    _loaded(await press("mm:sch:this:bean", at=1))
+    words = _words(past)
+    assert "하드 윌" in words and words.count("받지 못함") == 2
+    screen = _loaded(await press("mm:sch:last:bean", at=2))
+    assert screen["embed"].description == "지금은 넥슨에서 기록을 불러올 수 없어요"
+
+
+async def test_this_week_without_todays_value(past, press):
+    """오늘의 값만 못 받았으면 지난 날은 그대로 나오고, 모두 못 받았으면 다시 시도한다."""
+    past.nexon.answers["bean"] = error("OPENAPI00011")
+    screen = _loaded(await press("mm:sch:this:bean"))
+    words = _words(past)
+    assert words.count("받지 못함") == 2 and "경험치 획득" in words
+    assert "15:40 기준" in screen["content"]
+    past.nexon.past = dict.fromkeys(past.nexon.past, error("OPENAPI00011"))
+    fetch.forget(ME)
+    screen = _loaded(await press("mm:sch:this:bean", at=1))
+    assert screen["embed"].description == "지금은 넥슨에서 기록을 불러올 수 없어요"
+    assert _items(screen)[1][0] == ("다시 시도", "mm:sch:this:bean")
+
+
+async def test_the_time_below_the_card(past, press):
+    """이번 주는 오늘의 값을 받은 때, 지난주는 지금이다. 오늘의 값을 다시 묻지 않는다."""
+    await press("mm:sch:char", value="bean")
+    past.at = SATURDAY.replace(hour=17, minute=5)
+    shown = [
+        _loaded(await press(f"mm:sch:{which}:bean", at=at))["content"]
+        for at, which in enumerate(("this", "last"), 1)
+    ]
+    assert ["15:40 기준" in shown[0], "17:05 기준" in shown[1]] == [True, True]
+    assert _states(past) == 3
+    past.at = SATURDAY.replace(day=3, hour=9)  # 어제 받아 둔 값은 오늘의 것이 아니다
+    await press("mm:sch:this:bean", at=3)
+    assert _states(past) == 6
+
+
+async def test_last_weeks_month_says_missed_once(past, press):
+    past.at = datetime(2027, 1, 8, 15, 40, tzinfo=KST)
+    past.nexon.past |= {f"2027-01-0{day}": _week() for day in range(1, 7)}
+    past.nexon.past["2026-12-31"] = _week(black=False)
+    screen = _loaded(await press("mm:sch:last:bean"))
+    words = _words(past)
+    assert "12월 월간" in words and "하드 검은 마법사" in words
+    assert "놓친 것 놓친 것" not in screen["attachments"][0].description
+
+
+async def test_a_month_end_that_did_not_come_has_no_line(past, press):
+    past.nexon.past["2026-12-31"] = error("OPENAPI00011")
+    _loaded(await press("mm:sch:this:bean"))
+    words = _words(past)
+    assert "12월 월간" not in words and words.count("받지 못함") == 1
+
+
+async def test_only_daily_registered_and_no_settings_saved(past, press):
+    past.subscription = None
+    past.nexon.past |= {
+        day.isoformat(): _week() | {"weekly_contents": [], "boss_contents": []}
+        for day in LAST
+    }
+    _loaded(await press("mm:sch:last:bean"))
+    words = _words(past)
+    assert "일일" in words and "보스와 주간" not in words
+
+
+async def test_a_character_nexon_does_not_know_keeps_its_name(past, press):
+    """한 주가 모두 조회 대상이 아니면 응답에 이름과 레벨이 없다. 저장된 이름을 쓴다."""
+    past.nexon.past = {f"{day}": error("OPENAPI00003") for day in LAST}
+    _loaded(await press("mm:sch:last:bean"))
+    words = _words(past)
+    assert "핑크빈" in words and not any(word.startswith("Lv.") for word in words)
+    assert words.count("기록 없음") == 9
+
+
 async def test_a_dead_key_asks_for_a_new_one(past, press):
     past.nexon.past["2026-12-24"] = error("OPENAPI00005")
     screen = _loaded(await press("mm:sch:last:bean"))
@@ -427,6 +591,16 @@ async def test_the_daily_share_is_used_up(past, press, monkeypatch):
         "지난 기록은 하루에 캐릭터 10개까지 볼 수 있어요\n내일 다시 열어 주세요"
     )
     assert _items(screen) == (None, [BACK, ALL]) and _asked(past) == 7
+
+
+async def test_the_calls_are_used_up_before_the_characters(past, press, monkeypatch):
+    """못 받은 날을 거듭 물어 몫을 다 썼다. 캐릭터 열을 봤다고 하지 않는다."""
+    monkeypatch.setattr(fetch, "CALLS_A_DAY", 6)
+    screen = _loaded(await press("mm:sch:last:bean"))
+    assert screen["embed"].description == (
+        "오늘은 지난 기록을 더 불러올 수 없어요\n내일 다시 열어 주세요"
+    )
+    assert _items(screen) == (None, [BACK, ALL]) and _asked(past) == 0
 
 
 @pytest.mark.parametrize("kind", ["last", "this", "back"])

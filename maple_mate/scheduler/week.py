@@ -162,8 +162,11 @@ async def week(deps: Deps, user_id: int, custom_id: str, bot: discord.Client) ->
     ]
     try:
         past = await fetch.load_past(deps, user_id, ocid, shown)
-    except fetch.TooMany:
-        return Screen(status.empty(texts.SCHEDULER_WEEK_LIMIT), buttons)
+    except fetch.TooMany as full:
+        limit = texts.SCHEDULER_WEEK_LIMIT
+        if not full.characters:
+            limit = texts.SCHEDULER_WEEK_CALL_LIMIT
+        return Screen(status.empty(limit), buttons)
     if past is None:
         return await home.home(deps, user_id, bot=bot)
     values = past.values
@@ -174,6 +177,9 @@ async def week(deps: Deps, user_id: int, custom_id: str, bot: discord.Client) ->
     if this and not today:  # 봇이 다시 떠 오늘의 값을 잊었다
         await fetch.load(deps, user_id)
         today = fetch.latest(user_id, ocid)
+    if _asked(custom_id)[:2] != (shown, this):
+        # 받는 사이에 자정이 지나 보여 줄 날이 달라졌다. 오늘의 값은 벌써 새 날의 것이라 다시 연다
+        return await week(deps, user_id, custom_id, bot)
     if not values and not (this and today):
         again = button(texts.RETRY, custom_id, primary=True)
         embed = status.error(texts.SCHEDULER_UNAVAILABLE, mate=Mate.SLEEP)
@@ -191,7 +197,7 @@ async def week(deps: Deps, user_id: int, custom_id: str, bot: discord.Client) ->
         heading = texts.SCHEDULER_LEFT_TODO
         end, note = today.homework if today else None, ""
     else:
-        heading = texts.SCHEDULER_MISSED
+        heading, values = texts.SCHEDULER_MISSED, trusted(values, shown[-1])
         end, note = _end_of_week(values, shown[-1])
     empty = texts.SCHEDULER_NO_RECORD if end else texts.SCHEDULER_NOT_FETCHED
     blocks = weekly_lines(end, excluded, empty)
@@ -218,19 +224,32 @@ async def week(deps: Deps, user_id: int, custom_id: str, bot: discord.Client) ->
     )
 
 
+def trusted(
+    values: Mapping[date, Homework], wednesday: date
+) -> Mapping[date, Homework]:
+    """수요일의 처치 수가 앞선 날보다 줄었으면 목요일에 초기화된 뒤의 값이다. 일일도 그래서 못 받은 날로 둔다."""
+    end = values.get(wednesday)
+    most = max((hw.weekly_boss_clear_count for hw in values.values()), default=0)
+    if end is None or not end.weekly_seen or end.weekly_boss_clear_count >= most:
+        return values
+    return {day: hw for day, hw in values.items() if day != wednesday}
+
+
 def _end_of_week(
     values: Mapping[date, Homework], wednesday: date
 ) -> tuple[Homework | None, str]:
-    """(지난주의 끝 값, 수요일이 아니면 어느 날의 것인지). 수요일을 못 받았으면 받은 마지막 날이다.
+    """(지난주의 끝 값, 수요일이 아니면 어느 날의 것인지). 그 주의 기록이 있는 마지막 날의 값이다.
 
-    그날까지 접속하지 않았으면 그 뒤에 했는지 몰라 못 받은 것으로 둔다.
+    처치 수는 한 주 안에서 줄지 않는다. 줄어든 날은 건너뛴다. 기록이 있는 날이 없으면 수요일의 값이고, 수요일도
+    못 받았으면 그 뒤에 접속했는지 몰라 None 이다.
     """
-    newest = max(values)
-    if newest == wednesday:
-        return values[newest], ""
-    if not values[newest].weekly_seen:
-        return None, ""
-    return values[newest], texts.SCHEDULER_WEEK_UNTIL.format(day=day_text(newest))
+    seen = [day for day, hw in values.items() if hw.weekly_seen]
+    if not seen:
+        return values.get(wednesday), ""
+    last = max(seen, key=lambda day: (values[day].weekly_boss_clear_count, day))
+    if last == wednesday:
+        return values[last], ""
+    return values[last], texts.SCHEDULER_WEEK_UNTIL.format(day=day_text(last))
 
 
 def _past_due(line: Line) -> Line:

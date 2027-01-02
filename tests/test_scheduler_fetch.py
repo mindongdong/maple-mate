@@ -16,6 +16,7 @@ from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import key_state
 from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import fetch
+from maple_mate.settings import me
 
 ME = 10
 
@@ -377,6 +378,17 @@ def test_every_change_of_key_or_characters_forgets_the_values():
         if count := len(changes.findall(source)):
             found[path.name] = (count, source.count("fetch.forget("))
     assert found == {"start.py": (1, 1), "me.py": (3, 3)}
+
+
+def test_only_a_change_of_characters_keeps_the_daily_share():
+    """캐릭터를 뺐다 넣어 지난 기록의 하루 몫을 되돌리지 못한다. 키를 지우면 남기지 않는다."""
+    calls = re.compile(r"await service\.(\w+)\([^\n]*\n +fetch\.forget\((.*)\)")
+    source = Path(me.__file__).read_text(encoding="utf-8")
+    assert dict(calls.findall(source)) == {
+        "show_characters": "me, same_key=True",
+        "show_in_scheduler": "me, same_key=True",
+        "delete_user": "me",
+    }
 
 
 def test_every_change_of_the_key_forgets_the_luck():

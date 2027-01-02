@@ -476,6 +476,10 @@ SCHEDULER_WEEK_UNTIL = "보스와 주간은 {day}까지의 기록이에요"
 SCHEDULER_WEEK_LIMIT = (
     "지난 기록은 하루에 캐릭터 10개까지 볼 수 있어요\n내일 다시 열어 주세요"
 )
+# 못 받은 날을 거듭 물어 하루에 부를 수를 다 썼다
+SCHEDULER_WEEK_CALL_LIMIT = (
+    "오늘은 지난 기록을 더 불러올 수 없어요\n내일 다시 열어 주세요"
+)
 SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
 SCHEDULER_MAINTENANCE = COMPARE_MAINTENANCE
 SCHEDULER_STALE = "{time} 기준 · 지금 값이 아니에요"
