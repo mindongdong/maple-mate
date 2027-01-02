@@ -1,7 +1,7 @@
 """안내 화면의 마스코트 네 장을 `site/public/mascot/` 에 그린다 (#303).
 
 사이트의 마스코트(`site/public/mascot.png`)에 눈과 작은 표시만 덧그린다. 봇은 사이트에 올라간 주소를
-임베드의 썸네일로 쓴다(`bot/embeds.py` 의 `Mate`). 디스코드가 같은 주소의 그림을 한동안 기억할 수 있어,
+임베드의 썸네일로 쓴다(`bot/embeds.py` 의 `Mate`). 카드 안의 얼굴(`maple_mate/bot/assets/mate.webp`)도 함께 그린다. 디스코드가 같은 주소의 그림을 한동안 기억할 수 있어,
 모양을 바꾸면 파일 이름과 `Mate` 의 주소도 함께 바꾼다.
 
 실행(레포 루트):
@@ -16,10 +16,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from maple_mate.bot import canvas
 from maple_mate.bot.embeds import Mate
 
 _PUBLIC = Path(__file__).resolve().parents[1] / "site/public"
 OUT = _PUBLIC / "mascot"
+CARD_FACE = Path(canvas.__file__).parent / "assets/mate.webp"
 
 SIZE = 256
 _ORIGINAL = 512  # 아래 좌표는 모두 원본의 픽셀이다
@@ -142,7 +144,15 @@ def draw_face(mate: Mate) -> Image.Image:
     return sheet.resize((SIZE, SIZE), Image.LANCZOS)
 
 
+def _card_face() -> Image.Image:
+    """카드 안의 얼굴. 인사하는 그림에서 오른쪽 위의 표시를 지우고 여백을 자른다."""
+    face = draw_face(Mate.HELLO)
+    face.paste((0, 0, 0, 0), (206, 0, SIZE, 76))
+    return face.crop((3, 44, 232, 253))
+
+
 def main() -> None:
+    _card_face().save(CARD_FACE, lossless=True)
     OUT.mkdir(exist_ok=True)
     for mate in Mate:
         path = OUT / mate.value.rpartition("/")[2]
