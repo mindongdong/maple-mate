@@ -445,6 +445,18 @@ async def test_a_reset_wednesday_is_written_as_not_fetched(past, press):
     assert not {"유령선 EX", "12월 월간"} & set(words)
 
 
+@pytest.mark.parametrize("opened", [False, True])  # 상세를 먼저 열어 오늘의 값이 있는지
+async def test_the_level_line_at_thursday_dawn(past, press, opened):
+    """초기화 뒤의 값에는 레벨과 월드가 없다. 그것이 있는 마지막 날의 것을 적는다."""
+    past.at = datetime(2026, 12, 31, 1, tzinfo=KST)
+    past.nexon.past["2026-12-29"] = _week() | {"character_level": 288}
+    past.nexon.past["2026-12-30"] = past.nexon.answers["bean"] = _away_all_week()
+    if opened:
+        await press("mm:sch:char", value="bean")
+    _loaded(await press("mm:sch:last:bean", at=1))
+    assert "Lv.288 · 스카니아" in _words(past)
+
+
 async def test_wednesday_midnight_while_loading_this_week(past, press, monkeypatch):
     """수요일 밤에 연 `이번 주` 를 받는 사이에 목요일이 됐다. 지난주의 날과 새 주의 남은 것을 섞지 않는다."""
     past.at = datetime(2027, 1, 6, 23, 59, 59, tzinfo=KST)
