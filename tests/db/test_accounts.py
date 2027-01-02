@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -56,6 +57,7 @@ USER_TABLES = (
     "news_enhance_mark",
     "news_game_achievement",
     "guild_welcome",
+    "plan_member",
 )
 
 
@@ -316,6 +318,9 @@ def seed_everything(url: str, user: int) -> None:
     insert(url, "user_exp_snapshot", [snapshot])
     join(url, (GUILD, user), (OTHER_GUILD, user))
     insert(url, "guild_welcome", [{"guild_id": GUILD, "discord_user_id": user}])
+    plan = {"id": user, "kind": "other", "title": "가", "start_at": T0}
+    insert(url, "plan", [{**plan, "guild_id": GUILD, "creator_id": user}])
+    insert(url, "plan_member", [{"plan_id": user, "discord_user_id": user}])
     mark = {"discord_user_id": user, "kind": "starforce", "seen_at": T0}
     insert(url, "news_enhance_mark", [mark])
     add_achieved(url, user)
@@ -347,6 +352,27 @@ def seed_everything(url: str, user: int) -> None:
     )
     on_db(url, lambda conn: conn.execute(pending, line))
     add_history(url, f"key-{user}", f"old-{user}")
+    add_links(url, (GUILD, user, []), (OTHER_GUILD, user, []))
+
+
+def add_links(url: str, *links: tuple[int, int, list[int]]) -> None:
+    """공유 링크(#367). (서버, 만든 유저, 이름이 보이는 친구들)"""
+    insert(
+        url,
+        "share_link",
+        [
+            {
+                "code": f"code-{secrets.token_hex(4)}",
+                "guild_id": guild,
+                "discord_user_id": user,
+                "field": "power",
+                "realm": "본서버",
+                "friend_ids": friends,
+                "expires_at": T0 + timedelta(days=30),
+            }
+            for guild, user, friends in links
+        ],
+    )
 
 
 def owners(url: str, table: str) -> set[int]:
@@ -431,6 +457,7 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
     insert(user_db, "notice_state", marks)
     error = {"error_type": "internal", "discord_user_id": user, "guild_id": GUILD}
     insert(user_db, "error_log", [{**error, "target_ocid": f"a{user}"}])
+    add_links(user_db, (GUILD, friend, [user]))  # 친구의 링크에 내가 보인다
     accounts = [CIPHER.account_key(f"{kind}-{user}") for kind in ("key", "old")]
 
     def traces() -> set[str]:
@@ -450,12 +477,15 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
         user_db,
         "SELECT DISTINCT table_name FROM information_schema.columns"
         " WHERE table_schema = 'public' AND (column_name LIKE '%ocid%'"
-        " OR column_name IN ('discord_user_id', 'account_key'))",
+        " OR column_name IN ('discord_user_id', 'creator_id', 'account_key'))",
     )
     # 빠짐없이 채웠다. notice_state 는 이름에 ID 가 든다
     assert traces() == {"notice_state", *(table for (table,) in personal)}
     bot(user_db, lambda sf: service.delete_user(sf, CIPHER, user))
     assert traces() == {"error_log"}  # 90일 뒤 지운다
+    # 링크는 저장소의 파일을 지울 때까지 코드와 시각만 남는다. 내가 나오지 않은 친구의 것은 그대로다
+    links = "SELECT discord_user_id, count(*) FROM share_link GROUP BY 1 ORDER BY 1"
+    assert fetch(user_db, links) == [(friend, 2), (None, 3)]
 
 
 def test_history_of_a_key_a_friend_also_uses_is_kept(user_db):

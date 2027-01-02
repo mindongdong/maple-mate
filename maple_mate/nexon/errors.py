@@ -81,6 +81,12 @@ class NexonAPIError(Exception):
         super().__init__(f"[{http_status}] {code}: {self.message}")
 
 
+def is_maintenance(exc: Exception) -> bool:
+    """넥슨이 점검 중이라는 답인지."""
+    code = exc.code if isinstance(exc, NexonAPIError) else None
+    return code in {"OPENAPI00010", "OPENAPI00011"}
+
+
 def is_dead_key(exc: Exception) -> bool:
     """부른 키가 무효라는 답인지. 권한 없음(OPENAPI00002)은 키가 죽은 것이 아니다(ADR-0035 결정 5)."""
     code = exc.code if isinstance(exc, NexonAPIError) else None

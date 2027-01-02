@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from maple_mate.bot.achievement_card import Winner, render_achievement_together
 from maple_mate.bot.canvas import Canvas, load_character
 from maple_mate.bot.daily_card import Deed, Star, render_daily
+from maple_mate.bot.embeds import KST
 from maple_mate.bot.enhance_card import EnhanceStar, render_destroy, render_success
 from maple_mate.bot.item_brag_card import render_brag
 from maple_mate.bot.item_compare_card import Gear, Wearer
 from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
+from maple_mate.bot.plan_card import Member, render_plan
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.solo_card import render_solo
 from scripts.card_gallery import masked
@@ -64,6 +68,13 @@ _CARDS = {
         _racer("나"),
         Passing(PICTURE, [BIG] * 4, BIG),
         motion=True,
+    ),
+    "일정": lambda: render_plan(
+        "하드 세렌 약속",
+        datetime(2027, 1, 5, 21, 30, tzinfo=KST),
+        [Member("가", "가", walk=[BIG] * 4), Member("나", "나", walk=[PICTURE] * 4)],
+        started=True,
+        frame_ms=180,
     ),
     "추격": lambda: render_gap(
         _racer("가", rank=2), _racer("나", image=PICTURE), "추격", "0.8레벨", "0.3레벨"

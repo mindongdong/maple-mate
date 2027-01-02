@@ -22,10 +22,13 @@ from maple_mate.compare import commands as compare
 from maple_mate.compare import item
 from maple_mate.news import commands as news
 from maple_mate.onboarding import start
+from maple_mate.plan import builder
+from maple_mate.plan import commands as plan
 from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.settings import me, server
+from maple_mate.share import commands as share
 
 from .button_rows import LIMIT, problems, row_width
 from .permission_table import BUTTONS, COMMANDS, SERVER, Who, find
@@ -114,11 +117,12 @@ def test_the_table_is_what_the_handlers_take():
     tabs = {f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS}
     simple = {*start._STEPS, me.HOME_ID, *me._STEPS}
     simple |= {server.HOME_ID, server.QUIET_ID, *server._COOLDOWNS, *server._GRAPH}
-    others = {i for i in _IDS if i.startswith("mm:sch:")}
+    others = {i for i in _IDS if i.startswith("mm:sch:")} | {share.REMOVE_ID}
+    simple |= plan._STEPS.keys()
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}
     compared = {b.id.rstrip(":") for b in BUTTONS if b.who is Who.MEMBER}
-    assert screens | {news.CHEER_ID} == compared
+    assert screens | {news.CHEER_ID, news.AIM_ID} == compared
     assert simple | others == {b.id for b in BUTTONS if b.who is not Who.MEMBER}
 
 
@@ -144,7 +148,7 @@ def test_commands_are_in_the_table():
     assert {c.name for c in bot.tree.get_commands()} == {b.id for b in COMMANDS}
 
 
-def test_the_only_dialog_is_the_key():
+def test_the_only_dialogs_are_the_key_and_the_title():
     """입력창을 더하면 제출을 `on_interaction` 이 받게 하고 표에 `submit` 줄을 넣는다."""
     for module in pkgutil.walk_packages(maple_mate.__path__, "maple_mate."):
         if not module.name.startswith(("maple_mate.alembic", "maple_mate.__main__")):
@@ -154,9 +158,13 @@ def test_the_only_dialog_is_the_key():
         for dialog in discord.ui.Modal.__subclasses__()
         if dialog.__module__.startswith("maple_mate.")
     }
-    assert ours == {start.KeyModal}
-    assert start.KeyModal.on_submit is discord.ui.Modal.on_submit
-    assert find(start.SUBMIT_ID) is not None
+    assert ours == {start.KeyModal, builder.TitleModal}
+    for dialog, submit in (
+        (start.KeyModal, start.SUBMIT_ID),
+        (builder.TitleModal, builder.TITLE_ID),
+    ):
+        assert dialog.on_submit is discord.ui.Modal.on_submit
+        assert find(submit) is not None
 
 
 # ── 한 길로만 들어오는지 ────────────────────────────────────────────────────

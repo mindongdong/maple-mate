@@ -95,7 +95,13 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
             session_factory=sf,
             cipher=CIPHER,
             nexon=None,
-            config=SimpleNamespace(card_motion=True, game_achievements=True),
+            config=SimpleNamespace(
+                card_motion=True,
+                game_achievements=True,
+                share_links="0",
+                share_notice=False,
+                luck_backfill=False,
+            ),
         )
         friend = SimpleNamespace(mutual_guilds=["서버"])
         click.client = SimpleNamespace(deps=deps, get_user={user: friend}.get)
@@ -280,8 +286,9 @@ _SCHEDULER = (
 
 
 def picked(items) -> tuple[list[str], list[str]]:
-    """알림 칸의 두 메뉴에 골라져 있는 값."""
-    menus = [item for item in items if hasattr(item, "options")]
+    """알림 칸의 시각과 보여 줄 내용 메뉴에 골라져 있는 값."""
+    ids = (me.HOUR_ID, me.BUCKET_ID)
+    menus = [item for item in items if item.custom_id in ids]
     hour, shown = ([o.value for o in menu.options if o.default] for menu in menus)
     return hour, shown
 

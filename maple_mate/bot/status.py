@@ -41,14 +41,20 @@ class Missing(Enum):
     NOT_UPDATED = texts.MISSING_NOT_UPDATED
     NEW_CHARACTER = texts.MISSING_NEW_CHARACTER
     LOADING = texts.MISSING_LOADING
+    LIMITED = texts.MISSING_LIMITED
     NO_HISTORY = texts.MISSING_NO_HISTORY
     FEW_TRIES = texts.MISSING_FEW_TRIES
     LUCK_OFF = texts.MISSING_LUCK_OFF
     UNAVAILABLE = texts.MISSING_UNAVAILABLE
 
 
-def missing_lines(people: Iterable[tuple[str, Missing]]) -> list[str]:
-    """(이름, 이유)들 → 카드 밖에 적을 글 0~2줄. 이유가 같으면 묶고, 셋째부터는 수만 센다."""
+def missing_lines(
+    people: Iterable[tuple[str, Missing]], percent: int | None = None
+) -> list[str]:
+    """(이름, 이유)들 → 카드 밖에 적을 글 0~2줄. 이유가 같으면 묶고, 셋째부터는 수만 센다.
+
+    percent = 지난 강화를 받는 중인 사람이 하나일 때 그 사람이 받은 만큼.
+    """
     people = list(people)
     lines, counted = [], 0
     for reason in Missing:
@@ -56,7 +62,11 @@ def missing_lines(people: Iterable[tuple[str, Missing]]) -> list[str]:
         if not names:
             continue
         others = f" 외 {len(names) - 1}명" if len(names) > 1 else ""
-        lines.append(reason.value.format(who=f"{safe_name(names[0])} 님{others}"))
+        text = reason.value
+        if reason is Missing.LOADING and percent is not None and not others:
+            text = texts.MISSING_LOADING_ONE
+        who = f"{safe_name(names[0])} 님{others}"
+        lines.append(text.format(who=who, percent=percent))
         if len(lines) == 1:
             counted = len(names)
     if len(lines) > 2:

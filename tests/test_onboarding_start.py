@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.embeds import Mate
+from maple_mate.compare import luck_fill
 from maple_mate.database.core import make_engine, make_session_factory
 from maple_mate.nexon.client import NexonClient
 from maple_mate.onboarding import start
@@ -29,6 +30,7 @@ from maple_mate.registration.service import CharacterInfo, KeyRegisterResult
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.security.crypto import KeyCipher
+from maple_mate.share.service import KEEP
 
 from .compare_helpers import GUILD_ID, Click, custom_ids, files, labels
 
@@ -177,9 +179,9 @@ class Account:
             refresh = home.button("새로고침", home.REFRESH_ID)
             return home.Screen(discord.Embed(), [refresh], b"png")
 
-        async def join(session_factory, guild_id, user_id, *, achievements):
+        async def join(session_factory, guild_id, user_id, *, achievements, shared):
             self.joined.append((guild_id, user_id))
-            self.achievements = achievements
+            self.achievements, self.shared = achievements, shared
             server.join(user_id, 90_000_000)
 
         async def chosen_representative(session_factory, user_id):
@@ -295,6 +297,21 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     assert custom_ids(joined.result)["전투력"] == "mm:compare:power:main"
 
 
+async def test_the_year_of_luck_starts_at_once(server, account, monkeypatch):
+    """참여하면 회차를 기다리지 않고 받기 시작한다. 이미 참여한 사람이 키를 바꿔도 같다."""
+    started = []
+    monkeypatch.setattr(
+        luck_fill, "start", lambda deps, uid, **options: started.append((uid, options))
+    )
+    await _press(server, start.JOIN_ID)  # 키가 없다
+    assert started == []
+    await _submit(server)
+    again = {"again": True}  # 앞 키가 한도에 걸려 멈췄어도 새 키로 시작한다
+    assert started == [(ME, again)]
+    await _press(server, start.JOIN_ID)
+    assert started == [(ME, again), (ME, {})]
+
+
 @pytest.mark.parametrize("on", [True, False])
 async def test_who_did_not_read_about_achievements_joins_with_them_off(
     server, account, on
@@ -308,6 +325,32 @@ async def test_who_did_not_read_about_achievements_joins_with_them_off(
     assert account.achievements is on
 
 
+async def test_who_read_about_share_links_joins_with_them_on(server, account):
+    """공유 링크가 적힌 동의 화면의 버튼만 `나옴` 으로 참여시킨다 (#369)."""
+    server.deps.config.share_links = "1"
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    [(name, text)] = _fields(consent).items()
+    assert name == "공유 링크"
+    for word in ("캐릭터 이름", "비교 값", "디스코드가 없어도", f"{KEEP.days}일"):
+        assert word in text, word
+    join = custom_ids(consent)["참여하기"]
+    await _press(server, join)
+    assert account.joined == [(GUILD_ID, ME)] and account.shared is True
+
+
+@pytest.mark.parametrize("switch", ["0", "close"])
+async def test_who_did_not_read_about_share_links_joins_hidden(server, account, switch):
+    """꺼진 동안에는 동의 화면에 공유 링크가 없다. 그 화면을 켠 뒤에 눌러도 읽은 것이 아니다."""
+    server.deps.config.share_links = switch
+    server.has_key.add(ME)
+    consent = (await _press(server, start.OPEN_ID)).result
+    assert "공유" not in str(consent["embed"].to_dict())
+    server.deps.config.share_links = "1"
+    await _press(server, custom_ids(consent)["참여하기"])
+    assert account.joined == [(GUILD_ID, ME)] and account.shared is False
+
+
 async def test_consent_is_what_who_and_how_to_stop(server, account):
     """무엇이 누구에게 보이는지와 끄는 법만 남긴다. 나머지는 `공개되는 정보` 가 여는 처리방침에 있다."""
     server.has_key.add(ME)
@@ -316,7 +359,8 @@ async def test_consent_is_what_who_and_how_to_stop(server, account):
     assert embed.title == "이 서버에 내 메이플 기록을 함께 공개할까요?"
     assert embed.description.split("\n") == [
         "레벨, 전투력, 장비, 강화, 업적이 별명과 함께 채널에 올라와요."
-        " 채널을 보는 사람은 누구나 볼 수 있어요",
+        " 채널을 보는 사람은 누구나 볼 수 있고,"
+        " 지금까지 이룬 업적도 업적 소식을 켠 친구에게 보여요",
         "언제든 내 설정에서 끄거나 그만둘 수 있어요",
     ]
     assert embed.fields == [] and embed.thumbnail.url is None
@@ -416,7 +460,8 @@ async def test_the_dialog_opens_before_any_lookup(server, account):
 
 async def test_nothing_happens_outside_a_server_with_the_bot(server, account):
     server.has_key.add(ME)
-    for custom_id in (start.JOIN_ID, start.LATER_ID):  # 봇 DM 에는 참여할 서버가 없다
+    # 봇 DM 에는 참여할 서버가 없다
+    for custom_id in (start.JOIN_ID, start.JOIN_SHARED_ID, start.LATER_ID):
         assert (await _in_dm(server, custom_id)).log == []
     for custom_id in start._STEPS:  # 그룹 DM 은 다른 사람이 함께 본다
         grouped = await _in_dm(server, custom_id, group=True)
@@ -836,7 +881,7 @@ async def test_no_character_notice_fetches_again(server, account):
     from maple_mate.compare import commands as compare
 
     server.has_key.add(ME)
-    await start.join(None, GUILD_ID, ME, achievements=True)
+    await start.join(None, GUILD_ID, ME, achievements=True, shared=False)
     server.targets[Realm.MAIN].clear()
 
     async def standing(*_):

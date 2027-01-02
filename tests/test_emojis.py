@@ -1,4 +1,4 @@
-"""봇 전용 움직이는 이모지 단위테스트 (ADR-0029) — 자산 규격 + 기동 동기화 + 대체 표시."""
+"""봇 전용 이모지 단위테스트 (ADR-0029) — 자산 규격 + 기동 동기화 + 대체 표시."""
 
 from __future__ import annotations
 
@@ -53,11 +53,12 @@ class _Existing:
 
 @pytest.mark.parametrize("spec", emojis._SPECS.values(), ids=lambda s: s.name)
 def test_asset_fits_discord_emoji_limits(spec):
-    path = emojis._ASSET_DIR / f"{spec.name}.gif"
+    path = emojis._ASSET_DIR / f"{spec.name}{spec.suffix}"
     assert path.stat().st_size <= 256 * 1024  # 디스코드 이모지 파일 상한
     with Image.open(path) as gif:
         assert gif.size == (128, 128)
-        assert gif.n_frames > 1  # 움직이는 이모지
+        # 마스코트는 움직이고 별 막대의 별은 멈춰 있다
+        assert (gif.n_frames > 1) is not spec.name.startswith("mate_star")
     assert 2 <= len(spec.name) <= 32 and spec.name.replace("_", "").isalnum()
 
 
@@ -87,7 +88,12 @@ async def test_sync_uploads_only_missing_emojis():
     client = _Client(existing=[_Existing("mate_loading", "<a:mate_loading:1>")])
     await emojis.sync(client)
 
-    assert [name for name, _ in client.created] == ["mate_cheer", "mate_hello"]
+    assert [name for name, _ in client.created] == [
+        "mate_cheer",
+        "mate_hello",
+        "mate_star_on",
+        "mate_star_off",
+    ]
     assert all(size > 0 for _, size in client.created)  # 자산 파일 바이트를 그대로 올림
     assert emojis.get("loading") == "<a:mate_loading:1>"
     assert emojis.get("cheer") == "<a:mate_cheer:999>"

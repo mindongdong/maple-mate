@@ -28,9 +28,14 @@ FORGOTTEN = {
     "news_pair_state",
     "news_pending",
     "news_card_day",
+    "plan",
 }
+# 지우지 않고 닫는다. 저장소의 파일을 지운 뒤에 행을 지운다 (#367)
+CLOSED = "share_link"
+# 서버 ID 가 없어 일정을 따라 지워진다. 여기에서는 일정의 번호가 서버 ID 다 (#413)
+PEOPLE = "plan_member"
 # `notice_state` 의 이름에 서버가 든 행
-MARKS = ("first-pair", "exp-graph", "news-off", "counted")
+MARKS = ("first-pair", "exp-graph", "news-off", "counted", "share-told")
 
 
 def seed(url: str) -> None:
@@ -39,6 +44,7 @@ def seed(url: str) -> None:
     places = [{"guild_id": guild} for guild in (G, STAY)]
     realm = {"realm": "본서버"}
     mine = {"ocid": "a", **realm}
+    soon = datetime.now(UTC)
     exp = {"ocid": "a", "snapshot_date": date(2026, 12, 1), "character_level": 280}
     rows = {
         "channel_settings": [
@@ -52,6 +58,15 @@ def seed(url: str) -> None:
         ],
         "news_card_day": [
             {**p, **realm, "day": date(2026, 12, 1), "cards": 1} for p in places
+        ],
+        "plan": [
+            {**p, "id": p["guild_id"], "kind": "other", "title": "가", "start_at": soon}
+            for p in places
+        ],
+        PEOPLE: [{"plan_id": g, "discord_user_id": USER} for g in (G, STAY)],
+        CLOSED: [
+            {**h, "code": f"code{i}", "friend_ids": [], "expires_at": datetime.now(UTC)}
+            for i, h in enumerate(here)
         ],
         "error_log": [{**h, "error_type": "internal"} for h in here],
         "registration": here,
@@ -120,7 +135,7 @@ def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
         table: [
             r
             for r in values
-            if (table not in FORGOTTEN or str(guild_id) not in r)
+            if (table not in (*FORGOTTEN, CLOSED, PEOPLE) or str(guild_id) not in r)
             and not r.startswith(tuple(f"({key}:{guild_id}," for key in MARKS))
         ]
         for table, values in rows.items()
@@ -128,9 +143,10 @@ def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
 
 
 def unmarked(rows: dict[str, list[str]]) -> dict[str, list[str]]:
-    """서버 표시만 뺀 것. 표시는 `marks`로 따로 본다."""
+    """서버 표시와 닫은 공유 링크만 뺀 것. 표시는 `marks`로 따로 본다."""
     kept = [r for r in rows["notice_state"] if not r.startswith("(guild:")]
-    return {**rows, "notice_state": kept}
+    opened = [r for r in rows[CLOSED] if str(USER) in r]
+    return {**rows, "notice_state": kept, CLOSED: opened}
 
 
 def marks(url: str) -> dict[int, str]:
@@ -192,7 +208,7 @@ def test_every_guild_table_is_listed(user_db):
     by_guild = {
         name for name, columns in tables(user_db).items() if "guild_id" in columns
     }
-    assert by_guild == listed | service.KEEP.keys()
+    assert by_guild == listed | service.KEEP.keys() | {CLOSED}
 
 
 def test_leaving_removes_only_that_guilds_settings_and_participation(db):
@@ -212,6 +228,8 @@ def test_leaving_removes_only_that_guilds_settings_and_participation(db):
     assert unmarked(after) == unmarked(without(before, G))
     for table in FORGOTTEN:
         assert len(after[table]) == 1, table
+    left = f"SELECT code, guild_id, closed_at IS NULL FROM {CLOSED} ORDER BY 1"
+    assert fetch(db, left) == [("code0", None, False), ("code1", STAY, True)]
     for table in ("news_enhance_mark", "news_game_achievement"):
         assert len(after[table]) == 1  # 유저 단위라 남는다
 

@@ -6,6 +6,8 @@
 - `mm:me:alert:resume`: DM 이 막혀 멈춘 알림을 다시 켜고 홈으로 바꾼다(#131). 서버에서는 내 설정이 받는다.
 - `mm:sch:home`·`refresh`·`char`·`alert`: 봇 DM 에서 누른 메시지를 바꾼다. 간격은 새로고침(`refresh`,
   `char:<ocid>`)에만 있고 함께 센다.
+- `mm:sch:last:<ocid>`·`this`·`back`: 그 캐릭터의 지난주와 이번 주, 상세로 돌아가기(#191). 넥슨에 물을 때는 먼저
+  `불러오는 중` 으로 바꾼다. 하루 몫은 `fetch.load_past` 가 센다.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from ..notification.dm import (
     resume_answer,
 )
 from ..onboarding.key_notice import show_merge_notice
-from . import detail, home
+from . import detail, home, week
 from .home import (
     ALERT_ID,
     CHARACTER_ID,
@@ -106,16 +108,23 @@ async def fill_home(interaction: discord.Interaction, content: str | None) -> No
 
 
 async def _change(
-    interaction: discord.Interaction, draw: Draw, *more: cooldowns.ComponentCooldown
+    interaction: discord.Interaction,
+    draw: Draw,
+    *more: cooldowns.ComponentCooldown,
+    loading: str | None = None,
 ) -> None:
     """누른 메시지를 다른 화면으로 바꾼다. 너무 자주 누르면 본인에게만 알리고 화면은 그대로 둔다.
 
-    more = 넥슨이나 DM 을 부르는 버튼의 더 긴 간격.
+    more = 넥슨이나 DM 을 부르는 버튼의 더 긴 간격. loading = 그리는 동안 대신 보여 줄 글.
     """
     again = interaction.data["custom_id"]
     if await _too_soon(interaction, again, *more, cooldowns.DRAWS):
         return
-    await interaction.response.defer()
+    if loading:
+        screen = Screen(status.loading(loading))
+        await interaction.response.edit_message(**screen.edit())
+    else:
+        await interaction.response.defer()
     await _fill(interaction, draw, HOME_ID)
 
 
@@ -214,6 +223,15 @@ async def handle_component(interaction: discord.Interaction) -> None:
             interaction,
             lambda deps: detail.detail(deps, me, ocid, bot, fresh=True),
             _REFRESH_COOLDOWN,
+        )
+    elif custom_id.startswith(week.BACK_ID):
+        ocid = custom_id.removeprefix(week.BACK_ID)
+        await _change(interaction, lambda deps: detail.detail(deps, me, ocid, bot))
+    elif custom_id.startswith((week.LAST_ID, week.THIS_ID)):
+        await _change(
+            interaction,
+            lambda deps: week.week(deps, me, custom_id, bot),
+            loading=week.loading(me, custom_id),
         )
     elif custom_id == ALERT_ID:
         await _change(interaction, lambda deps: home.turn_on_alert(deps, me, bot))

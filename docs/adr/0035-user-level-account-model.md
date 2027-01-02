@@ -8,6 +8,7 @@
 - **개정:** 2026-12-30 — 소유자 결정(#309). 업적 소식을 서버마다 켜고 끈다. 지금 참여 중인 사람은 꺼진 채로 시작한다(결정 2). 이룬 메이플 업적은 유저에 하나로 저장하고 키와 함께 지운다
 - **개정:** 2026-12-30 — 참여는 두고 강화 운에서만 빠질 수 있게 서버마다 켜고 끈다. 지금 참여 중인 사람은 켜진 채로 옮긴다(결정 2). 권하는 답으로 골랐고 소유자가 나중에 검토한다(#287)
 - **개정:** 2026-12-31 — 순위에서 빠져 지우는 캐릭터의 소식 기억을 그때 함께 지운다(결정 4). 전에는 소식 잡이 늦어도 사흘 안에 지웠다. 권하는 답으로 골랐고 소유자가 나중에 검토한다(#150)
+- **개정:** 2027-01-02 — 참여에 `친구의 공유 링크에 나오기`(`share_shown`)를 더한다. 값은 셋이다: 비어 있음(안내 전, 가림), 켜짐, 본인이 끔. 지금 참여 중인 사람은 모두 안내 전이고, 공유 링크가 적힌 동의 화면을 거쳐 참여한 사람은 켜진 채로 시작한다. 누구나 나오는 것이 기본인 것은 소유자 결정이다(#369). 참여 취소, 키 삭제, 봇의 퇴장은 공유 링크도 닫는다(#367, [ADR-0038](0038-share-links.md))
 - **일자:** 2026-12-28
 - **관련 문서:** 이슈 #103(이 결정)·#93(확정한 방향), [이관 계획](../account-model-migration-plan.md), [ADR-0001](0001-nexon-personal-key-model.md)(개인 키), [ADR-0006](0006-multi-character-data-model.md)(등록 모델), [ADR-0019](0019-user-install-dm-workspace.md)(DM 워크스페이스), [ADR-0024](0024-history-cache-account-key.md)(이력 캐시 이름표), [ADR-0025](0025-account-character-sync.md)(계정 동기화), [ADR-0031](0031-server-news.md)(소식 참여)
 - **대체:** ADR-0006의 서버별 키, ADR-0019 결정 1·2(`guild_id=0` 별도 데이터), ADR-0025 결정 4·6(후보를 직접 고르기, 자동 동기화 없음)
@@ -48,7 +49,7 @@ flowchart LR
 | 테이블 | PK | 열 |
 | --- | --- | --- |
 | `user_profile` | `discord_user_id` | `api_key_encrypted`, `key_registered_at`, `key_invalid_at`, `key_merge_notice`, `representative_ocid` |
-| `user_character` | `discord_user_id, ocid` | `maple_nickname`, `level`, `world`, `pinned`, `excluded`, `missed_on`, `created_at` |
+| `user_character` | `discord_user_id, ocid` | `maple_nickname`, `level`, `world`, `pinned`, `excluded`, `scheduler_hidden`([ADR-0036](0036-dm-personal-scheduler.md) 결정 15), `missed_on`, `created_at` |
 | `user_notification` | `discord_user_id, kind` | `kind`는 `notice`, `sunday` |
 | `user_scheduler_subscription` | `discord_user_id` | `hour`, `excluded_categories`, 켜짐 여부([ADR-0036](0036-dm-personal-scheduler.md): 알림을 꺼도 시각과 묶음을 남긴다) |
 | `user_exp_snapshot` | `discord_user_id, ocid, snapshot_date` | 지금의 `exp_snapshot`에서 `guild_id`만 뺀다 |

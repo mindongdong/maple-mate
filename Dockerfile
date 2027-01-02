@@ -23,6 +23,8 @@ COPY . .
 RUN useradd --create-home mate
 USER mate
 
+# 설정이 잘못됐으면 DB 에 닿기 전에 멈춘다. 마이그레이션 뒤에 드러나면 옛 봇도 다시 켜질 때 뜨지 못한다.
 # DB 에 붙을 때까지 최대 5분 기다리고(#266), 마이그레이션 적용 후 봇 기동(유료 preDeploy 회피, 단일 인스턴스라 동시성 충돌 없음).
 # DATABASE_URL(postgresql://)은 코드/alembic 이 asyncpg 로 정규화한다.
-CMD ["sh", "-c", "uv run --no-sync python -m maple_mate.database.wait && uv run --no-sync alembic upgrade head && uv run --no-sync python -m maple_mate"]
+# exec: sh 가 남으면 배포가 바뀔 때의 SIGTERM 을 봇에 넘기지 않는다.
+CMD ["sh", "-c", "uv run --no-sync python -m maple_mate.config && uv run --no-sync python -m maple_mate.database.wait && uv run --no-sync alembic upgrade head && exec uv run --no-sync python -m maple_mate"]

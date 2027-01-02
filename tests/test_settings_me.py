@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -12,7 +13,8 @@ import pytest
 
 from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.compare import limits
+from maple_mate.compare import limits, luck_fill
+from maple_mate.metrics import service as metrics
 from maple_mate.news import service as news
 from maple_mate.notification import service as notification
 from maple_mate.registration import commands as registration
@@ -21,6 +23,7 @@ from maple_mate.registration.key_state import KeyInfo, KeyState
 from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import service as scheduler
 from maple_mate.settings import me
+from maple_mate.share import service as share
 
 from .compare_helpers import forget_limits
 
@@ -46,7 +49,11 @@ class Mine:
             enhance_news=True,
             destroy_news=False,
             achievement_news=True,
+            share_shown=None,  # 공유 링크의 안내 전
         )
+        self.links: list = []  # 내가 만든 열린 공유 링크. 새것부터
+        self.removed = 1  # 지운 링크 수
+        self.counted: dict[str, int] = {}  # 사용 지표
         self.saved = True
         self.stopped = False
         self.unset = False  # 참여자가 있는데 소식 채널을 고른 적이 없는 서버
@@ -88,6 +95,18 @@ class Mine:
         read(scheduler, "get_subscription", lambda kw: self.scheduler)
         read(news, "is_member", lambda kw: self.member is not None)
         read(news, "get_member", lambda kw: self.member)
+        read(share, "opened", lambda kw: self.links)
+
+        async def remove(sf, user_id, codes=None):
+            assert user_id == ME
+            self.calls.append(("remove", codes))
+            return self.removed
+
+        async def count(sf, item, n=1):
+            self.counted[item.value] = self.counted.get(item.value, 0) + n
+
+        monkeypatch.setattr(share, "remove", remove)
+        monkeypatch.setattr(metrics, "count", count)
 
         async def needs_channel(sf, guild_id):
             return self.stopped
@@ -107,6 +126,7 @@ class Mine:
             (service, "set_representative"),
             (service, "reset_representative"),
             (service, "show_characters"),
+            (service, "show_in_scheduler"),
             (service, "delete_user"),
             (notification, "subscribe_dm"),
             (notification, "unsubscribe_dm"),
@@ -153,6 +173,7 @@ class Press:
         offered: tuple[str, ...] = ("o1", "o2", "o3"),
         at: float = 0.0,
         achievements: bool = True,
+        share_links: str = "0",
     ) -> None:
         self.log: list[tuple[str, dict]] = []
         self.type = discord.InteractionType.component
@@ -166,7 +187,11 @@ class Press:
         self.user = SimpleNamespace(id=user_id, send=self._send_dm)
         self.permissions = discord.Permissions(manage_guild=manager)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
-        config = SimpleNamespace(game_achievements=achievements)
+        config = SimpleNamespace(
+            game_achievements=achievements,
+            luck_backfill=False,
+            share_links=share_links,
+        )
         deps = SimpleNamespace(
             session_factory="DB", cipher="키", nexon=None, config=config
         )
@@ -405,7 +430,9 @@ async def test_characters_show_the_picture_and_two_menus(mine):
     opened = await press(mine, me.CHARACTER_ID)
     assert [how for how, _ in opened.log] == ["change", "edit"]
     assert texts.START_LOADING in opened.log[0][1]["embed"].description
-    assert opened.text == "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
+    assert opened.text == (
+        "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요. 스케줄러에서만 빼려면 알림에서 골라요"
+    )
     assert [f.filename for f in opened.log[-1][1]["attachments"]] == ["characters.webp"]
     first, shown, *_ = opened.items
     assert first.placeholder == "대표 캐릭터 바꾸기"
@@ -610,7 +637,8 @@ async def test_alerts_show_what_is_on(mine):
         "DM으로 받을 알림\n누르면 켜지고 꺼져요\n\n"
         "**스케줄러 시각**　21:00\n"
         "**스케줄러에 보여 줄 내용**　일일, 주간, 보스, 길드\n"
-        "고른 내용은 알림과 스케줄러 화면에 함께 적용돼요. 하나는 남겨야 해요"
+        "**스케줄러에 보여 줄 캐릭터**　3개 중 3개\n"
+        "고른 내용과 캐릭터만 스케줄러와 알림에 나와요. 비교와 소식은 그대로예요"
     )
     assert clicked.buttons == {
         "스케줄러 켜짐": "mm:me:alert:sch:off",
@@ -625,8 +653,9 @@ async def test_alerts_show_what_is_on(mine):
     assert [(i.row, i.type.name) for i in clicked.items[3:]] == [
         (1, "select"),
         (2, "select"),
-        (3, "button"),
-        (3, "button"),
+        (3, "select"),
+        (4, "button"),
+        (4, "button"),
     ]
 
 
@@ -701,6 +730,91 @@ async def test_a_wrong_pick_changes_nothing(mine, custom_id, values):
     assert mine.calls == [] and clicked.text.startswith("DM으로 받을 알림")
 
 
+# ── 스케줄러에서만 캐릭터 빼기 (#190) ───────────────────────────────────────
+
+
+def _hide(mine, *ocids: str) -> None:
+    mine.characters = [
+        replace(c, scheduler_hidden=c.ocid in ocids) for c in mine.characters
+    ]
+
+
+async def test_the_characters_in_the_scheduler_are_a_menu(mine):
+    _hide(mine, "o2")
+    clicked = await press(mine, me.ALERT_ID)
+    assert "**스케줄러에 보여 줄 캐릭터**　3개 중 2개\n" in clicked.text
+    menu, picked = _menu(clicked, "mm:me:alert:chars")
+    assert (menu.placeholder, picked) == ("스케줄러에 보여 줄 캐릭터", ["o1", "o3"])
+    assert (menu.min_values, menu.max_values) == (1, 3)
+    assert [(o.label, o.description) for o in menu.options] == [
+        ("핑크빈", "Lv.287 · 스카니아"),
+        ("별사탕", "Lv.276 · 스카니아"),
+        ("달팽이", "Lv.265 · 챌린저스3"),
+    ]
+
+
+async def test_characters_hidden_everywhere_are_not_in_that_menu(mine):
+    mine.characters[0] = replace(mine.characters[0], excluded=True)
+    clicked = await press(mine, me.ALERT_ID)
+    menu, picked = _menu(clicked, me.SCHEDULER_SHOW_ID)
+    assert [o.value for o in menu.options] == picked == ["o2", "o3"]
+    assert "　2개 중 2개\n" in clicked.text
+
+
+async def test_that_menu_holds_the_top_twenty_five(mine):
+    mine.characters = [
+        CharacterInfo(f"o{i}", f"캐릭{i}", 290 - i, i == 0) for i in range(26)
+    ]
+    _hide(mine, "o0", "o25")
+    clicked = await press(mine, me.ALERT_ID)
+    menu, picked = _menu(clicked, me.SCHEDULER_SHOW_ID)
+    assert [o.value for o in menu.options] == [f"o{i}" for i in range(25)]
+    assert picked == [f"o{i}" for i in range(1, 25)]
+    assert "　25개 중 24개\n" in clicked.text
+
+
+async def test_when_only_hidden_ones_are_left_the_menu_says_what_is_shown(mine):
+    """스케줄러에는 남은 것이 모두 나온다(`scheduler.in_scheduler`). 메뉴도 같다."""
+    mine.characters = mine.characters[:2]
+    _hide(mine, "o1", "o2")
+    clicked = await press(mine, me.ALERT_ID)
+    assert _menu(clicked, me.SCHEDULER_SHOW_ID)[1] == ["o1", "o2"]
+    assert "　2개 중 2개\n" in clicked.text
+
+
+@pytest.mark.parametrize(
+    ("count", "key"),
+    [(0, KeyInfo(KeyState.READY)), (1, KeyInfo(KeyState.READY)), (3, NO_KEY)],
+    ids=["캐릭터 없음", "캐릭터 하나", "키 없음"],
+)
+async def test_there_is_nothing_to_choose(mine, count, key):
+    mine.characters, mine.key = mine.characters[:count], key
+    clicked = await press(mine, me.ALERT_ID)
+    ids = [getattr(item, "custom_id", None) for item in clicked.items]
+    assert me.SCHEDULER_SHOW_ID not in ids
+    assert "스케줄러에 보여 줄 캐릭터" not in clicked.text
+    assert clicked.text.endswith(
+        "고른 내용은 알림과 스케줄러 화면에 함께 적용돼요. 하나는 남겨야 해요"
+    )
+
+
+@pytest.mark.parametrize("guild_id", [GUILD_ID, None], ids=["서버", "봇 DM"])
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_the_alerts_fit_in_five_rows(mine, guild_id, stopped):
+    mine.dm_stopped = stopped
+    clicked = await press(mine, me.ALERT_ID, guild_id=guild_id)
+    rows = clicked.log[-1][1]["view"].to_components()
+    kinds = [{part["type"] for part in row["components"]} for row in rows]
+    assert kinds == [{2}, {3}, {3}, {3}, {2}]
+
+
+async def test_picking_characters_for_the_scheduler_changes_only_the_menu(mine):
+    """메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터(o3)는 고르지 않은 것으로 보지 않는다."""
+    clicked = await press(mine, me.SCHEDULER_SHOW_ID, "o1", offered=("o1", "o2"))
+    assert mine.calls == [("show_in_scheduler", {"o1", "o2"}, ["o1"])]
+    assert clicked.text.startswith("DM으로 받을 알림")
+
+
 async def test_homework_is_not_said_in_the_alerts(mine):
     clicked = await press(mine, me.ALERT_ID)
     said = [clicked.text, *(str(i.to_component_dict()) for i in clicked.items)]
@@ -741,6 +855,7 @@ async def test_the_scheduler_alert_needs_a_key(mine):
 # 동의 화면을 보지 않고 전부터 참여한 사람도 켜기 전에 읽는다
 TOLD = (
     "업적 소식을 켜면 새로 이룬 메이플 업적과 이 서버에서 몇 번째인지가 채널에 올라와요\n"
+    "켜면 지금까지 이룬 업적도 친구들이 볼 수 있어요\n"  # `같이 노릴 업적`(#312)
     "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 
@@ -761,6 +876,9 @@ async def test_what_is_on_here_is_one_menu(mine):
     assert [option.value for option in menu.options] == list(KINDS)
     assert picked == ["luck", "enhance", "achievement"]
     assert menu.options[0].description == "끄면 이 서버의 강화 운 순위에서 빠져요"
+    assert menu.options[3].description == (
+        "새로 이룬 업적의 소식. 지금까지 이룬 업적도 친구들이 볼 수 있어요"
+    )
 
 
 def _set(**columns: bool) -> tuple:
@@ -823,6 +941,19 @@ async def test_luck_is_turned_on_and_off_alone(mine):
     ]
     assert "**강화 운**　꺼짐" in clicked.text
     assert "luck" not in _menu(clicked, me.PICK_ID)[1]
+
+
+async def test_turning_luck_on_starts_the_year_at_once(mine, monkeypatch):
+    """지난 1년의 기록은 켤 때만 바로 받기 시작한다. 이미 켜져 있었으면 `start` 가 할 일이 없어 끝난다."""
+    started = []
+    monkeypatch.setattr(luck_fill, "start", lambda deps, uid: started.append(uid))
+    await press(mine, "mm:me:join:luck:off")
+    await press(mine, "mm:me:join:destroy:on")
+    await press(mine, me.PICK_ID, "destroy", offered=KINDS)
+    assert started == []
+    await press(mine, "mm:me:join:luck:on")
+    await press(mine, me.PICK_ID, "luck", offered=KINDS)
+    assert started == [ME, ME]
 
 
 async def test_achievement_news_are_turned_on_and_off(mine):
@@ -938,3 +1069,174 @@ async def test_without_a_key_my_saved_data_can_be_deleted(mine):
     assert asked.text.startswith("내 정보를 삭제할까요?")
     mine.saved = False
     assert "내 정보 삭제" not in (await press(mine, me.API_KEY_ID)).buttons
+
+
+# ── 공유 링크 (#370) ────────────────────────────────────────────────────────
+
+_MADE = datetime(2026, 12, 31, 12, 12, tzinfo=timezone.utc)  # 한국은 21:12
+
+
+def _link(code: str = "c1", field: str = "power", guild: int = GUILD_ID, **more):
+    values = {"realm": "본서버", "slot": None, "created_at": _MADE} | more
+    until = values["created_at"] + share.KEEP
+    return SimpleNamespace(
+        code=code, field=field, guild_id=guild, expires_at=until, **values
+    )
+
+
+async def share_press(mine, custom_id=me.SHARE_ID, *values, on="1", **kwargs):
+    return await press(mine, custom_id, *values, share_links=on, **kwargs)
+
+
+async def test_home_leads_to_the_share_links(mine):
+    mine.links = [_link()]
+    home = await share_press(mine, me.HOME_ID)
+    assert home.text.endswith("**API 키**　정상\n**공유 링크**　열린 링크 1개")
+    assert list(home.buttons)[-1] == "공유 링크"
+    assert home.buttons["공유 링크"] == "mm:me:share"
+    assert home.button("공유 링크").row == 1
+    mine.links = []
+    assert "열린 링크 없음" in (await share_press(mine, me.HOME_ID)).text
+
+
+async def test_the_second_row_of_home_holds_everything(mine):
+    """`공유 링크`, `알림 다시 켜기`, `서버 설정` 이 모두 있어도 한 줄이다. 폭은 conftest 가 본다."""
+    mine.dm_stopped = True
+    home = await share_press(mine, me.HOME_ID, manager=True)
+    second = [b.label for b in home.items if b.row == 1]
+    assert second == ["공유 링크", "알림 다시 켜기", "서버 설정"]
+
+
+async def test_my_open_links_are_listed_newest_first(mine):
+    """다른 서버의 것도 지울 수 있게 나온다. 서버의 이름과 링크의 주소는 적지 않는다."""
+    mine.member.share_shown = False
+    mine.links = [
+        _link("c1"),
+        _link("c2", "level", realm="챌린저스"),
+        _link("c3", "luck", guild=5),
+        _link("c4", "brag", slot="hat"),
+    ]
+    shown = await share_press(mine)
+    day = "12월 31일 · 1월 30일에 사라져요"
+    text = re.sub(r"\d{4}년 ", "", shown.text)  # 올해가 아니면 연도가 붙는다
+    assert text.startswith(
+        "공유 링크\n열려 있는 링크 4개\n"
+        f"전투력 · {day}\n"
+        f"챌린저스 레벨 · {day}\n"
+        f"강화 운 · {day} · 다른 서버\n"
+        f"모자 자랑 · {day}"
+    )
+    for code in ("c1", "c2", "c3", "c4", "maplemate.site"):
+        assert code not in shown.text
+    menu = shown.items[0]
+    assert menu.placeholder == "지울 링크 고르기" and menu.custom_id == me.SHARE_PICK_ID
+    assert [o.value for o in menu.options] == ["c1", "c2", "c3", "c4"]
+    assert "21:12" in menu.options[0].label  # 같은 날의 링크를 가른다
+    assert list(shown.buttons) == [
+        "친구의 공유 링크에 나오기 꺼짐",
+        "모두 지우기",
+        "돌아가기",
+    ]
+
+
+async def test_twenty_links_fit(mine):
+    mine.links = [_link(f"c{i}", "brag", slot="weapon", guild=5) for i in range(20)]
+    shown = await share_press(mine)
+    assert len(shown.items[0].options) == 20
+    assert len(shown.log[-1][1]["embed"].description) < 4096
+
+
+async def test_without_links_there_is_only_the_switch(mine):
+    mine.member.share_shown = True
+    shown = await share_press(mine)
+    assert shown.text.startswith("공유 링크\n열려 있는 링크가 없어요")
+    assert texts.ME_SHARE_GUIDE in shown.text
+    assert shown.buttons == {
+        "친구의 공유 링크에 나오기 켜짐": "mm:me:share:off",
+        "돌아가기": me.HOME_ID,
+    }
+
+
+async def test_who_was_not_told_sees_it_off_and_can_go_either_way(mine):
+    """안내 전이다. 그냥 두면 안내가 올라갈 때 켜지므로, 계속 꺼 둘 길이 함께 있다 (#369)."""
+    shown = await share_press(mine)
+    assert shown.buttons == {
+        "친구의 공유 링크에 나오기 꺼짐": "mm:me:share:on",
+        "계속 꺼 두기": "mm:me:share:off",
+        "돌아가기": me.HOME_ID,
+    }
+    assert texts.ME_SHARE_UNTOLD in shown.text
+    # 안내가 이미 나갔거나 꺼져 있는 서버에서도 사실이어야 한다
+    assert "안내" not in texts.ME_SHARE_UNTOLD
+    for state in (True, False):
+        mine.member.share_shown = state
+        other = await share_press(mine)
+        assert texts.ME_SHARE_UNTOLD not in other.text
+        assert "계속 꺼 두기" not in other.buttons
+
+
+@pytest.mark.parametrize("before", [None, False, True])
+@pytest.mark.parametrize("on", [True, False])
+async def test_the_switch_saves_at_once(mine, before, on):
+    """켤 때도 끌 때도 확인을 거치지 않는다. 무엇이 나오는지는 스위치 위에 적혀 있다."""
+    mine.member.share_shown = before
+    shown = await share_press(mine, f"mm:me:share:{'on' if on else 'off'}")
+    assert mine.calls == [("set_history_news", GUILD_ID, ("share_shown", on))]
+    told = before is True and not on
+    assert (texts.ME_SHARE_CLOSED in shown.text) is told
+    assert shown.text.startswith("공유 링크")
+
+
+async def test_picking_a_link_removes_only_that_one(mine):
+    mine.links = [_link("c1"), _link("c2")]
+    shown = await share_press(mine, me.SHARE_PICK_ID, "c1")
+    assert mine.calls == [("remove", ["c1"])]
+    assert shown.text.startswith("공유 링크")
+    assert mine.counted == {"share_closed": 1}
+
+
+async def test_an_expired_link_just_shows_the_list_again(mine):
+    mine.links, mine.removed = [_link("c2")], 0
+    shown = await share_press(mine, me.SHARE_PICK_ID, "c1")
+    assert "열려 있는 링크 1개" in shown.text and mine.counted == {}
+
+
+async def test_removing_all_asks_first(mine):
+    mine.links = [_link("c1"), _link("c2")]
+    asked = await share_press(mine, me.SHARE_CLEAR_ID)
+    assert mine.calls == [] and texts.ME_SHARE_CLEAR_TITLE in asked.text
+    assert asked.buttons == {"모두 지우기": me.SHARE_CLEAR_YES_ID, "취소": me.SHARE_ID}
+    assert asked.button("모두 지우기").style is discord.ButtonStyle.danger
+    mine.removed = 2
+    await share_press(mine, me.SHARE_CLEAR_YES_ID)
+    assert mine.calls == [("remove", None)] and mine.counted == {"share_closed": 2}
+
+
+async def test_someone_who_has_not_joined_sees_only_links_made_elsewhere(mine):
+    mine.member = None
+    home = await share_press(mine, me.HOME_ID)
+    assert "공유 링크" not in home.buttons
+    assert (await share_press(mine)).buttons == home.buttons  # 칸이 없어 첫 화면이다
+    mine.links = [_link(guild=5)]
+    assert "공유 링크" in (await share_press(mine, me.HOME_ID)).buttons
+    shown = await share_press(mine)
+    assert list(shown.buttons) == ["모두 지우기", "돌아가기"]
+    assert texts.ME_SHARE_GUIDE not in shown.text
+
+
+@pytest.mark.parametrize("switch", ["0", "close"])
+async def test_nothing_about_links_shows_while_they_are_off(mine, switch):
+    mine.links, mine.member.share_shown = [_link()], True
+    home = await share_press(mine, me.HOME_ID, on=switch)
+    assert "공유" not in home.text and "공유 링크" not in home.buttons
+    assert (await share_press(mine, on=switch)).buttons == home.buttons
+
+
+async def test_an_old_screen_can_stop_but_not_start_while_links_are_off(mine):
+    """앞서 열어 둔 화면에서 끄기와 지우기는 된다."""
+    mine.links = [_link()]
+    await share_press(mine, "mm:me:share:on", on="0")
+    assert mine.calls == []
+    await share_press(mine, "mm:me:share:off", on="0")
+    await share_press(mine, me.SHARE_PICK_ID, "c1", on="0")
+    assert [name for name, *_ in mine.calls] == ["set_history_news", "remove"]

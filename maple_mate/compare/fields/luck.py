@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 import discord
@@ -10,14 +11,15 @@ from ...bot import status, texts
 from ...bot.cooldowns import HISTORY_PER
 from ...bot.embeds import Mate
 from ...bot.status import Missing
+from ...history.luck import State
 from ...onboarding.start import settings_button
 from ...registration.realm import Realm
-from .. import cast, data, solo
-from ..context import Context, Notice, Screen
+from .. import cast, data, limits, luck_fill, luck_wait, solo
+from ..context import Context, Notice, Player, Screen
 from . import power
 
 KEY = "luck"
-LABEL = "강화 운"
+LABEL = texts.LUCK
 READY = True
 WORLDS = False  # 스타포스 운은 계정의 운으로 본다
 
@@ -88,15 +90,32 @@ async def build(ctx: Context) -> Screen:
         cast=[p.player for p in (*stands, *mine)],
         missing=[*loaded.missing, *_left_out(ctx)],
         as_of=loaded.as_of,
+        percent=loaded.percent,
         outage=loaded.outage,
     )
 
 
 async def load(ctx: Context) -> data.Loaded:
-    """참여자들의 값. 설 사람이 모두 강화하지 않았거나, 적게 했거나, 받는 중이면 이름을 적지 않는다."""
+    """참여자들의 값. 설 사람이 모두 강화하지 않았거나, 적게 했거나, 받는 중이면 이름을 적지 않는다.
+
+    내 지난 기록을 받는 중이면 `luck_wait.Waiting`.
+    """
+    me = next((p for p in ctx.players if p.discord_user_id == ctx.me), None)
+    if me and not ctx.shows(me):
+        me = None
     try:
-        return await data.load(ctx, KEY, HISTORY_PER)
+        loaded = await _load(ctx)
+        missing, percent = await _so_far(ctx, loaded.missing, loaded.filling)
+        return replace(loaded, missing=missing, percent=percent)
+    except limits.TooSoon:
+        if me is None or data.knows(KEY, me) or not ctx.deps.config.luck_backfill:
+            raise
+        raise await luck_wait.begin(ctx, me) from None  # 방금 다 받아 계산할 차례다
     except data.Nothing as exc:
+        if me in exc.filling and ctx.deps.config.luck_backfill:
+            raise await luck_wait.begin(ctx, me) from None
+        exc.missing, percent = await _so_far(ctx, exc.missing, exc.filling)
+        exc.text = "\n".join(status.missing_lines(exc.missing, percent))
         # 받지 못한 사람에게는 기록이 있을 수 있어 이유를 그대로 적는다.
         reasons = {why for _, why in exc.missing}
         if len(exc.missing) > 1 and reasons <= {Missing.NO_HISTORY, Missing.FEW_TRIES}:
@@ -107,6 +126,31 @@ async def load(ctx: Context) -> data.Loaded:
         elif reasons == {Missing.LOADING} and len(exc.missing) > 1 and not ctx.only:
             exc.text = texts.LUCK_LOADING
         raise
+
+
+async def _load(ctx: Context) -> data.Loaded:
+    try:
+        return await data.load(ctx, KEY, HISTORY_PER)
+    finally:  # 지난 기록이 모자란 사람은 다음 회차를 기다리지 않고 바로 받기 시작한다
+        for player, why in data.left_out(ctx, KEY).items():
+            if why is Missing.LOADING:
+                luck_fill.start(ctx.deps, player.discord_user_id)
+
+
+async def _so_far(
+    ctx: Context, missing: Sequence[tuple[str, Missing]], filling: Sequence[Player]
+) -> tuple[Sequence[tuple[str, Missing]], int | None]:
+    """받는 중인 친구에서 내일 이어 받을 사람을 가르고, 받는 중인 사람이 하나면 그 퍼센트를 함께 준다."""
+    if not filling or not ctx.deps.config.luck_backfill:
+        return missing, None
+    got = await luck_fill.progress(ctx.deps, [p.discord_user_id for p in filling])
+    going, lines = [], [line for line in missing if line[1] is not Missing.LOADING]
+    for player in filling:
+        so_far = got.get(player.discord_user_id)
+        limited = so_far and so_far.state is State.LIMITED
+        lines.append((player.owner, Missing.LIMITED if limited else Missing.LOADING))
+        going += [] if limited else [so_far]
+    return lines, going[0].percent if len(going) == 1 and going[0] else None
 
 
 def merge_worlds(ctx: Context) -> Context:

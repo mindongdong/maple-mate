@@ -24,6 +24,7 @@ import random
 from array import array
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
+from itertools import islice
 from typing import NamedTuple
 
 from .starforce_data import (
@@ -184,23 +185,26 @@ def _climb_attempt_samples(
     probs = [
         _prob_row(s, destroy_stars, catch_stars, guard_stars, keep) for s in range(end)
     ]
+    ups, stays = [p for p, _, _ in probs], [p + m for p, m, _ in probs]
     fallen, lowest = _fallen(keep), _lowest(start, keep)
     samples = array("H")
+    # 봇이 막 떴을 때 걸리는 시간의 거의 전부다. 1년 치면 수백만 번을 돌아 변수를 미리 꺼내 둔다(#400).
+    draws = iter(rng.random, 1.0)  # 끝나지 않는다. random() 은 1.0 을 주지 않는다
     for _ in range(n_sims):
         counts = [0] * end
         star = start
-        guard = 0
-        while star < end and guard < _SIM_GUARD:
-            guard += 1
+        up, stay = ups[star], stays[star]
+        for r in islice(draws, _SIM_GUARD):
             counts[star] += 1
-            p, m, _d = probs[star]
-            r = rng.random()
-            if r < p:
+            if r < up:
                 star += 1
-            elif r < p + m:
-                pass  # 유지
+                if star == end:
+                    break
+            elif r < stay:
+                continue
             else:
                 star = fallen
+            up, stay = ups[star], stays[star]
         samples.extend(counts[lowest:])
     return samples
 

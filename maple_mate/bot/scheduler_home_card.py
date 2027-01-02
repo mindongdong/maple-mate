@@ -6,10 +6,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
+from functools import lru_cache
+from pathlib import Path
 
 from PIL import Image
 
+from ..plan import rules
 from ..scheduler.service import HomeRow
 from . import texts
 from .canvas import (
@@ -17,6 +21,7 @@ from .canvas import (
     MUTED,
     NAME,
     PAD,
+    SCALE,
     SIZE_BIG,
     SIZE_BODY,
     SIZE_NAME,
@@ -24,9 +29,13 @@ from .canvas import (
     SIZE_TITLE,
     SIZE_VALUE,
     TEXT,
+    TILE,
+    TRACK,
     WIDTH,
     Canvas,
     load_character,
+    mix,
+    ramp,
 )
 from .card_parts import exp_bar, title_row
 
@@ -38,6 +47,36 @@ _WIDE_H, _HALF_H = 98, 84
 _COLUMNS = 28  # 두 줄 사이
 _DONE_H, _DONE_FACE = 66, 19  # 다 끝낸 캐릭터의 줄과 얼굴 반지름
 _NAMED_MAX = 3  # 다 끝낸 캐릭터의 이름을 함께 적는 수
+_PLANS_MAX = 2  # 적는 일정
+_PLAN_WHEN, _PLAN_TITLE = 226, 390  # 일정의 시각과 제목의 왼쪽 끝
+
+
+@dataclass(frozen=True)
+class HomePlan:
+    """다가오는 일정 하나. title 은 `하드 세렌` 이나 적은 제목, capacity 0 은 정원이 없다."""
+
+    title: str
+    at: datetime
+    people: int = 1
+    capacity: int = 0
+    alone: bool = False  # 채널에 올리지 않고 나만 보는 일정
+
+    @property
+    def who(self) -> str:
+        if self.alone:
+            return texts.PLAN_CARD_ALONE
+        return headcount(self.people, self.capacity)
+
+    def when(self, today: date) -> str:
+        """`오늘 오후 9:30`, `1/8 금 오후 6:00`. 밤 2시까지는 고른 날의 밤이다(`1/8 금 밤 12:30`)."""
+        day, minute = rules.split(self.at)
+        weekday = "월화수목금토일"[day.weekday()]
+        word = "오늘" if day <= today else f"{day.month}/{day.day} {weekday}"
+        return f"{word} {rules.time_text(minute)}"
+
+
+def headcount(people: int, capacity: int) -> str:
+    return f"{people}/{capacity}명" if capacity else f"{people}명"
 
 
 def day_text(day: date) -> str:
@@ -70,10 +109,12 @@ def render_scheduler_home(
     day: date,
     *,
     badge: str | None = None,
+    plans: Sequence[HomePlan] = (),
 ) -> bytes:
-    """rows 는 그릴 순서대로 2~25개이고 하나라도 남은 것이 있다. 다 끝낸 캐릭터는 맨 아래에 얼굴로 모은다.
+    """rows 는 그릴 순서대로 2~25개이고 하나라도 남은 것이 있다. 다 끝낸 캐릭터는 그 아래에 얼굴로 모은다.
 
     faces = ocid → 캐릭터 PNG(300×300). badge = 오른쪽 위의 표시(마지막 값의 시각).
+    plans = 다가오는 일정 모두, 가까운 것부터. 맨 아래에 둘까지 적고 나머지는 센다.
     """
     images = {row.ocid: load_character(faces.get(row.ocid)) for row in rows}
     work = [row for row in rows if row.left]
@@ -82,7 +123,9 @@ def render_scheduler_home(
     lines, high = (len(work), _WIDE_H) if wide else (-(-len(work) // 2), _HALF_H)
     top = _TOP + (30 if badge else 0)
     bottom = top + lines * high
-    c = Canvas(WIDTH, bottom + (_DONE_H if done else 8), ((120, 40, 420, 0.1),))
+    end = bottom + (_DONE_H if done else 0)
+    height = end + (_WIDE_H if plans else 0) + (8 if plans or not done else 0)
+    c = Canvas(WIDTH, height, ((120, 40, 420, 0.1),))
     title_row(c, texts.SCHEDULER_TITLE, badge=badge)
     c.text(PAD, top - 30, day_text(day), SIZE_NOTE, MUTED)
     later = sum(row.later for row in work)
@@ -100,7 +143,22 @@ def render_scheduler_home(
         c.hair(PAD, _RIGHT, bottom)
         named = [(c.printable(row.name), images[row.ocid]) for row in done]
         _done_faces(c, named, bottom + _DONE_H / 2)
+    if plans:
+        c.hair(PAD, _RIGHT, end)
+        _plans(c, plans, day, end + _WIDE_H / 2)
     return c.still()
+
+
+def home_alt(rows: Sequence[HomeRow], day: date, plans: Sequence[HomePlan] = ()) -> str:
+    """홈 카드를 못 보는 사람을 위한 글."""
+    total = left_text(sum(row.today for row in rows), sum(row.later for row in rows))
+    people = ", ".join(f"{row.name} {left_text(row.today, row.later)}" for row in rows)
+    said = [texts.SCHEDULER_TITLE, total, people]
+    if plans:
+        shown = [f"{p.when(day)} {p.title} {p.who}" for p in plans[:_PLANS_MAX]]
+        line = ", ".join(filter(None, [*shown, _more(plans)]))
+        said.append(f"{texts.PLAN_CARD_LINE} {line}")
+    return ". ".join(said)
 
 
 def _later(count: int) -> str:
@@ -157,3 +215,43 @@ def _done_faces(
         x += side + 8
     if rest := len(done) - len(shown):
         c.text(x + 2, middle + 7, f"+{rest}", SIZE_NOTE, MUTED)
+
+
+def _more(plans: Sequence[HomePlan]) -> str:
+    rest = len(plans) - _PLANS_MAX
+    return texts.PLAN_CARD_MORE.format(count=rest) if rest > 0 else ""
+
+
+def _plans(c: Canvas, plans: Sequence[HomePlan], day: date, middle: float) -> None:
+    """메이트의 얼굴과 `일정`, 오른쪽에 한 줄에 하나씩 시각, 제목, 인원수. middle 은 세로 가운데."""
+    shown, more = plans[:_PLANS_MAX], _more(plans)
+    _mate_face(c, PAD + 34, middle, 32)
+    y = middle - 4 if more else middle + 9
+    c.text(PAD + 84, y, texts.PLAN_CARD_LINE, SIZE_NAME, NAME, bold=True)
+    c.text(PAD + 84, middle + 24, more, SIZE_NOTE, MUTED)
+    lines = (middle - 9, middle + 25) if len(shown) > 1 else (middle + 8,)
+    for plan, y in zip(shown, lines, strict=True):
+        c.text(_PLAN_WHEN, y, plan.when(day), SIZE_NOTE, TEXT)
+        c.text(_RIGHT, y, plan.who, SIZE_NOTE, MUTED, anchor="rs")
+        room = _RIGHT - _PLAN_TITLE - c.width(plan.who, SIZE_NOTE, False) - 16
+        title = c.fit(plan.title, SIZE_BODY, True, room)
+        c.text(_PLAN_TITLE, y, title, SIZE_BODY, NAME, bold=True)
+
+
+@lru_cache(maxsize=1)
+def _mate() -> Image.Image:
+    path = Path(__file__).parent / "assets" / "mate.webp"
+    with Image.open(path) as image:
+        return image.convert("RGBA")
+
+
+def _mate_face(c: Canvas, cx: float, cy: float, radius: float) -> None:
+    """캐릭터의 얼굴과 같은 동그라미 안의 메이트."""
+    side = round(radius * 2 * SCALE)
+    tile = ramp((mix(TILE, NAME, 0.1), mix(TRACK, NAME, 0.03)), side, side)
+    wide = round(side * 0.75)
+    mate = _mate()
+    size = wide, round(mate.height * wide / mate.width)
+    mate = mate.resize(size, Image.Resampling.LANCZOS)
+    tile.paste(mate, ((side - size[0]) // 2, (side - size[1]) // 2 + SCALE), mate)
+    c.box(cx - radius, cy - radius, cx + radius, cy + radius, radius, tile)
