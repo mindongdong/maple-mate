@@ -15,7 +15,7 @@ import io
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
@@ -48,7 +48,7 @@ from maple_mate.bot.character_card import (
     render_character_list,
 )
 from maple_mate.bot.daily_card import FRIEND, MAX_STARS, Deed, Star, render_daily
-from maple_mate.bot.embeds import Mate
+from maple_mate.bot.embeds import KST, Mate
 from maple_mate.bot.enhance_card import (
     EnhanceStar,
     render_destroy,
@@ -62,6 +62,7 @@ from maple_mate.bot.leaderboard_image import ExpEntry, Graph, render_progress_gr
 from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
+from maple_mate.bot.plan_card import Member, render_plan
 from maple_mate.bot.podium_card import Stand, render_podium
 from maple_mate.bot.preview_card import (
     render_brag_preview,
@@ -71,7 +72,8 @@ from maple_mate.bot.preview_card import (
 from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
 from maple_mate.bot.scheduler_done_card import render_scheduler_done
-from maple_mate.bot.scheduler_home_card import render_scheduler_home
+from maple_mate.bot.scheduler_home_card import HomePlan, render_scheduler_home
+from maple_mate.bot.scheduler_week_card import Line, render_scheduler_week
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
@@ -947,8 +949,8 @@ def _faces(rows: Sequence[HomeRow]) -> dict[str, bytes | None]:
     return faces
 
 
-def _home(*rows: HomeRow, badge: str | None = None) -> bytes:
-    return render_scheduler_home(rows, _faces(rows), date(2026, 12, 28), badge=badge)
+def _home(*rows: HomeRow, **kwargs) -> bytes:
+    return render_scheduler_home(rows, _faces(rows), date(2026, 12, 28), **kwargs)
 
 
 _THREE_LEFT = (
@@ -968,6 +970,43 @@ def _home_of(count: int) -> bytes:
     return _home(*rows)
 
 
+_PLANS = (
+    HomePlan("하드 세렌", datetime(2026, 12, 28, 21, 30, tzinfo=KST), 3, 6),
+    HomePlan("이벤트 코인 쓰기", datetime(2026, 12, 30, 18, 0, tzinfo=KST), alone=True),
+    HomePlan("길드 플래그 레이스", datetime(2027, 1, 2, 20, 0, tzinfo=KST), 12),
+)
+
+
+def _hardest_plans() -> list[HomePlan]:
+    """20자 제목, 가장 긴 시각, `외 100개`."""
+    late = datetime(2026, 12, 30, 22, 30, tzinfo=KST)
+    return [HomePlan(LONG * 2, late, 25), HomePlan("가" * 20, late, 6, 6)] * 51
+
+
+def _members(count: int) -> list[Member]:
+    """들어온 순서. 여섯째는 키가 없는 친구고, 걷는 그림이 없는 사람은 서 있는다."""
+    members = []
+    for name, owner, *_, look, emotion in _FRIENDS * 3:
+        walk = [_CHARACTERS / f"{look}_A02.{i}_{emotion}.png" for i in range(4)]
+        walk = [frame.read_bytes() for frame in walk if frame.exists()]
+        members.append(Member(owner or name, name, _picture(look), walk))
+    members.insert(5, Member("수아"))
+    return members[:count]
+
+
+def _plan(count: int, capacity: int = 6, title="하드 세렌 약속", **kwargs) -> bytes:
+    at = datetime(2027, 1, 5, 21, 30, tzinfo=KST)
+    given = {"capacity": capacity, "frame_ms": FRAME_MS} | kwargs
+    return render_plan(title, at, _members(count), **given)
+
+
+def _hardest_plan(count: int, **kwargs) -> bytes:
+    """20자 제목, 긴 이름, 가장 긴 시각."""
+    at = datetime(2027, 12, 29, 22, 30, tzinfo=KST)
+    people = [Member(LONG * 2, LONG)] * count
+    return render_plan("가" * 20, at, people, frame_ms=FRAME_MS, **kwargs)
+
+
 def _done_day(count: int, **kwargs) -> bytes:
     rows = [
         _row(f"{_FRIENDS[i % 10][0]}{i // 10 or ''}", done=3 + i * 5 % 9)
@@ -985,13 +1024,14 @@ def _hardest_done() -> bytes:
     return render_scheduler_done(rows, faces, day, badge=_STALE, motion=False)
 
 
-def _hardest_home(*more: HomeRow) -> bytes:
+def _hardest_home(*more: HomeRow, **kwargs) -> bytes:
     """가장 긴 이름, 두 자리 수, 하나도 안 끝낸 캐릭터와 주간 하나만 남은 캐릭터."""
     return _home(
         _row(LONG, 14, 27, done=8),
         _row("가나다라마바", 10, 25),
         _row("별사탕", 0, 1, done=40),
         *more,
+        **kwargs,
     )
 
 
@@ -1030,6 +1070,55 @@ def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
     ]
     row = _row(LONG, len(today), len(later), done=3)
     return _detail(row, "Lv.300 · 챌린저스4", today, later, **kwargs)
+
+
+def _last_week(
+    blocks: Sequence[Line],
+    days: Sequence[Line],
+    *,
+    who=("돌의정령", "Lv.288 · 스카니아"),
+    look: str | None = "warrior_A00_E02",
+) -> bytes:
+    picture = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
+    span = texts.SCHEDULER_LAST_WEEK, "12월 24일 목 ~ 12월 30일 수"
+    missed = texts.SCHEDULER_MISSED
+    return render_scheduler_week(*who, *span, missed, blocks, days, picture)
+
+
+def _this_week() -> bytes:
+    """말일이 든 주. 지난 말일에 못 한 것만 놓친 것이라고 적는다."""
+    return render_scheduler_week(
+        "돌의정령",
+        "Lv.288 · 스카니아",
+        texts.SCHEDULER_THIS_WEEK,
+        "12월 31일 목 ~ 어제",
+        texts.SCHEDULER_LEFT_TODO,
+        [
+            Line("주간 보스", 11, 12, ("하드 세렌",)),
+            Line("주간", 4, 6, ("몬스터파크", "지하 수로")),
+            Line("12월 월간", 0, 1, ("놓친 것 하드 검은 마법사",)),
+        ],
+        [Line("1/1 금", 17, 17), Line("12/31 목", 16, 17, ("스타포스 필드",))],
+        (_CHARACTERS / "warrior_A00_E02.png").read_bytes(),
+    )
+
+
+_WEEK_DAYS = [f"12/{30 - i} {'수화월일토금목'[i]}" for i in range(7)]
+_AWAY = texts.SCHEDULER_NO_RECORD
+_FIVE_MISSED = ("유령선 EX", "경험치 획득", "스타포스 필드", "몬스터파크", "세르니움")
+
+
+def _hardest_week() -> bytes:
+    """긴 이름과 가장 긴 레벨, 두 자리 수, 하나도 안 들어가는 이름, 못 받은 날, 그림 없음."""
+    boss = "익스트림 최초의 대적자와 함께 오는 아주 긴 이름의 보스"
+    days = [Line(day, 0, 40, (f"{LONG} 퀘스트",) * 40) for day in _WEEK_DAYS]
+    days[3] = Line(_WEEK_DAYS[3], said=texts.SCHEDULER_NOT_FETCHED)
+    blocks = [
+        Line("주간 보스", 12, 14, (boss, boss)),
+        Line("주간", 0, 23, ("무릉",) * 23),
+    ]
+    who = LONG * 2, "Lv.300 · 챌린저스4"
+    return _last_week(blocks, days, who=who, look=None)
 
 
 _TODAY = date(2026, 12, 28)
@@ -1628,6 +1717,45 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "스케줄러 상세, 긴 이름과 그림 없음": lambda: _hardest_detail(
         7, "최초의 대적자와 함께 오는 아주 긴 이름의 보스", look=None
     ),
+    "스케줄러 지난 기록, 지난주": lambda: _last_week(
+        [
+            Line("주간 보스", 10, 12, ("하드 스우", "카오스 벨룸")),
+            Line("주간", 5, 6, ("지하 수로",)),
+        ],
+        [
+            Line(_WEEK_DAYS[0], 15, 17, ("유령선 EX", "스타포스 필드")),
+            Line(_WEEK_DAYS[1], 17, 17),
+            Line(_WEEK_DAYS[2], said=_AWAY),
+            Line(_WEEK_DAYS[3], 17, 17),
+            Line(_WEEK_DAYS[4], 12, 17, _FIVE_MISSED),
+            Line(_WEEK_DAYS[5], 17, 17),
+            Line(_WEEK_DAYS[6], 16, 17, ("스타포스 필드",)),
+        ],
+    ),
+    "스케줄러 지난 기록, 이번 주": _this_week,
+    "스케줄러 지난 기록, 접속하지 않은 주": lambda: _last_week(
+        [Line("주간 보스", said=_AWAY), Line("주간", said=_AWAY)],
+        [Line(day, said=_AWAY) for day in _WEEK_DAYS],
+    ),
+    "스케줄러 지난 기록, 일일 숨김": lambda: _last_week([Line("주간", 6, 6)], []),
+    "스케줄러 지난 기록, 긴 이름과 그림 없음": _hardest_week,
+    "스케줄러 홈, 일정": lambda: _home(*_THREE_LEFT[:2], plans=_PLANS),
+    "스케줄러 홈, 일정 하나와 다 끝낸 캐릭터": lambda: _home(
+        *_THREE_LEFT, plans=_PLANS[:1]
+    ),
+    "스케줄러 홈, 긴 일정": lambda: _hardest_home(
+        _row("핑크빈", 1), _row("슬라임", 2), plans=_hardest_plans()
+    ),
+    "일정, 한 명": lambda: _plan(1),
+    "일정, 세 명": lambda: _plan(3),
+    "일정, 가득": lambda: _plan(6),
+    "일정, 정원 셋": lambda: _plan(2, 3),
+    "일정, 정원 없이 네 명": lambda: _plan(4, 0, "길드 플래그 레이스"),
+    "일정, 열두 명": lambda: _plan(12, 0, "길드 플래그 레이스"),
+    "일정, 25명": lambda: _plan(25, 0, "길드 플래그 레이스"),
+    "일정, 시작함": lambda: _plan(6, started=True),
+    "일정, 긴 이름과 그림 없음": lambda: _hardest_plan(5, capacity=6),
+    "일정, 얼굴 줄 긴 이름과 그림 없음": lambda: _hardest_plan(7),
     "빈 상태": lambda: status.empty(texts.COMPARE_NO_KEY, mate=Mate.HELLO),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
     "오류": lambda: status.error(texts.COMPARE_MAINTENANCE, mate=Mate.SLEEP),

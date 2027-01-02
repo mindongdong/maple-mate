@@ -15,7 +15,7 @@ from functools import lru_cache
 from itertools import groupby, pairwise
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
 from .tokens import COLOR, PX, RGB
 
@@ -464,6 +464,14 @@ class Canvas:
         body = body.crop((_BODY_X - half, max(0, top), _BODY_X + half, foot))
         self._paste(body, cx, floor - up, zoom)
 
+    def seat(self, cx, floor, *, zoom: float) -> None:
+        """빈자리. 두건을 쓴 캐릭터의 테두리만 점선으로."""
+        dashes = _dashes()
+        size = round(dashes.width * zoom * SCALE), round(dashes.height * zoom * SCALE)
+        dashes = dashes.resize(size, Image.Resampling.NEAREST)
+        at = round(cx * SCALE - size[0] / 2), round(floor * SCALE) - size[1]
+        self.image.paste(mix(LINE, MUTED, 0.35), at, dashes)
+
     def face(self, image: Image.Image | None, cx, cy, radius, ring=None) -> None:
         """동그란 얼굴. 머리보다 큰 모자는 끝까지 담는다. ring 은 둘레의 금속."""
         if ring:
@@ -581,6 +589,22 @@ def _hood() -> Image.Image:
         d.rectangle((x, 24, x + 1, 28), (*PANEL, 255))
     d.line([(16, 39), (29, 39)], (*TILE, 255))
     return body
+
+
+@lru_cache(maxsize=1)
+def _dashes() -> Image.Image:
+    """`_hood` 의 테두리를 따라가는 점선."""
+    body = _hood().getchannel("A")
+    ImageDraw.Draw(body).rectangle([(16, 55), (31, 67)], 255)  # 두 발 사이는 메운다
+    around = ImageOps.expand(body, 1)
+    dashes = Image.new("L", body.size)
+    for y in range(body.height):
+        for x in range(body.width):
+            sides = (x, y + 1), (x + 2, y + 1), (x + 1, y), (x + 1, y + 2)
+            edge = body.getpixel((x, y)) and not all(map(around.getpixel, sides))
+            if edge and (x + y) // 3 % 2 == 0:
+                dashes.putpixel((x, y), 255)
+    return dashes
 
 
 @lru_cache(maxsize=16)

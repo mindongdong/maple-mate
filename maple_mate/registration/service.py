@@ -56,6 +56,8 @@ from ..notification.models import (
     UserNotification,
 )
 from ..notification.service import lock_marks
+from ..plan import service as plans
+from ..plan.models import PlanMember
 from ..scheduler.models import ALERTED_KEY, UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
 from ..share import service as share
@@ -528,6 +530,7 @@ _OWNED = (
     UserExpSnapshot,
     UserCharacter,
     UserProfile,
+    PlanMember,
 )
 
 
@@ -538,6 +541,7 @@ async def has_saved_data(
     found = [exists().where(t.discord_user_id == discord_user_id) for t in _OWNED]
     apart = f"{APART_KEY}{discord_user_id}"  # 알림을 모두 꺼도 남는다
     found.append(exists().where(NoticeState.category == apart))
+    found.append(exists().where(plans.made_by(discord_user_id)))  # 만들고 빠진 일정
     async with session_factory() as session:
         return bool(await session.scalar(select(or_(*found))))
 
@@ -584,7 +588,7 @@ async def delete_user(
     유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값,
     보낼 줄(남의 줄에 적힌 상대도), 강화 소식과 알림의 표시, 이력 캐시,
     보관 중인 서버별 테이블의 행이다. 내가 만들었거나 나온 공유 링크는 닫고, 저장소의 파일은 기다리지 않는다(#367).
-    다시 등록하면 새 유저다.
+    들어간 일정에서도 빠진다(#413). 다시 등록하면 새 유저다.
     """
     mine = UserCharacter.discord_user_id == discord_user_id
     ocids = select(UserCharacter.ocid).where(mine)
@@ -616,6 +620,7 @@ async def delete_user(
         await session.execute(
             delete(NoticeState).where(NoticeState.category.in_(marks))
         )
+        touched = await plans.forget(session, discord_user_id)
         for table in _OWNED:
             await session.execute(
                 delete(table).where(table.discord_user_id == discord_user_id)
@@ -625,6 +630,7 @@ async def delete_user(
         await session.commit()
     if closed:
         share.clear_soon()
+    plans.tell(touched)
     return had_key
 
 

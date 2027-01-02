@@ -13,7 +13,7 @@ import pytest
 
 from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.core import MapleMateBot
-from maple_mate.compare import limits
+from maple_mate.compare import limits, luck_fill
 from maple_mate.metrics import service as metrics
 from maple_mate.news import service as news
 from maple_mate.notification import service as notification
@@ -188,7 +188,9 @@ class Press:
         self.permissions = discord.Permissions(manage_guild=manager)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
         config = SimpleNamespace(
-            game_achievements=achievements, share_links=share_links
+            game_achievements=achievements,
+            luck_backfill=False,
+            share_links=share_links,
         )
         deps = SimpleNamespace(
             session_factory="DB", cipher="키", nexon=None, config=config
@@ -939,6 +941,19 @@ async def test_luck_is_turned_on_and_off_alone(mine):
     ]
     assert "**강화 운**　꺼짐" in clicked.text
     assert "luck" not in _menu(clicked, me.PICK_ID)[1]
+
+
+async def test_turning_luck_on_starts_the_year_at_once(mine, monkeypatch):
+    """지난 1년의 기록은 켤 때만 바로 받기 시작한다. 이미 켜져 있었으면 `start` 가 할 일이 없어 끝난다."""
+    started = []
+    monkeypatch.setattr(luck_fill, "start", lambda deps, uid: started.append(uid))
+    await press(mine, "mm:me:join:luck:off")
+    await press(mine, "mm:me:join:destroy:on")
+    await press(mine, me.PICK_ID, "destroy", offered=KINDS)
+    assert started == []
+    await press(mine, "mm:me:join:luck:on")
+    await press(mine, me.PICK_ID, "luck", offered=KINDS)
+    assert started == [ME, ME]
 
 
 async def test_achievement_news_are_turned_on_and_off(mine):

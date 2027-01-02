@@ -1,10 +1,10 @@
 """동시 부하 시뮬레이션 (스케일 튜닝 3-6, D7) — deploy-plan 단계 2 완료 기준의 코드화.
 
 httpx MockTransport 에 인위 지연(100ms)을 넣은 가짜 넥슨으로 **동시 20명령**
-(스펙류 19건 + 강화 기록 미리 받기 12일치 1건)을 투입한다. 라이브 부하테스트 없음(넥슨 한도·약관).
+(스펙류 19건 + 여섯 명의 강화 기록 미리 받기 12일치 1건)을 투입한다. 라이브 부하테스트 없음(넥슨 한도·약관).
 
 단언: ① 미리 받기 진행 중에도 스펙류 전부 완료(키별 버킷 = 전역 비차단, ADR-0004)
-② 같은 개인 키 호출 시작 간격 ≥ 0.2초 ③ 전 명령 완료(유실 없음).
+② 같은 개인 키 호출 시작 간격 ≥ 0.2초, 함께 받는 사람은 다섯까지 ③ 전 명령 완료(유실 없음).
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ from .compare_helpers import Click, personal_key
 _LATENCY = 0.1  # 가짜 넥슨 응답 지연
 _APP_THROTTLE = 0.05  # 앱 키 간격(시뮬용 — 실값 0.25 면 테스트가 5초+)
 _SPEC_COMMANDS = 19
-_COLD_DAYS = 12  # 하루 몫(200일)의 축소판 — 직렬 개인 키 호출이라 12일 ≈ 2.4초
+_PEOPLE = 6
+_COLD_DAYS = 12  # 하루 몫(400번)의 축소판 — 개인 키의 간격 때문에 12일 ≈ 2.4초
 
 
 def _handler(requests: dict[str, list[float]]):
@@ -50,7 +51,7 @@ async def _spec_command(client: NexonClient, i: int, done: list[float]) -> str:
 
 
 async def _fill_history(server) -> str:
-    """강화 기록 미리 받기 1건: 한 유저의 개인 키로 날짜별 직렬 호출."""
+    """강화 기록 미리 받기 1건: 배포한 직후처럼 모두가 한꺼번에 시작한다."""
     await warm.run_luck_job(SimpleNamespace(guilds=[server.guild]), server.deps)
     return "history-fill"
 
@@ -58,8 +59,8 @@ async def _fill_history(server) -> str:
 @pytest.mark.slow
 async def test_spec_commands_complete_while_the_history_is_filled(server, monkeypatch):
     monkeypatch.setattr(luck, "FILL_PER_DAY", _COLD_DAYS)
-    server.fill(1)
-    server.unfilled = {1}
+    server.fill(_PEOPLE)
+    server.unfilled = set(range(1, _PEOPLE + 1))
     requests: dict[str, list[float]] = {}
     client = NexonClient(
         "app_key",
@@ -82,11 +83,13 @@ async def test_spec_commands_complete_while_the_history_is_filled(server, monkey
     assert len(results) == _SPEC_COMMANDS + 1
     assert sorted(results)[:2] == ["history-fill", "spec-0"]
     assert len(requests["app_key"]) == _SPEC_COMMANDS
-    personal = requests[personal_key(1)]
-    assert len(personal) == _COLD_DAYS
+    everyone = [requests[personal_key(uid)] for uid in range(1, _PEOPLE + 1)]
+    assert {len(personal) for personal in everyone} == {_COLD_DAYS}
 
-    # ② 같은 개인 키 호출 시작 간격 ≥ 0.2초(5/s 선제 준수).
-    assert all(b - a >= 0.2 - 0.02 for a, b in zip(personal, personal[1:]))
+    # ② 같은 개인 키 호출 시작 간격 ≥ 0.2초(5/s 선제 준수). 여섯째는 앞의 한 사람이 끝난 뒤 시작한다.
+    for personal in everyone:
+        assert all(b - a >= 0.2 - 0.02 for a, b in zip(personal, personal[1:]))
+    assert max(p[0] for p in everyone) >= min(p[-1] for p in everyone)
 
     # ① 전역 비차단: 미리 받기(≥ 11×0.2s)가 끝나기 한참 전에 스펙류 19건 전부 응답.
     #    구 전역 단일 버킷이면 31콜이 한 줄로 직렬화돼 스펙류 후미가 미리 받기와 함께 끝난다.

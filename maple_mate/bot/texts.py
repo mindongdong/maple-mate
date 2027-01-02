@@ -111,8 +111,9 @@ WELCOME_GUIDE = "사용법"
 
 RENEWAL_TITLE = "메이트가 새로워졌어요"
 RENEWAL = (
-    "이제 서버의 명령은 `/비교` 하나예요."
-    " 전투력, 레벨, 강화 운, 아이템을 한 번에 비교해요\n"
+    "이제 서버의 명령은 `/비교`와 `/일정` 둘이에요."
+    " `/비교`로 전투력, 레벨, 강화 운, 아이템을 한 번에 비교하고,"
+    " `/일정`으로 보스 약속과 길드 일정을 잡아요\n"
     "등록한 키와 캐릭터는 그대로예요."
     f" 비교에는 참여한 친구만 나오니 아직이라면 {START_JOIN}를 눌러 주세요"
 )
@@ -457,6 +458,28 @@ SCHEDULER_DUE_TODAY = "오늘까지"
 SCHEDULER_DUE_WEDNESDAY = "수요일까지"
 SCHEDULER_DUE_MONTH = "이달 말까지"
 SCHEDULER_REFRESH = "새로고침"
+# 캐릭터의 지난 기록 (#191)
+SCHEDULER_LAST_WEEK = "지난주"
+SCHEDULER_THIS_WEEK = "이번 주"
+SCHEDULER_YESTERDAY = "어제"
+SCHEDULER_WEEK_LOADING = "{week} 기록을 불러오고 있어요"
+SCHEDULER_WEEK_BLOCKS = "보스와 주간"
+SCHEDULER_WEEK_DAILY = "일일"
+SCHEDULER_WEEKLY_BOSS = "주간 보스"
+SCHEDULER_MONTHLY = "{month}월 월간"
+SCHEDULER_MISSED = "놓친 것"
+SCHEDULER_MISSED_MORE = "외 {count}개"
+SCHEDULER_LEFT_TODO = "수요일까지 남은 것"
+SCHEDULER_NO_RECORD = "기록 없음"  # 접속하지 않은 날이나 주. 안 한 것이 아니다
+SCHEDULER_NOT_FETCHED = "받지 못함"
+SCHEDULER_WEEK_UNTIL = "보스와 주간은 {day}까지의 기록이에요"
+SCHEDULER_WEEK_LIMIT = (
+    "지난 기록은 하루에 캐릭터 10개까지 볼 수 있어요\n내일 다시 열어 주세요"
+)
+# 못 받은 날을 거듭 물어 하루에 부를 수를 다 썼다
+SCHEDULER_WEEK_CALL_LIMIT = (
+    "오늘은 지난 기록을 더 불러올 수 없어요\n내일 다시 열어 주세요"
+)
 SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
 SCHEDULER_MAINTENANCE = COMPARE_MAINTENANCE
 SCHEDULER_STALE = "{time} 기준 · 지금 값이 아니에요"
@@ -478,6 +501,107 @@ SCHEDULER_DM_FAILED = (
     "디스코드 설정에서 이 서버의 다이렉트 메시지를 허용하거나, "
     "메이트와의 DM에서 /스케줄러를 입력해 주세요"
 )
+
+# ── 일정 (#413). what = "하드 세렌 약속" 이나 적은 제목, 조사까지 붙여 넣는다 ────
+
+PLAN_COMMAND = "보스나 길드 일정을 잡고 친구를 모아요"
+PLAN_NEW = "일정 추가"
+PLAN_WHAT = "무엇을 하나요"
+PLAN_OTHER = "그 밖의 일정"
+PLAN_OTHER_NOTE = "제목을 적어요"
+PLAN_MONTHLY = "월간"
+# 넥슨 스케줄러에 남은 보스(#415). who = "별사탕이", "별사탕 외 2개가"
+PLAN_LEFT_WEEK = "{who} 이번 주에 남겼어요"
+PLAN_LEFT_MONTH = "월간 · {who} 이번 달에 남겼어요"
+PLAN_LEFT_MORE = "{name} 외 {count}개"
+PLAN_LEVEL = "난이도"
+PLAN_TITLE = "제목"
+PLAN_TITLE_NOTE = (
+    "채널에 올리면 모두에게 보여요. 한글, 영문, 숫자와 몇 가지 부호만 남아요"
+)
+PLAN_TITLE_EXAMPLE = "예: 길드 플래그 레이스"
+PLAN_TITLE_AGAIN = "제목을 다시 적어 주세요"
+PLAN_DAY = "날짜"
+PLAN_TIME = "시각"
+PLAN_TODAY = "오늘 {day}"
+PLAN_WEEKS = {-1: "지난주", 0: "이번 주", 1: "다음 주", 2: "다다음 주"}
+PLAN_MONTHS = {-1: "지난달", 0: "이번 달", 1: "다음 달"}
+PLAN_WEEKLY_RESET = "주간 보스가 초기화되는 날"
+PLAN_MONTHLY_RESET = "월간 보스가 초기화되는 날"
+PLAN_NEXT_DAY = "다음 날"
+PLAN_AFTER_RESET = "초기화 뒤"
+PLAN_PICK_WHEN = "날짜와 시각을 골라 주세요"
+PLAN_PAST = "이미 지난 시각이에요"
+# 만드는 화면의 버튼. 켜면 시작할 때 다음 주의 일정을 만든다(#415)
+PLAN_WEEKLY = "매주 같은 때"
+PLAN_WEEKLY_ON = "매주 같은 때 켜짐"
+PLAN_MAKE = "만들기"
+PLAN_AGAIN = "처음으로"
+PLAN_CLOSE = "닫기"
+PLAN_CANNOT_WRITE = "이 채널에는 글을 쓸 수 없어서 일정을 올릴 수 없어요"
+PLAN_CLOSED = "이 채널에는 메이트가 글을 올릴 수 없어요"
+PLAN_GUILD_FULL = "이 서버에는 다가오는 일정을 {count}개까지 올릴 수 있어요"
+PLAN_MINE_FULL = "다가오는 일정은 한 사람이 {count}개까지 만들 수 있어요"
+PLAN_MINE_HERE_FULL = "한 서버에는 다가오는 일정을 {count}개까지 올릴 수 있어요"
+PLAN_POSTED = "{what} 이 채널에 올렸어요"
+PLAN_CARD = "일정 카드 보기"
+# 봇 DM 에서 만들 때 (#414)
+PLAN_PICK = "고치거나 지울 일정 고르기"
+PLAN_PLACE = "올릴 곳"
+PLAN_ALONE = "올리지 않고 나만 보기"
+PLAN_LAST_PLACE = "지난번에 올린 곳"
+PLAN_PICK_PLACE = "올릴 곳을 골라 주세요"
+PLAN_NO_PLACE = "올릴 수 있는 채널이 없어서 나만 보는 일정으로 만들어요"
+PLAN_PLACE_CLOSED = "그 채널에는 글을 올릴 수 없어요. 올릴 곳을 다시 골라 주세요"
+PLAN_POSTED_IN = "{what} {where}에 올렸어요"
+PLAN_KEPT = "{what} 내 스케줄러에 넣었어요"
+# 스케줄러 홈의 글 한 줄과 정시 알림. 뒤에 `· 외 2개` 가 붙기도 한다
+PLAN_COMING = "{at}에 {what} 있어요"
+# 채널의 카드
+PLAN_JOIN = "같이 가기"
+PLAN_LEAVE = "빠지기"
+PLAN_MANAGE = "일정 관리"
+PLAN_BY = "{name} 님이 올린 일정"
+PLAN_CALLS = "시작 30분 전에 이 채널에서 불러요"
+PLAN_EVERY_WEEK = "매주 {day}요일"
+PLAN_STARTED = "{what} 시작했어요"
+PLAN_CANCELLED = "{what} 취소됐어요"
+PLAN_ONLY_ME = "나만"
+# 들어온 사람을 멘션으로 부르는 글. who = 멘션들, at = 디스코드의 시각 표기
+PLAN_REMIND = "{who} {what} {at} 시작해요"
+PLAN_MOVED = "{who} {what} 새 시각으로 바뀌었어요 · {at}"
+PLAN_CANCELLED_CALL = "{who} {what} 취소됐어요"
+# 누른 사람에게만
+PLAN_FULL = "자리가 다 찼어요"
+PLAN_ALREADY_STARTED = "이미 시작한 일정이에요"
+PLAN_GONE = "지금은 없는 일정이에요"
+PLAN_SAVED_SLOW = "저장했어요. 카드는 조금 뒤에 바뀌어요"
+PLAN_JOINED = "일정에 들어갔어요. 메이트를 시작하면 친구들과 캐릭터도 비교할 수 있어요"
+# 일정 관리
+PLAN_HOST_ONLY = (
+    "일정을 올린 사람이나 서버 관리 권한이 있는 사람만 바꿀 수 있어요."
+    " 올린 사람이 빠졌으면 가장 먼저 들어온 사람이 맡아요"
+)
+PLAN_MOVE = "시각 바꾸기"
+PLAN_MOVES_LEFT = "시각은 {count}번 더 바꿀 수 있어요"
+PLAN_NO_MORE_MOVES = "이 일정의 시각은 더 바꿀 수 없어요"
+PLAN_WEEKLY_MOVES = "바꾸면 다음 주에도 그때 잡아요"
+PLAN_WEEKLY_STOPS = "매주 일정이라 다음 주부터도 만들지 않아요"
+PLAN_MOVE_DONE = "시각을 바꿨어요"
+PLAN_CANCEL = "일정 취소"
+PLAN_CANCEL_ASK = "{what} 취소할까요?"
+PLAN_CANCEL_GUIDE = "들어온 친구가 있으면 카드가 있는 채널에서 불러 알려요"
+PLAN_CANCEL_DONE = "일정을 취소했어요"
+
+
+# ── 일정 카드 (#415) ────────────────────────────────────────────────────────
+
+PLAN_CARD_STARTED = "시작했어요"
+PLAN_CARD_LINE = "일정"  # 스케줄러 홈 카드의 일정 줄
+PLAN_CARD_MORE = "외 {count}개"
+PLAN_CARD_ALONE = "나만"  # 채널에 올리지 않은 일정
+# 그림을 못 보는 사람을 위한 글. count = "3/6명", people = "지우, 서준, 하늘"
+PLAN_CARD_ALT = "일정 카드. {title}, {at}, {count}. {people}"
 
 # ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
 

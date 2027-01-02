@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 from maple_mate.bot import cooldowns, texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.embeds import Mate
+from maple_mate.compare import luck_fill
 from maple_mate.database.core import make_engine, make_session_factory
 from maple_mate.nexon.client import NexonClient
 from maple_mate.onboarding import start
@@ -294,6 +295,21 @@ async def test_key_to_consent_to_comparison_in_one_message(server, account):
     assert joined.steps == ["change", "edit", "followup"]
     assert [f.filename for f in files(joined.result)][0].startswith("compare.")
     assert custom_ids(joined.result)["전투력"] == "mm:compare:power:main"
+
+
+async def test_the_year_of_luck_starts_at_once(server, account, monkeypatch):
+    """참여하면 회차를 기다리지 않고 받기 시작한다. 이미 참여한 사람이 키를 바꿔도 같다."""
+    started = []
+    monkeypatch.setattr(
+        luck_fill, "start", lambda deps, uid, **options: started.append((uid, options))
+    )
+    await _press(server, start.JOIN_ID)  # 키가 없다
+    assert started == []
+    await _submit(server)
+    again = {"again": True}  # 앞 키가 한도에 걸려 멈췄어도 새 키로 시작한다
+    assert started == [(ME, again)]
+    await _press(server, start.JOIN_ID)
+    assert started == [(ME, again), (ME, {})]
 
 
 @pytest.mark.parametrize("on", [True, False])

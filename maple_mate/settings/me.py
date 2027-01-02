@@ -23,7 +23,7 @@ from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import data as compare_data
-from ..compare import item, limits
+from ..compare import item, limits, luck_fill
 from ..compare.fields import FIELDS
 from ..dependencies import Deps
 from ..metrics import service as metrics
@@ -407,7 +407,7 @@ async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     chosen = interaction.data.get("values") or []
     await _loading(interaction)
     await service.show_characters(deps.session_factory, me, offered, chosen)
-    fetch.forget(me)
+    fetch.forget(me, same_key=True)
     await _show_characters(deps, interaction)
 
 
@@ -587,7 +587,7 @@ async def _pick_in_scheduler(deps: Deps, interaction: discord.Interaction) -> No
     offered = _offered(interaction, SCHEDULER_SHOW_ID)
     chosen = interaction.data.get("values") or []
     await service.show_in_scheduler(deps.session_factory, me, offered, chosen)
-    fetch.forget(me)
+    fetch.forget(me, same_key=True)
     await _open_alerts(deps, interaction)
 
 
@@ -688,6 +688,8 @@ async def _pick_joining(deps: Deps, interaction: discord.Interaction) -> None:
         await news.set_history_news(
             deps.session_factory, interaction.guild_id, interaction.user.id, **values
         )
+        if values.get("luck_shown"):
+            luck_fill.start(deps, interaction.user.id)
     await _open_joining(deps, interaction)
 
 
@@ -700,6 +702,8 @@ async def _set_news(
         interaction.user.id,
         **{column: on},
     )
+    if on and column == "luck_shown":
+        luck_fill.start(deps, interaction.user.id)
     await _open_joining(deps, interaction)
 
 

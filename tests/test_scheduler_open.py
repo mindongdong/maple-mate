@@ -64,6 +64,7 @@ class Press:
             is_done=lambda: bool(self.log),
             send_message=self._first("send"),
             defer=self._first("defer"),
+            edit_message=self._first("loading"),
         )
         self.edit_original_response = self._record("edit")
 
@@ -146,6 +147,10 @@ def mine(monkeypatch):
     async def dm_stopped(session_factory, user_id):
         return False
 
+    async def upcoming(session_factory, user_id, now):
+        return []
+
+    monkeypatch.setattr(home.plan, "upcoming", upcoming)
     monkeypatch.setattr(home, "dm_stopped", dm_stopped)
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home, "key_state", key_state)

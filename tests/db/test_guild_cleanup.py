@@ -28,9 +28,12 @@ FORGOTTEN = {
     "news_pair_state",
     "news_pending",
     "news_card_day",
+    "plan",
 }
 # 지우지 않고 닫는다. 저장소의 파일을 지운 뒤에 행을 지운다 (#367)
 CLOSED = "share_link"
+# 서버 ID 가 없어 일정을 따라 지워진다. 여기에서는 일정의 번호가 서버 ID 다 (#413)
+PEOPLE = "plan_member"
 # `notice_state` 의 이름에 서버가 든 행
 MARKS = ("first-pair", "exp-graph", "news-off", "counted", "share-told")
 
@@ -41,6 +44,7 @@ def seed(url: str) -> None:
     places = [{"guild_id": guild} for guild in (G, STAY)]
     realm = {"realm": "본서버"}
     mine = {"ocid": "a", **realm}
+    soon = datetime.now(UTC)
     exp = {"ocid": "a", "snapshot_date": date(2026, 12, 1), "character_level": 280}
     rows = {
         "channel_settings": [
@@ -55,6 +59,11 @@ def seed(url: str) -> None:
         "news_card_day": [
             {**p, **realm, "day": date(2026, 12, 1), "cards": 1} for p in places
         ],
+        "plan": [
+            {**p, "id": p["guild_id"], "kind": "other", "title": "가", "start_at": soon}
+            for p in places
+        ],
+        PEOPLE: [{"plan_id": g, "discord_user_id": USER} for g in (G, STAY)],
         CLOSED: [
             {**h, "code": f"code{i}", "friend_ids": [], "expires_at": datetime.now(UTC)}
             for i, h in enumerate(here)
@@ -126,7 +135,7 @@ def without(rows: dict[str, list[str]], guild_id: int) -> dict[str, list[str]]:
         table: [
             r
             for r in values
-            if (table not in (*FORGOTTEN, CLOSED) or str(guild_id) not in r)
+            if (table not in (*FORGOTTEN, CLOSED, PEOPLE) or str(guild_id) not in r)
             and not r.startswith(tuple(f"({key}:{guild_id}," for key in MARKS))
         ]
         for table, values in rows.items()

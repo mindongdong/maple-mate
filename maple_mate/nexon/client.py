@@ -14,12 +14,13 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from PIL import Image
 
-from .errors import ErrorClass, NexonAPIError, classify
+from .errors import ErrorClass, NexonAPIError, classify, is_maintenance
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,8 @@ KST = timezone(timedelta(hours=9))
 # 개인 키 호출 간격(초). 넥슨 개발단계 한도 5/s 는 유저가 바꿀 수 없는 정책값이라
 # 환경변수로 노출하지 않는다(ADR-0004). 앱 키 간격은 생성자 `throttle`(NEXON_THROTTLE).
 PERSONAL_KEY_THROTTLE = 0.2
+# 개인 키로 하루에 부를 수 있는 수. 넥슨 개발단계 한도다(openapi.nexon.com/guide/prepare-in-advance).
+PERSONAL_KEY_PER_DAY = 1000
 
 # 앱 키의 줄에서 이만큼(초) 넘게 기다려야 하면 부르지 않는다. 화면은 20초까지만 기다리므로 더 늦은 답은 쓸 곳이 없다.
 APP_KEY_WAIT_MAX = 30.0
@@ -55,14 +58,14 @@ IMAGE_CACHE_MAX = 500  # 기억하는 아이콘 수. 넘으면 먼저 받은 것
 # API 응답(압축을 푼 뒤)의 상한. 가장 큰 장비 응답이 약 0.5MB 다.
 RESPONSE_MAX_BYTES = 10_000_000
 ERROR_MESSAGE_MAX = 500  # 오류에 남기는 글자 수
-HISTORY_PAGES_MAX = 50  # 하루 이력의 쪽 수. 한 쪽이 1,000건이다
+HISTORY_PAGE = 1000  # 이력 한 쪽의 기록 수
+HISTORY_PAGES_MAX = 50  # 하루 이력의 쪽 수
 
 # 넥슨 오류의 이름
 _CODE = re.compile(r"OPENAPI[0-9]{5}")
 
 # 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
 # 답한 오류는 ok, 그 밖은 unavailable.
-_MAINTENANCE_CODES = {"OPENAPI00010", "OPENAPI00011"}
 _APP_KEY_STATES = {
     ErrorClass.AUTH_INVALID: "rejected",
     ErrorClass.RATE_LIMIT: "limited",
@@ -75,7 +78,7 @@ _APP_KEY_STATES = {
 def _app_key_state(exc: Exception) -> str:
     if not isinstance(exc, NexonAPIError):
         return "unavailable"
-    if exc.code in _MAINTENANCE_CODES:
+    if is_maintenance(exc):
         return "maintenance"
     return _APP_KEY_STATES.get(exc.error_class, "unavailable")
 
@@ -214,6 +217,8 @@ class NexonClient:
         # 단일 프로세스 전제(단계 3 분산 시 Redis 리미터로 대체). 입력창에 넣어 본 키마다
         # 생기므로 새 키가 올 때 쓰지 않는 것을 지운다.
         self._buckets: dict[str | None, _ThrottleBucket] = {}
+        # 오늘(KST) 개인 키마다 부른 수. 다시 시도한 것도 센다
+        self._called_on, self._called = datetime.now(KST).date(), Counter[str]()
         self._image_cache: dict[
             str, bytes
         ] = {}  # 정적 아이콘 URL → bytes (불변 자산이라 기한 없음)
@@ -260,6 +265,17 @@ class NexonClient:
             if bucket.next_allowed < old and not bucket.lock.locked():
                 del self._buckets[key]
 
+    def _count_call(self, api_key: str) -> None:
+        if self._called_on != (today := datetime.now(KST).date()):
+            self._called_on = today
+            self._called.clear()
+        self._called[api_key] += 1
+
+    def calls_today(self, api_key: str) -> int:
+        """오늘(KST) 이 개인 키로 부른 수. 봇이 뜬 뒤의 것만 안다."""
+        today = self._called_on == datetime.now(KST).date()
+        return self._called[api_key] if today else 0
+
     async def _request(
         self, path: str, *, api_key: str | None = None, **params: object
     ) -> dict:
@@ -284,6 +300,8 @@ class NexonClient:
         attempt = 0
         while True:
             await self._await_throttle(api_key)
+            if api_key is not None:
+                self._count_call(api_key)
             try:
                 status, body = await self._read(path, query, headers)
             except httpx.DecodingError:
@@ -454,7 +472,7 @@ class NexonClient:
     # — 친구 그룹 일일 <1000 이라 보통 1콜이나 고볼륨 일자 대비.
 
     async def starforce_history(
-        self, api_key: str, date_iso: str, count: int = 1000
+        self, api_key: str, date_iso: str, count: int = HISTORY_PAGE
     ) -> list[dict]:
         """개인 키로 그 계정 starforce 이력(해당 KST 1일). next_cursor 누적, null→[]."""
         return await self._history(
@@ -487,7 +505,7 @@ class NexonClient:
         raise _bad_response("끝나지 않는 이력")
 
     async def cube_history(
-        self, api_key: str, date_iso: str, count: int = 1000
+        self, api_key: str, date_iso: str, count: int = HISTORY_PAGE
     ) -> list[dict]:
         """개인 키로 그 계정 cube 이력(해당 KST 1일). next_cursor 누적, null→[]."""
         return await self._history(
@@ -495,7 +513,7 @@ class NexonClient:
         )
 
     async def potential_history(
-        self, api_key: str, date_iso: str, count: int = 1000
+        self, api_key: str, date_iso: str, count: int = HISTORY_PAGE
     ) -> list[dict]:
         """개인 키로 그 계정 potential(메소 재설정) 이력(해당 KST 1일). null→[]."""
         return await self._history(

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import sys
 
 import uvicorn
@@ -16,6 +17,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from .api.core import create_app
 from .bot.core import MapleMateBot
+from .compare import luck_fill
 from .config import Config, ConfigError, load_config
 from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
@@ -29,6 +31,8 @@ logging.basicConfig(
 )
 # 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자, 공유 링크의 코드가 들어 있다.
 logging.getLogger("httpx").setLevel(logging.WARNING)
+# 잡이 돌 때마다 두 줄을 찍는다. 일정의 잡은 매분 돈다(#413). 실패는 그대로 남는다
+logging.getLogger("apscheduler.executors").setLevel(logging.WARNING)
 log = logging.getLogger("maple_mate")
 
 HTTP_HOST = "0.0.0.0"
@@ -120,6 +124,9 @@ def warn_short_token(config: Config) -> None:
 
 
 async def serve(config: Config) -> None:
+    # 배포가 바뀌면 SIGTERM 이 온다. uvicorn 은 제 할 일을 끝내고 신호를 다시 보내므로, 그대로 두면 아래 finally 가
+    # 돌기 전에 죽는다. asyncio 가 Ctrl+C 에 하듯 이 태스크를 취소하게 한다.
+    signal.signal(signal.SIGTERM, signal.getsignal(signal.SIGINT))
     warn_short_token(config)
     deps, engine = build_deps(config)
     bot = MapleMateBot(deps=deps, dev_guild_id=config.dev_guild_id)
@@ -143,11 +150,12 @@ async def serve(config: Config) -> None:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if not bot.is_closed():
+            await bot.close()  # 잡을 먼저 멈춘다. 늦으면 강화 기록 받기를 다시 시작한다
+        await luck_fill.stop()
         await deps.nexon.aclose()
         if deps.share_storage is not None:
             await deps.share_storage.aclose()
-        if not bot.is_closed():
-            await bot.close()
         await engine.dispose()
 
     for task in done:

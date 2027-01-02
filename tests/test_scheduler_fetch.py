@@ -16,6 +16,7 @@ from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import key_state
 from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import fetch
+from maple_mate.settings import me
 
 ME = 10
 
@@ -26,13 +27,20 @@ class Nexon:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.answers: dict[str, object] = {}
+        self.past: dict[str, object] = {}  # 지난 날짜(`2026-12-30`)의 답
         self.no_picture: set[str] = set()
 
-    async def scheduler_character_state(self, api_key: str, ocid: str) -> dict:
+    async def scheduler_character_state(
+        self, api_key: str, ocid: str, date_iso: str | None = None
+    ) -> dict:
         assert api_key == "개인 키"
-        self.calls.append(("state", ocid))
+        self.calls.append(
+            ("past", f"{ocid} {date_iso}") if date_iso else ("state", ocid)
+        )
         await asyncio.sleep(0)
         answer = self.answers.get(ocid, {"character_name": ocid.upper()})
+        if date_iso:
+            answer = self.past.get(date_iso, answer)
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -84,6 +92,8 @@ def load(monkeypatch, nexon):
     monkeypatch.setattr(fetch.service, "get_characters", get_characters)
     monkeypatch.setattr(fetch, "_loaded", {})
     monkeypatch.setattr(fetch, "_today", {})
+    monkeypatch.setattr(fetch, "_past", {})
+    monkeypatch.setattr(fetch, "_asked", {})
     return call
 
 
@@ -368,6 +378,17 @@ def test_every_change_of_key_or_characters_forgets_the_values():
         if count := len(changes.findall(source)):
             found[path.name] = (count, source.count("fetch.forget("))
     assert found == {"start.py": (1, 1), "me.py": (3, 3)}
+
+
+def test_only_a_change_of_characters_keeps_the_daily_share():
+    """캐릭터를 뺐다 넣어 지난 기록의 하루 몫을 되돌리지 못한다. 키를 지우면 남기지 않는다."""
+    calls = re.compile(r"await service\.(\w+)\([^\n]*\n +fetch\.forget\((.*)\)")
+    source = Path(me.__file__).read_text(encoding="utf-8")
+    assert dict(calls.findall(source)) == {
+        "show_characters": "me, same_key=True",
+        "show_in_scheduler": "me, same_key=True",
+        "delete_user": "me",
+    }
 
 
 def test_every_change_of_the_key_forgets_the_luck():

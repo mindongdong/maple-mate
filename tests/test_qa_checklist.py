@@ -31,7 +31,7 @@ def test_every_exception_has_a_row():
         for row in _rows(product, title)
     ]
     rows = _rows(CHECKLIST, "예외")
-    assert len(expected) == 29
+    assert len(expected) == 33
     assert [row[0] for row in rows] == expected
     walked = {row[0].strip("*") for title in WALK for row in _rows(CHECKLIST, title)}
     for situation, by_hand, automatic in rows:
@@ -56,6 +56,12 @@ def test_every_step_has_a_number_and_what_to_do_when_wrong():
     bold = {row[0] for row in steps if row[0].startswith("**")}
     assert bold == {row[0] for row in steps if row[3] == "**바로 되돌린다**"}
     assert {row[0] for row in _rows(CHECKLIST, WALK[0])} < bold
+
+
+def test_no_number_is_used_twice():
+    """절마다 따로 더해도 번호 하나가 한 줄만 가리킨다."""
+    numbers = [int(n) for n in re.findall(r"^\| \**(\d+)\** \|", CHECKLIST, re.M)]
+    assert sorted(numbers) == [*range(1, len(numbers) + 1)]
 
 
 def test_what_is_not_done_in_production_is_seen_elsewhere():

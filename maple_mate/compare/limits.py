@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import discord
 
@@ -51,8 +52,20 @@ def act(interaction: discord.Interaction) -> None:
         raise TooSoon(retry_after)
 
 
-def post(interaction: discord.Interaction) -> float | None:
-    """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다."""
+def post(
+    interaction: discord.Interaction, channel: discord.TextChannel | None = None
+) -> float | None:
+    """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다.
+
+    channel = 누른 곳이 아닌 채널에 올릴 때. 거기에서 누른 것과 함께 센다.
+    """
+    if channel is not None:
+        interaction = SimpleNamespace(
+            guild_id=channel.guild.id,
+            channel_id=channel.id,
+            user=interaction.user,
+            created_at=interaction.created_at,
+        )
     return first_wait(interaction, *_POSTS)
 
 

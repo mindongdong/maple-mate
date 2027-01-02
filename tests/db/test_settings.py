@@ -100,6 +100,7 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
                 game_achievements=True,
                 share_links="0",
                 share_notice=False,
+                luck_backfill=False,
             ),
         )
         friend = SimpleNamespace(mutual_guilds=["서버"])

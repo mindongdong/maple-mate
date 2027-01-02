@@ -24,9 +24,12 @@ from .test_key_notice import Bot
 from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ME,
+    PLAN,
+    RACE,
     REFRESH,
     RETRY,
     SETTINGS,
+    TONIGHT,
     WEDNESDAY,
     _changed,
     _items,
@@ -121,7 +124,7 @@ async def test_one_dm_that_looks_like_the_home(mine, job, press):
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개"} <= set(words)
     menu, buttons = _items(sent)
-    assert buttons == [REFRESH, SETTINGS]  # 켠 사람이라 `알림 켜기` 는 없다
+    assert buttons == [REFRESH, SETTINGS, PLAN]  # 켠 사람이라 `알림 켜기` 는 없다
 
     opened = _changed(await press())
     assert _items(opened) == (menu, buttons) and _words(mine) == words
@@ -143,7 +146,7 @@ async def test_all_done_is_one_dm(mine, job):
     assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
     assert "다 끝냈어요" in _words(mine)
     assert _picture(sent) == ("scheduler.webp", 13)
-    assert _items(sent) == (None, [REFRESH, SETTINGS])
+    assert _items(sent) == (None, [REFRESH, SETTINGS, PLAN])
 
 
 async def test_only_the_week_left_is_one_dm_too(mine, job):
@@ -186,7 +189,7 @@ async def test_bosses_that_reset_tonight_are_one_more_line(mine, job, day, due):
     *said, as_of = sent["content"].split("\n")
     assert as_of == f"-# {day} 21:00 기준 · NEXON Open API"
     assert said[1:-1] == ([due] if due else [])
-    assert len(said) <= 3 and _items(sent)[1] == [REFRESH, SETTINGS]
+    assert len(said) <= 3 and _items(sent)[1] == [REFRESH, SETTINGS, PLAN]
 
 
 @pytest.mark.parametrize("count", [1, 25])
@@ -282,7 +285,7 @@ async def test_an_outage_is_told_once_instead(mine, job, known):
     assert sent["embed"].description == (
         texts.SCHEDULER_MAINTENANCE if known else texts.SCHEDULER_UNAVAILABLE
     )
-    assert _items(sent) == (None, [RETRY, SETTINGS])
+    assert _items(sent) == (None, [RETRY, SETTINGS, PLAN])
     assert job.alerted == [ME]
 
 
@@ -325,7 +328,7 @@ async def test_the_alert_never_says_it_could_not_come(mine, job):
     mine.apart, mine.guilds = True, []
     job.bot.guilds = []
     [(_, sent)] = await job()
-    assert "embed" not in sent and _items(sent)[1] == [REFRESH, SETTINGS]
+    assert "embed" not in sent and _items(sent)[1] == [REFRESH, SETTINGS, PLAN]
 
 
 async def test_trouble_with_one_does_not_stop_the_next(mine, job, monkeypatch, caplog):
@@ -356,3 +359,43 @@ async def test_homework_is_not_said(mine, job):
     said = [sent["content"], *_words(mine)]
     said += [str(item.to_component_dict()) for item in sent["view"].children]
     assert not any("숙제" in text for text in said)
+
+
+# ── 오늘 일정 (#414) ────────────────────────────────────────────────────────
+
+_TODAY = "오후 10:30에 하드 세렌 약속이 있어요"
+
+
+@pytest.mark.parametrize(
+    ("plans", "line"),
+    [
+        ([TONIGHT], _TODAY),
+        ([TONIGHT, TONIGHT, RACE], f"{_TODAY} · 외 1개"),  # 오늘 것만 센다
+        ([RACE], None),
+    ],
+)
+async def test_todays_plan_is_one_more_line(mine, job, plans, line):
+    mine.plans = plans
+    [(_, sent)] = await job()
+    left, reset = _left(5)
+    assert _said(sent) == [left, *([line] if line else []), reset]
+    assert "일정" in _words(mine)
+
+
+async def test_the_line_is_not_said_twice(mine, job):
+    """카드에 일정 자리가 없는 날은 홈에 같은 줄이 있다. 오늘 것이 없으면 홈의 줄이 남는다."""
+    mine.characters = [("snail", "초록달팽이")]
+    mine.plans, done = [TONIGHT, RACE], "오늘 스케줄러를 다 끝냈어요"
+    [(_, sent)] = await job()
+    assert sent["content"].split("\n") == [done, _TODAY, AS_OF]
+    mine.plans = [RACE]
+    _, (_, sent) = await job()
+    line = "1/2 토 오후 9:30에 길드 플래그 레이스가 있어요"
+    assert sent["content"].split("\n") == [done, AS_OF, line]
+
+
+async def test_a_plan_alone_does_not_send_an_empty_scheduler(mine, job):
+    """인게임 스케줄러에 등록한 것이 없으면 전처럼 보내지 않는다."""
+    mine.characters, mine.plans = [("empty", "빈 것")], [TONIGHT]
+    mine.nexon.answers["empty"] = _state("빈 것")
+    assert await job() == []

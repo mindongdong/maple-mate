@@ -12,7 +12,7 @@ from ...bot.embeds import Mate
 from ...bot.status import Missing
 from ...onboarding.start import settings_button
 from ...registration.realm import Realm
-from .. import cast, data, solo
+from .. import cast, data, luck_fill, solo
 from ..context import Context, Notice, Screen
 from . import power
 
@@ -107,6 +107,10 @@ async def load(ctx: Context) -> data.Loaded:
         elif reasons == {Missing.LOADING} and len(exc.missing) > 1 and not ctx.only:
             exc.text = texts.LUCK_LOADING
         raise
+    finally:  # 지난 기록이 모자란 사람은 다음 회차를 기다리지 않고 바로 받기 시작한다
+        for player, why in data.left_out(ctx, KEY).items():
+            if why is Missing.LOADING:
+                luck_fill.start(ctx.deps, player.discord_user_id)
 
 
 def merge_worlds(ctx: Context) -> Context:

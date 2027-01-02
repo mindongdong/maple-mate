@@ -14,7 +14,7 @@ from maple_mate.share import service
 
 from .test_share_picture import _share
 
-ME, NAMED, UNNAMED = (900000000000000000 + n for n in (101, 102, 103))
+ME, NAMED, UNNAMED = (1900000000000000000 + n for n in (101, 102, 103))
 
 
 async def test_the_page_gets_no_ids_and_no_server_names(server):

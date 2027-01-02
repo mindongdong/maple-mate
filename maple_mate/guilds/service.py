@@ -27,6 +27,7 @@ from ..news.models import (
     NewsState,
 )
 from ..notification.models import ChannelSettings, NoticeState
+from ..plan.models import Plan
 from ..share import service as share
 from ..share.models import ShareLink
 
@@ -47,6 +48,7 @@ FORGET = (
     NewsPairState,
     NewsPending,
     NewsCardDay,
+    Plan,  # 들어온 사람(`plan_member`)도 함께 지워진다
 )
 _LEGACY = "되돌리기용 보관. 2027-01-24 뒤 따로 동의를 받아 테이블째 지운다"
 KEEP = {

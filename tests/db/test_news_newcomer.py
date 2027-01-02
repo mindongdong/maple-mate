@@ -82,6 +82,7 @@ class Click:
                 game_achievements=True,
                 share_links="0",
                 share_notice=False,
+                luck_backfill=False,
             ),
         )
         self.client = discord

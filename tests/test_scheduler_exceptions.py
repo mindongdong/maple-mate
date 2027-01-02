@@ -16,7 +16,7 @@ from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.embeds import Mate
 from maple_mate.nexon.client import KST
 from maple_mate.onboarding import start
-from maple_mate.scheduler import fetch, home
+from maple_mate.scheduler import fetch, home, week
 from maple_mate.scheduler.category_filter import BUCKET_GUILD
 from maple_mate.scheduler.service import Subscription
 
@@ -24,6 +24,7 @@ from .card_helpers import tinted
 from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ALERT,
+    PLAN,
     REFRESH,
     RETRY,
     SETTINGS,
@@ -58,7 +59,7 @@ def clock(monkeypatch):
         move.at = datetime(2026, 12, day, hour, minute, tzinfo=KST)
 
     move(21, 4)
-    for module in (fetch, home):
+    for module in (fetch, home, week):
         monkeypatch.setattr(module, "datetime", Clock)
     return move
 
@@ -148,6 +149,28 @@ async def _broken(mine, press, clock):
     return _changed(await press())
 
 
+async def _wednesday_failed(mine, press, clock):
+    clock(21, 4, day=31)
+    mine.nexon.past["2026-12-30"] = error(_DOWN)
+    screen = (await press("mm:sch:last:bean")).last("edit")
+    assert "받지 못함" in _words(mine)
+    return screen
+
+
+async def _eleventh_character(mine, press, clock):
+    mine.characters = [(f"o{i}", f"이름{i}") for i in range(11)]
+    for i in range(10):
+        await press(f"mm:sch:last:o{i}", at=i)
+    return (await press("mm:sch:last:o10", at=10)).last("edit")
+
+
+async def _asked_too_many_days(mine, press, clock):
+    mine.nexon.answers["bean"] = error(_DOWN)
+    for i in range(21):
+        await press("mm:sch:last:bean", at=i * 10)
+    return (await press("mm:sch:last:bean", at=210)).last("edit")
+
+
 # 상황 → (만드는 함수, 버튼의 id 들)
 _SITUATIONS = {
     "키 미등록": (_no_key, ["mm:start:key", None]),
@@ -155,25 +178,40 @@ _SITUATIONS = {
     "키 무효": (_dead_key, ["mm:start:key", None]),
     "넥슨 장애·점검, 오늘 받은 값 있음": (
         _down_with_values,
-        ["mm:sch:refresh", "mm:me:home"],
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "넥슨 장애·점검, 오늘 받은 값 없음": (
         _down_without_values,
-        ["mm:sch:refresh", "mm:me:home"],
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "인게임 스케줄러에 등록한 것이 없음": (
         _nothing_registered,
-        ["mm:sch:refresh", "mm:me:home"],
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
-    "일부 캐릭터를 불러오지 못함": (_some_failed, ["mm:sch:refresh", "mm:me:home"]),
+    "일부 캐릭터를 불러오지 못함": (
+        _some_failed,
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
+    ),
+    "지난 기록의 일부 날을 불러오지 못함": (
+        _wednesday_failed,
+        ["mm:sch:back:bean", "mm:sch:home"],
+    ),
+    "하루에 지난 기록을 볼 수 있는 캐릭터를 다 봄": (
+        _eleventh_character,
+        ["mm:sch:back:o10", "mm:sch:home"],
+    ),
+    "못 받은 날을 거듭 물어 하루에 부를 수(150회)를 다 씀": (
+        _asked_too_many_days,
+        ["mm:sch:back:bean", "mm:sch:home"],
+    ),
     "`DM에서 스케줄러 열기` 실패": (_dm_blocked, ["mm:sch:open"]),
     "DM 차단으로 알림을 못 보냄": (
         _alerts_stopped,
-        ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home"],
+        ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "정기 알림을 보내지 못했고 지금 함께 있는 서버가 없음": (
         _alerts_apart,
-        [None, "mm:sch:refresh", "mm:me:home"],
+        [None, "mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "너무 자주 누름": (_too_often, ["mm:sch:refresh"]),
     "봇 내부 오류": (_broken, ["mm:sch:home"]),
@@ -261,7 +299,7 @@ async def test_the_card_of_the_last_values(mine, press, clock):
     assert sum(tinted(color, ACCENT) for *_, color in mine.words) == 1
     assert screen["embed"].description == _MAINTENANCE
     assert screen["embed"].footer.text == "NEXON Open API"  # 시각은 알약에만
-    assert _items(screen) == (None, [RETRY, SETTINGS])
+    assert _items(screen) == (None, [RETRY, SETTINGS, PLAN])
 
 
 @pytest.mark.parametrize("left", [True, False])
@@ -280,7 +318,7 @@ async def test_the_last_values_look_the_same(mine, press, clock, left, count):
     screen = _changed(await press())
     assert sorted(_words(mine)) == sorted([*usual, _STALE])
     assert _picture(screen) == ("scheduler.webp", 1)
-    assert _items(screen) == (None, [RETRY, SETTINGS])
+    assert _items(screen) == (None, [RETRY, SETTINGS, PLAN])
 
 
 async def test_the_oldest_time_is_shown(mine, press, clock):
@@ -331,7 +369,7 @@ async def test_retry_returns_to_the_usual_home(mine, press, clock):
     mine.nexon.answers = answers
     screen = _changed(await press("mm:sch:refresh"))
     assert _STALE not in _words(mine)
-    assert _items(screen)[1] == [REFRESH, SETTINGS]
+    assert _items(screen)[1] == [REFRESH, SETTINGS, PLAN]
     assert (await press("mm:sch:refresh", at=3)).steps == ["send"]  # 10초 제한
 
 
@@ -375,7 +413,7 @@ async def test_the_reason_comes_first(mine, press, clock):
     assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
     menu, buttons = _items(screen)
     assert [ocid for _, ocid in menu] == ["bean", "snail"]
-    assert buttons == [ALERT, REFRESH, SETTINGS]
+    assert buttons == [ALERT, REFRESH, SETTINGS, PLAN]
 
 
 async def test_many_reasons_are_one_line(mine, press, clock):

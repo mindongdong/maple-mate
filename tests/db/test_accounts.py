@@ -57,6 +57,7 @@ USER_TABLES = (
     "news_enhance_mark",
     "news_game_achievement",
     "guild_welcome",
+    "plan_member",
 )
 
 
@@ -317,6 +318,9 @@ def seed_everything(url: str, user: int) -> None:
     insert(url, "user_exp_snapshot", [snapshot])
     join(url, (GUILD, user), (OTHER_GUILD, user))
     insert(url, "guild_welcome", [{"guild_id": GUILD, "discord_user_id": user}])
+    plan = {"id": user, "kind": "other", "title": "가", "start_at": T0}
+    insert(url, "plan", [{**plan, "guild_id": GUILD, "creator_id": user}])
+    insert(url, "plan_member", [{"plan_id": user, "discord_user_id": user}])
     mark = {"discord_user_id": user, "kind": "starforce", "seen_at": T0}
     insert(url, "news_enhance_mark", [mark])
     add_achieved(url, user)
@@ -473,7 +477,7 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
         user_db,
         "SELECT DISTINCT table_name FROM information_schema.columns"
         " WHERE table_schema = 'public' AND (column_name LIKE '%ocid%'"
-        " OR column_name IN ('discord_user_id', 'account_key'))",
+        " OR column_name IN ('discord_user_id', 'creator_id', 'account_key'))",
     )
     # 빠짐없이 채웠다. notice_state 는 이름에 ID 가 든다
     assert traces() == {"notice_state", *(table for (table,) in personal)}
