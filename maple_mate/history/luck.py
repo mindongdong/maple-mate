@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time
 from enum import Enum, auto
@@ -16,7 +17,7 @@ from typing import NamedTuple
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..nexon.client import HISTORY_PAGE, PERSONAL_KEY_PER_DAY
-from ..nexon.errors import NexonAPIError
+from ..nexon.errors import ErrorClass, NexonAPIError, is_dead_key, is_maintenance
 from .equipment_level import (
     EXCLUDED_ITEMS,
     fetch_equipped_levels,
@@ -28,6 +29,7 @@ from .service import (
     KST,
     MIN_AGGREGATE_STAR,
     HistoryTarget,
+    account_of,
     aggregate_starforce,
     calls_since,
     fetch_day,
@@ -47,6 +49,9 @@ FILL_PER_DAY = 400
 _SPARE = 100
 # 한 사람의 날짜를 둘씩 함께 받는다. 답이 0.2초보다 늦어도 넥슨의 초당 한도에 맞춘 간격(0.2초)을 채운다.
 _LANES = 2
+# 하루에 이만큼 실패한 날짜는 그날 다시 부르지 않는다. 늘 실패하는 날짜 하나가 한 해를 붙잡지 않게 한다.
+_GIVE_UP = 3
+_failures: dict[date, Counter[tuple[str, date]]] = {}  # 오늘 → (계정, 날짜) → 실패한 수
 
 # 1년 치를 읽고 계산하는 것은 한 번에 두 사람까지. 스무 명을 한꺼번에 읽으면 메모리가 200MB 쯤 튄다.
 _turn = asyncio.Semaphore(2)
@@ -62,6 +67,7 @@ class State(Enum):
     FILLING = auto()
     LIMITED = auto()  # 개인 키의 하루 몫이 다해 다음 날 잇는다
     RETRYING = auto()  # 받지 못해 조금 뒤 다시 받는다
+    MAINTENANCE = auto()  # 넥슨이 점검 중이라 조금 뒤 다시 받는다
     DONE = auto()
 
 
@@ -74,14 +80,16 @@ class Summary(NamedTuple):
 async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary | None:
     """계정 전체를 합친다. 10성 이상 강화가 없으면 None. target.ocid 는 장비를 볼 캐릭터.
 
-    지난 기록을 다 받지 못했으면 넥슨을 부르지 않고 StillFilling.
+    지난 기록을 다 받지 못했으면 넥슨을 부르지 않고 StillFilling. 늘 실패하는 지난 날은 `is_ready` 까지 빼고 낸다.
     """
-    dates = _year(now)
+    dates, past = _year(now), set(past_days(now))
     stored = await stored_days(deps, target, dates, now)
     gaps = [day for day in dates if day not in stored]
     if len(gaps) > GAPS_AT_ONCE:
         raise StillFilling
-    await fetch_starforce_records(deps, target, gaps, now=now)
+    recent = [day for day in gaps if day not in past]
+    await fetch_starforce_records(deps, target, recent, now=now)
+    await _fetch_past(deps, target, [day for day in gaps if day in past], now)
     async with _turn:
         records = await stored_attempts(deps, target, dates, now)
         attempts = [a for a in records if a.before_star >= MIN_AGGREGATE_STAR]
@@ -128,24 +136,72 @@ async def gaps(deps: Deps, target: HistoryTarget, now: datetime) -> list[date]:
     return [day for day in reversed(days) if day not in stored]
 
 
+def _failures_of(now: datetime) -> Counter[tuple[str, date]]:
+    """오늘(KST) 실패한 수. 날이 바뀌면 잊는다."""
+    today = now.astimezone(KST).date()
+    if today not in _failures:
+        _failures.clear()
+        _failures[today] = Counter()
+    return _failures[today]
+
+
+def _fails_every_day(exc: Exception) -> bool:
+    """다른 날짜를 불러도 같은 오류인지. 죽은 키, 한도, 점검이다."""
+    if is_dead_key(exc) or is_maintenance(exc):
+        return True
+    return isinstance(exc, NexonAPIError) and exc.error_class is ErrorClass.RATE_LIMIT
+
+
+def _log_failure(target: HistoryTarget, exc: Exception) -> None:
+    # DB 오류의 원문에는 계정 식별자와 기록이 들어 있다
+    kind = exc.code if isinstance(exc, NexonAPIError) else type(exc).__name__
+    log.warning("강화 기록 하루치 실패 (user=%s): %s", target.discord_user_id, kind)
+
+
+async def _fetch_past(
+    deps: Deps, target: HistoryTarget, days: list[date], now: datetime
+) -> None:
+    """값을 내기 전에 비어 있는 지난 날을 받는다. 실패한 날이 `is_ready` 를 넘으면 그 오류를 올린다."""
+    account, failures = account_of(deps, target), _failures_of(now)
+    todo = [day for day in days if failures[account, day] < _GIVE_UP]
+    left = len(days) - len(todo)
+    for day in todo:
+        try:
+            _, kept = await fetch_day(deps, target, day, now)
+        except Exception as exc:
+            left += 1
+            if _fails_every_day(exc) or not is_ready(left):
+                raise
+            _log_failure(target, exc)
+            failures[account, day] += 1
+        else:
+            if not kept:
+                return
+
+
 async def fill(
     deps: Deps,
     target: HistoryTarget,
     now: datetime,
     allowed: Callable[[], Awaitable[bool]],
 ) -> State | None:
-    """지난 1년에서 비어 있는 날을 최근부터 오늘 몫까지 받는다. 다 받았으면 DONE, 몫이 다했으면 LIMITED.
+    """지난 1년에서 비어 있는 날을 최근부터 오늘 몫까지 받는다. 다 받았으면 DONE, 몫이 다했으면 LIMITED,
+    실패한 날이 있으면 RETRYING. 오늘 되풀이해 실패한 날은 부르지 않고, 그런 날만 `is_ready` 안으로 남으면 DONE.
 
     저장한 날짜가 곧 진행 상태라, 봇이 다시 떠도 이어서 받고 오늘 몫을 넘지 않는다. 하루치를 부를 때마다 먼저
-    allowed 를 보고, 거짓이거나 그 사이 키가 바뀌었으면 멈추고 None. 넥슨 오류는 그대로 올린다.
+    allowed 를 보고, 거짓이거나 그 사이 키가 바뀌었으면 멈추고 None. 모든 날짜에 걸리는 오류와, `is_ready` 를
+    넘게 실패했을 때의 마지막 오류는 그대로 올린다. 넥슨이 멈춘 것이라 어느 날짜의 탓으로 세지 않는다.
     """
     missing = await gaps(deps, target, now)
-    if not missing:
-        return State.DONE
+    account, failures = account_of(deps, target), _failures_of(now)
+    given_up = [day for day in missing if failures[account, day] >= _GIVE_UP]
+    if len(given_up) == len(missing):
+        return State.DONE if is_ready(len(missing)) else State.RETRYING
     midnight = datetime.combine(now.astimezone(KST), time(), KST)
     used = await calls_since(deps, target, past_days(now), midnight)
     api_key = deps.cipher.decrypt(target.api_key_encrypted)
-    todo, state = iter(missing), State.DONE
+    todo = (day for day in missing if day not in given_up)
+    failed, state = [], State.DONE
 
     async def lane() -> None:
         nonlocal used, state
@@ -160,7 +216,14 @@ async def fill(
             if not await allowed():
                 state = None
                 return
-            page, kept = await fetch_day(deps, target, day, now)
+            try:
+                page, kept = await fetch_day(deps, target, day, now)
+            except Exception as exc:
+                failed.append(day)
+                if _fails_every_day(exc) or not is_ready(len(failed)):
+                    raise
+                _log_failure(target, exc)
+                continue
             used += max(len(page) - 1, 0) // HISTORY_PAGE
             if not kept:
                 state = None
@@ -169,9 +232,14 @@ async def fill(
         async with asyncio.TaskGroup() as group:
             for _ in range(_LANES):
                 group.create_task(lane())
-    except ExceptionGroup as failed:
-        raise failed.exceptions[0] from None
-    return state
+    except ExceptionGroup as stopped:
+        raise stopped.exceptions[0] from None
+    failures.update((account, day) for day in failed)
+    if state is not State.DONE or not failed:
+        return state
+    if any(failures[account, day] < _GIVE_UP for day in failed):
+        return State.RETRYING
+    return State.DONE if is_ready(len(given_up) + len(failed)) else State.RETRYING
 
 
 def top_percent(score: float) -> int:

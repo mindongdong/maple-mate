@@ -319,6 +319,28 @@ def test_progress_of_many_people(user_db, monkeypatch):
     assert len(selects) == 2
 
 
+def test_a_day_the_db_refuses_does_not_hold_the_year(user_db, caplog):
+    """Postgres 가 담지 못하는 글자가 든 날. 세 번 해 보고 그날만 뺀다."""
+    register_key(user_db, ME, "mine")
+    join(user_db, (1, ME))
+    target = _target(user_db)
+    (bad,) = _ago(40)
+
+    class Broken(Year):
+        async def starforce_history(self, key, day):
+            page = await super().starforce_history(key, day)
+            return [{"target_item": "\0"}] if day == bad.isoformat() else page
+
+    nexon = Broken()
+    luck._failures.clear()
+    got = [bot(user_db, lambda sf: _fill(sf, nexon, target)) for _ in range(4)]
+    assert got == [luck.State.RETRYING] * 2 + [luck.State.DONE] * 2
+    assert nexon.days.count(bad) == 3 and len(nexon.days) == 363 + 2
+    days = {day for (day,) in fetch(user_db, "SELECT date FROM history_cache")}
+    assert days == _ago(*range(2, 365)) - {bad}
+    assert CIPHER.account_key("mine") not in caplog.text
+
+
 def test_a_new_key_is_filled_from_the_start(user_db):
     """받는 사이 키를 바꿨다. 앞 키로는 더 부르지 않고 새 키로 1년을 받는다."""
     register_key(user_db, ME, "mine")

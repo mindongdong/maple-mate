@@ -16,6 +16,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from .api.core import create_app
 from .bot.core import MapleMateBot
+from .compare import luck_fill
 from .config import Config, ConfigError, load_config
 from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
@@ -145,11 +146,12 @@ async def serve(config: Config) -> None:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if not bot.is_closed():
+            await bot.close()  # 잡을 먼저 멈춘다. 늦으면 강화 기록 받기를 다시 시작한다
+        await luck_fill.stop()
         await deps.nexon.aclose()
         if deps.share_storage is not None:
             await deps.share_storage.aclose()
-        if not bot.is_closed():
-            await bot.close()
         await engine.dispose()
 
     for task in done:

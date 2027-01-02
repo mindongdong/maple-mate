@@ -16,6 +16,7 @@ import discord
 
 from ..bot.status import Missing
 from ..dependencies import Deps
+from ..history.luck import State
 from ..nexon.client import KST
 from ..registration.realm import Realm
 from ..scheduler import fetch
@@ -27,7 +28,7 @@ log = logging.getLogger(__name__)
 EVERY = timedelta(minutes=30)
 FIRST = timedelta(minutes=1)  # 봇이 뜨고 첫 바퀴까지
 _GIVE_UP = 3  # 넥슨이 이만큼 이어서 답하지 않으면 이번 바퀴를 그만둔다
-LUCK_FIRST = timedelta(minutes=2)  # 봇이 뜨고 강화 운의 첫 바퀴까지
+LUCK_FIRST = timedelta(minutes=2)  # 봇이 뜨고 강화 운의 값을 처음 계산하기까지
 
 
 async def _guilds(bot: discord.Client, deps: Deps) -> AsyncIterator[dict]:
@@ -69,20 +70,42 @@ async def run_warm_job(bot: discord.Client, deps: Deps) -> None:
             return
 
 
-async def run_luck_job(bot: discord.Client, deps: Deps) -> None:
-    """강화 운을 켠 참여자의 지난 기록을 이어서 받고 값을 계산해 둔다. 이미 다 받은 사람은 값만 다시 낸다."""
-    if not deps.config.luck_backfill:
-        return
+async def _luck_players(bot: discord.Client, deps: Deps) -> dict[int, Player]:
+    """강화 운을 켠 참여자."""
     players: dict[int, Player] = {}  # 여러 서버에 있는 사람은 한 번만
     async for worlds in _guilds(bot, deps):
         for world in (Realm.CHALLENGERS, Realm.MAIN):  # 카드처럼 본서버 대표로
             players |= {p.discord_user_id: p for p in worlds[world] if p.luck_shown}
+    return players
+
+
+async def resume_luck(bot: discord.Client, deps: Deps) -> None:
+    """봇이 뜨자마자 받다 만 사람을 잇는다. 시작만 하고 기다리지 않는다.
+
+    값을 계산하면 막 뜬 봇의 다른 일이 늦어져 계산은 회차에 맡긴다.
+    """
+    if not deps.config.luck_backfill:
+        return
+    try:
+        players = await _luck_players(bot, deps)
+        for user_id, got in (await luck_fill.progress(deps, players)).items():
+            if got.state is not State.DONE:
+                luck_fill.start(deps, user_id)
+    except Exception as exc:  # 회차가 다시 잇는다
+        log.warning("강화 기록을 바로 잇지 못함: %s", type(exc).__name__)
+
+
+async def run_luck_job(bot: discord.Client, deps: Deps) -> None:
+    """강화 운을 켠 참여자의 지난 기록을 이어서 받고 값을 계산해 둔다. 이미 다 받은 사람은 값만 다시 낸다."""
+    if not deps.config.luck_backfill:
+        return
+    players = await _luck_players(bot, deps)
     await asyncio.gather(*(_ready_luck(deps, p) for p in players.values()))
 
 
 async def _ready_luck(deps: Deps, player: Player) -> None:
     user_id = player.discord_user_id
-    if task := luck_fill.start(deps, user_id, again=True):
+    if task := luck_fill.start(deps, user_id):
         await asyncio.wait([task])
     try:
         if await luck_fill.is_on(deps, user_id):

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from PIL import Image
 
-from .errors import ErrorClass, NexonAPIError, classify
+from .errors import ErrorClass, NexonAPIError, classify, is_maintenance
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,6 @@ _CODE = re.compile(r"OPENAPI[0-9]{5}")
 
 # 봇 앱 키로 한 호출이 실패했을 때 `/health`에 보일 상태(#154). 없는 닉네임처럼 넥슨이 제대로
 # 답한 오류는 ok, 그 밖은 unavailable.
-_MAINTENANCE_CODES = {"OPENAPI00010", "OPENAPI00011"}
 _APP_KEY_STATES = {
     ErrorClass.AUTH_INVALID: "rejected",
     ErrorClass.RATE_LIMIT: "limited",
@@ -79,7 +78,7 @@ _APP_KEY_STATES = {
 def _app_key_state(exc: Exception) -> str:
     if not isinstance(exc, NexonAPIError):
         return "unavailable"
-    if exc.code in _MAINTENANCE_CODES:
+    if is_maintenance(exc):
         return "maintenance"
     return _APP_KEY_STATES.get(exc.error_class, "unavailable")
 

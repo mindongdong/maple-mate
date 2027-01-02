@@ -7,16 +7,21 @@ from collections import Counter
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from apscheduler.triggers.cron import CronTrigger
 
+from maple_mate import main
+from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.status import Missing
 from maple_mate.compare import data, luck_fill, people, warm
+from maple_mate.guilds import cleanup
 from maple_mate.history import luck, service
 from maple_mate.history.luck import State
 from maple_mate.nexon import client
 from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler
+from maple_mate.plan import post
 from maple_mate.registration.realm import Realm
 
 from .compare_helpers import _ERRORS, LUCKY, attempt, files, personal_key
@@ -61,8 +66,8 @@ async def _start(server, user_id: int = 1, **options) -> None:
         await asyncio.wait([task])
 
 
-async def _progress(server, monkeypatch, user_id: int = 1) -> luck_fill.Progress:
-    """DB 의 두 조회를 메모리에 둔 것으로 바꾼다. 진짜 조회는 `tests/db/test_history_store.py` 가 본다."""
+def _readable(server, monkeypatch) -> None:
+    """`progress` 가 읽는 DB 의 두 조회를 메모리에 둔 것으로 바꾼다. 진짜 조회는 `tests/db/test_history_store.py` 가 본다."""
 
     async def ready_keys(session_factory, user_ids):
         return {
@@ -77,6 +82,10 @@ async def _progress(server, monkeypatch, user_id: int = 1) -> luck_fill.Progress
 
     monkeypatch.setattr(people, "ready_keys", ready_keys)
     monkeypatch.setattr(luck_fill, "count_stored_days", count)
+
+
+async def _progress(server, monkeypatch, user_id: int = 1) -> luck_fill.Progress:
+    _readable(server, monkeypatch)
     return (await luck_fill.progress(server.deps, [user_id]))[user_id]
 
 
@@ -86,6 +95,20 @@ def _asked(server, user_id: int = 1) -> list[str]:
 
 def _day(clock, ago: int) -> str:
     return (clock.now.date() - timedelta(days=ago)).isoformat()
+
+
+def _break(server, monkeypatch, broken) -> None:
+    """broken(날짜) 가 참인 동안 그 날짜의 기록은 넥슨이 늘 오류로 답한다."""
+    answer = server.nexon._history
+
+    async def history(request):
+        answered = await answer(request)
+        if not broken(request.url.params["date"]):
+            return answered
+        error = {"error": {"name": "OPENAPI00001", "message": "x"}}
+        return httpx.Response(500, json=error)
+
+    monkeypatch.setattr(server.nexon, "_history", history)
 
 
 @pytest.fixture
@@ -238,6 +261,51 @@ async def test_a_refused_key_ends_only_that_person(
         assert await _progress(empty, monkeypatch) == (0, 363, State.LIMITED)
 
 
+async def test_a_key_over_its_limit_waits_for_the_next_day(empty, clock, monkeypatch):
+    """회차마다 다시 부르지 않는다. 한도가 자정에 풀리는지는 몰라, 0시대에 또 걸리면 다음 회차가 다시 본다."""
+    monkeypatch.setitem(_ERRORS, "OPENAPI00007", 429)
+    del empty.targets[Realm.MAIN][1:]
+    empty.nexon.fail[personal_key(1)] = "OPENAPI00007"
+    await _run(empty)
+    calls = len(_asked(empty))
+    assert calls > 0
+    for _ in range(3):
+        clock.now += timedelta(minutes=30)
+        await _run(empty)
+        await _start(empty)
+    assert len(_asked(empty)) == calls
+    assert await _progress(empty, monkeypatch) == (0, 363, State.LIMITED)
+
+    clock.now = clock.now.replace(hour=0, minute=5) + timedelta(days=1)
+    await _run(empty)
+    assert len(_asked(empty)) > calls
+    assert (await _progress(empty, monkeypatch)).state is State.LIMITED
+    empty.nexon.fail.clear()
+    clock.now += timedelta(minutes=30)
+    await _run(empty)
+    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+
+
+async def test_a_new_key_does_not_wait_for_the_old_one(empty, monkeypatch):
+    monkeypatch.setitem(_ERRORS, "OPENAPI00007", 429)
+    empty.nexon.fail[personal_key(1)] = "OPENAPI00007"
+    await _start(empty)
+    empty.nexon.fail.clear()
+    await _start(empty, again=True)  # 키를 등록한 화면이 부르는 대로
+    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+
+
+async def test_the_calls_of_a_key_start_over_at_midnight(empty, clock):
+    nexon, key = empty.deps.nexon, personal_key(1)
+    for _ in range(2):
+        await nexon.starforce_history(key, _day(clock, 3))
+    assert nexon.calls_today(key) == 2
+    clock.now += timedelta(hours=12)  # 0시
+    assert nexon.calls_today(key) == 0
+    await nexon.starforce_history(key, _day(clock, 3))
+    assert nexon.calls_today(key) == 1
+
+
 async def test_everyone_once_if_it_is_on_somewhere(empty, monkeypatch):
     """1번은 두 서버, 2번은 한 서버에서만 켰고 3번은 모두 껐다."""
     other = SimpleNamespace(id=2, chunked=True, get_member=empty.guild.get_member)
@@ -331,7 +399,7 @@ async def test_a_failure_is_tried_again_where_it_stopped(
     answer = empty.nexon._history
 
     async def history(request):
-        broken = len(empty.nexon.history) == 100
+        broken = len(empty.nexon.history) >= 100 and 1 not in luck_fill._paused
         empty.nexon.fail = {personal_key(1): "OPENAPI00001"} if broken else {}
         return await answer(request)
 
@@ -343,9 +411,105 @@ async def test_a_failure_is_tried_again_where_it_stopped(
     assert 99 <= got <= 101 and state is State.RETRYING
     await task
     assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
-    # 실패한 날과, 그때 함께 부르고 있던 날만 다시 묻는다
-    assert 364 <= len(_asked(empty)) <= 363 + luck._LANES
+    # 멈추기 전에 실패한 날과, 그때 함께 부르고 있던 날만 다시 묻는다
+    assert 364 <= len(_asked(empty)) <= 363 + 6 + luck._LANES
     assert done == [1] and "OPENAPI00001" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("code", "state"),
+    [
+        ("OPENAPI00010", State.MAINTENANCE),
+        ("OPENAPI00011", State.MAINTENANCE),
+        ("OPENAPI00001", State.RETRYING),
+    ],
+)
+async def test_progress_tells_maintenance_from_a_failure(
+    empty, monkeypatch, code, state
+):
+    monkeypatch.setitem(_ERRORS, code, 503)
+    empty.nexon.fail[personal_key(1)] = code
+    await _start(empty)
+    assert await _progress(empty, monkeypatch) == (0, 363, state)
+    if state is State.MAINTENANCE:  # 다른 날을 불러도 같다
+        assert len(_asked(empty)) <= luck._LANES
+
+
+async def test_a_day_that_always_fails_is_left_out(empty, clock, monkeypatch, done):
+    """나머지를 다 받아 순위에 선다. 세 번 실패한 날은 다음 날 다시 묻는다."""
+    monkeypatch.setattr(luck_fill, "_AGAIN", (0, 0))
+    bad = {_day(clock, ago) for ago in (40, 200)}
+    _break(empty, monkeypatch, bad.__contains__)
+    await _start(empty)
+    assert await _progress(empty, monkeypatch) == (361, 363, State.DONE)
+    assert done == [1] and luck_fill._paused == {}
+    for _ in range(2):
+        clock.now += timedelta(minutes=30)
+        await _run(empty)
+        assert isinstance(data._values["luck", 1].value, data.Luck)
+    asked = Counter(_asked(empty))
+    assert {day: n for day, n in asked.items() if n > 2} == dict.fromkeys(bad, 3)
+
+    clock.now = clock.now.replace(hour=0, minute=35) + timedelta(days=1)
+    bad.clear()
+    await _run(empty)
+    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+
+
+async def test_a_day_that_cannot_be_stored_is_left_out(empty, clock, monkeypatch, done):
+    monkeypatch.setattr(luck_fill, "_AGAIN", (0, 0))
+    store, bad = service._store_records, clock.now.date() - timedelta(days=40)
+
+    async def refuse(session_factory, account, day, *args):
+        if day == bad:
+            raise ValueError("비밀")
+        return await store(session_factory, account, day, *args)
+
+    monkeypatch.setattr(service, "_store_records", refuse)
+    await _start(empty)
+    assert await _progress(empty, monkeypatch) == (362, 363, State.DONE)
+    assert done == [1]
+
+
+async def test_too_many_failing_days_are_not_done(empty, clock, monkeypatch, done):
+    monkeypatch.setattr(luck_fill, "_AGAIN", (0, 0))
+    bad = {_day(clock, ago) for ago in range(40, 46)}
+    _break(empty, monkeypatch, bad.__contains__)
+    for _ in range(3):
+        await _run(empty)
+        clock.now += timedelta(minutes=30)
+    assert (await _progress(empty, monkeypatch)).state is State.RETRYING
+    assert done == [] and data._values["luck", 1].value is Missing.LOADING
+
+
+async def test_an_outage_leaves_no_day_out(empty, clock, monkeypatch):
+    """넥슨이 멈췄으면 몇 날만 불러 보고 그만둔다. 돌아오면 그날 안에 모두 받는다."""
+    monkeypatch.setattr(luck_fill, "_AGAIN", (0, 0))
+    empty.nexon.fail[personal_key(1)] = "OPENAPI00001"
+    for _ in range(3):
+        before = len(_asked(empty))
+        await _start(empty, again=True)
+        assert len(_asked(empty)) - before <= 3 * (6 + luck._LANES)
+    empty.nexon.fail.clear()
+    await _start(empty, again=True)
+    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+
+
+async def test_a_value_does_not_wait_for_a_failing_day(empty, clock, monkeypatch):
+    """봇이 다시 떠서 어느 날이 실패하는지 잊었어도 그날만 빼고 값을 낸다. 오늘 것이 실패하면 값도 없다."""
+    bad = {_day(clock, 40)}
+    _break(empty, monkeypatch, bad.__contains__)
+    await _start(empty)
+    luck._failures.clear()
+    people = await data.participants(empty.deps, empty.guild)
+    me = people[Realm.MAIN][0]
+    got = await data.refresh(empty.deps, me, "luck")
+    assert isinstance(got.value, data.Luck)
+    bad.add(_day(clock, 0))
+    data._values.clear()
+    clock.now += timedelta(minutes=10)
+    got = await data.refresh(empty.deps, me, "luck")
+    assert got.value is Missing.UNAVAILABLE
 
 
 async def test_a_screen_does_not_restart_what_just_failed(empty, clock, monkeypatch):
@@ -384,3 +548,89 @@ async def test_it_keeps_off_the_other_jobs():
         assert isinstance(job.trigger, CronTrigger)
     finally:
         scheduler.shutdown(started)
+
+
+# ── 켜지고 꺼질 때 ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def ready_bot(empty, monkeypatch):
+    async def nothing(*args):
+        pass
+
+    monkeypatch.setattr(cleanup, "sync", nothing)
+    monkeypatch.setattr(post, "sync", nothing)
+    monkeypatch.setattr(MapleMateBot, "guilds", [empty.guild])
+    _readable(empty, monkeypatch)
+    return MapleMateBot(deps=empty.deps, dev_guild_id=None)
+
+
+async def test_a_bot_that_is_back_goes_on_at_once(empty, clock, ready_bot):
+    """받다 만 사람만 잇고, 기다리지도 값을 계산하지도 않는다. 값은 2분 뒤의 회차가 낸다."""
+    for ago in range(2, 365):
+        day = clock.now.date() - timedelta(days=ago)
+        empty.stored[empty.cipher.account_key(personal_key(3)), day] = clock.now, []
+    await ready_bot.on_ready()
+    assert set(luck_fill._tasks) == {1, 2} and empty.nexon.history == []
+    await asyncio.wait(list(luck_fill._tasks.values()))
+    assert [len(_asked(empty, uid)) for uid in (1, 2, 3)] == [363, 363, 0]
+    assert data._values == {}
+    await ready_bot.on_ready()  # 연결이 끊겼다 다시 붙었다
+    assert luck_fill._tasks == {}
+
+
+async def test_a_bot_without_its_db_still_gets_ready(
+    empty, ready_bot, monkeypatch, caplog
+):
+    async def broken(*args):
+        raise OSError("비밀")
+
+    monkeypatch.setattr(people, "participants", broken)
+    await ready_bot.on_ready()
+    assert "OSError" in caplog.text and "비밀" not in caplog.text
+    empty.deps.config.luck_backfill = False
+    caplog.clear()
+    await ready_bot.on_ready()
+    assert caplog.text == ""
+
+
+async def test_filling_stops_before_the_connection_closes(empty, monkeypatch):
+    empty.nexon.latency = 0.001
+    order = []
+
+    class Bot:
+        def __init__(self, **options):
+            pass
+
+        async def start(self, token):
+            luck_fill.start(empty.deps, 1)
+            while len(empty.nexon.history) < 10:
+                await asyncio.sleep(0.001)
+            raise RuntimeError("끊김")
+
+        def is_closed(self):
+            return False
+
+        async def close(self):  # 회차를 멈춘다. 뒤에 멈추면 그사이 다시 시작할 수 있다
+            order.append(("bot", len(luck_fill._tasks)))
+
+    async def aclose():
+        order.append(("nexon", len(luck_fill._tasks)))
+
+    async def dispose():
+        order.append(("db", len(luck_fill._tasks)))
+
+    server = SimpleNamespace(serve=asyncio.Event().wait, should_exit=False)
+    app = SimpleNamespace(state=SimpleNamespace())
+    monkeypatch.setattr(empty.deps.nexon, "aclose", aclose)
+    engine = SimpleNamespace(dispose=dispose)
+    monkeypatch.setattr(main, "build_deps", lambda config: (empty.deps, engine))
+    monkeypatch.setattr(main, "MapleMateBot", Bot)
+    monkeypatch.setattr(main, "create_app", lambda deps: app)
+    monkeypatch.setattr(main, "make_server", lambda app, port: server)
+    config = SimpleNamespace(
+        operator_token="t" * 32, dev_guild_id=None, discord_bot_token="x"
+    )
+    with pytest.raises(RuntimeError, match="끊김"):
+        await main.serve(config)
+    assert order == [("bot", 1), ("nexon", 0), ("db", 0)]

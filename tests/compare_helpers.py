@@ -377,7 +377,7 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(luck_fill, "get_users_history_targets", users_targets)
     monkeypatch.setattr(luck_fill, "_turn", asyncio.Semaphore(5))
     monkeypatch.setattr(luck_fill, "_AGAIN", ())
-    for kept in (luck_fill._tasks, luck_fill._paused, luck_fill._short):
+    for kept in (luck_fill._tasks, luck_fill._paused, luck_fill._short, luck._failures):
         kept.clear()
     monkeypatch.setattr(people, "luck_on", luck_on)
     monkeypatch.setattr(luck, "_turn", asyncio.Semaphore(2))  # 이벤트 루프에 묶인다

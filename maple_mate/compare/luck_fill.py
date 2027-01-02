@@ -1,7 +1,7 @@
 """강화 운의 지난 1년 기록을 뒤에서 받는다 (#400, ADR-0040).
 
-참여할 때, 강화 운을 켤 때, 강화 운을 누를 때 `start` 로 바로 시작한다. 봇이 다시 떴거나 중간에 멈춘 사람은
-`warm.run_luck_job` 이 이어 간다. 저장한 날짜가 진행 상태이고, 메모리에는 멈춘 까닭만 둔다.
+참여할 때, 강화 운을 켤 때, 강화 운을 누를 때 `start` 로 바로 시작한다. 봇이 다시 뜨면 `warm.resume_luck` 이,
+중간에 멈춘 사람은 `warm.run_luck_job` 이 이어 간다. 저장한 날짜가 진행 상태이고, 메모리에는 멈춘 까닭만 둔다.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from ..history.service import (
     get_users_history_targets,
 )
 from ..nexon.client import KST
-from ..nexon.errors import ErrorClass, NexonAPIError, is_dead_key
+from ..nexon.errors import ErrorClass, NexonAPIError, is_dead_key, is_maintenance
 from . import data, people
 
 log = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def start(deps: Deps, user_id: int, *, again: bool = False) -> asyncio.Task | No
     """이 유저의 지난 기록을 뒤에서 받기 시작한다. 이미 받는 중이면 그 일을 돌려준다.
 
     참여하지 않았거나 강화 운을 껐거나 다 받은 사람이면 넥슨을 부르지 않고 끝난다.
-    again = 멈춘 까닭이 있어도 시작한다. 화면은 오늘 몫이 다했거나 방금 실패한 사람을 다시 시작하지 않는다.
+    오늘 몫이 다했거나 방금 실패한 사람은 다시 시작하지 않는다. again = 그래도 시작한다. 키를 새로 등록했을 때다.
     """
     if not deps.config.luck_backfill:
         return None
@@ -98,12 +98,23 @@ def _state(user_id: int, missing: int) -> State:
 
 
 def _why(user_id: int, hold: timedelta | None = _HOLD) -> State | None:
-    """멈춘 까닭. 한도는 그날만, 실패는 hold 동안만 본다."""
+    """멈춘 까닭. 한도는 그날만, 실패는 hold 동안만 본다.
+
+    한도가 자정에 풀리는지 알 수 없어, 0시대에 걸린 한도는 실패처럼 다음 회차가 다시 본다.
+    """
     state, at = _paused.get(user_id, (None, None))
     now = datetime.now(KST)
-    if state is State.LIMITED:
+    if state is State.LIMITED and (hold is None or at.hour):
         return state if at.date() == now.date() else None
     return state if state and (hold is None or now - at < hold) else None
+
+
+async def stop() -> None:
+    """받는 중인 일을 모두 그만둔다. 봇이 꺼질 때 넥슨과 DB 의 연결을 닫기 전에 부른다."""
+    tasks = list(_tasks.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def is_on(deps: Deps, user_id: int) -> bool:
@@ -148,6 +159,8 @@ async def _try(deps: Deps, user_id: int) -> State | None:
         log.warning("강화 기록 미리 받기 중단 (user=%s): %s", user_id, exc.code)
         if is_dead_key(exc):
             return None
+        if is_maintenance(exc):
+            return State.MAINTENANCE
         # 이어서 네 번 거절한 것이라 초당 한도는 아니다
         limited = exc.error_class is ErrorClass.RATE_LIMIT
         return State.LIMITED if limited else State.RETRYING

@@ -181,6 +181,7 @@ class MapleMateBot(discord.Client):
         setup_me(self)  # 유저 우클릭 `메이트 설정`
 
     async def on_ready(self) -> None:
+        from ..compare.warm import resume_luck
         from ..guilds.cleanup import sync
         from ..plan import post
 
@@ -188,6 +189,7 @@ class MapleMateBot(discord.Client):
         log.info("봇 온라인: %s (id=%s)", user, getattr(user, "id", "?"))
         await sync(self, self.deps)  # 꺼져 있던 동안 나간 서버
         await post.sync(self)  # 꺼져 있던 동안 서버를 나간 사람(#413)
+        await resume_luck(self, self.deps)  # 받다 만 강화 기록(#400)
 
     async def on_disconnect(self) -> None:
         # 다시 붙기에 실패할 때마다 또 온다. 처음 끊긴 때만 적는다.
