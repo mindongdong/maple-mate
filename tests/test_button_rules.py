@@ -15,15 +15,19 @@ import discord
 import pytest
 
 import maple_mate
+from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM, NEW_IDS_UNINVITED
 from maple_mate.compare import commands as compare
+from maple_mate.compare import item
 from maple_mate.news import commands as news
 from maple_mate.onboarding import start
+from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.settings import me, server
 
+from .button_rows import LIMIT, problems, row_width
 from .permission_table import BUTTONS, COMMANDS, SERVER, Who, find
 from .test_texts import _strings
 
@@ -189,6 +193,22 @@ def test_every_button_goes_through_on_interaction():
     assert found == {}
 
 
+# ── 한 줄의 폭 (#404) ───────────────────────────────────────────────────────
+
+
+def test_changing_words_fit_at_their_longest():
+    """부위 이름, 월드, 켜짐과 꺼짐. 화면을 만들어 보는 것은 `conftest.py` 가 모든 테스트에서 한다."""
+    brags = [texts.BRAG_BUTTON.format(part=item.part(s)) for s in item.SLOTS.values()]
+    rows = [[texts.COMPARE_FRIEND_NEXT, brag] for brag in brags]
+    rows += [[texts.COMPARE_ITEM_DETAIL, texts.NEWS_COMPARE, brag] for brag in brags]
+    rows += [[texts.GRAPH_TITLE, world.value, texts.INVITE_BUTTON] for world in Realm]
+    rows += [
+        [f"{name} {on}" for name in texts.ME_ALERTS.values()]
+        for on in (texts.ME_ON, texts.ME_OFF)
+    ]
+    assert [row for row in rows if row_width(row) > LIMIT] == []
+
+
 # ── 검사 자신 ───────────────────────────────────────────────────────────────
 
 
@@ -241,3 +261,62 @@ def test_a_button_made_outside_the_table_is_caught(made, listed_buttons):
     home.button("선물", "".join(made))
     assert listed_buttons == ["".join(made)]
     listed_buttons.clear()
+
+
+@pytest.mark.parametrize(
+    ("labels", "width"),
+    [
+        (["캐릭터", "알림", "참여", "API 키"], 218),
+        (["강화 운 켜짐", "강화 소식 꺼짐", "파괴 소식 꺼짐", "업적 소식 꺼짐"], 375.5),
+        (["참여 취소", "돌아가기"], 137),
+    ],
+)
+def test_the_width_is_what_was_measured(labels, width):
+    """그림에서 잰 `내 설정` 의 줄들이다."""
+    assert row_width(labels) == width
+
+
+def _made(*rows: list[str]) -> discord.ui.View:
+    """봇의 부품으로 만든 화면. 맨 위에는 메뉴 줄이 있다."""
+    menu = discord.ui.Select(options=[discord.SelectOption(label="가" * 50)], row=0)
+    buttons = [home.button(label, home.HOME_ID) for row in rows for label in row]
+    places = [n for n, row in enumerate(rows, 1) for _ in row]
+    for button, place in zip(buttons, places, strict=True):
+        button.row = place
+    return home._view([menu, *buttons])
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["가" * 24]],
+        [["돌아가기"], ["경험치 그래프", "챌린저스", "친구 초대하기", texts.RETRY]],
+        [["이전"], ["다음"], ["돌아가기"]],
+        [["이전"], ["다음"], ["돌아가기", texts.RETRY]],
+    ],
+)
+def test_a_wide_row_or_a_third_row_is_caught(rows, short_rows):
+    view = _made(*rows)
+    assert short_rows == [("maple_mate.scheduler.home._view", view)]
+    assert problems(view) != []
+    short_rows.clear()
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["가" * 23]],
+        [["경험치 그래프", "챌린저스", "친구 초대하기"]],
+        [["이전"], ["다음"], [texts.RETRY]],  # `다시 시도` 는 셋째 줄에 혼자 온다
+    ],
+)
+def test_rows_that_fit_pass(rows):
+    assert problems(_made(*rows)) == []
+
+
+def test_a_link_takes_more_room_than_its_words():
+    """디스코드가 링크 버튼의 끝에 화살표를 붙인다."""
+    words, link = "가" * 23, "https://maplemate.site"
+    view = discord.ui.View()
+    view.add_item(discord.ui.Button(label=words, url=link))
+    assert problems(view) != []
