@@ -320,3 +320,9 @@ def test_a_link_takes_more_room_than_its_words():
     view = discord.ui.View()
     view.add_item(discord.ui.Button(label=words, url=link))
     assert problems(view) != []
+
+
+def test_the_join_menu_may_be_emptied():
+    """디스코드는 꼭 골라야 하는 메뉴의 0개 고르기를 받지 않는다."""
+    menu = me._join_menu({"luck": True, "enhance": False}).to_component_dict()
+    assert (menu["min_values"], menu["required"]) == (0, False)

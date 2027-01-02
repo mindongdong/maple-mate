@@ -584,6 +584,7 @@ def _join_menu(on: dict[str, bool]) -> discord.ui.Select:
     return discord.ui.Select(
         custom_id=PICK_ID,
         placeholder=texts.ME_JOIN_PICK,
+        required=False,
         min_values=0,
         max_values=len(options),
         options=options,
