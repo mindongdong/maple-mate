@@ -11,10 +11,11 @@ from datetime import date, datetime, timedelta
 import discord
 
 from ..bot import status, texts
-from ..bot.names import safe_name, with_object
+from ..bot.names import safe_name, with_object, with_subject
 from ..nexon.client import KST
 from . import card, rules
 from .card import button
+from .left import Left
 from .rules import BOSSES, Boss, Draft, What
 from .service import Saved
 
@@ -75,25 +76,24 @@ def first(
     now: datetime,
     *,
     hosted: Sequence[Saved] = (),
+    left: Sequence[Left] = (),
     boss: Boss | None = None,
     note: str | None = None,
     end: discord.ui.Button | None = None,
 ) -> dict:
     """무엇과 난이도. mine = 다가오는 내 일정이고 위에 둘까지 적는다. hosted = 그 가운데 내가 고칠 수 있는 것.
 
-    boss = 난이도를 고를 보스, end = 맨 끝의 버튼.
+    left = 넥슨 스케줄러에 남은 보스(봇 DM 에만), boss = 난이도를 고를 보스, end = 맨 끝의 버튼.
     """
     near = [card.line(saved, now) for saved in mine[:_NEAR]]
     lines = [f"**{texts.PLAN_NEW}**", *near]
     if note:
         lines.append(note)
-    other = discord.SelectOption(
-        label=texts.PLAN_OTHER, value=OTHER, description=texts.PLAN_OTHER_NOTE
-    )
-    options = [other, *(_boss_option(b, b is boss) for b in BOSSES.values())]
     items: list[discord.ui.Item] = [
         discord.ui.Select(
-            custom_id=WHAT_ID, placeholder=texts.PLAN_WHAT, options=options
+            custom_id=WHAT_ID,
+            placeholder=texts.PLAN_WHAT,
+            options=_whats(left, boss),
         )
     ]
     if boss:
@@ -125,13 +125,48 @@ def _pick(hosted: Sequence[Saved], now: datetime) -> discord.ui.Select:
     )
 
 
-def _boss_option(boss: Boss, picked: bool) -> discord.SelectOption:
+def _whats(left: Sequence[Left], picked: Boss | None) -> list[discord.SelectOption]:
+    """`그 밖의 일정`, 남은 보스, 나머지 보스.
+
+    남은 보스는 난이도까지 채워 한 줄을 더하고, 다른 난이도를 고를 줄은 아래에 그대로 둔다. 메뉴에 자리가 없거나
+    채울 난이도를 모르면 있던 줄을 위로 올린다.
+    """
+    other = discord.SelectOption(
+        label=texts.PLAN_OTHER, value=OTHER, description=texts.PLAN_OTHER_NOTE
+    )
+    top, rest, room = [other], dict(BOSSES), _OPTIONS - 1 - len(BOSSES)
+    for item in left:
+        boss, note = item.boss, _left_by(item)
+        if item.level and len(boss.levels) > 1 and room:
+            room -= 1
+            what = What(boss, item.level)
+            value = f"{boss.key}.{item.level}"
+            top.append(
+                discord.SelectOption(label=what.name, value=value, description=note)
+            )
+        else:
+            top.append(_boss_option(rest.pop(boss.key), boss is picked, note))
+    return [*top, *(_boss_option(boss, boss is picked) for boss in rest.values())]
+
+
+def _left_by(item: Left) -> str:
+    """남긴 캐릭터: `별사탕이 이번 주에 남겼어요`."""
+    name, *more = item.names
+    if more:
+        name = texts.PLAN_LEFT_MORE.format(name=name, count=len(more))
+    said = texts.PLAN_LEFT_MONTH if item.boss.monthly else texts.PLAN_LEFT_WEEK
+    return said.format(who=with_subject(name))
+
+
+def _boss_option(
+    boss: Boss, picked: bool, note: str | None = None
+) -> discord.SelectOption:
     """난이도가 하나뿐인 보스는 난이도까지 고른 것이다."""
     only = What(boss, boss.levels[0]) if len(boss.levels) == 1 else None
     return discord.SelectOption(
         label=only.name if only else boss.name,
         value=f"{boss.key}.{only.level}" if only else boss.key,
-        description=texts.PLAN_MONTHLY if boss.monthly else None,
+        description=note or (texts.PLAN_MONTHLY if boss.monthly else None),
         default=picked,
     )
 

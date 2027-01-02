@@ -24,8 +24,10 @@ from ..dependencies import Deps
 from ..metrics import service as metrics
 from ..onboarding import start
 from ..registration.service import has_personal_key
-from ..scheduler import home
+from ..scheduler import fetch, home
+from ..scheduler import service as scheduler
 from . import builder, card, places, post, rules, service
+from .left import Left, bosses_left
 from .rules import BOSSES, Draft, What
 from .service import Refused, Saved, State
 
@@ -146,8 +148,19 @@ async def _first(deps: Deps, interaction: discord.Interaction, **how) -> None:
     now, me = _now(), interaction.user.id
     mine = await service.upcoming(deps.session_factory, me, now)
     hosted = [saved for saved in mine if saved.host == me]
-    end = _end(interaction)
-    await _show(interaction, builder.first(mine, now, hosted=hosted, end=end, **how))
+    how |= {"hosted": hosted, "end": _end(interaction)}
+    if _in_dm(interaction):  # 스케줄러가 있는 곳이다
+        how["left"] = await _left(deps, me)
+    await _show(interaction, builder.first(mine, now, **how))
+
+
+async def _left(deps: Deps, user_id: int) -> list[Left]:
+    """스케줄러 홈이 오늘 받아 둔 값에 남은 보스. 넥슨을 부르지 않는다."""
+    homeworks = fetch.kept(user_id)
+    if not homeworks:
+        return []
+    saved = await scheduler.get_subscription(deps.session_factory, user_id)
+    return bosses_left(homeworks, saved.excluded if saved else frozenset())
 
 
 async def _open(deps: Deps, interaction: discord.Interaction, rest: str = "") -> None:
