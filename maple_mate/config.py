@@ -37,6 +37,8 @@ _CS_KEYS = _CS_TOKEN_KEY, _CS_REPO_KEY, _CS_CHANNEL_KEY = (
     "CS_REPO",
     "CS_CHANNEL_ID",
 )
+# 강화 운의 지난 1년 기록 미리 받기. 0 이면 이미 다 받은 사람만 강화 운에 나온다(#400).
+_LUCK_BACKFILL_KEY = "LUCK_BACKFILL"
 # 한 번 움직이고 멈추는 카드. 0 이면 마지막 장만 보낸다(#295).
 _CARD_MOTION_KEY = "CARD_MOTION"
 # 메이플 업적 소식. 0 이면 조회, 저장, 소식, 동의 화면의 업적이 모두 없다(#309).
@@ -82,6 +84,7 @@ class Config:
     dev_guild_id: int | None  # 없으면 None → 운영 글로벌 동기화
     nexon_throttle: float  # 앱 키 호출 간격(초). 기본 0.25, 서비스단계 등록 후 0.02
     compare_warm: bool  # `/비교` 의 값을 30분마다 미리 받는지. 기본은 켬
+    luck_backfill: bool  # 강화 운의 지난 1년 기록을 미리 받는지. 기본은 켬
     card_motion: bool  # 카드를 움직이는지. 끄면 모두 멈춘 그림이다. 기본은 켬
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
     renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
@@ -138,6 +141,7 @@ class Config:
         switches: dict[str, bool] = {}
         for key, default in (
             (_COMPARE_WARM_KEY, "1"),
+            (_LUCK_BACKFILL_KEY, "1"),
             (_CARD_MOTION_KEY, "1"),
             (_GAME_ACHIEVEMENTS_KEY, "1"),
             (_RENEWAL_NOTICE_KEY, "0"),
@@ -176,6 +180,7 @@ class Config:
             dev_guild_id=opt_ints["DEV_GUILD_ID"],
             nexon_throttle=nexon_throttle,
             compare_warm=switches[_COMPARE_WARM_KEY],
+            luck_backfill=switches[_LUCK_BACKFILL_KEY],
             card_motion=switches[_CARD_MOTION_KEY],
             game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
             renewal_notice=switches[_RENEWAL_NOTICE_KEY],

@@ -300,9 +300,17 @@ class Press:
 
 
 def _message(press: Press, opener: int) -> SimpleNamespace:
-    menu = [SimpleNamespace(value=f"{letter}{ME}") for letter in "ab"]
+    menus = {
+        me.SHOW_ID: [f"{letter}{ME}" for letter in "ab"],
+        me.PICK_ID: ["luck", "enhance", "destroy", "achievement"],
+    }
     row = SimpleNamespace(
-        children=[SimpleNamespace(custom_id=me.SHOW_ID, options=menu)]
+        children=[
+            SimpleNamespace(
+                custom_id=menu, options=[SimpleNamespace(value=v) for v in values]
+            )
+            for menu, values in menus.items()
+        ]
     )
     pressed = SimpleNamespace(custom_id=press.data["custom_id"], options=[])
     opened = press.user.id if press.own else opener

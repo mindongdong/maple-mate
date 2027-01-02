@@ -62,7 +62,8 @@ def message_view(
         view.add_item(_button(texts.GRAPH_WEEKLY_MONTH, graph_id))
     if cheer:
         view.add_item(_button(texts.NEWS_CHEER, CHEER_ID))
-    view.add_item(start.settings_button())
+    # `내 것과 비교` 가 있으면 한 줄에 다 들어가지 않는다
+    view.add_item(start.settings_button(row=None if gear_id is None else 1))
     return view
 
 

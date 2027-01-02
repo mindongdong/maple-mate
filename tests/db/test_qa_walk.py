@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 from datetime import datetime, timedelta
@@ -21,6 +22,7 @@ from PIL import Image
 from maple_mate.bot.cooldowns import ComponentCooldown
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import brag, data, ids, limits, solo
+from maple_mate.history import luck
 from maple_mate.metrics import service as metrics
 from maple_mate.nexon.client import KST
 from maple_mate.registration.realm import Realm
@@ -30,7 +32,7 @@ from maple_mate.settings import me, notices
 from ..card_helpers import texts as drawn_texts
 from ..compare_helpers import attempt, custom_ids
 from .helpers import bot, insert
-from .test_accounts import CIPHER
+from .test_accounts import CIPHER, add_year
 from .test_permissions import CHANNEL, DM, GUILD, Nexon, Press, _guild
 
 pytestmark = pytest.mark.db
@@ -52,7 +54,8 @@ class Town(Nexon):
                 self.power[ocid] = 100_000_000 * (count - i)
                 self.level[ocid] = 290 - i * 0.35
         for i, user in enumerate(self.users[:-1] or self.users):
-            tries = [attempt(15, 16)] * (i % 4 + 5) + [attempt(16, 15)] * (i % 3)
+            failed = attempt(16, 16, result="실패(유지)")
+            tries = [attempt(15, 16)] * (i % 4 + 30) + [failed] * (i % 3)
             self.records[f"typed-{user}", "starforce"] = tries
 
     async def _answer(self, request):
@@ -217,6 +220,8 @@ def forgotten(monkeypatch):
     for memory in (*kept, brag._posted, me._looks, scheduler._loaded, scheduler._today):
         memory.clear()
     metrics._followed.clear()
+    # 앞 테스트의 이벤트 루프에 묶인 것이 남는다
+    monkeypatch.setattr(luck, "_turn", asyncio.Semaphore(2))
     Press.drawn = drawn_texts(monkeypatch)
 
 
@@ -428,6 +433,8 @@ def test_a_server_of_this_size(user_db, forgotten, count, challengers):
 
     town = Town(count, challengers)
     insert(user_db, "user_exp_snapshot", month(town))
+    keys = [f"typed-{user}" for user in town.users]
+    add_year(user_db, datetime.now(KST).date(), *keys)
 
     async def steps(w: Walk) -> None:
         await everyone_joins(w)

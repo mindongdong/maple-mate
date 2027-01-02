@@ -2,14 +2,17 @@
 
 출처: docs/starforce-expected-value-data.md §1~3 (메수라이브 자료 추출).
 검증: cost()·확률표가 기댓값/{레벨}_기댓값.png 와 일치(test_starforce_data.py).
-별캐치 상시 반영·성수 하락 없음(실패=유지)·할인/파괴방지 미적용 = 분모(기대)와 동일 조건.
+스타캐치를 뺀 기본 확률이다. 성수 하락 없음(실패=유지)·할인/파괴방지 미적용.
 """
 
 from __future__ import annotations
 
 import math
 
-# 0~29성 각 행 = 현재 성수에서 1회 시도 결과 (성공, 유지, 파괴). 별캐치 반영값.
+# 강화 운 순위에 서는 가장 적은 횟수. 1년이면 5번은 적다(ADR-0016). `bot/texts.py` 의 글도 이 값으로 만든다.
+MIN_TRIES = 30
+
+# 0~29성 각 행 = 현재 성수에서 1회 시도 결과 (성공, 유지, 파괴). 2025-03-20 부터의 기본 확률.
 STARFORCE_PROB: tuple[tuple[float, float, float], ...] = (
     (0.95, 0.05, 0.0),
     (0.90, 0.10, 0.0),
@@ -47,6 +50,11 @@ MAX_STAR = len(STARFORCE_PROB)  # 30 (시도 가능한 성수는 0~29 → 도달
 
 # 파괴 시 하락할 성수 (plain 모델: 12성 하락 + 스페어/복구비 0).
 DESTROY_STAR = 12
+
+# 이날부터 스타캐치의 보정이 늘 적용되고, 파괴 직전의 별로도 복구할 수 있다(넥슨 업데이트 799).
+REVISED_ON = "2026-03-19"
+CATCH_BONUS = 1.05
+KEEP_STAR = 22  # 별을 유지하는 복구의 상한. 23성 이상에서 파괴되면 22성이 된다
 
 # 10~29성 강화비용 공식의 divisor[star]. 명시되지 않은 22~29성은 200.
 _DIVISOR: dict[int, int] = {
@@ -116,6 +124,14 @@ def apply_destroy_reduction(
     p, m, d = prob_row
     reduced = d * rate
     return (p, m + reduced, d - reduced)
+
+
+def apply_catch(prob_row: tuple[float, float, float]) -> tuple[float, float, float]:
+    """스타캐치의 보정 1행. 성공에 1.05를 곱하고, 남은 확률은 실패와 파괴가 원래 비율대로 나눈다."""
+    p, m, d = prob_row
+    caught = p * CATCH_BONUS
+    rest = (1 - caught) / (1 - p)
+    return (caught, m * rest, d * rest)
 
 
 def discounted_cost(level: int, star: int, rate: float = COST_DISCOUNT_RATE) -> float:

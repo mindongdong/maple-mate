@@ -83,7 +83,8 @@ def test_the_switch_is_per_server_and_touches_nothing_else(user_db):
     _, buttons = press(user_db, "mm:me:join:luck:off")
     press(user_db, "mm:me:join:luck:off", guild=3)  # 참여하지 않은 서버
     press(user_db, "mm:me:join:luck:off", guild=None)  # 봇 DM
-    assert buttons[0].label == "강화 운 꺼짐"
+    [luck, *_] = buttons[0].options
+    assert (luck.value, luck.default) == ("luck", False)
     assert (off(user_db, GUILD), off(user_db, OTHER_GUILD)) == ({ME}, set())
     assert fetch(user_db, REST) == rest
     news = bot(user_db, lambda sf: service.enhance_switches(sf, GUILD))

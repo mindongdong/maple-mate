@@ -85,7 +85,7 @@ JOIN_ID, API_KEY_ID = "mm:me:join", "mm:me:key"
 HOUR_ID, BUCKET_ID = "mm:me:alert:hour", "mm:me:alert:show"
 REPRESENTATIVE_ID, SHOW_ID = "mm:me:char:rep", "mm:me:char:show"
 LEVEL_ID, POWER_ID = "mm:me:char:level", "mm:me:char:power"
-LEAVE_ID = "mm:me:join:leave"
+LEAVE_ID, PICK_ID = "mm:me:join:leave", "mm:me:join:pick"
 DELETE_ID, DELETE_YES_ID = "mm:me:key:delete", "mm:me:key:delete:yes"
 # 봇 DM 에 없는 것의 앞부분
 _NOT_IN_DM = (JOIN_ID, REPRESENTATIVE_ID, LEVEL_ID, POWER_ID)
@@ -99,6 +99,12 @@ _BUCKETS = {  # 메뉴의 값 → 묶음
     "weekly": BUCKET_WEEKLY,
     "boss": BUCKET_BOSS,
     "guild": BUCKET_GUILD,
+}
+_COLUMNS = {  # 참여 칸의 메뉴의 값 → `news_member` 의 칼럼
+    "luck": "luck_shown",
+    "enhance": "enhance_news",
+    "destroy": "destroy_news",
+    "achievement": "achievement_news",
 }
 
 _PICTURE_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
@@ -309,12 +315,14 @@ async def characters(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     mine = [c for c in everyone if not c.excluded]
     items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
     if mine and not in_dm:
+        back = _back()
+        back.row = 3  # 메뉴 둘과 앞의 두 버튼 다음 줄
         items = [
             _representative_menu(mine),
             _show_menu(everyone),
             _grey(texts.ME_LEVEL, LEVEL_ID),
             _grey(texts.ME_POWER, POWER_ID),
-            _back(),
+            back,
         ]
     note = texts.ME_CHARACTER_NOTE_DM if in_dm else texts.ME_CHARACTER_NOTE
     return _screen(
@@ -363,18 +371,23 @@ async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> 
     await _show_characters(deps, interaction)
 
 
+def _offered(interaction: discord.Interaction, custom_id: str) -> set[str]:
+    """누른 메시지의 메뉴에 있던 값들."""
+    return {
+        option.value
+        for row in interaction.message.components
+        for item in row.children
+        if item.custom_id == custom_id
+        for option in item.options
+    }
+
+
 async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     """누른 메뉴에 있던 캐릭터만 바꾼다. 메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터를 빼지 않기 위해서다."""
     if await _picked_too_often(interaction):
         return
     me = interaction.user.id
-    offered = {
-        option.value
-        for row in interaction.message.components
-        for item in row.children
-        if item.custom_id == SHOW_ID
-        for option in item.options
-    }
+    offered = _offered(interaction, SHOW_ID)
     chosen = interaction.data.get("values") or []
     await _loading(interaction)
     await service.show_characters(deps.session_factory, me, offered, chosen)
@@ -467,7 +480,8 @@ async def alerts(
     links.append(_back())
     guide = texts.ME_ALERT_GUIDE
     if await notification.dm_stopped(deps.session_factory, user_id):
-        links.insert(0, resume_button())
+        # DM 을 받지 못하는 동안에는 `DM에서 스케줄러 열기` 를 뺀다. 한 줄에 다 들어가지도 않는다
+        links = [resume_button(), _back()]
         guide = f"{texts.ALERT_STOPPED}\n\n{guide}"
     elif in_dm and await is_apart(bot, deps.session_factory, user_id):
         links.insert(0, invite_button(bot))
@@ -550,6 +564,33 @@ async def _resume(deps: Deps, interaction: discord.Interaction) -> None:
 # ── 참여 ────────────────────────────────────────────────────────────────────
 
 
+def _columns(deps: Deps) -> dict[str, str]:
+    """참여 칸에서 켜고 끄는 것. 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 그것만 없다."""
+    closed = set() if deps.config.game_achievements else {"achievement"}
+    return {kind: column for kind, column in _COLUMNS.items() if kind not in closed}
+
+
+def _join_menu(on: dict[str, bool]) -> discord.ui.Select:
+    """버튼 넷으로 두면 휴대폰에서 글자가 잘린다(#404)."""
+    options = [
+        discord.SelectOption(
+            label=texts.ME_JOIN_SWITCHES[kind],
+            value=kind,
+            description=texts.ME_JOIN_NOTES[kind],
+            default=value,
+        )
+        for kind, value in on.items()
+    ]
+    return discord.ui.Select(
+        custom_id=PICK_ID,
+        placeholder=texts.ME_JOIN_PICK,
+        required=False,
+        min_values=0,
+        max_values=len(options),
+        options=options,
+    )
+
+
 async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
     """참여는 시작하기의 동의 화면에서만 한다. 여기서는 그 화면을 열거나 취소한다."""
     sf = deps.session_factory
@@ -557,17 +598,7 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
     if member is None:
         embed = make_embed(description=texts.ME_NOT_JOINED)
         return _screen(embed, [start_button(texts.START_JOIN), _back()])
-    on = {
-        "luck": member.luck_shown,
-        "enhance": member.enhance_news,
-        "destroy": member.destroy_news,
-    }
-    if deps.config.game_achievements:
-        on["achievement"] = member.achievement_news
-    switches = [
-        _switch(texts.ME_JOIN_SWITCHES[kind], f"{JOIN_ID}:{kind}", value)
-        for kind, value in on.items()
-    ]
+    on = {kind: getattr(member, column) for kind, column in _columns(deps).items()}
     items = [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
     text = texts.ME_JOINED
     state = await key_state(sf, user_id)
@@ -577,14 +608,36 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
         items.insert(0, again_button() if dead else start_button())
     if deps.config.game_achievements:
         text = f"{text}\n{texts.ME_JOIN_ACHIEVEMENT}"
-    for item in items:
-        item.row = 1
-    return _screen(make_embed(description=text), [*switches, *items])
+    # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
+    now = _rows(
+        *(
+            (texts.ME_JOIN_SWITCHES[kind], texts.ME_ON if value else texts.ME_OFF)
+            for kind, value in on.items()
+        )
+    )
+    embed = make_embed(description=f"{text}\n\n{now}")
+    return _screen(embed, [_join_menu(on), *items])
 
 
 async def _open_joining(deps: Deps, interaction: discord.Interaction) -> None:
     screen = await joining(deps, interaction.guild_id, interaction.user.id)
     await _show(interaction, screen)
+
+
+async def _pick_joining(deps: Deps, interaction: discord.Interaction) -> None:
+    """고른 것은 켜고, 그 메뉴에 있었는데 고르지 않은 것은 끈다. 모르는 값이 섞였으면 바꾸지 않는다."""
+    chosen = set(interaction.data.get("values") or [])
+    offered = _offered(interaction, PICK_ID)
+    values = {
+        column: kind in chosen
+        for kind, column in _columns(deps).items()
+        if kind in offered
+    }
+    if values and chosen <= _COLUMNS.keys():
+        await news.set_history_news(
+            deps.session_factory, interaction.guild_id, interaction.user.id, **values
+        )
+    await _open_joining(deps, interaction)
 
 
 async def _set_news(
@@ -694,11 +747,13 @@ _STEPS: dict[str, Step] = {
     BUCKET_ID: _pick_buckets,
     RESUME_ID: _resume,
     JOIN_ID: _open_joining,
+    PICK_ID: _pick_joining,
     LEAVE_ID: _leave,
     API_KEY_ID: _open_key,
     DELETE_ID: _ask_delete,
     DELETE_YES_ID: _delete,
 }
+# `join` 은 0.2.1 까지의 스위치다. 이미 열어 둔 화면에서 누를 수 있다
 for _value, _on in (("on", True), ("off", False)):
     _STEPS |= {
         f"{ALERT_ID}:sch:{_value}": partial(_set_scheduler, _on),

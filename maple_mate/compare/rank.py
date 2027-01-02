@@ -48,7 +48,9 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
     if field == luck.KEY:
         loaded = await data.with_images(ctx, loaded, [p.player for p in shown])
     kind = FIELDS[field]
-    sub, cell = (luck.sub, luck.cell) if field == luck.KEY else (None, None)
+    sub = listed = cell = None
+    if field == luck.KEY:
+        sub, listed, cell = luck.sub, luck.listed, luck.cell
     title = texts.COMPARE_RANK_TITLE.format(field=kind.LABEL)
     if page == 1:
         picture = await power.draw(
@@ -69,7 +71,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
             render_rank_page,
             title,
             len(places),
-            await power.draw_cells(ctx, loaded.values, shown, kind.label, sub=sub),
+            await power.draw_cells(ctx, loaded.values, shown, kind.label, sub=listed),
             **ctx.marks,
         )
     return Screen(

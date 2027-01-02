@@ -1,26 +1,29 @@
-"""강화 이력의 저장을 실제 Postgres 에서 — 받는 사이 키를 지우거나 바꾼 사람 (#374)."""
+"""강화 이력의 저장을 실제 Postgres 에서 — 키를 지우거나 바꾼 사람 (#374), 1년 치 미리 받기 (#400)."""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from maple_mate.compare import people
+from maple_mate.history import luck
 from maple_mate.history.potential_service import fetch_potential_records
 from maple_mate.history.service import (
     KST,
     HistoryTarget,
     _store_records,
     fetch_starforce_records,
+    stored_attempts,
 )
 from maple_mate.registration import service as registration
 
 from .helpers import bot, fetch
-from .test_accounts import CIPHER, add_history, cached, register_key
+from .test_accounts import CIPHER, add_history, cached, join, register_key
 from .test_accounts import Nexon as KeyCheck
 
 pytestmark = pytest.mark.db
@@ -172,3 +175,112 @@ def test_two_people_letting_go_of_one_key_leave_no_history(user_db, first, secon
 
     bot(user_db, work)
     assert cached(user_db, "same") == set()
+
+
+# ── 지난 1년 미리 받기 (#400) ───────────────────────────────────────────────
+
+
+class Year(KeyCheck):
+    """부른 날짜를 적는다. `at` 번째를 받는 사이에 change 를 한 번 한다."""
+
+    def __init__(self, at: int = -1, change=None):
+        super().__init__()
+        self.at, self.change = at, change
+        self.days: list[date] = []
+
+    async def starforce_history(self, key, day):
+        self.days.append(date.fromisoformat(day))
+        if len(self.days) == self.at:
+            await self.change()
+        return [{"before_starforce_count": 17, "target_item": day}]
+
+
+async def _fill(sf, nexon: Year, target: HistoryTarget, now: datetime = NOW) -> int:
+    def allowed():
+        return people.luck_on(sf, target.discord_user_id, target.api_key_encrypted)
+
+    deps = SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
+    return await luck.fill(deps, target, now, allowed)
+
+
+def _ago(*days: int) -> set[date]:
+    return {NOW.date() - timedelta(days=day) for day in days}
+
+
+def test_a_year_is_filled_in_two_days_and_survives_a_restart(user_db):
+    register_key(user_db, ME, "mine")
+    join(user_db, (1, ME))
+    target, nexon = _target(user_db), Year()
+    later = NOW + timedelta(hours=2)
+    next_day = NOW + timedelta(hours=3, minutes=5)  # 0시 5분
+    counts = [
+        bot(user_db, lambda sf: _fill(sf, nexon, target, now))
+        for now in (NOW, later, next_day, next_day)
+    ]
+    assert counts == [200, 0, 163, 0]
+    assert nexon.days == sorted(nexon.days[:200], reverse=True) + sorted(
+        nexon.days[200:], reverse=True
+    )
+    assert len(set(nexon.days)) == 363
+    assert set(nexon.days) == _ago(*range(1, 364))  # 다음 날의 그저께부터 364일 전까지
+
+
+def test_a_year_is_read_with_one_select(user_db):
+    register_key(user_db, ME, "mine")
+    join(user_db, (1, ME))
+    target = _target(user_db)
+    bot(user_db, lambda sf: _fill(sf, Year(), target))
+    days = sorted(_ago(*range(365)))
+
+    async def read(sf):
+        seen = []
+        engine = sf.kw["bind"].sync_engine
+        sa.event.listen(engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+        deps = SimpleNamespace(session_factory=sf, cipher=CIPHER)
+        attempts = await stored_attempts(deps, target, days, NOW)
+        return [sql for sql in seen if "history_cache" in sql], attempts
+
+    selects, attempts = bot(user_db, read)
+    assert len(selects) == 1
+    assert [a.target_item for a in attempts] == [
+        str(d) for d in days if d in _ago(*range(2, 202))
+    ]
+
+
+@pytest.mark.parametrize("change", [_delete, _replace])
+def test_filling_ends_when_the_key_is_gone(user_db, change):
+    """그 뒤로는 넥슨을 부르지도 저장하지도 않고, 앞서 받은 것도 키와 함께 지워진다."""
+    register_key(user_db, ME, "mine")
+    join(user_db, (1, ME))
+    target = _target(user_db)
+
+    async def work(sf):
+        nexon = Year(at=30, change=lambda: change(sf))
+        await _fill(sf, nexon, target)
+        return len(nexon.days)
+
+    assert bot(user_db, work) == 30
+    assert stored(user_db, "mine") == stored(user_db, "another") == set()
+
+
+def test_who_is_filled(user_db):
+    """한 서버에서라도 켜고 참여했고, 키가 그대로이고 살아 있는 사람."""
+    register_key(user_db, ME, "mine")
+    target = _target(user_db)
+
+    def on(key: str = target.api_key_encrypted) -> bool:
+        return bot(user_db, lambda sf: people.luck_on(sf, ME, key))
+
+    def change(sql: str) -> None:
+        fetch(user_db, f"{sql} RETURNING 1")
+
+    assert not on()
+    join(user_db, (1, ME), (2, ME))
+    assert on() and not on("바뀐 키")
+    change("UPDATE news_member SET luck_shown = false WHERE guild_id = 1")
+    assert on()
+    change("UPDATE news_member SET luck_shown = false WHERE guild_id = 2")
+    assert not on()
+    change("UPDATE news_member SET luck_shown = true")
+    change("UPDATE user_profile SET key_invalid_at = now()")
+    assert not on()

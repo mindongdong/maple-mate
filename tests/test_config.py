@@ -107,23 +107,25 @@ def test_nexon_throttle_invalid_errors():
     assert "NEXON_THROTTLE" in exc.value.invalid
 
 
-# ── COMPARE_WARM (#142) ──────────────────────────────────────────────
+# ── COMPARE_WARM (#142), LUCK_BACKFILL (#400) ────────────────────────
 
 
+@pytest.mark.parametrize("key", ["COMPARE_WARM", "LUCK_BACKFILL"])
 @pytest.mark.parametrize(
     ("value", "expected"),
     [(None, True), (" ", True), ("1", True), ("0", False), (" 0 ", False)],
 )
-def test_compare_warm_is_on_unless_zero(value, expected):
-    env = _VALID if value is None else {**_VALID, "COMPARE_WARM": value}
-    assert Config.from_env(env).compare_warm is expected
+def test_filling_ahead_is_on_unless_zero(key, value, expected):
+    env = _VALID if value is None else {**_VALID, key: value}
+    assert getattr(Config.from_env(env), key.lower()) is expected
 
 
+@pytest.mark.parametrize("key", ["COMPARE_WARM", "LUCK_BACKFILL"])
 @pytest.mark.parametrize("value", ["off", "false", "2"])
-def test_compare_warm_takes_only_zero_or_one(value):
+def test_filling_ahead_takes_only_zero_or_one(key, value):
     with pytest.raises(ConfigError) as exc:
-        Config.from_env({**_VALID, "COMPARE_WARM": value})
-    assert exc.value.invalid == ["COMPARE_WARM"]
+        Config.from_env({**_VALID, key: value})
+    assert exc.value.invalid == [key]
 
 
 # ── CARD_MOTION (#295) ───────────────────────────────────────────────

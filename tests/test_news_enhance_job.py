@@ -209,11 +209,16 @@ class _World:
         async def store(sf, account, kind, day, rows, now, target):
             self.cache[account, kind, day] = rows, now
 
-        async def cached_stars(sf, account, day, now):
-            return await cached(sf, account, "starforce", day, now)
+        async def star_rows(sf, account, dates, *columns):
+            return [
+                (day, at, {"starforce": rows})[: 2 + len(columns)]
+                for (who, kind, day), (rows, at) in self.cache.items()
+                if (who, kind) == (account, "starforce") and day in dates
+            ]
 
         async def store_stars(sf, account, day, rows, now, target):
             await store(sf, account, "starforce", day, rows, now, target)
+            return True
 
         class Clock(datetime):
             @classmethod
@@ -225,7 +230,7 @@ class _World:
                 monkeypatch.setattr(service, name, fake)
         monkeypatch.setattr(potential_service, "_cached", cached)
         monkeypatch.setattr(potential_service, "_store", store)
-        monkeypatch.setattr(history, "_cached_records", cached_stars)
+        monkeypatch.setattr(history, "_rows", star_rows)
         monkeypatch.setattr(history, "_store_records", store_stars)
         monkeypatch.setattr(broadcast, "get_targets", get_targets)
         monkeypatch.setattr(broadcast, "participant_ids", participant_ids)
@@ -1211,6 +1216,9 @@ async def test_calls_of_one_key_in_a_day(world, switches, most):
 async def test_the_luck_screen_and_the_news_share_what_they_fetched(world):
     now = await _started(world)
     [target] = await service.get_users_history_targets(None, [1])
+    account = world.deps.cipher.account_key(_key(1))
+    for ago in range(1, 365):  # 지난 기록은 미리 받아 두었다
+        world.cache[account, "starforce", now.date() - ago * DAY] = [], now
     await luck.summarize(world.deps, target, now)
     world.nexon.calls.clear()
     await world.run(now + timedelta(minutes=4))
