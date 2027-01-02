@@ -72,7 +72,7 @@ TABLES = {
     "user_character": Stored(
         ME,
         ("캐릭터",),
-        "ocid maple_nickname level world pinned excluded missed_on created_at",
+        "ocid maple_nickname level world pinned excluded scheduler_hidden missed_on created_at",
     ),
     "user_exp_snapshot": Stored(
         ME,

@@ -104,6 +104,7 @@ BUTTONS = [
     Button("mm:me:alert", ANYONE, BOTH),
     Button("mm:me:alert:hour", ANYONE, BOTH, (_SCHEDULER,), values=("8",)),
     Button("mm:me:alert:show", ANYONE, BOTH, (_SCHEDULER,), values=("daily",)),
+    Button("mm:me:alert:chars", ANYONE, BOTH, (_CHARACTER,), values=(f"b{ME}",)),
     Button("mm:me:alert:sch:off", ANYONE, BOTH, (_SCHEDULER,)),
     Button(
         "mm:me:alert:sch:on",

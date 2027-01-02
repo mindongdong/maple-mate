@@ -302,6 +302,7 @@ class Press:
 def _message(press: Press, opener: int) -> SimpleNamespace:
     menus = {
         me.SHOW_ID: [f"{letter}{ME}" for letter in "ab"],
+        me.SCHEDULER_SHOW_ID: [f"{letter}{ME}" for letter in "ab"],
         me.PICK_ID: ["luck", "enhance", "destroy", "achievement"],
     }
     row = SimpleNamespace(
@@ -520,6 +521,8 @@ def test_when_nexon_is_down_the_answer_stays_private(world, monkeypatch, button)
         ("mm:me:char:rep", (f"b{FRIEND}",), SERVER),
         ("mm:me:char:show", (f"b{FRIEND}",), SERVER),
         ("mm:me:char:show", (f"a{ME}", f"b{FRIEND}"), SERVER),
+        ("mm:me:alert:chars", (f"b{FRIEND}",), SERVER),
+        ("mm:me:alert:chars", (f"a{ME}", f"b{FRIEND}"), DM),
         ("mm:sch:char", (f"b{FRIEND}",), DM),
         (f"mm:sch:char:b{FRIEND}", (), DM),
     ],

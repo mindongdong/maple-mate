@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -22,7 +22,7 @@ from ..history.service import get_my_history_target
 from ..notification.models import NoticeState, UserDmBlock
 from ..registration.key_state import KeyState, key_state
 from ..registration.models import UserProfile
-from ..registration.service import get_characters
+from ..registration.service import CharacterInfo, get_characters
 from . import category_filter
 from .category_filter import BUCKET_BOSS, BUCKET_DAILY, BUCKET_GUILD, BUCKET_WEEKLY
 from .models import ALERTED_KEY, UserSchedulerSubscription
@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 # 기본 발송 시각(KST 시 단위). 앱이 켜기 upsert 마다 명시 → 모델/DB 에 default 없음(ADR-0012 결정 4).
 DEFAULT_HOUR = 21
+MAX_CHARACTERS = 25  # 디스코드 선택 메뉴의 상한
 
 # ── DTO (순수 파싱 산출) ─────────────────────────────────────────────────────
 
@@ -478,21 +479,34 @@ async def mark_alerted(
 # ── 본인 키 + 등록 캐릭터 전체 해석 (DB) ──────────────
 
 
+def in_scheduler(
+    mine: Sequence[CharacterInfo],
+) -> tuple[Sequence[CharacterInfo], Sequence[CharacterInfo]]:
+    """레벨이 높은 순의 캐릭터 → (고를 수 있는 25개, 그 가운데 스케줄러에 나오는 것). 순수.
+
+    숨겨서 자리가 나도 26번째는 올리지 않는다. 남긴 캐릭터가 지워지거나 비교에서도 빠져 숨긴 것만 남았으면 모두
+    나온다 — 하나뿐이면 메뉴가 없어 되돌릴 길이 없다.
+    """
+    top = mine[:MAX_CHARACTERS]
+    return top, [c for c in top if not c.scheduler_hidden] or top
+
+
 async def resolve_self_characters(
     session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
-) -> tuple[str | None, list[tuple[str, str]], str | None]:
-    """(개인 키 암호문, [(ocid, 닉네임) … 등록 캐릭터 전부], 에러 메시지).
+) -> tuple[str | None, list[tuple[str, str]], str | None, int]:
+    """(개인 키 암호문, [(ocid, 닉네임) … 스케줄러에 나올 캐릭터], 에러 메시지, 스케줄러에서만 뺀 수).
 
     성공이면 에러 None, 실패면 앞 둘이 None/빈 리스트. 개인 키는 계정 단위, 캐릭터는 등록한
-    전부(본+챌, realm 무관 — ADR-0017, 레벨 내림차순). 가드 순서: 캐릭터 0개 → 키 미등록
+    것(본+챌, realm 무관 — ADR-0017, 레벨 내림차순) 가운데 `in_scheduler` 가 남긴 것이다. 가드 순서: 캐릭터 0개 → 키 미등록
     (fail fast 구독 가드·온디맨드 공통, 결정 7).
     """
     target = await get_my_history_target(session_factory, discord_user_id)
     if target is None:
-        return None, [], texts.ME_CHARACTER_EMPTY
+        return None, [], texts.ME_CHARACTER_EMPTY, 0
     if target.api_key_encrypted is None:
         if await key_state(session_factory, discord_user_id) is KeyState.INVALID:
-            return None, [], texts.KEY_DEAD
-        return None, [], texts.ME_ALERT_NEEDS_KEY
-    characters = await get_characters(session_factory, discord_user_id)
-    return target.api_key_encrypted, [(c.ocid, c.nickname) for c in characters], None
+            return None, [], texts.KEY_DEAD, 0
+        return None, [], texts.ME_ALERT_NEEDS_KEY, 0
+    top, shown = in_scheduler(await get_characters(session_factory, discord_user_id))
+    characters = [(c.ocid, c.nickname) for c in shown]
+    return target.api_key_encrypted, characters, None, len(top) - len(shown)
