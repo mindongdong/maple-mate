@@ -38,7 +38,6 @@ from .canvas import (
     ramp,
 )
 from .card_parts import exp_bar, title_row
-from .embeds import KST
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
 _RIGHT = WIDTH - PAD
@@ -74,12 +73,6 @@ class HomePlan:
         weekday = "월화수목금토일"[day.weekday()]
         word = "오늘" if day <= today else f"{day.month}/{day.day} {weekday}"
         return f"{word} {rules.time_text(minute)}"
-
-
-def clock(at: datetime) -> tuple[str, str]:
-    """한국 시각의 (`오후`, `9:30`)."""
-    at = at.astimezone(KST)
-    return "오전" if at.hour < 12 else "오후", f"{at.hour % 12 or 12}:{at:%M}"
 
 
 def headcount(people: int, capacity: int) -> str:

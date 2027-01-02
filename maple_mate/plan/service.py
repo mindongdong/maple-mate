@@ -250,12 +250,15 @@ async def _held(
     """행을 잠그고 읽는다. 바꿀 수 있으면 (DONE, 일정), 아니면 (까닭, None).
 
     message_id = 누른 글. 주면 그 일정의 카드여야 한다 — 아니면 남의 카드를 다른 일정으로 덮는다.
+    올린 글을 아직 적지 못했으면 다른 일정의 카드만 아니면 된다.
     """
     plan = await session.get(Plan, plan_id, with_for_update=True)
     if plan is None or plan.guild_id != guild_id:
         return State.GONE, None
-    if message_id and plan.message_id not in (None, message_id):
-        return State.GONE, None
+    if message_id and plan.message_id != message_id:
+        taken = select(Plan.id).where(Plan.message_id == message_id)
+        if plan.message_id is not None or await session.scalar(taken.limit(1)):
+            return State.GONE, None
     return (State.STARTED, None) if plan.start_at <= now else (State.DONE, plan)
 
 

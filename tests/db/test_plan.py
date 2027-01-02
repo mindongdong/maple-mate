@@ -338,6 +338,24 @@ def test_a_press_finds_the_card_that_was_being_posted(run):
     assert run(go) == 900
 
 
+def test_a_forged_press_does_not_take_over_another_card(run):
+    """올리는 중인 일정은 글의 번호를 아직 모른다. 그 번호를 지어내 남의 카드에서 눌러도 그 카드를 갖지 못한다."""
+
+    async def go(world):
+        await world.make(ME, message=900)
+        posting = await world.make(FRIEND, message=None)
+        said = [
+            await world.join(posting, THIRD, message=900),
+            (await world.leave(posting, FRIEND, message=900))[0],
+        ]
+        saved = await service.load(world.sf, posting)
+        said += [saved.plan.message_id, saved.people]
+        return [*said, await world.join(posting, THIRD, message=901)]
+
+    gone = State.GONE
+    assert run(go) == [gone, gone, None, (FRIEND,), State.DONE]
+
+
 def test_nothing_changes_after_the_start(run):
     async def go(world):
         plan_id = await world.make(ME, FRIEND)
