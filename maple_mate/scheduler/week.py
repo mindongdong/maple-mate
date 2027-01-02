@@ -207,7 +207,11 @@ async def week(deps: Deps, user_id: int, custom_id: str, bot: discord.Client) ->
     if not blocks and not daily:
         return Screen(status.empty(texts.SCHEDULER_EMPTY, mate=Mate.HELLO), buttons)
 
-    hw = today.homework if today else values[max(values)]
+    got = [values[day] for day in sorted(values)]
+    if today:
+        got.append(today.homework)
+    # 초기화 뒤 접속하지 않은 날의 값에는 레벨과 월드가 없다
+    hw = next((one for one in reversed(got) if one.character_level), got[-1])
     name = hw.character_name or past.name
     level = f"Lv.{hw.character_level}" if hw.character_level else ""
     info = " · ".join(filter(None, (level, hw.world_name)))

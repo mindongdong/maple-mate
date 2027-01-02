@@ -137,7 +137,14 @@ async def handle_component(interaction: discord.Interaction) -> None:
         values = ids.stamp(values, interaction.message.created_at)
         interaction.extras["retry"] = ":".join(["mm", screen, *values])
     draw = partial(_open, deps, interaction, route, values)
-    await respond.click(interaction, draw, apart=apart)
+    after = None
+    if screen == "share":
+        # 강화 운을 다 받은 뒤에 링크가 저절로 생기지 않고 순위 카드가 나온다
+        after = (
+            ids.compare_id("luck", None),
+            partial(_open, deps, interaction, _compare, ["luck", "-"]),
+        )
+    await respond.click(interaction, draw, apart=apart, after=after)
 
 
 def setup(bot: discord.Client) -> None:

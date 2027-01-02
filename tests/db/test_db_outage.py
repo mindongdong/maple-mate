@@ -122,7 +122,10 @@ def boot(tmp_path):
             process = subprocess.Popen(
                 [*shell, command],
                 cwd=ROOT,
-                env=keep | {"DATABASE_URL": url, "PYTHONUNBUFFERED": "1"},
+                env=keep
+                | {"DATABASE_URL": url, "PYTHONUNBUFFERED": "1"}
+                # 레포의 `.venv` 가 아니라 지금 환경의 파이썬으로
+                | {"UV_PROJECT_ENVIRONMENT": sys.prefix},
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,

@@ -320,7 +320,7 @@ async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives)
 
     monkeypatch.setattr(data, "summarize", summarize)
     value = (await _ask(server)).value
-    assert value == (data.Luck(92, 35, 17) if arrives else Missing.UNAVAILABLE)
+    assert value == (data.Luck(92, 35, 17) if arrives else Missing.LOADING)
 
 
 async def test_people_who_quit_are_not_read(server):

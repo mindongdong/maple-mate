@@ -72,11 +72,13 @@ class MapleMateBot(discord.Client):
         self._disconnected_at: float | None = None
 
     async def setup_hook(self) -> None:
+        from ..compare import luck_fill, luck_wait
         from ..onboarding import renewal_notice, share_notice
         from ..onboarding.key_notice import send_dead_key
         from ..plan import post
 
         key_state.on_dead = partial(send_dead_key, self)
+        luck_fill.on_done = luck_wait.wake
         share.on_closed = partial(share.clear, self.deps)
         plans.on_touched = partial(post.touched, self)
         self._register_commands()

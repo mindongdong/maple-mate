@@ -135,6 +135,15 @@ flowchart LR
 | 67 | 목요일 0시가 막 지난 뒤와 아침 7시에 `지난주` | 수요일 밤에 잡은 보스가 둘 다에 있다 | 늦게 나온 시각을 적는다. `SETTLED_HOUR`를 그 시각에 맞춘다 |
 | 68 | 길드의 주간 미션을 등록해 둔 캐릭터의 `지난주` | 그 주에 점수를 얻었으면 놓친 것에 없다 | 적는다. 목요일에 초기화되지 않는 항목이라 `주간`에서 뺀다 |
 
+### 강화 운의 첫 불러오기
+
+1.0.0에서 새로 나오는 것이다(#416). 지난 기록을 받은 적이 없어야 나온다. 새로 참여하는 친구와 함께 안드로이드와 아이폰에서 본다.
+
+| 번호 | 누르는 것 | 맞는 모습 | 틀리면 |
+| --- | --- | --- | --- |
+| 69 | 친구가 `참여하기`를 누르고 바로 `강화 운` | 친구에게만 걷는 캐릭터와 금색 별 막대가 보인다. 별과 퍼센트가 저절로 오르는 동안 그림이 깜박이지 않는다. 2분 안에 그 자리가 순위 카드로 바뀌고 채널에는 아무것도 올라오지 않는다 | 걸린 시간과 깜박였는지를 적는다. 별이 `★☆` 글자면 앱 이모지가 올라가지 않은 것이다 |
+| 70 | 그사이 내가 `강화 운` | 내 카드 밑에 `… 님은 지난 강화를 받는 중이에요 (62%)`처럼 적히고 저절로 바뀌지 않는다 | 적는다 |
+
 ### 속도
 
 다섯 번 눌러 가장 느린 값을 본다. 넘으면 적는다.
@@ -223,7 +232,9 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 넥슨 장애·점검, 24시간 안에 받은 값 없음 | 보지 않는다 | `tests/test_compare_states.py` |
 | 데이터 없는 친구 | 강화 기록이 없거나 10성 이상 강화가 30번보다 적은 친구가 있으면 15번 | `tests/test_compare_screen.py`, `tests/test_compare_states.py`, `tests/test_compare_luck.py` |
 | 내 데이터 없음 | 내가 강화 기록이 없거나 10성 이상 강화가 30번보다 적으면 15번 | `tests/test_compare_states.py`, `tests/test_compare_luck.py`, `tests/db/test_qa_walk.py` |
-| 강화 운에 설 사람이 모두 지난 기록을 받는 중 | 보지 않는다. 처음 참여한 사람에게 1~2분만 나온다 | `tests/test_compare_luck.py` |
+| 내 지난 강화 기록을 받는 중 | 새로 참여하는 친구와 [첫 불러오기](#강화-운의-첫-불러오기)에서 | `tests/test_luck_wait.py` |
+| 그 기록을 받다가 멈춤 (하루 한도, 넥슨의 오류나 점검) | 보지 않는다 | `tests/test_luck_wait.py`, `tests/test_luck_backfill.py` |
+| 캐릭터가 없는 참여자가 볼 때 강화 운에 설 사람이 모두 지난 기록을 받는 중 | 보지 않는다 | `tests/test_compare_luck.py`, `tests/test_luck_wait.py` |
 | 강화 운을 끈 사람이 `강화 운`을 누름 | 19번 | `tests/test_compare_states.py`, `tests/test_compare_luck.py` |
 | 참여하지 않은 친구를 우클릭 `나와 비교` | 3번 | `tests/test_compare_pair.py`, `tests/db/test_qa_walk.py` |
 | 내가 연 화면의 오래된 버튼 | 29번 | `tests/test_compare_screen.py`, `tests/test_button_lifetime.py` |

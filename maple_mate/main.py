@@ -17,7 +17,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from .api.core import create_app
 from .bot.core import MapleMateBot
-from .compare import luck_fill
+from .compare import luck_fill, luck_wait
 from .config import Config, ConfigError, load_config
 from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
@@ -124,15 +124,20 @@ def warn_short_token(config: Config) -> None:
 
 
 async def serve(config: Config) -> None:
-    # 배포가 바뀌면 SIGTERM 이 온다. uvicorn 은 제 할 일을 끝내고 신호를 다시 보내므로, 그대로 두면 아래 finally 가
-    # 돌기 전에 죽는다. asyncio 가 Ctrl+C 에 하듯 이 태스크를 취소하게 한다.
-    signal.signal(signal.SIGTERM, signal.getsignal(signal.SIGINT))
     warn_short_token(config)
     deps, engine = build_deps(config)
     bot = MapleMateBot(deps=deps, dev_guild_id=config.dev_guild_id)
     app = create_app(deps)
     app.state.bot = bot  # 수동 썬데이 HTTP 핸들러가 broadcast 에 쓸 봇 레퍼런스(#1)
     server = make_server(app, HTTP_PORT)
+
+    def stop(*_) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # 또 와도 정리를 끊지 않는다
+        server.should_exit = True
+
+    # 배포가 바뀌면 SIGTERM 이 온다. uvicorn 은 도는 동안 신호를 대신 받아 제 할 일을 끝내고 다시 보내므로,
+    # 그대로 두면 아래 finally 가 돌기 전에 죽는다.
+    signal.signal(signal.SIGTERM, stop)
 
     log.info(
         "maple-mate 기동: discord 봇 + uvicorn(%s:%d) 동시 시작", HTTP_HOST, HTTP_PORT
@@ -144,7 +149,7 @@ async def serve(config: Config) -> None:
     tasks = {server_task, bot_task}
     try:
         # 둘 중 하나라도 끝나거나 실패하면 전체를 종료(한쪽만 살아남는 상태 방지).
-        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
         server.should_exit = True  # uvicorn graceful stop 신호
         for task in tasks:
@@ -152,6 +157,7 @@ async def serve(config: Config) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
         if not bot.is_closed():
             await bot.close()  # 잡을 먼저 멈춘다. 늦으면 강화 기록 받기를 다시 시작한다
+        await luck_wait.stop()
         await luck_fill.stop()
         await deps.nexon.aclose()
         if deps.share_storage is not None:
@@ -176,4 +182,5 @@ def main() -> None:
     try:
         asyncio.run(serve(config))
     except KeyboardInterrupt:
-        log.info("종료")
+        pass
+    log.info("종료")

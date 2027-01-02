@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
-from maple_mate.compare import people
+from maple_mate.compare import luck_wait, people
+from maple_mate.compare.context import Context, Player
+from maple_mate.history.luck import State
 from maple_mate.news import service
+from maple_mate.registration.realm import Realm
 
 from .helpers import alembic, bot, fetch
 from .test_account_merge import seed
 from .test_account_migration import ok, upgrade
-from .test_accounts import add_profile, join
+from .test_accounts import CIPHER, add_profile, join, register_key
 from .test_settings import FRIEND, GUILD, ME, OTHER_GUILD, press
 
 pytestmark = pytest.mark.db
@@ -105,3 +110,27 @@ def test_it_leaves_with_the_consent_and_the_key(user_db):
         assert off(user_db, GUILD) == set()
         fetch(user_db, "DELETE FROM news_member RETURNING 1")
         fetch(user_db, "DELETE FROM user_profile RETURNING 1")
+
+
+@pytest.mark.parametrize(
+    "ends", ["mm:me:join:luck:off", "mm:me:join:leave", "mm:me:key:delete:yes"]
+)
+def test_the_waiting_screen_ends_with_it(user_db, ends):
+    """강화 운을 처음 받는 동안 저절로 바뀌던 메시지(#416). 다른 서버에서 켜져 있어도 이 서버의 것은 끝난다."""
+    register_key(user_db, ME, "mine")
+    join(user_db, (GUILD, ME), (OTHER_GUILD, ME))
+
+    async def look(sf):
+        deps = SimpleNamespace(
+            session_factory=sf,
+            cipher=CIPHER,
+            config=SimpleNamespace(luck_backfill=False),
+        )
+        me = Player(GUILD, ME, "돌의정령", "a102", "본서버")
+        ctx = Context(deps, None, {}, Realm.MAIN)
+        view = luck_wait.View(State.FILLING, 0)
+        return await luck_wait.Wait(ctx, me, (), view).look()
+
+    assert bot(user_db, look) == (State.FILLING, 0, 0)
+    press(user_db, ends)
+    assert bot(user_db, look) is None

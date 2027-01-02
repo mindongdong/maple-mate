@@ -280,6 +280,40 @@ def test_a_cancel_while_the_next_card_goes_up(run):
     assert plans == [] and "취소됐어요" in text
 
 
+def test_a_cancel_that_read_the_next_week_before_its_card_was_noted(run, monkeypatch):
+    """취소가 다음 주 일정을 읽고 지우는 사이에 올린 글을 적으려 해도, 올라간 카드는 취소로 바뀐다."""
+
+    async def go(world):
+        plan_id, _ = await world.weekly(ME)
+        pressed = datetime.now(UTC)
+        await world.starts_in(plan_id, milliseconds=1)
+        await asyncio.sleep(0.01)
+        send, people, read = world.server.send, service._people, asyncio.Event()
+        cancels = []
+
+        async def slow_people(session, which):
+            found = await people(session, which)
+            if which != plan_id and not read.is_set():
+                read.set()
+                await asyncio.sleep(0.5)
+            return found
+
+        async def slow_send(**message):
+            monkeypatch.setattr(service, "_people", slow_people)
+            press = world.press(ME, f"mm:plan:drop:{plan_id}", at=pressed)
+            cancels.append(asyncio.create_task(press))
+            await read.wait()
+            return await send(**message)
+
+        world.server.channel.send = world.server.send = slow_send
+        await world.tick()
+        await asyncio.gather(*cancels)
+        return await world.plans(), world.server.text(world.server.sent[-1]["id"])
+
+    plans, text = run(go)
+    assert plans == [] and "취소됐어요" in text
+
+
 def test_after_the_start_only_the_next_week_can_be_cancelled(run):
     async def go(world):
         plan_id, _ = await world.weekly(ME)

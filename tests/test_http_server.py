@@ -8,6 +8,7 @@ import gc
 import logging
 import os
 import resource
+import signal
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -181,12 +182,19 @@ async def test_start_checks_the_operator_token(monkeypatch, caplog):
 
 
 _STOPPED = """
-import asyncio, os, signal
+import asyncio, os, signal, sys
 from types import SimpleNamespace
 
 from maple_mate import main
 
+times = int(sys.argv[1])
+
 servers, make_server = [], main.make_server
+
+
+def again():
+    for _ in range(times - 1):
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
 def made(app, port):
@@ -202,17 +210,20 @@ class Bot:
         while not servers[0].started:
             await asyncio.sleep(0.01)
         os.kill(os.getpid(), signal.SIGTERM)
+        again()
         await asyncio.Event().wait()
 
     def is_closed(self):
         return False
 
     async def close(self):
-        print("bot")
+        await closing("bot")()
 
 
 def closing(name):
     async def close():
+        again()
+        await asyncio.sleep(0)
         print(name)
 
     return close
@@ -232,17 +243,24 @@ main.build_deps = lambda config: (deps, engine)
 main.MapleMateBot, main.make_server = Bot, made
 main.luck_fill.stop = closing("luck")
 main.main()
+again()
 """
 
 
-def test_a_new_deployment_stops_the_old_one_in_order():
-    """Railway 는 SIGTERM 으로 끈다. 돌던 잡과 받기를 멈추고 연결을 닫은 뒤 끝난다."""
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("sigint", [signal.SIG_DFL, signal.SIG_IGN])
+def test_a_new_deployment_stops_the_old_one_in_order(sigint, times):
+    """Railway 는 SIGTERM 으로 끈다. 돌던 잡과 받기를 멈추고 연결을 닫은 뒤 끝난다.
+
+    SIGINT 를 무시한 채 떠도(셸의 `&`), 정리하는 동안 SIGTERM 을 또 받아도 같다.
+    """
     done = subprocess.run(
-        [sys.executable, "-c", _STOPPED],
+        [sys.executable, "-c", _STOPPED, str(times)],
+        preexec_fn=lambda: signal.signal(signal.SIGINT, sigint),
         env={**os.environ, "PORT": "0"},
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=20,
     )
     assert done.stdout.split() == ["bot", "luck", "nexon", "db"], done.stderr
     assert done.returncode == 0

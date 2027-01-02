@@ -21,6 +21,7 @@ from maple_mate.compare import (
     gate,
     limits,
     luck_fill,
+    luck_wait,
     people,
     solo,
 )
@@ -374,10 +375,31 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(history_service, "_rows", rows)
     monkeypatch.setattr(history_service, "_store_records", write)
     monkeypatch.setattr(luck, "calls_since", calls_since)
+
+    async def ready_keys(session_factory, user_ids):
+        return {
+            uid: server.cipher.encrypt(personal_key(uid))
+            for uid in user_ids
+            if uid in server.has_key
+        }
+
+    async def count_stored_days(session_factory, accounts, dates):
+        found = {account: await rows(None, account, dates) for account in accounts}
+        return {account: len(days) for account, days in found.items()}
+
+    # `progress` 가 읽는 두 조회. 진짜 조회는 `tests/db/test_history_store.py` 가 본다
+    monkeypatch.setattr(people, "ready_keys", ready_keys)
+    monkeypatch.setattr(luck_fill, "count_stored_days", count_stored_days)
     monkeypatch.setattr(luck_fill, "get_users_history_targets", users_targets)
     monkeypatch.setattr(luck_fill, "_turn", asyncio.Semaphore(5))
     monkeypatch.setattr(luck_fill, "_AGAIN", ())
-    for kept in (luck_fill._tasks, luck_fill._paused, luck_fill._short, luck._failures):
+    for kept in (
+        luck_fill._tasks,
+        luck_fill._paused,
+        luck_fill._short,
+        luck._failures,
+        luck.asking,
+    ):
         kept.clear()
     monkeypatch.setattr(people, "luck_on", luck_on)
     monkeypatch.setattr(luck, "_turn", asyncio.Semaphore(2))  # 이벤트 루프에 묶인다
@@ -476,6 +498,7 @@ async def server(monkeypatch):
     monkeypatch.setattr(people, "progress_on", progress_on)
     _fake_history(server, monkeypatch)
     yield server
+    await luck_wait.stop()
     for task in luck_fill._tasks.values():  # 화면이 뒤에서 시작한 것
         task.cancel()
     await server.client.aclose()
@@ -503,8 +526,9 @@ class Click:
         manager: bool = False,
         posted: float = 1.0,
         writes: bool = True,
+        waited: float = 0.0,
     ) -> None:
-        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지."""
+        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지, waited = 누른 지 몇 초 지났는지."""
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
@@ -519,6 +543,7 @@ class Click:
         )
         self.client = SimpleNamespace(deps=server.deps)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
+        self.expires_at = datetime.now(timezone.utc) + timedelta(seconds=900 - waited)
         self.data = {"custom_id": custom_id} if custom_id else {"name": "비교"}
         self.type = (
             discord.InteractionType.component
@@ -537,14 +562,19 @@ class Click:
         self.response = SimpleNamespace(
             send_message=self._record("send"), defer=self._record("defer")
         )
+        # 보내거나 고친 메시지. 뒤에 `edit` 로 고치면 log 에 `again` 으로 남는다
+        self.sent = SimpleNamespace(
+            id=message_id if ephemeral else id(self), edit=self._record("again")
+        )
         self.followup = SimpleNamespace(send=self._record("followup"))
         self.edit_original_response = self._record("edit")
         self.delete_original_response = self._record("delete")
 
     def _record(self, name: str):
-        async def call(**kwargs) -> None:
+        async def call(**kwargs) -> SimpleNamespace:
             self.log.append((name, kwargs))
             self.times.append(time.monotonic())
+            return self.sent
 
         return call
 

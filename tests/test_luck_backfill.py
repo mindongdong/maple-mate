@@ -12,9 +12,10 @@ import pytest
 from apscheduler.triggers.cron import CronTrigger
 
 from maple_mate import main
+from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.status import Missing
-from maple_mate.compare import data, luck_fill, people, warm
+from maple_mate.compare import data, luck_fill, luck_wait, people, warm
 from maple_mate.guilds import cleanup
 from maple_mate.history import luck, service
 from maple_mate.history.luck import State
@@ -66,26 +67,7 @@ async def _start(server, user_id: int = 1, **options) -> None:
         await asyncio.wait([task])
 
 
-def _readable(server, monkeypatch) -> None:
-    """`progress` 가 읽는 DB 의 두 조회를 메모리에 둔 것으로 바꾼다. 진짜 조회는 `tests/db/test_history_store.py` 가 본다."""
-
-    async def ready_keys(session_factory, user_ids):
-        return {
-            uid: server.cipher.encrypt(personal_key(uid))
-            for uid in user_ids
-            if uid in server.has_key
-        }
-
-    async def count(session_factory, accounts, days):
-        stored = [account for account, day in server.stored if day in days]
-        return {account: stored.count(account) for account in accounts}
-
-    monkeypatch.setattr(people, "ready_keys", ready_keys)
-    monkeypatch.setattr(luck_fill, "count_stored_days", count)
-
-
-async def _progress(server, monkeypatch, user_id: int = 1) -> luck_fill.Progress:
-    _readable(server, monkeypatch)
+async def _progress(server, user_id: int = 1) -> luck_fill.Progress:
     return (await luck_fill.progress(server.deps, [user_id]))[user_id]
 
 
@@ -152,7 +134,7 @@ async def test_the_rest_of_a_used_up_share_comes_the_next_day(
     await _run(empty)
     assert _asked(empty) == [_day(clock, ago) for ago in range(2, 202)]
     assert data._values["luck", 1].value is Missing.LOADING and done == []
-    assert await _progress(empty, monkeypatch) == (200, 363, State.LIMITED)
+    assert await _progress(empty) == (200, 363, State.LIMITED)
 
     # 화면이 다시 눌리거나 봇이 다시 떠도 그날은 더 받지 않는다
     await _start(empty)
@@ -160,17 +142,17 @@ async def test_the_rest_of_a_used_up_share_comes_the_next_day(
     clock.now += timedelta(hours=11, minutes=35)
     await _run(empty)
     assert len(_asked(empty)) == 200
-    assert await _progress(empty, monkeypatch) == (200, 363, State.LIMITED)
+    assert await _progress(empty) == (200, 363, State.LIMITED)
 
     clock.now += timedelta(minutes=30)  # 0시 5분
-    assert await _progress(empty, monkeypatch) == (200, 363, State.FILLING)
+    assert await _progress(empty) == (200, 363, State.FILLING)
     await _run(empty)
     asked = Counter(_asked(empty))
     assert set(asked) == {_day(clock, ago) for ago in range(365)}
     assert set(asked.values()) == {1}
     assert isinstance(data._values["luck", 1].value, data.Luck)
     assert sorted(done) == [1, 2, 3]
-    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+    assert await _progress(empty) == (363, 363, State.DONE)
 
 
 async def test_every_page_counts_toward_the_share(empty, monkeypatch):
@@ -189,12 +171,12 @@ async def test_every_page_counts_toward_the_share(empty, monkeypatch):
     assert 200 <= calls <= 200 + 2 * luck._LANES
 
 
-async def test_it_stops_when_the_others_used_more_than_their_share(empty, monkeypatch):
+async def test_it_stops_when_the_others_used_more_than_their_share(empty):
     """스케줄러를 아주 여러 번 새로고침한 사람. 남은 100번은 소식과 스케줄러가 쓴다."""
     empty.deps.nexon._called[personal_key(1)] = 850
     await _start(empty)
     assert len(_asked(empty)) == 50
-    assert await _progress(empty, monkeypatch) == (50, 363, State.LIMITED)
+    assert await _progress(empty) == (50, 363, State.LIMITED)
 
 
 async def test_a_full_year_is_not_asked_again(server, clock):
@@ -258,7 +240,7 @@ async def test_a_refused_key_ends_only_that_person(
     assert code in caplog.text and personal_key(1) not in caplog.text
     assert sorted(done) == [2, 3]
     if code == "OPENAPI00007":
-        assert await _progress(empty, monkeypatch) == (0, 363, State.LIMITED)
+        assert await _progress(empty) == (0, 363, State.LIMITED)
 
 
 async def test_a_key_over_its_limit_waits_for_the_next_day(empty, clock, monkeypatch):
@@ -274,16 +256,16 @@ async def test_a_key_over_its_limit_waits_for_the_next_day(empty, clock, monkeyp
         await _run(empty)
         await _start(empty)
     assert len(_asked(empty)) == calls
-    assert await _progress(empty, monkeypatch) == (0, 363, State.LIMITED)
+    assert await _progress(empty) == (0, 363, State.LIMITED)
 
     clock.now = clock.now.replace(hour=0, minute=5) + timedelta(days=1)
     await _run(empty)
     assert len(_asked(empty)) > calls
-    assert (await _progress(empty, monkeypatch)).state is State.LIMITED
+    assert (await _progress(empty)).state is State.LIMITED
     empty.nexon.fail.clear()
     clock.now += timedelta(minutes=30)
     await _run(empty)
-    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+    assert await _progress(empty) == (363, 363, State.DONE)
 
 
 async def test_a_new_key_does_not_wait_for_the_old_one(empty, monkeypatch):
@@ -292,7 +274,7 @@ async def test_a_new_key_does_not_wait_for_the_old_one(empty, monkeypatch):
     await _start(empty)
     empty.nexon.fail.clear()
     await _start(empty, again=True)  # 키를 등록한 화면이 부르는 대로
-    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+    assert await _progress(empty) == (363, 363, State.DONE)
 
 
 async def test_the_calls_of_a_key_start_over_at_midnight(empty, clock):
@@ -360,9 +342,9 @@ async def test_no_call_is_made_while_a_screen_waits_for_the_year(empty, monkeypa
 async def test_pressing_luck_starts_everyone_who_is_short(empty, done):
     """회차를 기다리지 않는다. 누른 사람에게는 바로 답하고, 다 받은 뒤 다시 누르면 순위가 나온다."""
     empty.unfilled = {2, 3}
-    empty.nexon.latency = 0.001
+    empty.nexon.latency = 0.02
     first = await _press(empty, 2)
-    assert first.result["embed"].description == "별명2 님은 지난 강화를 받는 중이에요"
+    assert first.result["embed"].description.startswith(texts.LUCK_FILLING)
     assert set(luck_fill._tasks) == {2, 3}
     await _press(empty, 2, at=60)  # 받는 중에 또 눌러도 겹치지 않는다
     await asyncio.wait(list(luck_fill._tasks.values()))
@@ -371,8 +353,8 @@ async def test_pressing_luck_starts_everyone_who_is_short(empty, done):
         assert max(Counter(_asked(empty, uid)).values()) == 1
         assert len(_asked(empty, uid)) == 363
     assert len(_asked(empty, 1)) == 1  # 오늘 것만
-    assert files((await _press(empty, 2, at=120)).result)
-    assert luck_fill._tasks == {}
+    [card] = files((await _press(empty, 2, at=120)).result)
+    assert card.filename == "compare.webp" and luck_fill._tasks == {}
 
 
 async def test_the_round_waits_for_what_has_already_started(empty, clock):
@@ -396,10 +378,10 @@ async def test_a_failure_is_tried_again_where_it_stopped(
 ):
     """넥슨의 오류 한 번으로 다음 회차까지 기다리지 않는다."""
     monkeypatch.setattr(luck_fill, "_AGAIN", (0.05,))
-    answer = empty.nexon._history
+    answer, stopped = empty.nexon._history, asyncio.Event()
 
     async def history(request):
-        broken = len(empty.nexon.history) >= 100 and 1 not in luck_fill._paused
+        broken = len(empty.nexon.history) >= 100 and not stopped.is_set()
         empty.nexon.fail = {personal_key(1): "OPENAPI00001"} if broken else {}
         return await answer(request)
 
@@ -407,10 +389,15 @@ async def test_a_failure_is_tried_again_where_it_stopped(
     task = luck_fill.start(empty.deps, 1)
     while 1 not in luck_fill._paused:
         await asyncio.sleep(0.001)
-    got, _, state = await _progress(empty, monkeypatch)
+    got, _, state = await _progress(empty)
     assert 99 <= got <= 101 and state is State.RETRYING
+    stopped.set()
+    while (now := await _progress(empty)).done == got:
+        assert now.state is State.RETRYING  # 다시 하나를 받기까지는 멈춘 것이다
+        await asyncio.sleep(0.001)
+    assert now.state is State.FILLING
     await task
-    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+    assert await _progress(empty) == (363, 363, State.DONE)
     # 멈추기 전에 실패한 날과, 그때 함께 부르고 있던 날만 다시 묻는다
     assert 364 <= len(_asked(empty)) <= 363 + 6 + luck._LANES
     assert done == [1] and "OPENAPI00001" in caplog.text
@@ -430,7 +417,7 @@ async def test_progress_tells_maintenance_from_a_failure(
     monkeypatch.setitem(_ERRORS, code, 503)
     empty.nexon.fail[personal_key(1)] = code
     await _start(empty)
-    assert await _progress(empty, monkeypatch) == (0, 363, state)
+    assert await _progress(empty) == (0, 363, state)
     if state is State.MAINTENANCE:  # 다른 날을 불러도 같다
         assert len(_asked(empty)) <= luck._LANES
 
@@ -441,7 +428,7 @@ async def test_a_day_that_always_fails_is_left_out(empty, clock, monkeypatch, do
     bad = {_day(clock, ago) for ago in (40, 200)}
     _break(empty, monkeypatch, bad.__contains__)
     await _start(empty)
-    assert await _progress(empty, monkeypatch) == (361, 363, State.DONE)
+    assert await _progress(empty) == (361, 363, State.DONE)
     assert done == [1] and luck_fill._paused == {}
     for _ in range(2):
         clock.now += timedelta(minutes=30)
@@ -453,7 +440,7 @@ async def test_a_day_that_always_fails_is_left_out(empty, clock, monkeypatch, do
     clock.now = clock.now.replace(hour=0, minute=35) + timedelta(days=1)
     bad.clear()
     await _run(empty)
-    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+    assert await _progress(empty) == (363, 363, State.DONE)
 
 
 async def test_a_day_that_cannot_be_stored_is_left_out(empty, clock, monkeypatch, done):
@@ -467,7 +454,7 @@ async def test_a_day_that_cannot_be_stored_is_left_out(empty, clock, monkeypatch
 
     monkeypatch.setattr(service, "_store_records", refuse)
     await _start(empty)
-    assert await _progress(empty, monkeypatch) == (362, 363, State.DONE)
+    assert await _progress(empty) == (362, 363, State.DONE)
     assert done == [1]
 
 
@@ -478,8 +465,12 @@ async def test_too_many_failing_days_are_not_done(empty, clock, monkeypatch, don
     for _ in range(3):
         await _run(empty)
         clock.now += timedelta(minutes=30)
-    assert (await _progress(empty, monkeypatch)).state is State.RETRYING
+    assert (await _progress(empty)).state is State.RETRYING
     assert done == [] and data._values["luck", 1].value is Missing.LOADING
+    # 화면이 끝없이 받는 중으로 보이지 않는다
+    click = await _press(empty, 1)
+    first, bar = click.result["embed"].description.split("\n")
+    assert first == texts.LUCK_STOPPED and bar.endswith("**12%**")
 
 
 async def test_an_outage_leaves_no_day_out(empty, clock, monkeypatch):
@@ -492,7 +483,7 @@ async def test_an_outage_leaves_no_day_out(empty, clock, monkeypatch):
         assert len(_asked(empty)) - before <= 3 * (6 + luck._LANES)
     empty.nexon.fail.clear()
     await _start(empty, again=True)
-    assert await _progress(empty, monkeypatch) == (363, 363, State.DONE)
+    assert await _progress(empty) == (363, 363, State.DONE)
 
 
 async def test_a_value_does_not_wait_for_a_failing_day(empty, clock, monkeypatch):
@@ -512,21 +503,21 @@ async def test_a_value_does_not_wait_for_a_failing_day(empty, clock, monkeypatch
     assert got.value is Missing.UNAVAILABLE
 
 
-async def test_a_screen_does_not_restart_what_just_failed(empty, clock, monkeypatch):
+async def test_a_screen_does_not_restart_what_just_failed(empty, clock):
     empty.nexon.fail[personal_key(1)] = "OPENAPI00001"
     await _start(empty)
     calls = len(empty.nexon.history)
     await _start(empty)
     assert len(empty.nexon.history) == calls
     clock.now += timedelta(minutes=10)
-    assert (await _progress(empty, monkeypatch)).state is State.RETRYING
+    assert (await _progress(empty)).state is State.RETRYING
     empty.nexon.fail.clear()
     await _start(empty)
     assert len(set(_asked(empty))) == 363
 
 
-async def test_a_person_without_a_key_has_no_progress(empty, monkeypatch):
-    await _progress(empty, monkeypatch)
+async def test_a_person_without_a_key_has_no_progress(empty):
+    await _progress(empty)
     empty.has_key.clear()
     assert await luck_fill.progress(empty.deps, [1, 2, 3]) == {}
 
@@ -561,7 +552,6 @@ def ready_bot(empty, monkeypatch):
     monkeypatch.setattr(cleanup, "sync", nothing)
     monkeypatch.setattr(post, "sync", nothing)
     monkeypatch.setattr(MapleMateBot, "guilds", [empty.guild])
-    _readable(empty, monkeypatch)
     return MapleMateBot(deps=empty.deps, dev_guild_id=None)
 
 
@@ -595,15 +585,19 @@ async def test_a_bot_without_its_db_still_gets_ready(
 
 
 async def test_filling_stops_before_the_connection_closes(empty, monkeypatch):
-    empty.nexon.latency = 0.001
+    """강화 기록을 받는 일과, 그동안의 화면을 고치는 일."""
+    empty.nexon.latency = 0.02
     order = []
+
+    def running() -> tuple[bool, int]:
+        return bool(luck_fill._tasks), len(luck_wait._watches)
 
     class Bot:
         def __init__(self, **options):
             pass
 
         async def start(self, token):
-            luck_fill.start(empty.deps, 1)
+            await _press(empty, 1)
             while len(empty.nexon.history) < 10:
                 await asyncio.sleep(0.001)
             raise RuntimeError("끊김")
@@ -612,14 +606,22 @@ async def test_filling_stops_before_the_connection_closes(empty, monkeypatch):
             return False
 
         async def close(self):  # 회차를 멈춘다. 뒤에 멈추면 그사이 다시 시작할 수 있다
-            order.append(("bot", len(luck_fill._tasks)))
+            order.append(("bot", *running()))
 
     async def aclose():
-        order.append(("nexon", len(luck_fill._tasks)))
+        order.append(("nexon", *running()))
 
     async def dispose():
-        order.append(("db", len(luck_fill._tasks)))
+        order.append(("db", *running()))
 
+    stop = luck_fill.stop
+
+    async def stop_filling():
+        # 기다리는 화면이 먼저 끝나야 받는 일을 다시 시작하지 않는다
+        order.append(("fill", *running()))
+        await stop()
+
+    monkeypatch.setattr(luck_fill, "stop", stop_filling)
     server = SimpleNamespace(serve=asyncio.Event().wait, should_exit=False)
     app = SimpleNamespace(state=SimpleNamespace())
     monkeypatch.setattr(empty.deps.nexon, "aclose", aclose)
@@ -633,4 +635,9 @@ async def test_filling_stops_before_the_connection_closes(empty, monkeypatch):
     )
     with pytest.raises(RuntimeError, match="끊김"):
         await main.serve(config)
-    assert order == [("bot", 1), ("nexon", 0), ("db", 0)]
+    assert order == [
+        ("bot", True, 1),
+        ("fill", True, 0),
+        ("nexon", False, 0),
+        ("db", False, 0),
+    ]
