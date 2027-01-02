@@ -23,9 +23,14 @@ _MARKUP = re.compile(r"[\\*_~`|<\[/]|:(?=/)|^[#>-]")
 _NUMBERED = re.compile(r"^(\d+)\.")
 
 
+def plain_name(name: str) -> str:
+    """디스코드 밖으로 나가는 글에 넣을 이름. 숨은 문자만 빼고 한 줄로 만든다."""
+    return " ".join(_HIDDEN.sub("", name).split())
+
+
 def safe_name(name: str) -> str:
     """이름을 화면에 같은 글자로 보이면서 꾸밈·멘션·링크가 되지 않는 한 줄 글로."""
-    line = " ".join(_HIDDEN.sub("", name).split())
+    line = plain_name(name)
     line = _MARKUP.sub(r"\\\g<0>", discord.utils.escape_mentions(line))
     return _NUMBERED.sub(r"\1\\.", line)
 
@@ -38,6 +43,11 @@ def with_topic(name: str) -> str:
 def with_object(name: str) -> str:
     """`safe_name` 에 `을`·`를` 을 붙인다. 소리를 모르면 `을(를)`."""
     return safe_name(name) + _by_sound(name, "을", "를", "을(를)")
+
+
+def with_subject(name: str) -> str:
+    """`safe_name` 에 `이`·`가` 를 붙인다. 소리를 모르면 `이(가)`."""
+    return safe_name(name) + _by_sound(name, "이", "가", "이(가)")
 
 
 def with_is(name: str) -> str:

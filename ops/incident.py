@@ -68,9 +68,11 @@ JOBS = (
     "news",
     "account_sync",
     "compare_warm",
-    "luck_backfill",
     "cs_answers",
     "catch_up",
+    "luck_backfill",
+    "share_links",
+    "plans",
     "db_backup",
 )
 WORDS |= {f"job:{name}": {"late": "늦음"} for name in JOBS}

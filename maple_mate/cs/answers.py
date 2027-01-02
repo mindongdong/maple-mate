@@ -25,10 +25,10 @@ _VIEW_TIMEOUT = 900.0
 def _message(names: list[str]) -> dict:
     view = discord.ui.View(timeout=_VIEW_TIMEOUT)
     for name in names:
-        row = len(view.children) // 2  # 셋이 한 줄이면 휴대폰에서 잘린다(#404)
         if name in table.LINKS:
             title, page, anchor = table.LINKS[name]
             url = f"{intake.SITE}/{page}#{anchor}"
+            row = len(view.children) // 2  # 셋이 한 줄이면 휴대폰에서 잘린다
             view.add_item(discord.ui.Button(label=title, url=url, row=row))
         elif name == "more":
             view.add_item(intake.open_button())

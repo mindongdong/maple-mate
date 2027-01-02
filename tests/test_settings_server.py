@@ -163,6 +163,12 @@ async def test_a_manager_picks_the_news_channel(saved, type):
 # ── 권한 ────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("number", [10**17, 1200000000000000500, 2**64 - 1])
+async def test_an_id_of_any_length_is_picked(saved, number):
+    await _pick(make_guild(Channel(number), Channel(100)), str(number))
+    assert saved == [("DB", GUILD_ID, number)]
+
+
 async def test_only_managers_can_pick(saved):
     clicked = await _pick(make_guild(Channel(100)), "100", manager=False)
     how, text, ids = clicked.answer

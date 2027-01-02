@@ -69,6 +69,10 @@ class UserCharacter(Base):
     excluded: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # 스케줄러와 정시 알림에서만 뺀 캐릭터. 비교와 소식은 보지 않는다 (#190).
+    scheduler_hidden: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     # 매일 갱신에서 저장할 순위에 한 번 들지 못한 날(KST). 다른 날에 이어서 또 들지 못하면 행을 지운다 (#108).
     missed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # 자동 대표의 동률과 이력의 기준 캐릭터를 정한다.

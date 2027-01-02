@@ -16,7 +16,7 @@ from maple_mate import switches
 from maple_mate.bot import old_buttons, paused, texts, tokens
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.compare import commands as compare
-from maple_mate.compare import ids
+from maple_mate.compare import ids, luck_fill
 from maple_mate.cs import intake
 from maple_mate.error_log.watch import readings
 from maple_mate.news import broadcast
@@ -25,11 +25,14 @@ from maple_mate.nexon.client import KST
 from maple_mate.notification import scheduler as jobs
 from maple_mate.notification.dm import RESUME_ID, Delivery
 from maple_mate.onboarding import renewal_notice, start
+from maple_mate.plan import card as plan_card
+from maple_mate.plan import commands as plan
 from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.settings import me
 from maple_mate.settings import server as server_settings
+from maple_mate.share import commands as share
 
 from .compare_helpers import CHANNEL_ID, Click, custom_ids, files
 from .test_news_newcomer import LINE, News
@@ -126,6 +129,8 @@ async def test_other_features_keep_working(server, mine, turn_off):
         "mm:info:compare:power:main:2.1.3:main:1",
         GEAR,
         "mm:brag:main:main",
+        "mm:share:c:power:main",
+        "mm:share:b:main:main",
         "mm:invite",
         ITEM,
         ITEM.replace(":main:2", ":chal:2"),
@@ -241,6 +246,29 @@ async def test_closed_message_still_stops(server, turn_off):
     assert click.log == [] and server.nexon.total == 0
 
 
+@pytest.mark.parametrize(
+    "custom_id", [step for step in plan._STEPS if step != plan_card.LEAVE_ID]
+)
+async def test_plans_are_paused(server, turn_off, custom_id):
+    """고르던 화면과 채널의 카드는 그대로 남으므로 거기에서 다시 누른다."""
+    turn_off("plan")
+    click = await _press(Click(server, 1, custom_id))
+    if custom_id == plan_card.NEW_ID:
+        _assert_paused(click, plan_card.NEW_ID)
+        return
+    assert click.steps == ["send"]
+    [(_, sent)] = click.log
+    assert _is_paused(sent) and sent["ephemeral"] is True and "view" not in sent
+
+
+async def test_plan_command_is_paused(server, turn_off):
+    turn_off("plan")
+    click = Click(server, 1)
+    click.data = {"name": "일정", "type": 1}
+    await _bot(server.deps).tree._call(click)
+    _assert_paused(click, plan_card.NEW_ID)
+
+
 # ── 다른 화면에서 이어지는 길 ───────────────────────────────────────────────
 
 
@@ -316,6 +344,13 @@ async def test_paused_news_does_not_open_a_channel(server, turn_off, monkeypatch
     assert len(news.sent) == 1
 
 
+async def test_luck_is_not_filled_while_compare_is_paused(server, turn_off):
+    """참여하거나 키를 바꿔도 지난 1년을 받지 않는다. 켜면 다음 회차가 잇는다."""
+    turn_off("compare")
+    assert luck_fill.start(server.deps, 1, again=True) is None
+    assert luck_fill._tasks == {} and server.nexon.total == 0
+
+
 # ── 늘 열려 있는 것 ─────────────────────────────────────────────────────────
 
 
@@ -323,10 +358,11 @@ async def test_paused_news_does_not_open_a_channel(server, turn_off, monkeypatch
     "custom_id",
     [me.HOME_ID, me.LEAVE_ID, me.DELETE_ID, me.DELETE_YES_ID, server_settings.HOME_ID]
     + [server_settings.QUIET_ID, *server_settings._GRAPH]
-    + [f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS],
+    + [f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS]
+    + [f"{share.REMOVE_ID}code", f"{plan_card.LEAVE_ID}1"],
 )
 async def test_settings_never_stop(server, turn_off, custom_id):
-    """키 삭제, 참여 취소, 알림 끄기."""
+    """키 삭제, 참여 취소, 알림 끄기, 내 링크 지우기, 일정에서 빠지기."""
     turn_off(*switches.NAMES)
     click = Click(server, 1, custom_id)
     assert await paused.stop(click) is False and click.log == []
@@ -352,6 +388,8 @@ def test_every_screen_has_a_switch_or_is_always_on():
         *(home.HOME_ID, home.REFRESH_ID, home.CHARACTER_ID, home.ALERT_ID),
         scheduler.OPEN_ID,
         *(intake.OPEN_ID, intake.SUBMIT_ID),
+        *plan._STEPS,
+        share.REMOVE_ID,
         *old_buttons.NEW_IDS.values(),
         *old_buttons.NEW_IDS_IN_DM.values(),
     }
@@ -414,6 +452,12 @@ async def test_news_job_carries_the_achievements_and_the_renewal_notice(
     assert ran == []
     await job.args[1](object(), deps)  # 켜져 있으면 도는 본체
     assert {"renewal", "achieved"} <= set(ran)
+
+
+@pytest.mark.parametrize("job_id", ["share_links", "plans"])
+async def test_jobs_that_delete_never_stop(job_id):
+    """`plans` 는 안에서 부르기를 쉬고 지우기만 한다(`tests/db/test_plan_job.py`)."""
+    assert job_id not in switches.JOBS
 
 
 async def test_cs_switch_stops_the_answer_job(turn_off):

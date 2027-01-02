@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,7 @@ from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from ..scheduler.commands import open_button, settings_button
 from ..scheduler.home import VIEW_TIMEOUT
+from ..share import service as share
 from . import notice_service, service
 from .dm import send_alert
 from .models import NoticeState
@@ -100,6 +102,8 @@ CATCH_UP_KEY = "catch_up:"
 _JUST_DUE = timedelta(minutes=1)  # 방금 시작했을 잡은 스케줄러에 맡긴다
 _running: set[str] = set()  # 이 봇에서 도는 중인 잡
 STOP_WAIT = 10.0  # 봇을 끌 때 도는 잡을 기다리는 초(#365)
+# 봇을 끌 때 기다리지 않는 잡. 오래 걸리고, 보내는 것이 없고, 끊겨도 다음 봇이 이어 받는다(#400)
+_RESUMES = {"luck_backfill"}
 
 # 봇 밖에서 도는 잡. 끝나면 같은 자리에 시각을 남긴다(ops/backup/backup.sh, #159). 시각을 바꾸면
 # Railway 예약 서비스의 Cron Schedule 도 바꾼다.
@@ -574,6 +578,27 @@ async def run_notice_job(bot: discord.Client, deps: Deps) -> None:
     )
 
 
+async def run_share_job(bot: discord.Client, deps: Deps) -> None:
+    await share.sweep(deps)
+
+
+# 저장소를 오래 기다릴 수 있어 트랜잭션을 열지 않고 도는 잡(#367)
+_WITHOUT_TRANSACTION = {"share_links"}
+
+
+@asynccontextmanager
+async def _without_transaction(deps: Deps) -> AsyncIterator[AsyncSession]:
+    """SQL 마다 바로 커밋하는 세션. 잠금은 연결에 묶인다. 연결을 돌려주지 않고 닫아 잠금이 남지 않게 한다."""
+    engine = deps.session_factory.kw["bind"]
+    async with engine.connect() as conn:
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
+        try:
+            async with deps.session_factory(bind=conn) as session:
+                yield session
+        finally:
+            await conn.invalidate()
+
+
 async def _run_once(
     job_id: str,
     job: Callable[[discord.Client, Deps], Awaitable[None]],
@@ -582,14 +607,18 @@ async def _run_once(
 ) -> None:
     """DB 잠금을 잡은 봇만 잡을 실행한다 — 배포로 봇 두 개가 함께 떠 있으면 같은 알림이 두 번 나간다.
 
-    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다. 예외 없이 끝난 잡만
-    시작한 시각을 남긴다. 스위치로 꺼진 잡은 돌지 않고 시각도 남기지 않는다(#156).
+    잠금은 트랜잭션에 묶여 있어, 끝나거나 연결이 끊기면 저절로 풀린다(`_WITHOUT_TRANSACTION` 의 잡은 연결에
+    묶인다). 예외 없이 끝난 잡만 시작한 시각을 남긴다. 스위치로 꺼진 잡은 돌지 않고 시각도 남기지 않는다(#156).
     """
     if switches.is_off(switches.JOBS.get(job_id)):
         log.info("잡 스킵: 꺼진 기능 (%s)", job_id)
         return
-    lock = func.pg_try_advisory_xact_lock(func.hashtext(JOB_KEY + job_id))
-    async with deps.session_factory() as session:
+    key = func.hashtext(JOB_KEY + job_id)
+    if job_id in _WITHOUT_TRANSACTION:
+        lock, opened = func.pg_try_advisory_lock(key), _without_transaction(deps)
+    else:
+        lock, opened = func.pg_try_advisory_xact_lock(key), deps.session_factory()
+    async with opened as session:
         if not await session.scalar(select(lock)):
             log.info("잡 스킵: 다른 봇이 실행 중 (%s)", job_id)
             return
@@ -842,6 +871,31 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(share.EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["share_links", run_share_job, bot, deps],
+        id="share_links",
+        name="공유 링크 지우기",
+        next_run_time=datetime.now(KST) + share.FIRST,
+        coalesce=True,
+        max_instances=1,
+    )
+    from ..plan.broadcast import run_plan_job  # 순환 import 회피
+
+    # 일정은 정각과 30분에 시작한다. 매분 0초에 돌아 알림과 시작이 제때 나간다(#413)
+    scheduler.add_job(
+        _run_once,
+        trigger=CronTrigger(minute="*", timezone=KST_ZONE),
+        args=["plans", run_plan_job, bot, deps],
+        id="plans",
+        name="일정 알림",
+        misfire_grace_time=30,
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
     log.info(
         "스케줄러 시작: 썬데이(매일 %02d~%02d시 매시 :%02d)·공지(매 30분)·계정 갱신(%02d:%02d)·경험치(%02d:%02d)·스케줄러 알리미(매시 :%02d) KST 잡 등록",
@@ -864,7 +918,7 @@ async def finish_jobs(scheduler: AsyncIOScheduler) -> None:
     """
     scheduler.pause()
     end = time.monotonic() + STOP_WAIT
-    while _running and time.monotonic() < end:
+    while _running - _RESUMES and time.monotonic() < end:
         await asyncio.sleep(0.1)
 
 

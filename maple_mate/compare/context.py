@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 import discord
 
@@ -13,6 +14,9 @@ from ..dependencies import Deps
 from ..metrics.service import Item
 from ..registration.realm import Realm
 from ..registration.service import Target
+
+if TYPE_CHECKING:
+    from .luck_wait import Wait
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,7 @@ class Screen:
     cast: Sequence[Player]  # 카드에 선 사람. `아이템` 이 비교할 사람은 `item.button`
     missing: Sequence[tuple[str, Missing]]
     as_of: datetime
+    percent: int | None = None  # `Loaded.percent`
     buttons: Sequence[discord.ui.Item] = ()  # 버튼과 선택 메뉴
     private: bool = False  # 연 사람이 눌러도 그 메시지를 바꾸지 않고 본인에게만 답한다
     outage: str | None = None  # 마지막 값으로 그렸으면 카드 밑에 적을 넥슨 장애 안내
@@ -93,3 +98,6 @@ class Notice:
     cast: Sequence[Player] = ()  # `아이템` 이 비교할 사람
     retry: bool = False  # `다시 시도` 를 붙인다
     counted: Item | None = None  # 답한 뒤에 셀 사용 지표
+    content: str | None = None  # 안내 위의 글. 공유 링크의 주소
+    picture: bytes | None = None  # 안내에 넣는 PNG. 공유될 그림
+    wait: Wait | None = None  # 강화 운을 받는 동안의 화면. 답한 뒤에 저절로 바뀐다

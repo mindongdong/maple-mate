@@ -320,7 +320,45 @@ async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives)
 
     monkeypatch.setattr(data, "summarize", summarize)
     value = (await _ask(server)).value
-    assert value == (data.Luck(92, 35, 17) if arrives else Missing.UNAVAILABLE)
+    assert value == (data.Luck(92, 35, 17) if arrives else Missing.LOADING)
+
+
+def _slow_count(monkeypatch) -> None:
+    """운을 계산하는 것이 화면이 기다리는 시간보다 길다."""
+    count = luck.aggregate_starforce
+
+    def slowly(*args):
+        time.sleep(0.6)
+        return count(*args)
+
+    monkeypatch.setattr(luck, "aggregate_starforce", slowly)
+    monkeypatch.setitem(data.LIMITS, "luck", 0.3)
+
+
+@pytest.mark.parametrize("gear", ["안 물음", "물음", "묻다 실패"])
+async def test_a_slow_count_is_not_an_outage(server, monkeypatch, gear):
+    """넥슨은 벌써 답했다. 오류로 답했어도 지금 기다리는 것은 계산이다."""
+    server.fill(1)
+    odd = [] if gear == "안 물음" else [attempt(15, 16, item=ODD)]
+    server.strengthen(1, *LUCKY, *odd)
+    if gear == "묻다 실패":
+        server.nexon.fail["o1"] = "OPENAPI00001"
+    _slow_count(monkeypatch)
+    assert (await _ask(server)).value is Missing.LOADING
+    assert server.nexon.calls["o1"] == (gear != "안 물음") and luck.asking == set()
+
+
+async def test_gear_that_does_not_come_is_an_outage(server, monkeypatch):
+    """지난 기록은 왔는데 장비의 답이 늦다."""
+    monkeypatch.setitem(data.LIMITS, "luck", 0.3)
+    server.fill(1)
+    server.strengthen(1, *LUCKY, attempt(15, 16, item=ODD))
+
+    async def silent(*args):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(luck, "fetch_equipped_levels", silent)
+    assert (await _ask(server)).value is Missing.UNAVAILABLE
 
 
 async def test_people_who_quit_are_not_read(server):

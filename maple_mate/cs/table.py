@@ -18,7 +18,7 @@ LATER = "later"  # 운영자가 직접 볼 문의
 
 # 종류 → 고를 수 있는 답. 답의 문구는 `bot/texts.py` 의 CS_ANSWERS 에 있다
 KINDS = {
-    "사용법": ("start", "compare", "scheduler", "news", LATER),
+    "사용법": ("start", "compare", "scheduler", "plan", "news", LATER),
     "계정·개인정보": ("key", "delete"),
     "버그": ("bug", "more"),
     "제안": ("idea",),
@@ -29,6 +29,7 @@ LINKS = {
     "start": ("시작하기 버튼", "getting-started", "start"),
     "compare": ("비교하기", "getting-started", "compare"),
     "scheduler": ("혼자 쓰기", "getting-started", "scheduler"),
+    "plan": ("서버에서", "commands", "server"),
     "news": ("소식", "getting-started", "news"),
     "key": ("API 키 보관", "privacy", "key"),
     "delete": ("지우는 방법", "privacy", "delete"),

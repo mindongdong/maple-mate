@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+
+from .security.crypto import KeyCipher
 
 # 비어 있으면 안 되는 문자열 키
 _REQUIRED_STR_KEYS = (
@@ -45,6 +48,25 @@ _CARD_MOTION_KEY = "CARD_MOTION"
 _GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
 # 기존 서버에 한 번 올리는 개편 안내. 소유자가 글을 본 뒤 1 로 켠다(#275).
 _RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
+# 결과 공유 링크(#367). 0 이면 새로 만들지 않고, close 면 열린 링크도 모두 닫는다. 지우는 일은 늘 돈다.
+_SHARE_LINKS_KEY = "SHARE_LINKS"
+# 기존 참여자에게 공유 링크를 알리는 글. 소유자가 글을 본 뒤 1 로 켠다. 공유 링크도 켜져 있어야 나간다(#369).
+_SHARE_NOTICE_KEY = "SHARE_NOTICE"
+SHARE_OFF, SHARE_ON, SHARE_CLOSE = "0", "1", "close"
+# 공유 링크의 그림을 두는 저장소(S3 호환). `ShareBucket` 의 순서다. 켜거나 모두 닫을 때는 다 있어야 하고,
+# 일부만 적은 것은 언제나 잘못이다.
+_SHARE_BUCKET_KEYS = (
+    "SHARE_BUCKET_ENDPOINT",
+    "SHARE_BUCKET_NAME",
+    "SHARE_BUCKET_REGION",
+    "SHARE_BUCKET_ACCESS_KEY_ID",
+    "SHARE_BUCKET_SECRET_ACCESS_KEY",
+)
+# 잘못 적은 값이 주소가 되지 않게 모양을 본다
+_BUCKET_SHAPES = {
+    "SHARE_BUCKET_ENDPOINT": re.compile(r"https://[a-z0-9.-]+/?"),
+    "SHARE_BUCKET_NAME": re.compile(r"[a-z0-9][a-z0-9.-]+"),
+}
 
 
 class ConfigError(RuntimeError):
@@ -57,9 +79,7 @@ class ConfigError(RuntimeError):
         if self.missing:
             parts.append("누락된 필수 환경변수: " + ", ".join(self.missing))
         if self.invalid:
-            parts.append(
-                "형식이 잘못된 환경변수(숫자 필요): " + ", ".join(self.invalid)
-            )
+            parts.append("형식이 잘못된 환경변수: " + ", ".join(self.invalid))
         super().__init__(" / ".join(parts) or "환경설정 오류")
 
 
@@ -70,6 +90,17 @@ class Cs:
     token: str = field(repr=False)
     repo: str  # "<계정>/<레포>"
     channel_id: int
+
+
+@dataclass(frozen=True)
+class ShareBucket:
+    """공유 링크의 저장소. 주소와 이름도 로그에 남기지 않는다."""
+
+    endpoint: str = field(repr=False)
+    name: str = field(repr=False)
+    region: str = field(repr=False)
+    access_key_id: str = field(repr=False)
+    secret_access_key: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -88,6 +119,9 @@ class Config:
     card_motion: bool  # 카드를 움직이는지. 끄면 모두 멈춘 그림이다. 기본은 켬
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
     renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
+    share_notice: bool  # 기존 참여자에게 공유 링크를 한 번 알리는지. 기본은 끔
+    share_links: str  # SHARE_OFF, SHARE_ON, SHARE_CLOSE. 기본은 SHARE_OFF
+    share_bucket: ShareBucket | None  # 저장소의 변수가 없으면 None
     cs: Cs | None = None  # 없으면 문의를 받지 않는다
     switch_token: str | None = field(default=None, repr=False)
 
@@ -145,6 +179,7 @@ class Config:
             (_CARD_MOTION_KEY, "1"),
             (_GAME_ACHIEVEMENTS_KEY, "1"),
             (_RENEWAL_NOTICE_KEY, "0"),
+            (_SHARE_NOTICE_KEY, "0"),
         ):
             raw = (env.get(key) or "").strip() or default
             if raw not in ("0", "1"):
@@ -167,6 +202,18 @@ class Config:
         if switch_token and switch_token == strs.get("OPERATOR_TOKEN"):
             invalid.append(_SWITCH_TOKEN_KEY)
 
+        share_links = (env.get(_SHARE_LINKS_KEY) or "").strip() or SHARE_OFF
+        if share_links not in (SHARE_OFF, SHARE_ON, SHARE_CLOSE):
+            invalid.append(_SHARE_LINKS_KEY)
+        bucket = {key: (env.get(key) or "").strip() for key in _SHARE_BUCKET_KEYS}
+        if share_links in (SHARE_ON, SHARE_CLOSE) or any(bucket.values()):
+            missing += [key for key, value in bucket.items() if not value]
+        invalid += [
+            key
+            for key, shape in _BUCKET_SHAPES.items()
+            if bucket[key] and not shape.fullmatch(bucket[key])
+        ]
+
         if missing or invalid:
             raise ConfigError(missing, invalid)
 
@@ -186,6 +233,11 @@ class Config:
             renewal_notice=switches[_RENEWAL_NOTICE_KEY],
             cs=cs,
             switch_token=switch_token,
+            share_notice=switches[_SHARE_NOTICE_KEY],
+            share_links=share_links,
+            share_bucket=ShareBucket(*bucket.values())
+            if all(bucket.values())
+            else None,
         )
 
 
@@ -195,3 +247,25 @@ def load_config(dotenv_path: str | None = None) -> Config:
 
     load_dotenv(dotenv_path)  # 이미 설정된 os.environ 값은 보존(override=False 기본)
     return Config.from_env(os.environ)
+
+
+def load_or_exit() -> Config:
+    """봇이 뜰 때. 설정이 잘못됐으면 변수의 이름만 말하고 코드 1로 끝낸다."""
+    try:
+        config = load_config()
+        try:
+            KeyCipher(config.fernet_master_key)
+        except ValueError:
+            raise ConfigError([], ["FERNET_MASTER_KEY"]) from None
+    except ConfigError as exc:
+        print(f"[기동 거부] {exc}", file=sys.stderr)
+        print(
+            "→ .env 의 필수 항목을 채운 뒤 다시 실행하세요 (.env.example 참고).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return config
+
+
+if __name__ == "__main__":  # 시작 명령이 DB 에 닿기 전에 먼저 본다 (Dockerfile)
+    load_or_exit()

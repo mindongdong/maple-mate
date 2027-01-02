@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -22,7 +22,7 @@ from ..history.service import get_my_history_target
 from ..notification.models import NoticeState, UserDmBlock
 from ..registration.key_state import KeyState, key_state
 from ..registration.models import UserProfile
-from ..registration.service import get_characters
+from ..registration.service import CharacterInfo, get_characters
 from . import category_filter
 from .category_filter import BUCKET_BOSS, BUCKET_DAILY, BUCKET_GUILD, BUCKET_WEEKLY
 from .models import ALERTED_KEY, UserSchedulerSubscription
@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 # 기본 발송 시각(KST 시 단위). 앱이 켜기 upsert 마다 명시 → 모델/DB 에 default 없음(ADR-0012 결정 4).
 DEFAULT_HOUR = 21
+MAX_CHARACTERS = 25  # 디스코드 선택 메뉴의 상한
 
 # ── DTO (순수 파싱 산출) ─────────────────────────────────────────────────────
 
@@ -125,6 +126,9 @@ class Homework:
     boss: list[BossItem]
     weekly_boss_clear_count: int
     weekly_boss_clear_limit: int
+    # 그 캐릭터로 접속해 값이 온 날인지, 주인지(#191). 아니면 안 한 것이 아니라 기록이 없는 것이다
+    daily_seen: bool = True
+    weekly_seen: bool = True
 
     @property
     def is_empty(self) -> bool:
@@ -191,8 +195,26 @@ def _parse_bosses(raw_list: object) -> list[BossItem]:
     return [boss for _, boss in items]
 
 
+def _seen(data: dict) -> tuple[bool, bool]:
+    """(그날의 기록, 그 주의 기록)이 있는지. 등록하지 않은 항목까지 본다. 순수.
+
+    넥슨은 접속하지 않은 날짜에도 200 으로 답하고, 계정이 함께 쓰는 항목만 준다(2027-01-02 실측). 캐릭터마다 있는
+    것은 일일의 퀘스트와 일간 보스, 주간의 보스와 처치 한도다. 이름으로 가르지 않는다(ADR-0013).
+    """
+    daily = [raw for raw in data.get("daily_contents") or [] if isinstance(raw, dict)]
+    bosses = [raw for raw in data.get("boss_contents") or [] if isinstance(raw, dict)]
+    cycles = {raw.get("cycle") for raw in bosses}
+    quests = any(raw.get("type") == CAT_QUEST for raw in daily)
+    return (
+        bool(daily) and (quests or CYCLE_DAILY in cycles),
+        CYCLE_WEEKLY in cycles
+        or _to_int(data.get("weekly_boss_clear_limit_count")) > 0,
+    )
+
+
 def parse_homework(data: dict) -> Homework:
     """넥슨 scheduler/character-state 응답 → Homework(등록 항목만). 순수 — 단위테스트 대상."""
+    daily_seen, weekly_seen = _seen(data)
     return Homework(
         character_name=str(data.get("character_name", "")),
         world_name=str(data.get("world_name") or ""),
@@ -202,6 +224,8 @@ def parse_homework(data: dict) -> Homework:
         boss=_parse_bosses(data.get("boss_contents")),
         weekly_boss_clear_count=_to_int(data.get("weekly_boss_clear_count")),
         weekly_boss_clear_limit=_to_int(data.get("weekly_boss_clear_limit_count")),
+        daily_seen=daily_seen,
+        weekly_seen=weekly_seen,
     )
 
 
@@ -298,6 +322,19 @@ def home_rows(
         later = total - done - today
         rows.append(HomeRow(ocid, hw.character_name, today, later, done))
     return sorted(rows, key=lambda row: (-row.today, -row.later))
+
+
+def bosses_due(
+    characters: Iterable[Homework], excluded: frozenset[str], day: date
+) -> tuple[int, int]:
+    """모든 캐릭터의 남은 것 가운데 day 가 마지막 날인 (주간 보스, 월간 보스)의 수. 순수."""
+    cycles = [
+        boss.cycle
+        for hw in characters
+        for boss in by_bucket(hw, excluded).get(BUCKET_BOSS, [])
+        if not boss.done and due_today(BUCKET_BOSS, boss, day)
+    ]
+    return cycles.count(CYCLE_WEEKLY), cycles.count(CYCLE_MONTHLY)
 
 
 # ── 구독(DB) ─────────────────────────────────────────────────────────────────
@@ -478,21 +515,34 @@ async def mark_alerted(
 # ── 본인 키 + 등록 캐릭터 전체 해석 (DB) ──────────────
 
 
+def in_scheduler(
+    mine: Sequence[CharacterInfo],
+) -> tuple[Sequence[CharacterInfo], Sequence[CharacterInfo]]:
+    """레벨이 높은 순의 캐릭터 → (고를 수 있는 25개, 그 가운데 스케줄러에 나오는 것). 순수.
+
+    숨겨서 자리가 나도 26번째는 올리지 않는다. 남긴 캐릭터가 지워지거나 비교에서도 빠져 숨긴 것만 남았으면 모두
+    나온다 — 하나뿐이면 메뉴가 없어 되돌릴 길이 없다.
+    """
+    top = mine[:MAX_CHARACTERS]
+    return top, [c for c in top if not c.scheduler_hidden] or top
+
+
 async def resolve_self_characters(
     session_factory: async_sessionmaker[AsyncSession], discord_user_id: int
-) -> tuple[str | None, list[tuple[str, str]], str | None]:
-    """(개인 키 암호문, [(ocid, 닉네임) … 등록 캐릭터 전부], 에러 메시지).
+) -> tuple[str | None, list[tuple[str, str]], str | None, int]:
+    """(개인 키 암호문, [(ocid, 닉네임) … 스케줄러에 나올 캐릭터], 에러 메시지, 스케줄러에서만 뺀 수).
 
     성공이면 에러 None, 실패면 앞 둘이 None/빈 리스트. 개인 키는 계정 단위, 캐릭터는 등록한
-    전부(본+챌, realm 무관 — ADR-0017, 레벨 내림차순). 가드 순서: 캐릭터 0개 → 키 미등록
+    것(본+챌, realm 무관 — ADR-0017, 레벨 내림차순) 가운데 `in_scheduler` 가 남긴 것이다. 가드 순서: 캐릭터 0개 → 키 미등록
     (fail fast 구독 가드·온디맨드 공통, 결정 7).
     """
     target = await get_my_history_target(session_factory, discord_user_id)
     if target is None:
-        return None, [], texts.ME_CHARACTER_EMPTY
+        return None, [], texts.ME_CHARACTER_EMPTY, 0
     if target.api_key_encrypted is None:
         if await key_state(session_factory, discord_user_id) is KeyState.INVALID:
-            return None, [], texts.KEY_DEAD
-        return None, [], texts.ME_ALERT_NEEDS_KEY
-    characters = await get_characters(session_factory, discord_user_id)
-    return target.api_key_encrypted, [(c.ocid, c.nickname) for c in characters], None
+            return None, [], texts.KEY_DEAD, 0
+        return None, [], texts.ME_ALERT_NEEDS_KEY, 0
+    top, shown = in_scheduler(await get_characters(session_factory, discord_user_id))
+    characters = [(c.ocid, c.nickname) for c in shown]
+    return target.api_key_encrypted, characters, None, len(top) - len(shown)

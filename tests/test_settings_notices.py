@@ -22,6 +22,7 @@ from maple_mate.settings import me, notices
 from .compare_helpers import GUILD_ID, Click, custom_ids, forget_limits
 from .test_scheduler_home import (  # noqa: F401
     ALERT,
+    PLAN,
     REFRESH,
     SETTINGS,
     _changed,
@@ -342,11 +343,11 @@ def stopped(mine, monkeypatch):
 async def test_the_scheduler_tells_and_turns_it_back_on(stopped, press):
     screen = _changed(await press())
     assert screen["embed"].description == ALERT_STOPPED
-    assert _items(screen)[1] == [RESUME_BUTTON, REFRESH, SETTINGS]
+    assert _items(screen)[1] == [RESUME_BUTTON, REFRESH, SETTINGS, PLAN]
     screen = _changed(await press(dm.RESUME_ID))
     assert stopped.resumed == [10]
     assert screen["embed"] is None
-    assert _items(screen)[1] == [REFRESH, SETTINGS]
+    assert _items(screen)[1] == [REFRESH, SETTINGS, PLAN]
     again = await press(dm.RESUME_ID, at=3)
     assert again.steps == ["send"] and stopped.resumed == [10]
 
@@ -356,7 +357,7 @@ async def test_the_reason_comes_before_turning_the_alert_on(stopped, press):
     stopped.subscription = None
     assert _items(_changed(await press()))[1][0] == RESUME_BUTTON
     screen = _changed(await press(dm.RESUME_ID))
-    assert _items(screen)[1] == [ALERT, REFRESH, SETTINGS]
+    assert _items(screen)[1] == [ALERT, REFRESH, SETTINGS, PLAN]
 
 
 async def test_a_dm_that_is_still_closed_can_be_tried_again(stopped, press):

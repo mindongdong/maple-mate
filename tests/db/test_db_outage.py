@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from cryptography.fernet import Fernet
 
 from maple_mate.database import core, wait
 
@@ -29,6 +30,13 @@ from .helpers import ROOT, fetch, on_db
 pytestmark = pytest.mark.db
 
 PASSWORD = "fake-outage-pw"
+SETTINGS = {
+    "DISCORD_BOT_TOKEN": "x",
+    "NEXON_APP_KEY": "x",
+    "FERNET_MASTER_KEY": Fernet.generate_key().decode(),
+    "OPERATOR_TOKEN": "x",
+    "ADMIN_CHANNEL_ID": "1",
+}
 
 
 class Postgres:
@@ -115,14 +123,19 @@ def boot(tmp_path):
     assert bot == "exec uv run --no-sync python -m maple_mate"
     running = []
 
-    def start(url: str) -> tuple[subprocess.Popen, Path]:
+    def start(url: str, **changed: str) -> tuple[subprocess.Popen, Path]:
         said = tmp_path / "log"
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG")}
         with open(said, "wb") as out:
             process = subprocess.Popen(
                 [*shell, command],
                 cwd=ROOT,
-                env=keep | {"DATABASE_URL": url, "PYTHONUNBUFFERED": "1"},
+                env=keep
+                | SETTINGS
+                | {"DATABASE_URL": url, "PYTHONUNBUFFERED": "1"}
+                | changed
+                # 레포의 `.venv` 가 아니라 지금 환경의 파이썬으로
+                | {"UV_PROJECT_ENVIRONMENT": sys.prefix},
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -165,6 +178,25 @@ def test_a_wrong_login_fails_at_once(postgres, boot, wrong, why):
     process, said = boot(url)
     assert process.wait(20) == 1
     assert said.read_text().splitlines() == [f"DB에 붙을 수 없어 끝냄({why})"]
+
+
+@pytest.mark.parametrize(
+    ("wrong", "names"),
+    [
+        ({"SHARE_BUCKET_NAME": "fake-bucket"}, ["SHARE_BUCKET_ENDPOINT"]),
+        ({"SHARE_LINKS": "fake-on"}, ["SHARE_LINKS"]),
+        ({"FERNET_MASTER_KEY": "fake-master"}, ["FERNET_MASTER_KEY"]),
+    ],
+)
+def test_a_wrong_setting_stops_before_the_db_changes(postgres, boot, wrong, names):
+    """마이그레이션이 끝난 뒤에 드러나면, 새 봇은 뜨지 않고 옛 봇은 다시 켜질 때 뜨지 못한다."""
+    process, said = boot(postgres.url, **wrong)
+    assert process.wait(20) == 1
+    said = said.read_text()
+    assert "기동 거부" in said and all(name in said for name in names)
+    assert not any(value in said for value in wrong.values())
+    tables = "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
+    assert fetch(postgres.url, tables) == [(0,)]
 
 
 def test_a_broken_migration_fails_at_once(postgres, boot):

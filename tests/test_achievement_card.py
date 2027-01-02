@@ -7,10 +7,13 @@ import time
 import pytest
 
 from maple_mate.bot.achievement_card import (
+    Ahead,
+    Goal,
     Winner,
     render_achievement,
     render_achievement_day,
     render_achievement_together,
+    render_aims,
 )
 from maple_mate.bot.canvas import ACCENT, GOLD, NAME, PAD, SIZE_BODY, WIDTH, Canvas
 from maple_mate.news.game_achievements import ACHIEVEMENTS
@@ -183,3 +186,65 @@ def test_drawing_is_fast():
     began = time.perf_counter()
     _all()
     assert time.perf_counter() - began < 5  # 다섯 장. 예산은 한 장에 1초다
+
+
+# ── 같이 노릴 업적 (#312) ───────────────────────────────────────────────────
+
+_NOBODY = ["아직 아무도 안 가 봤어요", "같이 가 볼까요?"]
+
+
+def _goal(*names: str, count: int | None = None, image=PICTURE) -> Goal:
+    people = [Ahead(name, "핑크빈", image) for name in names]
+    return Goal("노멀 세렌", "첫 격파", people, len(people) if count is None else count)
+
+
+@pytest.mark.parametrize(
+    ("goal", "said"),
+    [
+        (_goal("서준"), ["먼저 가 본 친구", "서준"]),
+        (_goal("서준", "지우"), ["먼저 가 본 친구", "서준 · 지우"]),
+        (_goal("서준", "지우", count=9), ["먼저 가 본 친구", "서준 · 지우 외 7명"]),
+        (_goal(), _NOBODY),
+    ],
+    ids=["2명", "3명", "10명", "아무도"],
+)
+def test_who_went_first(monkeypatch, goal, said):
+    drawn = texts(monkeypatch)
+    data = render_aims([goal], alone=False)
+    assert len(frames(data)) == 1 and opened(data).width == 1560
+    found = [text for text, *_ in drawn if text]
+    assert found == ["같이 노릴 업적", "노멀 세렌", "첫 격파", *said]
+
+
+def test_alone_there_is_no_word_about_friends(monkeypatch):
+    drawn = texts(monkeypatch)
+    render_aims([_goal()] * 3, alone=True)
+    found = [text for text, *_ in drawn if text]
+    assert found == ["같이 노릴 업적", *["노멀 세렌", "첫 격파"] * 3]
+
+
+def test_the_card_grows_with_the_goals():
+    tall = [opened(render_aims([_goal()] * n, alone=False)).height for n in (1, 2, 3)]
+    assert tall[2] - tall[1] == tall[1] - tall[0] > 0
+
+
+@pytest.mark.parametrize("image", [PICTURE, None, b"x"])
+def test_long_names_of_friends_keep_the_count(monkeypatch, image):
+    """별명이 길어도 `외 N명` 과 둘째 친구가 남고 보스 이름과 겹치지 않는다."""
+    drawn, boxes = texts(monkeypatch), text_boxes(monkeypatch)
+    goal = _goal(_LONG, _LONG, count=19, image=image)
+    goals = [Goal("카오스 가디언 엔젤 슬라임", "첫 격파", goal.ahead, 19), goal]
+    render_aims(goals, alone=False)
+    [line, _] = [text for text, *_ in drawn if "외" in text]
+    one, other = line.removesuffix(" 외 17명").split(" · ")
+    assert one.endswith("…") and other.endswith("…") and len(one) > 2
+    boss = next(box for text, box, _ in boxes if text.startswith("카오스"))
+    for text, box, _ in boxes:
+        if text == line or text == "먼저 가 본 친구":
+            assert boss[2] < box[0] and box[2] <= (WIDTH - PAD) * 2
+
+
+def test_a_friend_whose_nickname_cannot_be_drawn_is_the_character(monkeypatch):
+    drawn = texts(monkeypatch)
+    render_aims([_goal("🔥🔥", "지우")], alone=False)
+    assert "핑크빈 · 지우" in [text for text, *_ in drawn]

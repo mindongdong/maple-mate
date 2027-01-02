@@ -76,7 +76,7 @@ def test_retry_of_other_buttons_is_the_button_itself(custom_id):
 
 
 def test_user_ids_are_packed():
-    users = [2**63 - 1, 1, 123456789012345678, 987654321098765432]
+    users = [2**64 - 1, 1, 1234567890123456789, 987654321098765432]
     packed = ids.pack_users(users)
     assert len(packed) <= 55
     assert ids.unpack_users(packed) == users

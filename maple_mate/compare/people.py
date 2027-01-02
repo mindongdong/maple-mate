@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from enum import Enum, auto
 
@@ -75,6 +76,21 @@ async def luck_on(
             .limit(1)
         )
     return found is not None
+
+
+async def ready_keys(
+    session_factory: SessionFactory, user_ids: Iterable[int]
+) -> dict[int, str]:
+    """유저 → 쓸 수 있는 개인 키의 암호문. 키가 없거나 무효면 빠진다."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(UserProfile.discord_user_id, UserProfile.api_key_encrypted).where(
+                UserProfile.discord_user_id.in_(list(user_ids)),
+                UserProfile.api_key_encrypted.is_not(None),
+                UserProfile.key_invalid_at.is_(None),
+            )
+        )
+        return {uid: key for uid, key in rows}
 
 
 async def standing(

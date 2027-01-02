@@ -80,7 +80,13 @@ class Click:
             session_factory=sf,
             nexon=nexon,
             cipher=CIPHER,
-            config=SimpleNamespace(card_motion=True, game_achievements=True),
+            config=SimpleNamespace(
+                card_motion=True,
+                game_achievements=True,
+                share_links="0",
+                share_notice=False,
+                luck_backfill=False,
+            ),
         )
         friend = SimpleNamespace(mutual_guilds=["서버"])
         self.client = SimpleNamespace(deps=deps, get_user={user_id: friend}.get)
@@ -216,6 +222,7 @@ def test_a_key_in_the_bot_dm_opens_the_scheduler_without_joining(user_db):
         scheduler.ALERT_ID,
         scheduler.REFRESH_ID,
         scheduler.SETTINGS_ID,
+        "mm:plan:new",
     ]
     assert sorted(_characters(user_db)) == ["o00", "o01", "o02", "other"]
     kept = "SELECT count(*) FROM user_profile WHERE api_key_encrypted IS NOT NULL"

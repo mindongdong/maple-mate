@@ -12,6 +12,7 @@ import io
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
+from functools import partial
 
 import discord
 
@@ -19,7 +20,7 @@ from ..bot import cooldowns, status, texts
 from ..bot.embeds import Mate, make_embed
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import data as compare_data
-from ..compare import ids, people
+from ..compare import ids, luck_fill, people
 from ..compare.people import Standing
 from ..dependencies import Deps
 from ..news.service import join
@@ -29,6 +30,7 @@ from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_state
 from ..registration.realm import realm_of
 from ..scheduler import fetch
+from ..share import service as share
 from .key_notice import (
     KEY_ID,
     dead_key,
@@ -42,6 +44,7 @@ log = logging.getLogger(__name__)
 SETTINGS_ID = "mm:me:home"  # 내 설정(`settings/me.py`)
 OPEN_ID = "mm:start:open"
 JOIN_ID, LATER_ID = "mm:start:join", "mm:start:later"
+JOIN_SHARED_ID = "mm:start:join:share"  # 공유 링크가 적힌 동의 화면의 `참여하기`
 _PUBLIC_URL = "https://maplemate.site/privacy#out"  # 채널에 올라가는 값의 표
 SUBMIT_ID = "mm:start:submit"  # 입력창 제출
 _VIEW_TIMEOUT = 900.0  # 클릭은 on_interaction 이 받으므로 뷰가 만료돼도 동작한다
@@ -158,14 +161,16 @@ async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
         lines.append(texts.START_TWO_WORLDS)
     if len(characters) >= service.MAX_CHARACTERS_PER_USER:
         lines.append(texts.START_TOP_LEVELS)
+    shared = share.is_on(deps)
     return _screen(
         make_embed(
             texts.START_CONSENT_TITLE,
             texts.START_CONSENT[deps.config.game_achievements],
             footer=" · ".join(lines),
+            parts=[texts.START_SHARE] if shared else (),
         ),
         [
-            _button(texts.START_JOIN, JOIN_ID),
+            _button(texts.START_JOIN, JOIN_SHARED_ID if shared else JOIN_ID),
             _button(texts.START_LATER, LATER_ID, primary=False),
             discord.ui.Button(label=texts.START_CONSENT_MORE, url=_PUBLIC_URL, row=1),
             settings_button(row=1),
@@ -350,6 +355,7 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
         fetch.forget(me)
         compare_data.forget(me)
         listed = await _sync(deps, me)
+        luck_fill.start(deps, me, again=True)  # 전부터 참여 중이면 새 키로 다시 받는다
         kept = await service.chosen_representative(deps.session_factory, me)
         await after_key(deps, interaction, listed=listed)
         if chosen and kept is None:
@@ -389,7 +395,10 @@ async def after_key(
         await _show(interaction, await consent(deps, characters))
 
 
-async def _join(deps: Deps, interaction: discord.Interaction) -> None:
+async def _join(
+    deps: Deps, interaction: discord.Interaction, *, shared: bool = False
+) -> None:
+    """shared = 누른 동의 화면에 공유 링크가 적혀 있었는지."""
     from ..news import newcomer  # 비교의 안내도 이 파일을 쓴다
     from ..settings import notices
 
@@ -403,7 +412,9 @@ async def _join(deps: Deps, interaction: discord.Interaction) -> None:
         interaction.guild_id,
         interaction.user.id,
         achievements=deps.config.game_achievements,
+        shared=shared,
     )
+    luck_fill.start(deps, interaction.user.id)
     try:
         await after_join(deps, interaction)
     finally:  # 본인이 화면을 닫았어도 환영은 한다
@@ -442,6 +453,7 @@ _STEPS: dict[str, Step] = {
     OPEN_ID: _open,
     KEY_ID: _ask_key,
     JOIN_ID: _join,
+    JOIN_SHARED_ID: partial(_join, shared=True),
     LATER_ID: _later,
     SUBMIT_ID: _submit,
 }
@@ -459,6 +471,7 @@ async def handle_component(interaction: discord.Interaction) -> None:
     if step is None or in_uninvited_guild(interaction):
         return
     if interaction.guild_id is None:
-        if custom_id in (JOIN_ID, LATER_ID) or not in_bot_dm(interaction):
+        in_server = JOIN_ID, JOIN_SHARED_ID, LATER_ID
+        if custom_id in in_server or not in_bot_dm(interaction):
             return
     await _safely(interaction, step)

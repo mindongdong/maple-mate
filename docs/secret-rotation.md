@@ -24,6 +24,7 @@
 | 장애 채널 웹후크 | Actions 비밀 `OPS_DISCORD_WEBHOOK` | 디스코드 채널 편집의 연동에서 옛 웹후크를 지우고 새로 만든다. Railway 프로젝트의 Webhooks에 넣은 주소도 함께 바꾼다. 봇은 다시 배포하지 않는다 | GitHub Actions의 `Watch`를 `시험 글 보내기`로 실행하면 장애 채널에 한 줄이 온다 |
 | 공지 채널 웹후크 | [환경 `ops`](STATE.md#비밀을-두는-곳)의 비밀 `OPS_NOTICE_WEBHOOK` | 디스코드 채널 편집의 연동에서 옛 웹후크를 지우고 새로 만든다. 봇은 다시 배포하지 않는다 | 다음 공지 때 확인된다. 옛 주소로는 올라가지 않는다 |
 | 문의 레포 토큰 | `CS_GITHUB_TOKEN` | GitHub의 Settings → Developer settings에서 옛 토큰을 지우고, 비공개 문의 레포 하나만 여는 세분화 토큰을 만든다. 권한은 Issues 읽기·쓰기만. 이 토큰으로 문의 글을 모두 읽을 수 있다 | 문의 채널에서 문의를 하나 보내면 비공개 레포에 이슈가 생긴다 |
+| 공유 저장소 키 | `SHARE_BUCKET_ACCESS_KEY_ID`, `SHARE_BUCKET_SECRET_ACCESS_KEY` | 공유용 저장소의 Credentials 탭에서 다시 만든다. 읽고 쓰는 키라, 샜으면 남이 링크의 그림과 글을 바꾸거나 모두 읽을 수 있다. 읽기만 되는 키가 샜을 때도 모든 링크를 읽을 수 있으니 그 키를 다시 만들어 사이트(Vercel)의 `SHARE_BUCKET_READ_ACCESS_KEY_ID`, `SHARE_BUCKET_READ_SECRET_ACCESS_KEY`에 넣고 다시 배포한다. 어느 쪽이든 `SHARE_LINKS=close`로 열린 링크를 모두 닫고 다시 켠다 | 새 링크가 만들어지고 지워진다. 로그에 `공유 링크의 파일을 지우지 못해`가 없다 |
 | 암호화 키 | `FERNET_MASTER_KEY` | 새 Fernet 키 | 아래 [암호화 키](#암호화-키) |
 
 임의의 긴 문자열과 Fernet 키는 개인 컴퓨터에서 만들어 바로 Railway에 붙여 넣는다.

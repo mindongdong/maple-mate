@@ -1,6 +1,6 @@
-"""움직이는 이모지 생성 — 사이트 마스코트(site/public/mascot.png)로 봇 전용 이모지 GIF 를 만든다.
+"""봇 전용 이모지 생성 — 사이트 마스코트(site/public/mascot.png)의 움직이는 GIF 와 별 막대의 별 PNG 를 만든다.
 
-결과 GIF 는 maple_mate/bot/assets/emoji/ 에 커밋하고, 봇이 기동 때 디스코드 앱 이모지로
+결과는 maple_mate/bot/assets/emoji/ 에 커밋하고, 봇이 기동 때 디스코드 앱 이모지로
 올린다(bot/emojis.py, ADR-0029). 동작을 바꾸면 이 스크립트를 다시 돌려 재커밋한다 — 이미
 올라간 이모지는 이름이 같으면 다시 올리지 않으므로, 개발자 포털에서 지운 뒤 재기동해야 바뀐다.
 
@@ -13,7 +13,9 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
+
+from maple_mate.bot.canvas import GOLD, NEUTRAL, mix, ramp
 
 _ROOT = Path(__file__).resolve().parents[1]
 _MASCOT = _ROOT / "site" / "public" / "mascot.png"
@@ -104,6 +106,28 @@ def save(name: str, frames: list[Image.Image]) -> Path:
     return path
 
 
+def star(name: str, colors: tuple, strength: float = 1) -> Path:
+    """별 막대의 별 하나(#416). colors 는 위에서 아래로 이어지고, strength 는 진하기다."""
+    big = SIZE * 4
+    mask = Image.new("L", (big, big))
+    points = [
+        (
+            big / 2 + big * 0.43 * reach * math.sin(i * math.pi / 5),
+            big * 0.53 - big * 0.43 * reach * math.cos(i * math.pi / 5),
+        )
+        for i, reach in enumerate((1, 0.5) * 5)
+    ]
+    draw = ImageDraw.Draw(mask)
+    draw.polygon(points, fill=255)
+    draw.line(points + points[:2], fill=255, width=big // 14, joint="curve")
+    mask = mask.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    image = ramp(colors, SIZE, SIZE).convert("RGBA")
+    image.putalpha(mask.point(lambda a: round(a * strength)))
+    path = _OUT / f"{name}.png"
+    image.save(path)
+    return path
+
+
 def main() -> None:
     body = _mascot()
     for name, build in (
@@ -113,6 +137,9 @@ def main() -> None:
     ):
         path = save(name, build(body))
         print(f"{path.relative_to(_ROOT)}  {path.stat().st_size / 1024:.0f}KB")
+    lit = GOLD[0], GOLD[1], mix(GOLD[1], GOLD[2], 0.45)
+    star("mate_star_on", lit)
+    star("mate_star_off", (NEUTRAL[1],) * 2, 0.38)
 
 
 if __name__ == "__main__":

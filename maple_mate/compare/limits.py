@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import discord
 
@@ -38,12 +39,16 @@ _ITEM_ACTIONS = (
 )
 # 채널에 공개로 올리는 카드와 초대 글, 자랑
 _POSTS = ComponentCooldown(60.0, 3), ComponentCooldown(60.0, 6, per_channel)
+# `interaction.extras` 의 표시. 누른 것이 아니라 메이트가 스스로 다시 그리는 화면이라 세지 않는다
+AUTO = "auto"
 _cooldowns: dict[str, ComponentCooldown] = {}  # 분야 → 유저별 간격
 _busy: set[tuple[int, int, str]] = set()  # 조회 중인 (메시지, 유저, 버튼)
 
 
 def act(interaction: discord.Interaction) -> None:
     """화면 하나를 센다. 너무 잦으면 TooSoon."""
+    if AUTO in interaction.extras:
+        return
     pressed = ids.split((interaction.data or {}).get("custom_id") or "")
     actions = _ITEM_ACTIONS if pressed and pressed[0] == "item" else _ACTIONS
     retry_after = first_wait(interaction, *actions)
@@ -51,8 +56,20 @@ def act(interaction: discord.Interaction) -> None:
         raise TooSoon(retry_after)
 
 
-def post(interaction: discord.Interaction) -> float | None:
-    """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다."""
+def post(
+    interaction: discord.Interaction, channel: discord.TextChannel | None = None
+) -> float | None:
+    """채널에 올릴 글 하나를 센다. 너무 잦으면 세지 않고 남은 초를 준다.
+
+    channel = 누른 곳이 아닌 채널에 올릴 때. 거기에서 누른 것과 함께 센다.
+    """
+    if channel is not None:
+        interaction = SimpleNamespace(
+            guild_id=channel.guild.id,
+            channel_id=channel.id,
+            user=interaction.user,
+            created_at=interaction.created_at,
+        )
     return first_wait(interaction, *_POSTS)
 
 
@@ -70,6 +87,8 @@ def can_write(interaction: discord.Interaction) -> bool:
 
 def spend(interaction: discord.Interaction, field: str, per: float) -> None:
     """이번 조회를 센다. 앞의 조회에서 per 초가 지나지 않았으면 TooSoon."""
+    if AUTO in interaction.extras:
+        return
     cooldown = _cooldowns.setdefault(field, ComponentCooldown(per))
     retry_after = cooldown.retry_after(interaction)
     if retry_after is not None:

@@ -11,6 +11,8 @@ from ..compare import ids
 from ..cs import intake
 from ..news.commands import CHEER_ID
 from ..onboarding import start
+from ..plan import card as plan_card
+from ..plan.commands import COMMAND as PLAN_COMMAND
 from ..scheduler.commands import OPEN_COMMAND, OPEN_ID, TABS
 from . import status, texts
 
@@ -42,7 +44,7 @@ def _switch(data: dict) -> str | None:
     custom_id = data.get("custom_id")
     if custom_id is None:
         return switches.COMMANDS.get(data.get("name"))
-    if custom_id in _SETTINGS:
+    if custom_id in _SETTINGS or custom_id.startswith(plan_card.LEAVE_ID):
         return None
     screen, _ = ids.split(custom_id) or ("", [])
     return switches.SCREENS.get(screen)
@@ -55,6 +57,8 @@ def _again(interaction: discord.Interaction) -> str | None:
     if custom_id is None:
         if data["name"] == OPEN_COMMAND:
             return OPEN_ID
+        if data["name"] == PLAN_COMMAND:
+            return plan_card.NEW_ID
         if target := data.get("target_id"):  # 우클릭 `나와 비교`
             users = interaction.user.id, int(target)
             return ids.retry_id(ids.pair_id("power", None, users))
@@ -66,6 +70,8 @@ def _again(interaction: discord.Interaction) -> str | None:
     if custom_id == CHEER_ID:  # 누른 소식을 고친다. 안내에서는 고칠 소식이 없다
         return None
     screen, values = ids.split(custom_id)
+    if screen == "plan":  # 고르던 것과 채널의 카드는 그 메시지에 남아 있다
+        return custom_id if custom_id == plan_card.NEW_ID else None
     if screen == "sch":  # 누른 메시지를 바꾸는 버튼이라 새로 연다
         return OPEN_ID
     if screen == "gear":  # 소식의 시각을 담는다. 안내가 올라온 시각으로 읽지 않게 한다
