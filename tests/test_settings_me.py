@@ -741,6 +741,7 @@ async def test_the_scheduler_alert_needs_a_key(mine):
 # 동의 화면을 보지 않고 전부터 참여한 사람도 켜기 전에 읽는다
 TOLD = (
     "업적 소식을 켜면 새로 이룬 메이플 업적과 이 서버에서 몇 번째인지가 채널에 올라와요\n"
+    "켜면 지금까지 이룬 업적도 친구들이 볼 수 있어요\n"  # `같이 노릴 업적`(#312)
     "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 
@@ -761,6 +762,9 @@ async def test_what_is_on_here_is_one_menu(mine):
     assert [option.value for option in menu.options] == list(KINDS)
     assert picked == ["luck", "enhance", "achievement"]
     assert menu.options[0].description == "끄면 이 서버의 강화 운 순위에서 빠져요"
+    assert menu.options[3].description == (
+        "새로 이룬 업적의 소식. 지금까지 이룬 업적도 친구들이 볼 수 있어요"
+    )
 
 
 def _set(**columns: bool) -> tuple:

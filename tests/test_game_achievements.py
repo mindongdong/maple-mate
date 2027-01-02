@@ -13,6 +13,7 @@ from maple_mate.news.game_achievements import (
     ACHIEVEMENTS,
     FLOOD,
     Saved,
+    aims,
     check,
     compare,
     load,
@@ -263,6 +264,55 @@ def test_an_answer_without_achievements_is_not_a_baseline(data):
     assert compare(Saved(), data) is None
     done = Saved(1, _NONE | {_id("숙적"): True})
     assert compare(done, data) is None
+
+
+# ── 같이 노릴 업적 (#312) ───────────────────────────────────────────────────
+
+
+def _aims(*done: str) -> list[str]:
+    """done = 이룬 일("노멀 세렌 첫 격파"). 묶음 이름만 적으면 그 묶음을 모두 이룬 것이다."""
+    states = {i.id: i.feat in done or i.group in done for i in ACHIEVEMENTS}
+    return [item.feat for item in aims(states)]
+
+
+_BOSSES = list(dict.fromkeys(i.group for i in ACHIEVEMENTS if i.how == "첫 격파"))
+
+
+def test_aims_are_the_first_kills_closest_in_the_list():
+    assert _aims() == [
+        "하드 매그너스 첫 격파",
+        "카오스 벨룸 첫 격파",
+        "카오스 파풀라투스 첫 격파",
+    ]
+    early = _BOSSES[: _BOSSES.index("검은 마법사")]
+    assert _aims(*early, "이지 칼로스 첫 격파") == [
+        "하드 검은 마법사 첫 격파",
+        "노멀 세렌 첫 격파",
+        "노멀 칼로스 첫 격파",
+    ]
+
+
+def test_each_boss_has_one_aim_and_it_is_the_next_step():
+    """혼자 잡는 것은 건너뛴다. 낮은 난도를 건너뛰고 잡은 사람에게 그 난도를 권하지 않는다."""
+    rest = [boss for boss in _BOSSES if boss != "세렌"]
+    assert _aims(*rest) == ["노멀 세렌 첫 격파"]
+    assert _aims(*rest, "노멀 세렌 첫 격파") == ["하드 세렌 첫 격파"]
+    assert _aims(*rest, "하드 세렌 첫 격파") == ["익스트림 세렌 첫 격파"]
+    assert _aims(*rest, "하드 세렌 1인 격파") == ["익스트림 세렌 첫 격파"]
+
+
+def test_someone_who_did_everything_has_no_aims():
+    """해방과 수집, 1인 격파가 남았어도 고르지 않는다."""
+    firsts = [item.feat for item in ACHIEVEMENTS if item.how == "첫 격파"]
+    assert _aims(*firsts) == _aims(*_BOSSES) == []
+
+
+def test_an_achievement_not_written_down_yet_is_not_an_aim():
+    """목록에 막 더한 업적은 이미 이뤘는지 아직 모른다."""
+    states = {item.id: item.group != "세렌" for item in ACHIEVEMENTS}
+    del states[_id("세렌, 개인적인 감정은 없어.")]
+    assert [item.feat for item in aims(states)] == ["하드 세렌 첫 격파"]
+    assert aims({}) == []
 
 
 # ── 이름 대조 스크립트 ──────────────────────────────────────────────────────

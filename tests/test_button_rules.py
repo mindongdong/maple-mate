@@ -118,7 +118,7 @@ def test_the_table_is_what_the_handlers_take():
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}
     compared = {b.id.rstrip(":") for b in BUTTONS if b.who is Who.MEMBER}
-    assert screens | {news.CHEER_ID} == compared
+    assert screens | {news.CHEER_ID, news.AIM_ID} == compared
     assert simple | others == {b.id for b in BUTTONS if b.who is not Who.MEMBER}
 
 
