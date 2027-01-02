@@ -6,7 +6,10 @@ import asyncio
 import contextlib
 import gc
 import logging
+import os
 import resource
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -175,3 +178,71 @@ async def test_start_checks_the_operator_token(monkeypatch, caplog):
     with pytest.raises(RuntimeError):
         await main.serve(SimpleNamespace(operator_token="short"))
     assert "OPERATOR_TOKEN" in caplog.text
+
+
+_STOPPED = """
+import asyncio, os, signal
+from types import SimpleNamespace
+
+from maple_mate import main
+
+servers, make_server = [], main.make_server
+
+
+def made(app, port):
+    servers.append(make_server(app, port))
+    return servers[-1]
+
+
+class Bot:
+    def __init__(self, **options):
+        pass
+
+    async def start(self, token):
+        while not servers[0].started:
+            await asyncio.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.Event().wait()
+
+    def is_closed(self):
+        return False
+
+    async def close(self):
+        print("bot")
+
+
+def closing(name):
+    async def close():
+        print(name)
+
+    return close
+
+
+deps = SimpleNamespace(
+    config=SimpleNamespace(),
+    nexon=SimpleNamespace(aclose=closing("nexon")),
+    share_storage=None,
+)
+engine = SimpleNamespace(dispose=closing("db"))
+config = SimpleNamespace(
+    operator_token="t" * 32, dev_guild_id=None, discord_bot_token="x"
+)
+main.load_config = lambda: config
+main.build_deps = lambda config: (deps, engine)
+main.MapleMateBot, main.make_server = Bot, made
+main.luck_fill.stop = closing("luck")
+main.main()
+"""
+
+
+def test_a_new_deployment_stops_the_old_one_in_order():
+    """Railway 는 SIGTERM 으로 끈다. 돌던 잡과 받기를 멈추고 연결을 닫은 뒤 끝난다."""
+    done = subprocess.run(
+        [sys.executable, "-c", _STOPPED],
+        env={**os.environ, "PORT": "0"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.stdout.split() == ["bot", "luck", "nexon", "db"], done.stderr
+    assert done.returncode == 0

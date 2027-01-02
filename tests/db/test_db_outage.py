@@ -112,7 +112,7 @@ def boot(tmp_path):
     line = re.search(r"^CMD (\[.*\])$", (ROOT / "Dockerfile").read_text(), re.M)
     *shell, command = json.loads(line[1])
     command, bot = command.rsplit(" && ", 1)
-    assert bot == "uv run --no-sync python -m maple_mate"
+    assert bot == "exec uv run --no-sync python -m maple_mate"
     running = []
 
     def start(url: str) -> tuple[subprocess.Popen, Path]:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import sys
 
 import uvicorn
@@ -123,6 +124,9 @@ def warn_short_token(config: Config) -> None:
 
 
 async def serve(config: Config) -> None:
+    # 배포가 바뀌면 SIGTERM 이 온다. uvicorn 은 제 할 일을 끝내고 신호를 다시 보내므로, 그대로 두면 아래 finally 가
+    # 돌기 전에 죽는다. asyncio 가 Ctrl+C 에 하듯 이 태스크를 취소하게 한다.
+    signal.signal(signal.SIGTERM, signal.getsignal(signal.SIGINT))
     warn_short_token(config)
     deps, engine = build_deps(config)
     bot = MapleMateBot(deps=deps, dev_guild_id=config.dev_guild_id)
