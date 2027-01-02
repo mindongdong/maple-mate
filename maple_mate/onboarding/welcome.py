@@ -52,8 +52,10 @@ def _message(news_channels: list[str]) -> dict:
     view.add_item(news_select())
     view.add_item(start_button())
     view.add_item(settings_button())
-    view.add_item(open_button(texts.SCHEDULER_OPEN_IN_DM))
-    view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL))
+    scheduler = open_button(texts.SCHEDULER_OPEN_IN_DM)
+    scheduler.row = 2  # 메뉴와 앞의 두 버튼 다음 줄
+    view.add_item(scheduler)
+    view.add_item(discord.ui.Button(label=texts.WELCOME_GUIDE, url=TUTORIAL_URL, row=2))
     embed = make_embed(
         texts.WELCOME_TITLE, text, footer=texts.WELCOME_MANAGER_ONLY, mate=Mate.HELLO
     )

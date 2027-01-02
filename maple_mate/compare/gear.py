@@ -84,9 +84,12 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         if not (elsewhere and button.custom_id.startswith("mm:info:"))
     ]
     # 주인공이 자기 소식에서 열었다. 올라갈 것은 받은 값의 보여 줄 세팅이라 화면과 다르면 빼고, `다시 시도` 가
-    # 붙으면 한 줄이 차서 뺀다.
+    # 붙으면 그것을 먼저 누르게 뺀다.
     if user == ctx.me and feat != _BRAG and not (behind or elsewhere or screen.retry):
         if offer := brag.button(ctx, asked.slot, heroes, loaded):
+            # 한 줄에 다 들어가지 않는다. 부위는 위의 메뉴로 바꾼다
+            turns = texts.COMPARE_RANK_PREVIOUS, texts.COMPARE_RANK_NEXT
+            buttons = [b for b in buttons if getattr(b, "label", "") not in turns]
             buttons.append(offer)
             # 버튼이 있으면 이 글도 꼭 있어야 한다. 빠진 친구의 이유가 두 줄이면 석 줄에 하나만 더 든다
             notes.insert(0 if loaded.missing else 1, texts.BRAG_BEFORE)

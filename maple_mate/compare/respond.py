@@ -172,11 +172,14 @@ def _broken() -> Notice:
 
 
 def _retry(interaction: discord.Interaction, *, primary: bool) -> discord.ui.Button:
-    """누른 버튼을 다시 누르는 것과 같다. 화면이 `retry` 를 남겼으면 그 버튼을, 명령이나 입력창이었으면 첫 화면을 연다."""
+    """누른 버튼을 다시 누르는 것과 같다. 화면이 `retry` 를 남겼으면 그 버튼을, 명령이나 입력창이었으면 첫 화면을 연다.
+
+    늘 마지막 줄에 혼자 선다. 앞의 줄이 넘치지 않게 하려는 것이다.
+    """
     pressed = interaction.extras.get("retry") or interaction.data.get("custom_id", "")
     if ids.split(pressed) is None:
         pressed = ids.compare_id("power", None)
-    return _button(texts.RETRY, ids.retry_id(pressed), primary=primary, row=1)
+    return _button(texts.RETRY, ids.retry_id(pressed), primary=primary, row=2)
 
 
 def _message(

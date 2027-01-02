@@ -547,7 +547,7 @@ async def test_two_buttons_never_point_to_the_same_slot(
     server.fill(3)
     for ocid in ("o1", "o2"):
         server.nexon.worn[ocid] = [_worn(slot) for slot in worn]
-    server.nexon.fail["o3"] = "OPENAPI00001"  # `다시 시도` 까지 붙은 줄
+    server.nexon.fail["o3"] = "OPENAPI00001"  # `다시 시도` 까지 붙은 화면
     click = await _press(server, 1, _id(2, 1, 3, slot=now))
     to = custom_ids(click.result)
     assert {
@@ -555,7 +555,8 @@ async def test_two_buttons_never_point_to_the_same_slot(
     } == turns
     made = [part.custom_id for part in click.result["view"].children]
     assert len(made) == len(set(made)) == len(turns) + 4
-    assert set(labels(click.result, 1)) == {*turns, "자세히", "돌아가기", texts.RETRY}
+    assert set(labels(click.result, 1)) == {*turns, "자세히", "돌아가기"}
+    assert labels(click.result, 2) == [texts.RETRY]
 
 
 async def test_picking_a_slot_does_not_call_nexon_again(server, cards):
@@ -793,13 +794,13 @@ async def test_turning_friends_keeps_me_and_comes_around(server, details):
     _dress(server)
     click = await _press(server, 8, _info(2, 1, 3, 6), opened_by=6)
     for at in range(4):
-        assert labels(click.result) == ["이전 친구", "다음 친구", *BRAG]
+        assert labels(click.result) == ["다음 친구", *BRAG]
         turn = custom_ids(click.result)["다음 친구"]
         click = await _press(server, 8, turn, ephemeral=True, at=at)
         assert click.steps == ["defer", "edit"]
     assert _pairs(details) == [[f"별명{n}", "별명8"] for n in (2, 1, 3, 6, 2)]
-    back = custom_ids(click.result)["이전 친구"]
-    await _press(server, 8, back, ephemeral=True, at=5)
+    # 이미 열어 둔 화면에는 `이전 친구` 가 있다
+    await _press(server, 8, _info(2, 1, 3, 6, turn=3), ephemeral=True, at=5)
     assert _pairs(details)[-1] == ["별명6", "별명8"]
 
 
@@ -809,7 +810,6 @@ async def test_a_friend_without_a_value_is_skipped(server, details):
     server.nexon.fail["o1"] = "OPENAPI00009"
     click = await _press(server, 8, _info(2, 1, 3, 6), opened_by=6)
     assert custom_ids(click.result) == {
-        "이전 친구": _info(2, 1, 3, 6, turn=3),
         "다음 친구": _info(2, 1, 3, 6, turn=2),
         **BRAG,
     }
@@ -821,7 +821,7 @@ async def test_a_friend_without_a_value_is_skipped(server, details):
     [
         ((2, 1), {}),
         ((2, 1, 3), {"다음 친구": 1}),
-        ((2, 1, 3, 4), {"이전 친구": 2, "다음 친구": 1}),
+        ((2, 1, 3, 4), {"다음 친구": 1}),
     ],
 )
 async def test_friend_buttons_never_collide(server, details, users, turns):
