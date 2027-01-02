@@ -392,6 +392,10 @@ SCHEDULER_ALERT_TODAY_DONE = "오늘 스케줄러는 끝냈어요. 주간·월�
 SCHEDULER_ALERT_DONE = "오늘 스케줄러를 다 끝냈어요"
 # 정시 알림의 글 밑. 디스코드가 읽는 때에 맞춰 "3시간 후" 로 바꿔 보여 준다
 SCHEDULER_ALERT_RESET = "일일 초기화 <t:{at}:R>"
+# 수요일의 주간 보스, 말일의 월간 보스. 둘 다면 "주간 보스 3개와 월간 보스 1개는 …"
+SCHEDULER_ALERT_BOSS_RESET = "{bosses}는 오늘 자정에 초기화돼요"
+SCHEDULER_ALERT_WEEKLY_BOSSES = "주간 보스 {count}개"
+SCHEDULER_ALERT_MONTHLY_BOSSES = "월간 보스 {count}개"
 SCHEDULER_PICK = "캐릭터 골라서 자세히 보기"
 SCHEDULER_ALL = "전체 보기"
 SCHEDULER_WEEKLY = "주간"

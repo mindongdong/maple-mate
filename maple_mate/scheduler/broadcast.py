@@ -51,7 +51,18 @@ async def _alert(bot: discord.Client, deps: Deps, user_id: int, now: datetime) -
     if screen.today:
         midnight = datetime.combine(now.date() + timedelta(days=1), time(), KST)
         reset = texts.SCHEDULER_ALERT_RESET.format(at=int(midnight.timestamp()))
-        text = f"{texts.SCHEDULER_ALERT_LEFT.format(count=screen.today)}\n-# {reset}"
+        left = texts.SCHEDULER_ALERT_LEFT.format(count=screen.today)
+        text = "\n".join(filter(None, [left, _bosses(screen), f"-# {reset}"]))
     elif screen.later:
         text = texts.SCHEDULER_ALERT_TODAY_DONE.format(count=screen.later)
     return await send_alert(bot, sf, user_id, **screen.with_line(text).send())
+
+
+def _bosses(screen: home.Screen) -> str:
+    """오늘 밤 초기화되는 보스를 알리는 한 줄 (#189). 없으면 빈 글."""
+    counts = (
+        (texts.SCHEDULER_ALERT_WEEKLY_BOSSES, screen.weekly_bosses),
+        (texts.SCHEDULER_ALERT_MONTHLY_BOSSES, screen.monthly_bosses),
+    )
+    bosses = "와 ".join(text.format(count=count) for text, count in counts if count)
+    return bosses and texts.SCHEDULER_ALERT_BOSS_RESET.format(bosses=bosses)
