@@ -12,9 +12,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import Enum, Flag, auto
 
 from maple_mate.compare.ids import gear_key
+from maple_mate.nexon.client import KST
 
 # 표를 눌러 볼 때 나오는 사람과 서버. 캐릭터의 ocid 는 `a<유저>`, `b<유저>` 다.
 FRIEND, ME, OUTSIDER, ELSEWHERE = 101, 102, 103, 104
@@ -26,6 +28,7 @@ class Who(Enum):
     ANYONE = "누구나. 누른 사람의 것만 읽고 바꾼다"
     MEMBER = "이 서버에 참여한 사람. 아무것도 바꾸지 않고, 참여자만 보여 준다"
     MANAGER = "서버 관리 권한자. 그 서버의 설정만 바꾼다"
+    HOST = "그 일정을 올린 사람이나 서버 관리 권한자. 그 일정만 바꾼다(#413)"
 
 
 class Place(Flag):
@@ -48,6 +51,7 @@ class Button:
     stopped: bool = False  # 소식이 올라가지 않는 서버(참여자만 보던 서버)에서 눌러 본다
     public: str = ""  # 모두에게 보이는 글을 올려도 되는 이유. 비면 답은 본인만 본다
     edits: str = ""  # 남이 연 메시지를 고쳐도 되는 이유. 비면 그 메시지는 그대로다
+    unjoined: str = ""  # 참여하지 않은 사람도 채널에 남길 수 있는 이유
     members: bool = False  # 답에 이 서버 참여자의 이름이 나온다
     everywhere: bool = False  # 이 서버의 것만이 아니라 내 것 전부를 바꾼다
 
@@ -59,7 +63,7 @@ class Button:
         return self.pressed
 
 
-ANYONE, MEMBER, MANAGER = Who
+ANYONE, MEMBER, MANAGER, HOST = Who
 SERVER, DM, BOTH = Place.SERVER, Place.DM, Place.BOTH
 _PROFILE, _CHARACTER = "user_profile", "user_character"
 _SCHEDULER, _ALERT = "user_scheduler_subscription", "user_notification"
@@ -67,6 +71,12 @@ _BLOCK = "user_dm_block"  # DM 이 막혀 알림을 멈춘 사람(#131)
 _MARK = "news_enhance_mark"  # 어디까지 알린 강화인지. 키가 바뀌면 처음부터 다시 본다
 _ACHIEVED = "news_game_achievement"  # 이룬 메이플 업적. 다른 계정의 것이라 함께 지운다
 _JOIN, _CHANNELS = "news_member", "channel_settings"
+_PLAN = ("plan", "plan_member")
+# 갑과 을이 저마다 올린 일정. 을의 것에는 갑도 들어가 있다
+FRIEND_PLAN, MY_PLAN = FRIEND, ME
+_UNJOINED = "본인이 누른 일정에만 서버 별명이 선다(2027-01-02 소유자 결정)"
+_SOON = datetime.now(KST) + timedelta(days=1)
+PLAN_DAY, PLAN_TIME = f"{_SOON:%Y%m%d}", "1290"
 _GREETING = (
     "처음 참여한 사람을 소식 채널에서 환영한다(#175). 참여 동의 화면에 적혀 있다"
 )
@@ -180,6 +190,7 @@ BUTTONS = [
             *(_PROFILE, _CHARACTER, _ALERT, _BLOCK, _SCHEDULER, _JOIN),
             *("user_exp_snapshot", _MARK, _ACHIEVED),
             *("news_state", "news_best", "news_pending", "share_link"),
+            *("plan", "plan_member"),
             # 이관 전 테이블
             *("registration", "character", "exp_snapshot"),
             *("scheduler_subscription", "notification_subscription"),
@@ -279,6 +290,76 @@ BUTTONS = [
         SERVER,
         public="친구를 부르는 글이라 채널에 올린다. 채널마다 하루 한 번(#113)",
     ),
+    # 일정(#413). 키나 참여가 없어도 된다. `만들기` 까지는 본인만 보고 아무것도 저장하지 않는다
+    Button("mm:plan:new", ANYONE, SERVER),
+    Button("mm:plan:what", ANYONE, SERVER, values=("seren",)),
+    Button("mm:plan:level:", ANYONE, SERVER, sample="seren", values=("hard",)),
+    Button("mm:plan:title", ANYONE, SERVER, values=("길드",)),  # 입력창의 제출
+    Button(
+        "mm:plan:day:",
+        ANYONE,
+        SERVER,
+        sample=f"b.seren.hard:-:{PLAN_TIME}:-",
+        values=(PLAN_DAY,),
+    ),
+    Button(
+        "mm:plan:time:",
+        ANYONE,
+        SERVER,
+        sample=f"b.seren.hard:{PLAN_DAY}:-:-",
+        values=(PLAN_TIME,),
+    ),
+    Button(
+        "mm:plan:make:",
+        ANYONE,
+        SERVER,
+        _PLAN,
+        sample=f"b.seren.hard:{PLAN_DAY}:{PLAN_TIME}:-",
+        public="친구를 모으는 카드다. 채널에 글을 쓸 수 있는 사람만, 한 서버에 세 개까지",
+        unjoined=_UNJOINED,
+    ),
+    Button("mm:plan:close", ANYONE, SERVER),
+    *(
+        Button(
+            f"mm:plan:{name}:",
+            ANYONE,
+            SERVER,
+            ("plan_member",),
+            sample=f"{plan}",
+            edits="일정 카드에서 누른 사람의 이름만 더하거나 뺀다(ADR-0039)",
+            unjoined=_UNJOINED,
+            members=True,
+        )
+        for name, plan in (("join", FRIEND_PLAN), ("leave", MY_PLAN))
+    ),
+    Button("mm:plan:manage:", HOST, SERVER, sample=f"{MY_PLAN}"),
+    *(
+        Button(
+            f"mm:plan:{name}:",
+            HOST,
+            SERVER,
+            sample=f"{MY_PLAN}:{PLAN_DAY}:{PLAN_TIME}",
+            values=(value,),
+        )
+        for name, value in (("mday", PLAN_DAY), ("mtime", PLAN_TIME))
+    ),
+    Button(
+        "mm:plan:move:",
+        HOST,
+        SERVER,
+        ("plan",),
+        sample=f"{MY_PLAN}:{PLAN_DAY}:{PLAN_TIME}",
+        public="시각이 바뀐 것을 들어온 사람만 불러 알린다. 세 번까지",
+    ),
+    Button("mm:plan:cancel:", HOST, SERVER, sample=f"{MY_PLAN}"),
+    Button(
+        "mm:plan:drop:",
+        HOST,
+        SERVER,
+        _PLAN,
+        sample=f"{MY_PLAN}",
+        public="취소한 것을 들어온 사람만 불러 알린다",
+    ),
 ]
 
 COMMANDS = [
@@ -292,6 +373,7 @@ COMMANDS = [
     Button(
         "나와 비교", MEMBER, SERVER, public="`/비교` 와 같다", members=True
     ),  # 유저 우클릭
+    Button("일정", ANYONE, SERVER),
     Button("메이트 설정", ANYONE, SERVER),  # 유저 우클릭. 누구를 골라도 내 설정이다
     Button("스케줄러", ANYONE, DM),
 ]

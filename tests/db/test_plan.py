@@ -52,8 +52,10 @@ class World:
             self.sf, plan_id, user, now, guild_id=guild, message_id=message
         )
 
-    async def leave(self, plan_id, user, now=NOW, guild=GUILD):
-        return await service.leave(self.sf, plan_id, user, now, guild_id=guild)
+    async def leave(self, plan_id, user, now=NOW, guild=GUILD, message=900):
+        return await service.leave(
+            self.sf, plan_id, user, now, guild_id=guild, message_id=message
+        )
 
     async def move(self, plan_id, start, user=ME, now=NOW, manager=False, guild=GUILD):
         return await service.move(
@@ -313,6 +315,8 @@ def test_a_card_that_is_not_ours_is_gone(run):
             await world.join(alone, FRIEND),
             await world.join(10**15, FRIEND),
             (await world.leave(plan_id, ME, guild=OTHER_GUILD))[0],
+            (await world.leave(plan_id, ME, message=901))[0],
+            await world.join(plan_id, FRIEND, message=901, now=later),
             (await world.move(plan_id, later, guild=OTHER_GUILD, manager=True))[0],
             (await world.cancel(plan_id, guild=OTHER_GUILD, manager=True))[0],
             (await world.cancel(alone, manager=True))[0],

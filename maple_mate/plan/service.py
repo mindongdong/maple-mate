@@ -218,11 +218,20 @@ async def drop(sf: SessionFactory, plan_id: int) -> None:
 
 
 async def _held(
-    session: AsyncSession, plan_id: int, guild_id: int, now: datetime
+    session: AsyncSession,
+    plan_id: int,
+    guild_id: int,
+    now: datetime,
+    message_id: int | None = None,
 ) -> tuple[State, Plan | None]:
-    """행을 잠그고 읽는다. 바꿀 수 있으면 (DONE, 일정), 아니면 (까닭, None)."""
+    """행을 잠그고 읽는다. 바꿀 수 있으면 (DONE, 일정), 아니면 (까닭, None).
+
+    message_id = 누른 글. 주면 그 일정의 카드여야 한다 — 아니면 남의 카드를 다른 일정으로 덮는다.
+    """
     plan = await session.get(Plan, plan_id, with_for_update=True)
     if plan is None or plan.guild_id != guild_id:
+        return State.GONE, None
+    if message_id and plan.message_id not in (None, message_id):
         return State.GONE, None
     return (State.STARTED, None) if plan.start_at <= now else (State.DONE, plan)
 
@@ -236,14 +245,11 @@ async def join(
     guild_id: int,
     message_id: int,
 ) -> State:
-    """message_id = 누른 글. 그 일정의 카드여야 한다."""
     async with sf() as session:
         await _alone(session, user_id)
-        state, plan = await _held(session, plan_id, guild_id, now)
+        state, plan = await _held(session, plan_id, guild_id, now, message_id)
         if plan is None:
             return state
-        if plan.message_id not in (None, message_id):
-            return State.GONE
         plan.message_id = message_id  # 올린 글을 아직 적지 못했을 수 있다
         people = await _people(session, plan_id)
         if user_id in people:
@@ -257,11 +263,17 @@ async def join(
 
 
 async def leave(
-    sf: SessionFactory, plan_id: int, user_id: int, now: datetime, *, guild_id: int
+    sf: SessionFactory,
+    plan_id: int,
+    user_id: int,
+    now: datetime,
+    *,
+    guild_id: int,
+    message_id: int,
 ) -> tuple[State, Saved | None]:
     """마지막 사람이었으면 일정도 지운다(EMPTY)."""
     async with sf() as session:
-        state, plan = await _held(session, plan_id, guild_id, now)
+        state, plan = await _held(session, plan_id, guild_id, now, message_id)
         if plan is None:
             return state, None
         people = await _people(session, plan_id)

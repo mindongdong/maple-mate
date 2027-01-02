@@ -339,6 +339,8 @@ COUNTED = {
     Item.NEWS_REACTION: "소식의 버튼을 누른 횟수",
     Item.ITEM_NEWS: "소식과 자랑 카드의 `내 것과 비교`를 누른 횟수",
     Item.BRAG: "올라간 자랑 카드 수",
+    Item.PLAN_NEW: "만든 일정 수",
+    Item.PLAN_JOIN: "`같이 가기`로 들어간 횟수",
 }
 
 

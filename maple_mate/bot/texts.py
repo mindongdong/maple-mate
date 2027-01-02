@@ -438,6 +438,73 @@ SCHEDULER_DM_FAILED = (
     "메이트와의 DM에서 /스케줄러를 입력해 주세요"
 )
 
+# ── 일정 (#413). what = "하드 세렌 약속" 이나 적은 제목, 조사까지 붙여 넣는다 ────
+
+PLAN_COMMAND = "보스나 길드 일정을 잡고 친구를 모아요"
+PLAN_NEW = "일정 추가"
+PLAN_WHAT = "무엇을 하나요"
+PLAN_OTHER = "그 밖의 일정"
+PLAN_OTHER_NOTE = "제목을 적어요"
+PLAN_MONTHLY = "월간"
+PLAN_LEVEL = "난이도"
+PLAN_TITLE = "제목"
+PLAN_TITLE_NOTE = "채널의 모두에게 보여요. 한글, 영문, 숫자와 몇 가지 부호만 남아요"
+PLAN_TITLE_EXAMPLE = "예: 길드 플래그 레이스"
+PLAN_TITLE_AGAIN = "제목을 다시 적어 주세요"
+PLAN_DAY = "날짜"
+PLAN_TIME = "시각"
+PLAN_TODAY = "오늘 {day}"
+PLAN_WEEKS = {-1: "지난주", 0: "이번 주", 1: "다음 주", 2: "다다음 주"}
+PLAN_MONTHS = {-1: "지난달", 0: "이번 달", 1: "다음 달"}
+PLAN_WEEKLY_RESET = "주간 보스가 초기화되는 날"
+PLAN_MONTHLY_RESET = "월간 보스가 초기화되는 날"
+PLAN_NEXT_DAY = "다음 날"
+PLAN_AFTER_RESET = "초기화 뒤"
+PLAN_PICK_WHEN = "날짜와 시각을 골라 주세요"
+PLAN_PAST = "이미 지난 시각이에요"
+PLAN_MAKE = "만들기"
+PLAN_AGAIN = "처음으로"
+PLAN_CLOSE = "닫기"
+PLAN_CANNOT_WRITE = "이 채널에는 글을 쓸 수 없어서 일정을 올릴 수 없어요"
+PLAN_CLOSED = "이 채널에는 메이트가 글을 올릴 수 없어요"
+PLAN_GUILD_FULL = "이 서버에는 다가오는 일정을 {count}개까지 올릴 수 있어요"
+PLAN_MINE_FULL = "다가오는 일정은 한 사람이 {count}개까지 만들 수 있어요"
+PLAN_MINE_HERE_FULL = "한 서버에는 다가오는 일정을 {count}개까지 올릴 수 있어요"
+PLAN_POSTED = "{what} 이 채널에 올렸어요"
+PLAN_CARD = "일정 카드 보기"
+# 채널의 카드
+PLAN_JOIN = "같이 가기"
+PLAN_LEAVE = "빠지기"
+PLAN_MANAGE = "일정 관리"
+PLAN_BY = "{name} 님이 올린 일정"
+PLAN_CALLS = "시작 30분 전에 이 채널에서 불러요"
+PLAN_STARTED = "{what} 시작했어요"
+PLAN_CANCELLED = "{what} 취소됐어요"
+PLAN_ONLY_ME = "나만"
+# 들어온 사람을 멘션으로 부르는 글. who = 멘션들, at = 디스코드의 시각 표기
+PLAN_REMIND = "{who} {what} {at} 시작해요"
+PLAN_MOVED = "{who} {what} 새 시각으로 바뀌었어요 · {at}"
+PLAN_CANCELLED_CALL = "{who} {what} 취소됐어요"
+# 누른 사람에게만
+PLAN_FULL = "자리가 다 찼어요"
+PLAN_ALREADY_STARTED = "이미 시작한 일정이에요"
+PLAN_GONE = "지금은 없는 일정이에요"
+PLAN_SAVED_SLOW = "저장했어요. 카드는 조금 뒤에 바뀌어요"
+PLAN_JOINED = "일정에 들어갔어요. 메이트를 시작하면 친구들과 캐릭터도 비교할 수 있어요"
+# 일정 관리
+PLAN_HOST_ONLY = (
+    "일정을 올린 사람이나 서버 관리 권한이 있는 사람만 바꿀 수 있어요."
+    " 올린 사람이 빠졌으면 가장 먼저 들어온 사람이 맡아요"
+)
+PLAN_MOVE = "시각 바꾸기"
+PLAN_MOVES_LEFT = "시각은 {count}번 더 바꿀 수 있어요"
+PLAN_NO_MORE_MOVES = "이 일정의 시각은 더 바꿀 수 없어요"
+PLAN_MOVE_DONE = "시각을 바꿨어요"
+PLAN_CANCEL = "일정 취소"
+PLAN_CANCEL_ASK = "{what} 취소할까요?"
+PLAN_CANCEL_GUIDE = "들어온 친구가 있으면 이 채널에서 불러 알려요"
+PLAN_CANCEL_DONE = "일정을 취소했어요"
+
 # ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
 
 MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"

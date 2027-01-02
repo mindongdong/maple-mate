@@ -18,6 +18,7 @@ from ..dependencies import Deps
 from ..metrics import service as metrics
 from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
+from ..plan import service as plans
 from ..registration import key_state
 from ..scheduler.commands import OPEN_COMMAND
 from ..share import service as share
@@ -73,9 +74,11 @@ class MapleMateBot(discord.Client):
     async def setup_hook(self) -> None:
         from ..onboarding import renewal_notice
         from ..onboarding.key_notice import send_dead_key
+        from ..plan import post
 
         key_state.on_dead = partial(send_dead_key, self)
         share.on_closed = partial(share.clear, self.deps)
+        plans.on_touched = partial(post.touched, self)
         self._register_commands()
         if self._dev_guild_id:
             guild = discord.Object(id=self._dev_guild_id)
@@ -111,6 +114,7 @@ class MapleMateBot(discord.Client):
             from ..compare.commands import handle_component as handle_compare
             from ..news.commands import handle_component as handle_news
             from ..onboarding.start import handle_component as handle_start
+            from ..plan.commands import handle_component as handle_plan
             from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.me import handle_component as handle_me
             from ..settings.server import handle_component as handle_server
@@ -123,11 +127,14 @@ class MapleMateBot(discord.Client):
             await handle_me(interaction)
             await handle_server(interaction)
             await handle_scheduler(interaction)
+            await handle_plan(interaction)
             await metrics.pressed(self.deps, interaction, pressed)
         elif interaction.type is discord.InteractionType.modal_submit:
             from ..onboarding.start import handle_component as handle_start
+            from ..plan.commands import handle_component as handle_plan
 
             await handle_start(interaction)
+            await handle_plan(interaction)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """서버에 초대됐다. 켜질 때 이미 있던 서버나 장애에서 돌아온 서버에는 오지 않는다."""
@@ -146,6 +153,12 @@ class MapleMateBot(discord.Client):
         await metrics.count(self.deps.session_factory, metrics.Item.GUILD_LEAVE)
         await left(self, self.deps, guild.id)
 
+    async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent) -> None:
+        """사람이 서버를 나갔다. 그 서버의 일정에서 뺀다(#413)."""
+        from ..plan import post
+
+        await post.member_left(self, payload.guild_id, payload.user.id)
+
     async def close(self) -> None:
         if self.scheduler is not None:
             shutdown_scheduler(self.scheduler)
@@ -153,21 +166,25 @@ class MapleMateBot(discord.Client):
         await super().close()
 
     def _register_commands(self) -> None:
-        """트리에 등록한다. 서버의 명령은 `/비교`, 봇 DM 은 `/스케줄러` 하나뿐이다(ADR-0034, ADR-0036)."""
+        """트리에 등록한다. 서버의 명령은 `/비교` 와 `/일정`, 봇 DM 은 `/스케줄러` 뿐이다(ADR-0034, 0036, 0039)."""
         from ..compare.commands import setup as setup_compare
+        from ..plan.commands import setup as setup_plan
         from ..scheduler.commands import setup as setup_scheduler
         from ..settings.me import setup as setup_me
 
         setup_compare(self)  # /비교 · 유저 우클릭 `나와 비교`
+        setup_plan(self)  # /일정
         setup_scheduler(self)  # /스케줄러 (봇 DM)
         setup_me(self)  # 유저 우클릭 `메이트 설정`
 
     async def on_ready(self) -> None:
         from ..guilds.cleanup import sync
+        from ..plan import post
 
         user = self.user
         log.info("봇 온라인: %s (id=%s)", user, getattr(user, "id", "?"))
         await sync(self, self.deps)  # 꺼져 있던 동안 나간 서버
+        await post.sync(self)  # 꺼져 있던 동안 서버를 나간 사람(#413)
 
     async def on_disconnect(self) -> None:
         # 다시 붙기에 실패할 때마다 또 온다. 처음 끊긴 때만 적는다.

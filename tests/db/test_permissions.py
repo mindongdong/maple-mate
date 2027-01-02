@@ -38,6 +38,7 @@ from ..permission_table import (
     FRIEND,
     GUILD,
     ME,
+    MY_PLAN,
     NEW_CHANNEL,
     OTHER_CHANNEL,
     OTHER_GUILD,
@@ -65,6 +66,10 @@ _PLACES = {GUILD: (CHANNEL, NEW_CHANNEL), OTHER_GUILD: (OTHER_CHANNEL,)}
 def _seed(url: str) -> None:
     for user in (FRIEND, ME):
         seed_everything(url, user)
+    # 저마다 올린 일정이 모레 시작한다. 을의 것에는 갑도 들어가 있다(#413)
+    _run(url, "UPDATE plan SET start_at = now() + interval '2 days'")
+    _run(url, "UPDATE plan SET channel_id = :channel, message_id = 77", channel=CHANNEL)
+    _run(url, "INSERT INTO plan_member VALUES (:plan, :who)", plan=MY_PLAN, who=FRIEND)
     _run(url, "DELETE FROM guild_welcome")  # 다시 참여하면 환영한다
     for user in _CROWD:
         add_profile(url, user)
@@ -206,7 +211,7 @@ class Press:
         kinds = discord.InteractionType
         self.type = kinds.component if custom_id else kinds.application_command
         self.data: dict = {"custom_id": custom_id, "values": list(values)}
-        if custom_id == "mm:start:submit":
+        if custom_id in ("mm:start:submit", "mm:plan:title"):
             self.type = kinds.modal_submit
             typed = {"type": 4, "value": f"{''.join(values)}-{user}"}
             self.data["components"] = [{"type": 18, "component": typed}]
@@ -218,7 +223,9 @@ class Press:
         self.guild = _guild(self) if place is SERVER else None
         self.guild_id = self.guild and GUILD
         self.channel_id = CHANNEL if self.guild else 1
-        self.channel = None  # 스레드가 아닌 채널
+        self.channel = self.guild and self.guild.get_channel(CHANNEL)
+        self.app_permissions = discord.Permissions.all()
+        self.closed = False  # 본인만 보는 메시지를 지웠는지
         self.user = SimpleNamespace(
             id=user, display_name=f"별명{user}", send=self._direct_message
         )
@@ -284,14 +291,16 @@ class Press:
 
     async def delete_original_response(self) -> None:
         assert self._first is not None
+        self.closed = self.own
 
     async def _direct_message(self, **message):
         self._answer(_PRIVATE, message)
         return SimpleNamespace(channel=SimpleNamespace(id=9))
 
-    async def post(self, **message) -> None:
+    async def post(self, **message) -> SimpleNamespace:
         """봇이 채널에 올린다."""
         self._answer(_PUBLIC, message)
+        return SimpleNamespace(id=78)
 
     def says(self, user: int) -> bool:
         """누른 사람이 본 글이나 채널의 글에 이 유저의 캐릭터나 별명이 있는지."""
@@ -325,6 +334,20 @@ def _message(press: Press, opener: int) -> SimpleNamespace:
     )
 
 
+def _plan_client(press: Press) -> dict:
+    """번호만 아는 채널과 글을 고치고 올리는 길(`plan/post.py`)."""
+
+    async def edit(**message) -> None:
+        pass  # 봇이 올려 둔 일정 카드다. 누른 글이 아니다
+
+    card = SimpleNamespace(edit=edit)
+    channel = SimpleNamespace(send=press.post, get_partial_message=lambda _: card)
+    return {
+        "get_guild": {GUILD: press.guild}.get,
+        "get_partial_messageable": lambda channel_id, guild_id: channel,
+    }
+
+
 def _guild(press: Press) -> SimpleNamespace:
     def channel(channel_id: int) -> SimpleNamespace:
         return SimpleNamespace(
@@ -333,6 +356,7 @@ def _guild(press: Press) -> SimpleNamespace:
             mention="#채널",
             permissions_for=lambda _: discord.Permissions.all(),
             send=press.post,
+            guild=SimpleNamespace(id=GUILD),
         )
 
     channels = {channel_id: channel(channel_id) for channel_id in _PLACES[GUILD]}
@@ -343,7 +367,9 @@ def _guild(press: Press) -> SimpleNamespace:
         me=None,
         get_channel=channels.get,
         get_member=lambda user: (
-            SimpleNamespace(display_name=f"별명{user}") if user in members else None
+            SimpleNamespace(id=user, display_name=f"별명{user}")
+            if user in members
+            else None
         ),
         members=[SimpleNamespace(id=user, bot=False) for user in members],
     )
@@ -381,6 +407,7 @@ def _act(url: str, press: Press, command=None) -> Press:
             get_channel = press.guild and press.guild.get_channel
             press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다
             press.client = SimpleNamespace(
+                **_plan_client(press),
                 deps=deps,
                 get_channel=get_channel,
                 get_user={press.user.id: press.user}.get,
@@ -417,7 +444,7 @@ def _press(url: str, button: Button, user: int, place: Place, **kwargs) -> Press
 def _owners(row: dict) -> set[int]:
     """이 행이 누구의 것인지. 서버의 설정이면 빈 집합."""
     ocids = [v for k, v in row.items() if k.startswith("ocid") and v]
-    owner = row.get("discord_user_id")
+    owner = row.get("discord_user_id") or row.get("creator_id")
     return {int(ocid[1:]) for ocid in ocids} | ({owner} if owner else set())
 
 
@@ -436,6 +463,10 @@ def _only_mine(press: Press, button: Button) -> None:
                 # 닫으면 코드와 시각만 남는다(#367). 닫기 전의 행은 아래에서 본다
                 assert _owners(row) == set() and row["guild_id"] is None, row
                 continue
+            elif button.who is Who.HOST:  # 그 일정과 거기 들어온 사람들
+                assert row.get("plan_id", row.get("id")) == MY_PLAN, (table, row)
+            elif table == "plan" and row["creator_id"] is None:
+                assert row["id"] == MY_PLAN, row  # 내 정보를 지웠고 친구는 남았다
             else:
                 assert _owners(row) == {press.user.id}, (table, row)
             if "guild_id" in row and not button.everywhere:
@@ -455,10 +486,11 @@ _CASES = [(b, place) for b in BUTTONS for place in (SERVER, DM) if place & b.pla
 def test_a_button_changes_what_the_table_says(world, button, place):
     """쓸 수 있는 사람이 누르면 표에 적힌 테이블의, 그 사람의 행만 바뀐다."""
     manager = button.who is Who.MANAGER
-    press = _press(world, button, FRIEND if manager else ME, place, own=manager)
+    own = manager or button.id == "mm:plan:close"  # 본인만 보는 화면에만 있다
+    press = _press(world, button, FRIEND if manager else ME, place, own=own)
     assert press.changed.keys() == set(button.writes)
     _only_mine(press, button)
-    assert press.seen or press.modals
+    assert press.seen or press.modals or press.closed
     assert (press.touched and not press.own) == bool(button.edits)
     assert bool(press.public) == bool(button.public)
     if not button.members:
@@ -478,12 +510,27 @@ def test_without_the_permission_the_server_stays(world, button, own):
         _private(press)
 
 
+@pytest.mark.parametrize("user", [FRIEND, OUTSIDER])
+@pytest.mark.parametrize("button", [b for b in BUTTONS if b.who is Who.HOST], ids=str)
+def test_only_the_host_or_a_manager_touches_a_plan(world, button, user):
+    """들어와 있는 갑도, 들어오지 않은 사람도. 서버 관리 권한자는 남의 것도 바꾼다."""
+    press = _press(world, button, user, SERVER, manager=False)
+    assert press.changed == {} and press.seen
+    assert [i for i in press.ids if find(i).who is Who.HOST] == []
+    _private(press)
+    press = _press(world, button, user, SERVER, manager=True)
+    assert press.changed.keys() == set(button.writes)
+    _only_mine(press, button)
+
+
 @pytest.mark.parametrize("button", [b for b in BUTTONS if b.place & SERVER], ids=str)
 def test_someone_who_has_not_joined_sees_nobody(world, button):
     button = replace(button, before=())
     press = _press(world, button, OUTSIDER, SERVER)
     assert press.changed.keys() <= set(button.writes)
     _only_mine(press, button)
+    if button.unjoined:
+        return
     _private(press)
     for user in (FRIEND, ME, *_CROWD):
         assert not press.says(user), user

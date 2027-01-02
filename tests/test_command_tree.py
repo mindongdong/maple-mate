@@ -1,4 +1,4 @@
-"""디스코드에 올라가는 명령 (#124) — 서버는 `/비교`, 봇 DM 은 `/스케줄러` 하나, 우클릭 메뉴는 둘."""
+"""디스코드에 올라가는 명령 (#124) — 서버는 `/비교` 와 `/일정`(#413), 봇 DM 은 `/스케줄러` 하나, 우클릭 메뉴는 둘."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ def test_nothing_else_is_uploaded(uploaded):
     user = discord.AppCommandType.user.value
     assert set(uploaded) == {
         (slash, "비교"),
+        (slash, "일정"),
         (slash, "스케줄러"),
         (user, "나와 비교"),
         (user, "메이트 설정"),
@@ -45,6 +46,7 @@ def test_each_command_shows_only_in_its_place(uploaded):
     places = {name: command["contexts"] for (_, name), command in uploaded.items()}
     assert places == {
         "비교": [_SERVER],
+        "일정": [_SERVER],
         "나와 비교": [_SERVER],
         "메이트 설정": [_SERVER],
         "스케줄러": [_BOT_DM],

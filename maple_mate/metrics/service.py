@@ -43,6 +43,8 @@ class Item(StrEnum):
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
     ITEM_NEWS = "item_news"  # 소식과 자랑 카드의 `내 것과 비교` 를 누름
     BRAG = "brag"  # 채널에 올라간 자랑 카드
+    PLAN_NEW = "plan_new"  # 만든 일정
+    PLAN_JOIN = "plan_join"  # `같이 가기` 로 들어간 횟수
 
 
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값

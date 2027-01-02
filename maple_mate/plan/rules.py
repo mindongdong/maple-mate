@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import tomllib
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -168,6 +168,10 @@ class Draft:
             return None
         return start_at(self.day, self.minute)
 
+    def fresh(self, now: datetime) -> Draft:
+        """열어 둔 사이 지나간 날짜는 고르지 않은 것으로 되돌린다."""
+        return self if self.day in days(now) else replace(self, day=None)
+
     def past(self, now: datetime) -> bool:
         return self.start is not None and self.start <= now
 
@@ -177,28 +181,37 @@ class Draft:
 
     @property
     def code(self) -> str:
-        day = f"{self.day:%Y%m%d}" if self.day else "-"
-        minute, place = (
-            "-" if value is None else str(value) for value in (self.minute, self.place)
-        )
-        return f"{self.what.code}:{day}:{minute}:{place}"
+        place = "-" if self.place is None else self.place
+        return f"{self.what.code}:{write_when(self.day, self.minute)}:{place}"
 
     @staticmethod
     def read(code: str) -> Draft | None:
         """버튼에 담긴 값. 하나라도 읽을 수 없으면 None."""
-        found = re.fullmatch(
-            r"([^:]+):(-|[0-9]{8}):(-|[0-9]{3,4}):(-|[0-9]{1,20})", code
-        )
+        found = re.fullmatch(r"([^:]+):([^:]+:[^:]+):(-|[0-9]{1,19})", code)
         what = found and What.read(found[1])
-        if not what:
+        when = found and read_when(found[2])
+        if not what or not when:
             return None
-        day, minute, place = (
-            None if part == "-" else part for part in found.groups()[1:]
-        )
+        return Draft(what, *when, None if found[3] == "-" else int(found[3]))
+
+
+def write_when(day: date | None, minute: int | None) -> str:
+    """`20270105:1290`. 고르지 않은 것은 `-` 다."""
+    days = f"{day:%Y%m%d}" if day else "-"
+    return f"{days}:{'-' if minute is None else minute}"
+
+
+def read_when(code: str) -> tuple[date | None, int | None] | None:
+    """`write_when` 의 글 → (날짜, 시각). 없는 날짜나 메뉴에 없는 시각이면 None."""
+    found = re.fullmatch(r"(-|[0-9]{8}):(-|[0-9]{3,4})", code)
+    if not found:
+        return None
+    day = minute = None
+    if found[1] != "-":
         try:
-            day = day and datetime.strptime(day, "%Y%m%d").date()
+            day = datetime.strptime(found[1], "%Y%m%d").date()
         except ValueError:
             return None
-        if minute is not None and int(minute) not in TIMES:
-            return None
-        return Draft(what, day, minute and int(minute), place and int(place))
+    if found[2] != "-" and (minute := int(found[2])) not in TIMES:
+        return None
+    return day, minute

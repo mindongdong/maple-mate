@@ -45,6 +45,11 @@ def with_object(name: str) -> str:
     return safe_name(name) + _by_sound(name, "을", "를", "을(를)")
 
 
+def with_subject(name: str) -> str:
+    """`safe_name` 에 `이`·`가` 를 붙인다. 소리를 모르면 `이(가)`."""
+    return safe_name(name) + _by_sound(name, "이", "가", "이(가)")
+
+
 def with_is(name: str) -> str:
     """`safe_name` 에 `이에요`·`예요` 를 붙인다. 소리를 모르면 `이에요`."""
     return safe_name(name) + _by_sound(name, *texts.IS, texts.IS[0])
