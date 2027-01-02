@@ -17,6 +17,11 @@ class Place:
     rank: int
     tied: bool  # 공동 순위
 
+    @property
+    def written(self) -> str:
+        """글에 적는 순위. `2`, `공동 2`"""
+        return f"공동 {self.rank}" if self.tied else str(self.rank)
+
 
 def rank(values: Mapping[Player, float]) -> list[Place]:
     """앞선 사람부터. 값이 같으면 캐릭터 이름, 캐릭터 순이라 누가 불러도 같은 사람이 먼저 선다."""

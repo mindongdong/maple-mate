@@ -66,7 +66,7 @@ async def build(ctx: Context) -> Screen:
             exp=_ratio(level),
         )
     else:
-        picture = await draw(ctx, loaded.values, line, await _my_week(ctx, line))
+        picture = await draw(ctx, loaded.values, line, await my_week(ctx, line))
     return Screen(
         picture,
         cast=[p.player for p in line],
@@ -83,6 +83,14 @@ async def draw(
     week: tuple[str, str] | None = None,
 ) -> bytes:
     """line 을 뒤 → 앞(왼쪽 → 오른쪽)으로 세운다. 두 명이나 세 명. week 는 7일 동안 오른 (내 별명, 만큼)."""
+    racers = await racers_of(ctx, levels, line)
+    gaps = gaps_of(ctx, line)
+    return await drawing.draw(render_level, racers, gaps, week=week, **ctx.marks)
+
+
+async def racers_of(
+    ctx: Context, levels: Mapping[Player, data.Level], line: Sequence[cast.Place]
+) -> list[Racer]:
     mine = cast.index_of(line, ctx.me)
     images = await asyncio.gather(
         *(
@@ -97,7 +105,7 @@ async def draw(
             for i, p in enumerate(line)
         )
     )
-    racers = [
+    return [
         Racer(
             place.player.nickname,
             place.player.owner,
@@ -108,12 +116,15 @@ async def draw(
         )
         for place, image in zip(line, images, strict=True)
     ]
-    # 나와 바로 위 친구의 격차만 강조한다.
-    gaps = [
+
+
+def gaps_of(ctx: Context, line: Sequence[cast.Place]) -> list[tuple[str, bool]]:
+    """이웃 사이의 (차이, 주황인지). 나와 바로 위 친구의 격차만 강조한다."""
+    mine = cast.index_of(line, ctx.me)
+    return [
         (gap(ahead.value, behind.value), i == mine)
         for i, (behind, ahead) in enumerate(pairwise(line))
     ]
-    return await drawing.draw(render_level, racers, gaps, week=week, **ctx.marks)
 
 
 def _ratio(got: data.Level) -> float:
@@ -129,7 +140,7 @@ def _pose(i: int, mine: int | None, count: int) -> tuple[str, str]:
     return _AHEAD if leading else _BEHIND
 
 
-async def _my_week(ctx: Context, line: Sequence[cast.Place]) -> tuple[str, str] | None:
+async def my_week(ctx: Context, line: Sequence[cast.Place]) -> tuple[str, str] | None:
     """7일 동안 오른 (내 별명, 만큼). 내가 없거나, 기록이 없거나, 오르지 않았으면 비운다."""
     mine = cast.index_of(line, ctx.me)
     if mine is None:

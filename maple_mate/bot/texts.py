@@ -688,3 +688,24 @@ NEWS_AIM_CLOSED = "지금은 볼 수 없어요"
 SUNDAY_MISSING = "이번 주 썬데이를 아직 보내지 못했어요"
 # 다시 보내지는 않는다. kind 는 오류의 종류
 SUNDAY_UNMARKED = "썬데이를 보냈다는 표시를 적지 못했어요 ({kind})"
+
+# ── 공유용 그림과 글 (#366). 디스코드 밖으로 나가 이름에 역슬래시를 붙이지 않는다 ──
+
+SHARE_FRIEND = "친구"  # 가린 친구의 이름
+# 가린 친구의 어림수
+SHARE_EOK = "{eok}억대"
+SHARE_MAN = "{man}천만대"
+SHARE_MAN_LESS = "1천만 아래"
+SHARE_LEVEL = "Lv.{level}"
+SHARE_LUCK = "상위 {top}%대"
+SHARE_LUCK_BEST = "상위 10% 안"
+SHARE_TITLE = "{name} 님은 {field} {rank}위예요"  # rank = "2", "공동 2"
+SHARE_NOTE = "메이트 · {count}명 비교"
+SHARE_BRAG_NOTE = "메이트 · 아이템 자랑"
+# 그림을 못 보는 사람을 위한 글. people = "1위 친구 4억대, 2위 지우(돌의정령) 4억 1050만"
+SHARE_ALT = "{field} 비교. {people}"
+SHARE_PERSON = "{rank}위 {who} {value}"
+SHARE_BRAG_ALT = "{who}의 {part}. {gear}"
+SHARE_STAR = "{star}성"
+SHARE_POTENTIAL = "잠재 {grade}"
+SHARE_ADDITIONAL = "에디셔널 {grade}"
