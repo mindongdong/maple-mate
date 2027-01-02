@@ -27,6 +27,34 @@ Vercel 은 이 저장소의 **하위 디렉터리** `site/` 를 루트로 배포
    두 값은 `site/lib/site.ts` 가 읽는다. 미설정 시 플레이스홀더로 폴백(빌드는 통과하나 초대 링크가 동작 안 함).
 5. Deploy.
 
+## 공유 링크의 저장소
+
+`/s/<코드>`는 공유용 저장소를 읽는다([ADR-0037](adr/0037-share-links.md)). 아래 다섯 변수가 없어도 사이트의 다른 쪽은 빌드되고 열린다. `/s/<코드>`만 `지금은 열 수 없어요`(503)다.
+
+1. Railway → 공유용 저장소(`backup-bucket`이 아니다) → **Credentials** → **Add read-only credentials**.
+2. Vercel → 프로젝트 → **Settings → Environment Variables**. 환경은 **Production**만 고른다. 값은 Railway의 같은 탭에서 바로 옮기고 다른 곳에 적지 않는다. 키 두 개는 **Sensitive**로 둔다.
+
+   | 키 | Railway의 값 | 봇의 변수 |
+   |---|---|---|
+   | `SHARE_BUCKET_ENDPOINT` | `ENDPOINT`(`https://...`) | 같은 값 |
+   | `SHARE_BUCKET_NAME` | `BUCKET`. 화면에 보이는 이름이 아니다 | 같은 값 |
+   | `SHARE_BUCKET_REGION` | `REGION` | 같은 값 |
+   | `SHARE_BUCKET_READ_ACCESS_KEY_ID` | `READ_ONLY_ACCESS_KEY_ID` | **다르다.** 봇의 키는 쓸 수도 있어 넣지 않는다 |
+   | `SHARE_BUCKET_READ_SECRET_ACCESS_KEY` | `READ_ONLY_SECRET_ACCESS_KEY` | **다르다** |
+
+   이름을 `NEXT_PUBLIC_`으로 시작하지 않는다. 그러면 브라우저로 나간다.
+3. **Deployments** → 지금 배포의 메뉴 → **Redeploy**. 변수는 새 배포부터 읽힌다.
+4. `https://maplemate.site/s/aaaaaaaaaaaaaaaaaaaaaa`(a 22개)를 연다.
+
+   | 보이는 것 | 뜻 |
+   |---|---|
+   | `이 링크는 끝났어요` | 맞다. 저장소가 그런 파일이 없다고 답했다 |
+   | `지금은 열 수 없어요` | 값이 없거나 틀렸다. Vercel의 **Logs**에 `공유 링크를 읽지 못함:`과 까닭이 있다. `변수가 없음`, `403`(키나 지역), `404`(저장소의 이름), `TypeError`(주소) |
+
+5. 봇에서 링크를 만든 뒤 휴대폰의 카카오톡과 디스코드에서 미리보기, `메이트 알아보기`, `우리 서버에 초대하기`, 보내는 화면을 본다.
+
+`NEXT_PUBLIC_SITE_URL`이 봇이 보내는 주소와 같아야 한다. 다르면 카카오톡이 미리보기를 그리지 않는다.
+
 ## 커스텀 도메인 (D11·website-docs-plan 결정 8)
 
 1. Vercel 프로젝트 → **Settings → Domains → Add** → 도메인 입력.

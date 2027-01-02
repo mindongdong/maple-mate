@@ -1,0 +1,52 @@
+/* 공유 링크의 페이지. lib/share-page.mjs 가 tokens.css, parts.css 와 함께 넣는다. globals.css 는 없다.
+   글꼴은 받지 않는다. 처음 한 번 여는 사람이 기다리지 않게 기기의 글꼴로 보여 준다. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+body {
+  background: var(--bg-base);
+  color: var(--tx-primary);
+  font-family: var(--font-base);
+  font-size: 16px;
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 3px;
+}
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+.mm-share {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 20px;
+}
+.mm-share h1 {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.mm-share-mate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.mm-share-card {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+}
+.mm-share-note {
+  color: var(--tx-muted);
+  font-size: 14px;
+}
