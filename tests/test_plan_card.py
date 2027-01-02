@@ -109,9 +109,31 @@ def test_twenty_five_long_names_fit_in_one_message():
 
 
 def test_a_picture_takes_the_place_of_the_names():
-    """그림은 #415 가 그린다."""
-    said = card.message(saved(1, 2), NAMES, NOW, picture=b"webp")
-    assert "서준" not in said["content"] and len(said["attachments"]) == 1
+    said = card.message(saved(1, 2), NAMES, NOW, picture=(b"webp", "일정 카드"))
+    assert "서준" not in said["content"]
+    assert [file.description for file in said["attachments"]] == ["일정 카드"]
+
+
+def test_the_nearest_plan_in_one_line():
+    """스케줄러 홈과 정시 알림의 글. 카드에 자리가 없을 때 쓴다."""
+    tonight = saved(1, day=NOW.date(), minute=24 * 60 + 30)
+    race = saved(1, what=RACE, guild_id=None)
+    assert card.coming([], NOW) == card.coming([race], NOW, today=True) == ""
+    assert card.coming([race], NOW) == (
+        "1/5 화 오후 9:30에 길드 플래그 레이스가 있어요"
+    )
+    plans = [tonight, race, race]
+    assert card.coming(plans, NOW) == "오늘 밤 12:30에 하드 세렌 약속이 있어요 · 외 2개"
+    assert card.coming(plans, NOW, today=True) == "밤 12:30에 하드 세렌 약속이 있어요"
+    late = NOW + timedelta(hours=8, minutes=30)  # 자정이 지났다
+    assert card.coming([tonight], late) == "오늘 밤 12:30에 하드 세렌 약속이 있어요"
+    assert card.line(tonight, late).startswith("오늘 밤 12:30")
+
+
+def test_a_title_cannot_become_markdown_in_that_line():
+    odd = saved(1, what=What(title="1. 길드 (주간)"))
+    assert "1\\. 길드 (주간)이(가) 있어요" in card.coming([odd], NOW)
+    assert "1. 길드 (주간)" in card.line(odd, NOW, plain=True)
 
 
 def test_a_line_about_my_plan():

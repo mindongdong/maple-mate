@@ -130,6 +130,8 @@ def world(seeded, monkeypatch):
     for table, rows in _dump(url).items():
         if rows != first[table]:
             _run(url, f'DELETE FROM "{table}"')
+    for table, rows in _dump(url).items():  # 함께 지워진 테이블까지
+        if rows != first[table]:
             _run(
                 url,
                 f'INSERT INTO "{table}" SELECT * FROM'
@@ -300,6 +302,8 @@ class Press:
     async def post(self, **message) -> SimpleNamespace:
         """봇이 채널에 올린다."""
         self._answer(_PUBLIC, message)
+        if self.dm:  # 봇 DM 에서 눌러도 채널의 글은 모두가 본다
+            self.public.append(self.seen[-1])
         return SimpleNamespace(id=78)
 
     def says(self, user: int) -> bool:
@@ -342,8 +346,11 @@ def _plan_client(press: Press) -> dict:
 
     card = SimpleNamespace(edit=edit)
     channel = SimpleNamespace(send=press.post, get_partial_message=lambda _: card)
+    guild = press.guild or _guild(press)  # 봇 DM 에서도 채널에 올린다
     return {
-        "get_guild": {GUILD: press.guild}.get,
+        "guilds": [guild],
+        "get_guild": {GUILD: guild}.get,
+        "get_channel": guild.get_channel,
         "get_partial_messageable": lambda channel_id, guild_id: channel,
     }
 
@@ -356,23 +363,26 @@ def _guild(press: Press) -> SimpleNamespace:
             mention="#채널",
             permissions_for=lambda _: discord.Permissions.all(),
             send=press.post,
-            guild=SimpleNamespace(id=GUILD),
+            guild=guild,
+            name="채널",
         )
 
+    guild = SimpleNamespace(id=GUILD, name="서버", chunked=True, unavailable=False)
     channels = {channel_id: channel(channel_id) for channel_id in _PLACES[GUILD]}
     members = {FRIEND, ME, OUTSIDER, *_CROWD}
-    return SimpleNamespace(
-        id=GUILD,
-        chunked=True,
-        me=None,
+    vars(guild).update(
+        me=SimpleNamespace(id=900),
         get_channel=channels.get,
+        get_channel_or_thread=channels.get,
+        by_category=lambda: [(None, [*channels.values()])],
         get_member=lambda user: (
-            SimpleNamespace(id=user, display_name=f"별명{user}")
+            SimpleNamespace(id=user, display_name=f"별명{user}", pending=False)
             if user in members
             else None
         ),
         members=[SimpleNamespace(id=user, bot=False) for user in members],
     )
+    return guild
 
 
 def _read(message: dict) -> tuple[str, list[str]]:
@@ -406,12 +416,10 @@ def _act(url: str, press: Press, command=None) -> Press:
                     card_motion=True, game_achievements=True, luck_backfill=False
                 ),
             )
-            get_channel = press.guild and press.guild.get_channel
             press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다
             press.client = SimpleNamespace(
                 **_plan_client(press),
                 deps=deps,
-                get_channel=get_channel,
                 get_user={press.user.id: press.user}.get,
             )
             client = MapleMateBot(deps=deps, dev_guild_id=None)

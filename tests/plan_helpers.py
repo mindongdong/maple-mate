@@ -12,6 +12,7 @@ from maple_mate.bot.core import MapleMateBot
 from .guild_helpers import refusal
 
 GUILD, CHANNEL = 1, 500
+MATE = 900  # 봇
 UNKNOWN_MESSAGE, UNKNOWN_CHANNEL = refusal(404, 10008), refusal(404, 10003)
 NO_ACCESS = refusal(403, 50001)
 
@@ -21,22 +22,35 @@ class Server:
 
     def __init__(self, *members: int) -> None:
         self.members = {
-            user: SimpleNamespace(id=user, display_name=f"별명{user}")
+            user: SimpleNamespace(id=user, display_name=f"별명{user}", pending=False)
             for user in members
         }
         self.cards: dict[int, dict] = {}
         self.sent: list[dict] = []
         self.edits = 0
         self.fails: dict[str, Exception] = {}  # `send`, `edit` 가 낼 오류
+        self.mate = discord.Permissions.all()  # 채널에서 봇의 권한
+        self.may = discord.Permissions.all()  # 채널에서 사람들의 권한
+        me = SimpleNamespace(id=MATE)
         self.guild = SimpleNamespace(
             id=GUILD,
+            name="단풍마을",
             chunked=True,
             unavailable=False,
-            me=None,
+            me=me,
             get_member=self.members.get,
             fetch_member=self._fetch_member,
         )
-        self.channel = SimpleNamespace(id=CHANNEL, guild=self.guild, send=self.send)
+        self.channel = SimpleNamespace(
+            id=CHANNEL,
+            name="보스-파티",
+            type=discord.ChannelType.text,
+            guild=self.guild,
+            send=self.send,
+            permissions_for=lambda who: self.mate if who is me else self.may,
+        )
+        self.guild.by_category = lambda: [(None, [self.channel])]
+        self.guild.get_channel_or_thread = {CHANNEL: self.channel}.get
 
     async def _fetch_member(self, user: int):
         if user not in self.members:
@@ -51,6 +65,7 @@ class Server:
         if allowed_mentions is not None:
             mentions = mentions.merge(allowed_mentions)
         self.cards[message.id] = {"content": content, "view": view}
+        self.cards[message.id]["attachments"] = list(files)
         self.sent.append(
             {"id": message.id, "content": content, "view": view}
             | {"mentions": mentions.to_dict()}
@@ -80,6 +95,10 @@ class Server:
     def text(self, message_id: int) -> str:
         return self.cards[message_id]["content"]
 
+    def picture(self, message_id: int) -> discord.File | None:
+        """카드에 붙은 그림. 없으면 글로 된 카드다."""
+        return next(iter(self.cards[message_id]["attachments"]), None)
+
     def labels(self, message_id: int) -> list[str]:
         return labels(self.cards[message_id]["view"])
 
@@ -92,8 +111,15 @@ def labels(view: discord.ui.View | None) -> list[str]:
     )
 
 
-def make_bot(sf, server: Server) -> MapleMateBot:
-    bot = MapleMateBot(deps=SimpleNamespace(session_factory=sf), dev_guild_id=None)
+class _Bot(MapleMateBot):
+    guilds: list = []  # 봇이 있는 서버
+
+
+def make_bot(sf, server: Server, **deps) -> MapleMateBot:
+    deps = SimpleNamespace(session_factory=sf, **deps)
+    bot = _Bot(deps=deps, dev_guild_id=None)
+    bot.guilds = [server.guild]
+    bot.get_channel = {CHANNEL: server.channel}.get
     bot.get_guild = {GUILD: server.guild}.get
     bot.get_partial_messageable = server.partial
     bot.is_ready = lambda: True
@@ -101,7 +127,7 @@ def make_bot(sf, server: Server) -> MapleMateBot:
 
 
 class Click:
-    """버튼, 메뉴, 입력창 제출이나 명령 하나. card = 누른 채널의 글(없으면 본인만 보는 메시지)."""
+    """버튼, 메뉴, 입력창 제출이나 명령 하나. card = 누른 채널의 글(없으면 본인만 보는 메시지). dm = 봇 DM 에서."""
 
     def __init__(
         self,
@@ -115,6 +141,8 @@ class Click:
         manager: bool = False,
         may_write: bool = True,
         mate: discord.Permissions | None = None,
+        dm: bool = False,
+        group_dm: bool = False,
     ) -> None:
         self.screens: list[dict] = []  # 본인만 본 것
         self.modal = None
@@ -136,9 +164,15 @@ class Click:
             send_messages=may_write, manage_guild=manager
         )
         self.app_permissions = mate or discord.Permissions.all()
+        if dm or group_dm:
+            self.guild = self.guild_id = None
+            self.channel, self.channel_id = SimpleNamespace(id=user), user
+        self.context = discord.app_commands.AppCommandContext(
+            guild=not (dm or group_dm), dm_channel=dm, private_channel=group_dm
+        )
         self.message = custom_id and SimpleNamespace(
             id=card or 70_000 + user,
-            flags=SimpleNamespace(ephemeral=card is None),
+            flags=SimpleNamespace(ephemeral=card is None and not dm),
             components=[],
             interaction_metadata=None,
         )

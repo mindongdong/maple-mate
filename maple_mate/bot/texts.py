@@ -105,8 +105,9 @@ WELCOME_GUIDE = "사용법"
 
 RENEWAL_TITLE = "메이트가 새로워졌어요"
 RENEWAL = (
-    "이제 서버의 명령은 `/비교` 하나예요."
-    " 전투력, 레벨, 강화 운, 아이템을 한 번에 비교해요\n"
+    "이제 서버의 명령은 `/비교`와 `/일정` 둘이에요."
+    " `/비교`로 전투력, 레벨, 강화 운, 아이템을 한 번에 비교하고,"
+    " `/일정`으로 보스 약속과 길드 일정을 잡아요\n"
     "등록한 키와 캐릭터는 그대로예요."
     f" 비교에는 참여한 친구만 나오니 아직이라면 {START_JOIN}를 눌러 주세요"
 )
@@ -448,7 +449,9 @@ PLAN_OTHER_NOTE = "제목을 적어요"
 PLAN_MONTHLY = "월간"
 PLAN_LEVEL = "난이도"
 PLAN_TITLE = "제목"
-PLAN_TITLE_NOTE = "채널의 모두에게 보여요. 한글, 영문, 숫자와 몇 가지 부호만 남아요"
+PLAN_TITLE_NOTE = (
+    "채널에 올리면 모두에게 보여요. 한글, 영문, 숫자와 몇 가지 부호만 남아요"
+)
 PLAN_TITLE_EXAMPLE = "예: 길드 플래그 레이스"
 PLAN_TITLE_AGAIN = "제목을 다시 적어 주세요"
 PLAN_DAY = "날짜"
@@ -472,6 +475,18 @@ PLAN_MINE_FULL = "다가오는 일정은 한 사람이 {count}개까지 만들 �
 PLAN_MINE_HERE_FULL = "한 서버에는 다가오는 일정을 {count}개까지 올릴 수 있어요"
 PLAN_POSTED = "{what} 이 채널에 올렸어요"
 PLAN_CARD = "일정 카드 보기"
+# 봇 DM 에서 만들 때 (#414)
+PLAN_PICK = "고치거나 지울 일정 고르기"
+PLAN_PLACE = "올릴 곳"
+PLAN_ALONE = "올리지 않고 나만 보기"
+PLAN_LAST_PLACE = "지난번에 올린 곳"
+PLAN_PICK_PLACE = "올릴 곳을 골라 주세요"
+PLAN_NO_PLACE = "올릴 수 있는 채널이 없어서 나만 보는 일정으로 만들어요"
+PLAN_PLACE_CLOSED = "그 채널에는 글을 올릴 수 없어요. 올릴 곳을 다시 골라 주세요"
+PLAN_POSTED_IN = "{what} {where}에 올렸어요"
+PLAN_KEPT = "{what} 내 스케줄러에 넣었어요"
+# 스케줄러 홈의 글 한 줄과 정시 알림. 뒤에 `· 외 2개` 가 붙기도 한다
+PLAN_COMING = "{at}에 {what} 있어요"
 # 채널의 카드
 PLAN_JOIN = "같이 가기"
 PLAN_LEAVE = "빠지기"
@@ -502,7 +517,7 @@ PLAN_NO_MORE_MOVES = "이 일정의 시각은 더 바꿀 수 없어요"
 PLAN_MOVE_DONE = "시각을 바꿨어요"
 PLAN_CANCEL = "일정 취소"
 PLAN_CANCEL_ASK = "{what} 취소할까요?"
-PLAN_CANCEL_GUIDE = "들어온 친구가 있으면 이 채널에서 불러 알려요"
+PLAN_CANCEL_GUIDE = "들어온 친구가 있으면 카드가 있는 채널에서 불러 알려요"
 PLAN_CANCEL_DONE = "일정을 취소했어요"
 
 

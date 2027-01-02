@@ -66,7 +66,7 @@ def plan_alt(
         title=title,
         at=_moment(at),
         count=texts.PLAN_CARD_STARTED if started else count,
-        people=", ".join(person.owner or person.name for person in people),
+        people=", ".join(filter(None, (p.owner or p.name for p in people))),
     )
 
 

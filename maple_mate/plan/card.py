@@ -1,12 +1,9 @@
-"""채널의 일정 카드 (#413). 글과 버튼만 만들고 디스코드나 DB 를 부르지 않는다.
-
-`picture` 를 넘기면 이름 줄 대신 그림이 붙는다(#415).
-"""
+"""채널의 일정 카드 (#413). 글과 버튼만 만들고 디스코드나 DB 를 부르지 않는다. 그림은 `picture.py` 가 그린다."""
 
 from __future__ import annotations
 
 import io
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 
 import discord
@@ -65,13 +62,45 @@ def seats(saved: Saved) -> str:
     return f"{len(saved.people)}{most}명"
 
 
-def line(saved: Saved, now: datetime) -> str:
-    """내 일정의 한 줄: `오늘 오후 9:30 하드 세렌 · 3/6명`. 나만 보는 일정은 `· 나만`."""
+def _today(saved: Saved, now: datetime) -> bool:
+    """오늘이나 오늘 밤의 일정인지. 자정을 넘긴 뒤에도 밤 2시까지는 오늘 밤이다."""
+    return rules.split(saved.plan.start_at)[0] <= now.astimezone(KST).date()
+
+
+def _at(saved: Saved, now: datetime) -> str:
+    """`오늘 오후 9:30`, `1/5 화 밤 12:30`."""
     day, minute = rules.split(saved.plan.start_at)
-    today = day == now.astimezone(KST).date()
-    at = texts.PLAN_TODAY.format(day="").strip() if today else day_text(day)
-    who = seats(saved) if saved.plan.guild_id else texts.PLAN_ONLY_ME
-    return f"{at} {rules.time_text(minute)} {safe_name(saved.what.name)} · {who}"
+    today = texts.PLAN_TODAY.format(day="").strip()
+    shown = today if _today(saved, now) else day_text(day)
+    return f"{shown} {rules.time_text(minute)}"
+
+
+def line(saved: Saved, now: datetime, *, plain: bool = False) -> str:
+    """내 일정의 한 줄: `오늘 오후 9:30 하드 세렌 · 3/6명`. 나만 보는 일정은 `· 나만`.
+
+    plain = 마크다운을 풀지 않는 메뉴에 넣을 글.
+    """
+    who = texts.PLAN_ONLY_ME if saved.alone else seats(saved)
+    name = saved.what.name if plain else safe_name(saved.what.name)
+    return f"{_at(saved, now)} {name} · {who}"
+
+
+def coming(plans: Sequence[Saved], now: datetime, *, today: bool = False) -> str:
+    """가장 가까운 일정 한 줄: `오늘 오후 9:30에 하드 세렌 약속이 있어요 · 외 2개`. 없으면 빈 글.
+
+    today = 오늘 것만 보고 `오늘` 은 적지 않는다.
+    """
+    if today:
+        plans = [saved for saved in plans if _today(saved, now)]
+    if not plans:
+        return ""
+    near, *rest = plans
+    at = _at(near, now)
+    if today:
+        at = rules.time_text(rules.split(near.plan.start_at)[1])
+    said = texts.PLAN_COMING.format(at=at, what=with_subject(near.what.label))
+    more = texts.PLAN_CARD_MORE.format(count=len(rest)) if rest else ""
+    return " · ".join(filter(None, [said, more]))
 
 
 def message(
@@ -80,9 +109,12 @@ def message(
     now: datetime,
     *,
     cancelled: bool = False,
-    picture: bytes | None = None,
+    picture: tuple[bytes, str] | None = None,
 ) -> dict:
-    """메시지를 고치는 인자. names = 유저 → 서버 별명. 모르는 사람의 이름은 적지 않는다."""
+    """메시지를 고치는 인자. names = 유저 → 서버 별명. 모르는 사람의 이름은 적지 않는다.
+
+    picture = (그림, 대신 읽는 글). 있으면 이름 줄을 뺀다. 이름은 그림에 있다.
+    """
     plan, label = saved.plan, saved.what.label
     started = plan.start_at <= now
     at = when(plan.start_at, "F")
@@ -113,7 +145,10 @@ def message(
         )
     if foot:
         lines.append(f"-# {' · '.join(foot)}")
-    files = [discord.File(io.BytesIO(picture), "plan.webp")] if picture else []
+    files = []
+    if picture:
+        image, alt = picture
+        files.append(discord.File(io.BytesIO(image), "plan.webp", description=alt))
     return {
         "content": "\n".join(filter(None, lines)),
         "attachments": files,

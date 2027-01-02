@@ -22,6 +22,7 @@ from maple_mate.scheduler.service import Subscription, home_rows, parse_homework
 from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ME,
+    PLAN,
     RETRY,
     SETTINGS,
     _changed,
@@ -208,7 +209,8 @@ async def test_picking_changes_the_message_and_back(full, press):
     menu, buttons = _items(screen)
     assert [value for _, value in menu] == ["bean", "star", "snail"]
     assert _picked(screen) == ["핑크빈 · 3개 남음"]
-    assert buttons == [("전체 보기", "mm:sch:home"), ("새로고침", "mm:sch:char:bean")]
+    again = ("새로고침", "mm:sch:char:bean")
+    assert buttons == [("전체 보기", "mm:sch:home"), again, PLAN]
     assert screen["content"] == "-# 2026-12-28 21:00 기준 · NEXON Open API"
     assert screen["embed"] is None
 
@@ -309,7 +311,7 @@ async def test_when_nexon_is_down(full, press):
     screen = _changed(await press("mm:sch:char:bean"))
     assert screen["embed"].description == "지금은 넥슨에서 기록을 불러올 수 없어요"
     assert screen["attachments"] == []
-    assert _items(screen) == (None, [RETRY, SETTINGS])
+    assert _items(screen) == (None, [RETRY, SETTINGS, PLAN])
 
 
 # ── 남의 캐릭터 ─────────────────────────────────────────────────────────────

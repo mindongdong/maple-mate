@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from ..plan import rules
 from ..scheduler.service import HomeRow
 from . import texts
 from .canvas import (
@@ -68,11 +69,11 @@ class HomePlan:
         return headcount(self.people, self.capacity)
 
     def when(self, today: date) -> str:
-        """`오늘 오후 9:30`, `1/8 금 오후 6:00`."""
-        day = self.at.astimezone(KST).date()
+        """`오늘 오후 9:30`, `1/8 금 오후 6:00`. 밤 2시까지는 고른 날의 밤이다(`1/8 금 밤 12:30`)."""
+        day, minute = rules.split(self.at)
         weekday = "월화수목금토일"[day.weekday()]
-        word = "오늘" if day == today else f"{day.month}/{day.day} {weekday}"
-        return " ".join([word, *clock(self.at)])
+        word = "오늘" if day <= today else f"{day.month}/{day.day} {weekday}"
+        return f"{word} {rules.time_text(minute)}"
 
 
 def clock(at: datetime) -> tuple[str, str]:

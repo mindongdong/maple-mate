@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 
 import discord
@@ -47,14 +48,17 @@ async def _alert(bot: discord.Client, deps: Deps, user_id: int, now: datetime) -
         return False
     if screen.outage:  # 알림 대신 그 화면을 글 없이
         return await send_alert(bot, sf, user_id, **screen.send())
-    text = texts.SCHEDULER_ALERT_DONE
+    lines = [texts.SCHEDULER_ALERT_DONE, screen.plan_today]
     if screen.today:
         midnight = datetime.combine(now.date() + timedelta(days=1), time(), KST)
         reset = texts.SCHEDULER_ALERT_RESET.format(at=int(midnight.timestamp()))
         left = texts.SCHEDULER_ALERT_LEFT.format(count=screen.today)
-        text = "\n".join(filter(None, [left, _bosses(screen), f"-# {reset}"]))
+        lines = [left, _bosses(screen), screen.plan_today, f"-# {reset}"]
     elif screen.later:
-        text = texts.SCHEDULER_ALERT_TODAY_DONE.format(count=screen.later)
+        lines[0] = texts.SCHEDULER_ALERT_TODAY_DONE.format(count=screen.later)
+    if screen.plan_today:  # 홈의 일정 줄과 겹친다
+        screen = replace(screen, plan="")
+    text = "\n".join(filter(None, lines))
     return await send_alert(bot, sf, user_id, **screen.with_line(text).send())
 
 

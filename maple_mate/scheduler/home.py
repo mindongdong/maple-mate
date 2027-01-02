@@ -12,13 +12,21 @@ import discord
 from ..bot import drawing, status, texts
 from ..bot.embeds import Mate, append_source, format_footer, make_embed
 from ..bot.scheduler_done_card import render_scheduler_done
-from ..bot.scheduler_home_card import left_text, render_scheduler_home
+from ..bot.scheduler_home_card import (
+    HomePlan,
+    home_alt,
+    left_text,
+    render_scheduler_home,
+)
 from ..dependencies import Deps
 from ..nexon.client import KST
 from ..notification.dm import invite_button, is_apart, resume_button
 from ..notification.service import dm_stopped
 from ..onboarding.key_notice import KEY_ID, dead_key, dead_key_buttons, how_button
 from ..onboarding.start import OPEN_ID as RELOAD_ID
+from ..plan import card
+from ..plan import service as plan
+from ..plan.service import Saved
 from ..registration.key_state import KeyState, key_state
 from ..registration.service import has_personal_key
 from . import fetch, service
@@ -42,7 +50,10 @@ class Screen:
     embed: discord.Embed | None = None  # 카드 밑의 안내나 그림 없는 화면
     buttons: Sequence[discord.ui.Item] = ()
     picture: bytes | None = None
+    alt: str | None = None  # 그림을 못 보는 사람을 위한 글
     content: str | None = None  # 카드 위의 글
+    plan: str = ""  # 다가오는 내 일정 한 줄. 카드에 적었으면 빈 글
+    plan_today: str = ""  # 정시 알림에 적을 오늘 일정 한 줄
     today: int | None = None  # 홈에서 마감이 오늘인 수. 새로 받은 카드가 아니면 None
     later: int = 0  # 그 밖에 남은 수
     weekly_bosses: int = 0  # today 가운데 오늘 밤 초기화되는 주간 보스
@@ -54,11 +65,15 @@ class Screen:
         said = "\n".join(filter(None, [line, self.content]))
         return replace(self, content=said or None)
 
+    @property
+    def _said(self) -> str | None:
+        return "\n".join(filter(None, [self.content, self.plan])) or None
+
     def send(self) -> dict:
         embed = {} if self.embed is None else {"embed": self.embed}
         view = {"view": _view(self.buttons)} if self.buttons else {}
         file = {"file": self._file()} if self.picture else {}
-        text = {"content": self.content} if self.content else {}
+        text = {"content": self._said} if self._said else {}
         return {**embed, **text, **file, **view}
 
     def edit(self) -> dict:
@@ -66,14 +81,15 @@ class Screen:
         view = _view(self.buttons) if self.buttons else None
         files = [self._file()] if self.picture else []
         return {
-            "content": self.content,
+            "content": self._said,
             "embed": self.embed,
             "attachments": files,
             "view": view,
         }
 
     def _file(self) -> discord.File:
-        return discord.File(io.BytesIO(self.picture), "scheduler.webp")
+        picture = io.BytesIO(self.picture)
+        return discord.File(picture, "scheduler.webp", description=self.alt)
 
 
 def _view(buttons: Sequence[discord.ui.Item]) -> discord.ui.View:
@@ -108,18 +124,23 @@ async def home(
     excluded = saved.excluded if saved else frozenset()
     rows = _rows(got, got.characters, excluded)
     to_settings = button(texts.SCHEDULER_SETTINGS, SETTINGS_ID)
+    to_plan = card.new_button()
+    now = datetime.now(KST)
+    plans = await plan.upcoming(deps.session_factory, user_id, now)
     if not rows and got.failed:
         retry = button(texts.RETRY, REFRESH_ID, primary=True)
-        return await _outage(deps, got, excluded, [retry, to_settings])
+        buttons = [retry, to_settings, to_plan]
+        return await _outage(deps, got, excluded, buttons, plans)
     refresh = button(texts.SCHEDULER_REFRESH, REFRESH_ID)
     if not rows:
         _key, wanted = got.source
         if not wanted:
             return _no_characters()
         embed = status.empty(texts.SCHEDULER_EMPTY, mate=Mate.HELLO)
-        return Screen(embed, [refresh, to_settings])
+        buttons = [refresh, to_settings, to_plan]
+        return Screen(embed, buttons, plan=card.coming(plans, now))
 
-    picture = await _picture(deps, got, got.characters, rows, excluded)
+    drawn = await _card(deps, got, got.characters, rows, excluded, plans)
     notes, items, apart = [], [], ""
     if len(rows) > 1 and any(row.left for row in rows):
         items.append(menu(rows))
@@ -133,7 +154,8 @@ async def home(
     if not stopped and bot and await is_apart(bot, deps.session_factory, user_id):
         apart = texts.ALERT_APART
         items.append(invite_button(bot))
-        refresh.row = to_settings.row = 2  # 메뉴와 앞의 버튼 다음 줄
+    if stopped or apart:  # 메뉴와 앞의 버튼 다음 줄
+        refresh.row = to_settings.row = to_plan.row = 2
     notes.append(hidden(excluded))
     if got.hidden:
         notes.append(texts.SCHEDULER_HIDDEN_CHARACTERS.format(count=got.hidden))
@@ -146,8 +168,9 @@ async def home(
     weekly, monthly = service.bosses_due(homeworks, excluded, got.at.date())
     return Screen(
         **under("\n".join(filter(None, lines)), got.at),
-        buttons=[*items, refresh, to_settings],
-        picture=picture,
+        buttons=[*items, refresh, to_settings, to_plan],
+        **drawn,
+        plan_today=card.coming(plans, now, today=True),
         today=sum(row.today for row in rows),
         later=sum(row.later for row in rows),
         weekly_bosses=weekly,
@@ -162,30 +185,47 @@ def _rows(
     return service.home_rows(given, excluded, got.at.date())
 
 
-async def _picture(
+async def _card(
     deps: Deps,
     got: fetch.Loaded,
     characters: Sequence[fetch.Fetched],
     rows: Sequence[HomeRow],
     excluded: frozenset[str],
+    plans: Sequence[Saved],
     *,
     badge: str | None = None,
-) -> bytes:
-    """rows 의 카드. 다 끝낸 날, 캐릭터가 하나일 때, 그 밖의 셋이 다르다. badge = 마지막 값의 표시."""
+) -> dict:
+    """rows 의 카드(`Screen` 의 인자). 다 끝낸 날, 캐릭터가 하나일 때, 그 밖의 셋이 다르다.
+
+    일정은 마지막 카드에만 자리가 있다. 나머지는 글 한 줄이다. badge = 마지막 값의 표시.
+    """
     from . import detail  # 순환 import 회피
 
     day, done = got.at.date(), not any(row.left for row in rows)
+    line = card.coming(plans, datetime.now(KST))
     if len(rows) == 1 and not done:
         [hw] = [c.homework for c in characters if c.ocid == rows[0].ocid]
-        return await detail.picture(deps, got, rows[0], hw, excluded, badge=badge)
+        drawn = await detail.picture(deps, got, rows[0], hw, excluded, badge=badge)
+        return {"picture": drawn, "plan": line}
     faces = await fetch.faces(deps, got, {row.ocid: emotion(row) for row in rows})
     if done:
         # 마지막 값으로는 축하하지 않는다
         motion = deps.config.card_motion and not badge
-        return await drawing.draw(
+        drawn = await drawing.draw(
             render_scheduler_done, rows, faces, day, badge=badge, motion=motion
         )
-    return await drawing.draw(render_scheduler_home, rows, faces, day, badge=badge)
+        return {"picture": drawn, "plan": line}
+    shown = [_plan(saved) for saved in plans]
+    drawn = await drawing.draw(
+        render_scheduler_home, rows, faces, day, badge=badge, plans=shown
+    )
+    return {"picture": drawn, "alt": home_alt(rows, day, shown)}
+
+
+def _plan(saved: Saved) -> HomePlan:
+    """홈 카드의 일정 줄에 넘기는 값."""
+    people, capacity = len(saved.people), saved.plan.capacity or 0
+    return HomePlan(saved.what.name, saved.plan.start_at, people, capacity, saved.alone)
 
 
 async def _outage(
@@ -193,19 +233,21 @@ async def _outage(
     got: fetch.Loaded,
     excluded: frozenset[str],
     buttons: Sequence[discord.ui.Item],
+    plans: Sequence[Saved],
 ) -> Screen:
     """새로 받은 것으로 그릴 캐릭터가 없다. 오늘 받아 둔 값이 있으면 그 값의 카드, 없으면 오류."""
     rows = _rows(got, got.last, excluded)  # 모두 got.at 과 같은 날의 값이다
     if not rows:
         embed = status.error(texts.SCHEDULER_UNAVAILABLE, mate=Mate.SLEEP)
-        return Screen(embed, buttons, outage=True)
+        line = card.coming(plans, datetime.now(KST))
+        return Screen(embed, buttons, outage=True, plan=line)
     shown = {row.ocid for row in rows}
     oldest = min(c.at for c in got.last if c.ocid in shown)
     badge = texts.SCHEDULER_STALE.format(time=f"{oldest:%H:%M}")
-    picture = await _picture(deps, got, got.last, rows, excluded, badge=badge)
+    drawn = await _card(deps, got, got.last, rows, excluded, plans, badge=badge)
     embed = status.notice(texts.SCHEDULER_MAINTENANCE)
     embed.set_footer(text=append_source(None))  # 기준 시각은 카드의 알약에 있다
-    return Screen(embed, buttons, picture, outage=True)
+    return Screen(embed, buttons, outage=True, **drawn)
 
 
 async def turn_on_alert(deps: Deps, user_id: int, bot: discord.Client) -> Screen:

@@ -1,6 +1,6 @@
 """일정을 만들고 고치는 화면 (#413). 누른 사람만 본다. 화면은 메시지를 바꾸는 인자다.
 
-고른 값은 모두 custom_id 에 담는다. 봇 DM 에서는 `올릴 곳` 메뉴와 `스케줄러로` 를 넘겨 같은 화면을 쓴다(#414).
+고른 값은 모두 custom_id 에 담는다. 봇 DM 에서도 같은 화면이고 `올릴 곳` 메뉴와 `스케줄러로` 가 있다(#414).
 """
 
 from __future__ import annotations
@@ -16,16 +16,18 @@ from ..nexon.client import KST
 from . import card, rules
 from .card import button
 from .rules import BOSSES, Boss, Draft, What
-from .service import MOVES, Saved
+from .service import Saved
 
 WHAT_ID = "mm:plan:what"
 LEVEL_ID = "mm:plan:level:"
 TITLE_ID = "mm:plan:title"  # 입력창 제출
 DAY_ID = "mm:plan:day:"
 TIME_ID = "mm:plan:time:"
+PLACE_ID = "mm:plan:place:"  # 봇 DM 에만 있다
 MAKE_ID = "mm:plan:make:"
 CLOSE_ID = "mm:plan:close"
 # 일정 관리. 뒤에 `<일정>:<날짜>:<시각>` 이나 `<일정>` 이 붙는다
+PICK_ID = "mm:plan:pick"  # 고치거나 지울 일정을 고르는 메뉴
 MOVE_DAY_ID = "mm:plan:mday:"
 MOVE_TIME_ID = "mm:plan:mtime:"
 MOVE_ID = "mm:plan:move:"
@@ -34,6 +36,8 @@ DROP_ID = "mm:plan:drop:"
 
 OTHER = "other"  # `무엇을 하나요` 메뉴의 `그 밖의 일정`
 _MODAL_TIMEOUT = 600.0
+_NEAR = 2  # 첫째 화면의 위에 적는 내 일정
+_OPTIONS = 25  # 메뉴의 한도
 
 
 def _screen(
@@ -70,12 +74,17 @@ def first(
     mine: Sequence[Saved],
     now: datetime,
     *,
+    hosted: Sequence[Saved] = (),
     boss: Boss | None = None,
     note: str | None = None,
     end: discord.ui.Button | None = None,
 ) -> dict:
-    """무엇과 난이도. mine = 위에 적을 다가오는 내 일정, boss = 난이도를 고를 보스, end = 맨 끝의 버튼."""
-    lines = [f"**{texts.PLAN_NEW}**", *(card.line(saved, now) for saved in mine)]
+    """무엇과 난이도. mine = 다가오는 내 일정이고 위에 둘까지 적는다. hosted = 그 가운데 내가 고칠 수 있는 것.
+
+    boss = 난이도를 고를 보스, end = 맨 끝의 버튼.
+    """
+    near = [card.line(saved, now) for saved in mine[:_NEAR]]
+    lines = [f"**{texts.PLAN_NEW}**", *near]
     if note:
         lines.append(note)
     other = discord.SelectOption(
@@ -99,7 +108,21 @@ def first(
                 options=levels,
             )
         )
+    if hosted:
+        items.append(_pick(hosted, now))
     return _screen("\n".join(lines), [*items, end or close_button()])
+
+
+def _pick(hosted: Sequence[Saved], now: datetime) -> discord.ui.Select:
+    options = [
+        discord.SelectOption(
+            label=card.line(saved, now, plain=True), value=str(saved.plan.id)
+        )
+        for saved in hosted[:_OPTIONS]
+    ]
+    return discord.ui.Select(
+        custom_id=PICK_ID, placeholder=texts.PLAN_PICK, options=options
+    )
 
 
 def _boss_option(boss: Boss, picked: bool) -> discord.SelectOption:
@@ -141,7 +164,7 @@ def second(
     note: str | None = None,
     places: discord.ui.Select | None = None,
 ) -> dict:
-    """날짜와 시각. places = 봇 DM 의 `올릴 곳` 메뉴(#414). 있으면 골라야 만들 수 있다."""
+    """날짜와 시각. places = 봇 DM 의 `올릴 곳` 메뉴. 있으면 골라야 만들 수 있다."""
     draft = draft.fresh(now)
     make = button(texts.PLAN_MAKE, f"{MAKE_ID}{draft.code}", primary=True)
     make.disabled = not draft.ready(now) or (places is not None and draft.place is None)
@@ -155,6 +178,31 @@ def second(
     said = _when(draft.start, draft.past(now))
     lines = [f"**{safe_name(draft.what.label)}**", said, note]
     return _screen("\n".join(filter(None, lines)), items)
+
+
+def places(
+    draft: Draft, channels: Sequence[discord.TextChannel], last: int | None
+) -> discord.ui.Select:
+    """`올릴 곳`. 메뉴는 마크다운을 풀지 않아 이름을 그대로 넣는다. last = 내가 지난번에 올린 채널."""
+    alone = discord.SelectOption(
+        label=texts.PLAN_ALONE,
+        value=str(rules.ALONE),
+        default=draft.place == rules.ALONE,
+    )
+    options = [
+        discord.SelectOption(
+            label=f"{channel.guild.name[:40]} · #{channel.name}"[:100],
+            value=str(channel.id),
+            description=texts.PLAN_LAST_PLACE if channel.id == last else None,
+            default=channel.id == draft.place,
+        )
+        for channel in channels
+    ]
+    return discord.ui.Select(
+        custom_id=f"{PLACE_ID}{draft.code}",
+        placeholder=texts.PLAN_PLACE,
+        options=[alone, *options],
+    )
 
 
 def _when(start: datetime | None, past: bool) -> str:
@@ -231,25 +279,28 @@ def panel(
     saved: Saved,
     now: datetime,
     picked: tuple[date | None, int | None] | None = None,
+    *,
+    end: discord.ui.Button | None = None,
 ) -> dict:
-    """시각 바꾸기와 취소. picked = 메뉴에서 고른 날짜와 시각. 없으면 지금의 것이다."""
+    """시각 바꾸기와 취소. picked = 메뉴에서 고른 날짜와 시각. 없으면 지금의 것이다. end = 맨 끝의 버튼."""
     plan = saved.plan
     draft = Draft(saved.what, *(picked or rules.split(plan.start_at))).fresh(now)
     state = f"{plan.id}:{rules.write_when(draft.day, draft.minute)}"
-    left = MOVES - plan.moves
+    left = saved.moves_left
     change = button(texts.PLAN_MOVE, f"{MOVE_ID}{state}", primary=True)
-    change.disabled = not draft.ready(now) or draft.start == plan.start_at or left <= 0
+    change.disabled = not draft.ready(now) or draft.start == plan.start_at
     items: list[discord.ui.Item] = [
         _days(f"{MOVE_DAY_ID}{state}", draft, now),
         _times(f"{MOVE_TIME_ID}{state}", draft, now),
         change,
     ]
-    note = texts.PLAN_MOVES_LEFT.format(count=left)
-    if left <= 0:
-        items, note = [], texts.PLAN_NO_MORE_MOVES
     lines = [f"**{safe_name(saved.what.label)}**", _when(draft.start, draft.past(now))]
+    if left is not None:
+        lines.append(f"-# {texts.PLAN_MOVES_LEFT.format(count=left)}")
+    if left == 0:
+        items, lines[-1] = [], f"-# {texts.PLAN_NO_MORE_MOVES}"
     cancel = button(texts.PLAN_CANCEL, f"{CANCEL_ID}{plan.id}")
-    return _screen("\n".join([*lines, f"-# {note}"]), [*items, cancel, close_button()])
+    return _screen("\n".join(lines), [*items, cancel, end or close_button()])
 
 
 def ask_cancel(saved: Saved) -> dict:
@@ -258,7 +309,7 @@ def ask_cancel(saved: Saved) -> dict:
     yes.style = discord.ButtonStyle.danger
     ask = texts.PLAN_CANCEL_ASK.format(what=with_object(saved.what.label))
     return notice(
-        f"{ask}\n{texts.PLAN_CANCEL_GUIDE}",
+        ask if saved.alone else f"{ask}\n{texts.PLAN_CANCEL_GUIDE}",
         yes,
         button(texts.BACK, f"{card.MANAGE_ID}{plan_id}"),
     )
