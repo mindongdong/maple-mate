@@ -47,10 +47,9 @@ class NewsMember(Base):
     luck_shown: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
-    # 친구의 공유 링크에 이름과 캐릭터로 나올지(#367). 스스로 켜기 전에는 꺼져 있다.
-    share_shown: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
+    # 친구의 공유 링크에 이름과 캐릭터로 나올지(#367). 비어 있으면 안내 전이라 가린다. 공유 링크가 적힌 동의 화면을
+    # 거쳐 참여했거나 서버에 안내가 올라가면 참이 된다(#369). 본인이 끈 것(거짓)은 안내가 올라가도 그대로다.
+    share_shown: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class GuildWelcome(Base):
@@ -73,6 +72,9 @@ GRAPH_KEY = "exp-graph:"
 NEWS_OFF_KEY = "news-off:"
 # 뒤에 서버 ID 가 붙고, 행이 있으면 업적 소식을 끈 사람의 업적도 센다는 개편 안내가 올라갔다
 COUNTED_KEY = "counted:"
+# 뒤에 서버 ID 가 붙는다. 공유 링크의 안내를 올렸거나 올리는 중인 서버이고, updated_at 은 그때다. 올린 것을
+# 확인했으면 값이 `sent` 다(#369)
+SHARE_TOLD_KEY = "share-told:"
 
 
 class NewsState(Base):

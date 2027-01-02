@@ -70,6 +70,12 @@ START_CONSENT = {
         (False, "강화가", "있어요"),
     )
 }
+# 동의 글 밑의 칸. 공유 링크를 켰을 때만 있다. 이것을 읽고 참여한 사람은 친구의 링크에 처음부터 나온다 (#369)
+START_SHARE = (
+    "공유 링크",
+    "친구가 결과를 링크로 공유하면 내 캐릭터 이름, 캐릭터, 비교 값이 나와요\n"
+    "링크를 아는 사람은 디스코드가 없어도 30일 동안 볼 수 있어요",
+)
 START_CONSENT_MORE = "공개되는 정보"
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
 START_TOP_LEVELS = "레벨이 높은 캐릭터부터 가져왔어요"
@@ -123,6 +129,15 @@ RENEWAL_COUNTED = (
     " 이 서버에서 몇 번째인지 셀 때만 쓰고 이름은 나오지 않아요"
 )
 RENEWAL_NO_NEWS = "소식을 올릴 채널을 고르면 친구들의 소식이 올라와요"
+
+# ── 기존 참여자에게 공유 링크 알리기 (#369) ──────────────────────────────────
+
+SHARE_TOLD_TITLE = "비교 결과를 링크로 공유할 수 있어요"
+SHARE_TOLD = (
+    "이제 친구가 만드는 공유 링크에 참여한 분의 캐릭터 이름, 캐릭터, 비교 값이 나와요\n"
+    "링크를 아는 사람은 디스코드가 없어도 30일 동안 볼 수 있어요\n"
+    "원하지 않으면 내 설정의 공유 링크에서 꺼 주세요. 내가 나온 링크도 함께 닫혀요"
+)
 
 # ── 서버 설정 (#110, #111) ────────────────────────────────────────────────────────
 
@@ -271,6 +286,32 @@ ME_JOIN_NOTES = {  # 메뉴를 열면 이름 밑에 나온다
     "achievement": "새로 이룬 업적의 소식. 지금까지 이룬 업적도 친구들이 볼 수 있어요",
 }
 ME_LEAVE = "참여 취소"
+
+# 공유 링크 칸 (#370)
+ME_SHARE = "공유 링크"
+ME_SHARE_SUMMARY = "열린 링크 {count}개"
+ME_SHARE_SUMMARY_NONE = "열린 링크 없음"
+ME_SHARE_COUNT = "열려 있는 링크 {count}개"
+ME_SHARE_NONE = "열려 있는 링크가 없어요"
+ME_SHARE_BRAG = "{part} 자랑"
+ME_SHARE_UNTIL = "{until}에 사라져요"
+ME_SHARE_ELSEWHERE = "다른 서버"  # 다른 서버에서 만든 내 링크. 서버 이름은 적지 않는다
+ME_SHARE_PICK = "지울 링크 고르기"
+ME_SHARE_CLEAR = "모두 지우기"
+ME_SHARE_CLEAR_TITLE = "열려 있는 링크를 모두 지울까요?"
+ME_SHARE_CLEAR_GUIDE = "링크를 받은 사람도 더는 볼 수 없어요"
+ME_SHARE_SWITCH = "친구의 공유 링크에 나오기"
+ME_SHARE_GUIDE = (
+    "켜면 친구가 만드는 공유 링크에 내 캐릭터 이름, 캐릭터, 비교 값이 나와요\n"
+    "링크를 아는 사람은 디스코드가 없어도 30일 동안 볼 수 있어요"
+)
+# 안내가 아직 올라가지 않은 서버의 참여자에게 (#369)
+ME_SHARE_UNTOLD = (
+    "소식 채널에 공유 링크 안내가 올라오면 켜져요."
+    " 원하지 않으면 계속 꺼 두기를 눌러 주세요"
+)
+ME_SHARE_KEEP_OFF = "계속 꺼 두기"
+ME_SHARE_CLOSED = "내가 나온 링크를 닫았어요"
 
 ME_KEY = "API 키"
 ME_KEY_OK = "정상"
@@ -720,3 +761,21 @@ SHARE_BRAG_ALT = "{who}의 {part}. {gear}"
 SHARE_STAR = "{star}성"
 SHARE_POTENTIAL = "잠재 {grade}"
 SHARE_ADDITIONAL = "에디셔널 {grade}"
+
+# ── 링크로 공유하기 (#371) ──────────────────────────────────────────────────
+
+SHARE_BUTTON = "링크로 공유하기"
+SHARE_MADE_TITLE = "공유 링크를 만들었어요"
+SHARE_MADE = "링크를 아는 사람은 누구나 볼 수 있어요. 30일 뒤에 사라져요"
+# 그림에 이름이 나온 친구가 있을 때와 가린 친구가 있을 때. 가린 친구는 끈 사람이거나 아직 안내를 받지 못한 사람이다
+SHARE_MADE_SHOWN = "이름이 나온 친구가 끄면 그 전에 닫혀요"
+SHARE_MADE_HIDDEN = "공유 링크에 나오기가 꺼져 있는 친구는 가렸어요"
+SHARE_MADE_WHERE = "나중에는 아무나 우클릭하고 앱의 메이트 설정에서 지울 수 있어요"
+SHARE_SEND = "보내기"
+SHARE_REMOVE = "링크 지우기"
+SHARE_REMOVED = "링크를 지웠어요"
+SHARE_GONE = "이미 닫힌 링크예요"
+SHARE_NOTHING = "공유할 내 결과가 없어요"
+SHARE_UNABLE = "지금은 링크를 만들 수 없어요"
+SHARE_ENOUGH = "공유 링크는 하루에 10개까지 만들 수 있어요"
+SHARE_FULL = "열려 있는 공유 링크가 많아요. 안 쓰는 링크를 지워 주세요"

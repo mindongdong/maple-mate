@@ -159,30 +159,67 @@ def test_the_revision_adds_a_table_and_a_column_and_takes_only_them_back(user_db
     move("upgrade", HERE)
     assert set(fetch(user_db, COLUMNS)) == after
     assert rest() == kept
-    assert fetch(user_db, "SELECT DISTINCT share_shown FROM news_member") == [(False,)]
+    assert fetch(user_db, "SELECT DISTINCT share_shown FROM news_member") == [(None,)]
     assert fetch(user_db, "SELECT count(*) FROM share_link") == [(0,)]
     move("upgrade", "head")
     move("check")
 
 
-def test_nobody_is_shown_until_they_turn_it_on(legacy_db):
-    """이관된 사람도, 새로 참여한 사람도, 켰다가 취소하고 다시 참여한 사람도 꺼져 있다."""
+def test_who_has_not_been_told_is_neither_shown_nor_off(legacy_db):
+    """이관된 사람과 공유 링크가 없는 동의 화면을 본 사람은 안내 전이다. 읽고 참여한 사람만 처음부터 나온다 (#369)."""
     seed_legacy(legacy_db)
     ok(upgrade(legacy_db))
     shown = "SELECT share_shown FROM news_member"
-    assert set(fetch(legacy_db, shown)) == {(False,)}
+    assert set(fetch(legacy_db, shown)) == {(None,)}
 
-    async def go(sf) -> list[bool]:
+    async def go(sf) -> list[bool | None]:
         got = []
-        for _ in range(2):
-            await news.join(sf, 90, ME, achievements=True)
+        for shared in (False, True):
+            await news.join(sf, 90, ME, achievements=True, shared=shared)
             got.append((await news.get_member(sf, 90, ME)).share_shown)
-            await news.set_history_news(sf, 90, ME, share_shown=True)
+            for on in (True, False):
+                await news.set_history_news(sf, 90, ME, share_shown=on)
+                got.append((await news.get_member(sf, 90, ME)).share_shown)
+            await news.join(sf, 90, ME, achievements=True, shared=True)  # 이미 참여 중
             got.append((await news.get_member(sf, 90, ME)).share_shown)
             await news.leave(sf, 90, ME)
         return got
 
-    assert bot(legacy_db, go) == [False, True, False, True]
+    assert bot(legacy_db, go) == [None, True, False, False, True, True, False, False]
+
+
+@pytest.mark.parametrize("state", ["NULL", "false"])
+def test_a_friend_who_is_not_on_never_gets_into_a_link(db, run, state):
+    """안내 전과 본인이 끔은 둘 다 가려진다. 그 사람의 이름이 든 그림은 열리지 않는다."""
+    execute(
+        db,
+        f"UPDATE news_member SET share_shown = {state} WHERE discord_user_id = {FRIEND}",
+    )
+
+    async def go(world):
+        who = await service.shown_in(world.sf, GUILD)
+        return who, await world.create(FRIEND), await world.create(THIRD)
+
+    (who, hidden, seen), world = run(db, go)
+    assert who == {ME, THIRD} and hidden is None and seen
+    assert opened(db) == {seen}
+
+
+def test_a_picture_without_the_maker_or_a_friend_is_refused(db, run):
+    """누구의 캐릭터인지 모르는 그림은 뺀 캐릭터인지 확인할 수 없다. 저장소에도 올리지 않는다."""
+
+    async def go(world):
+        got = []
+        for drawn in ((), ((FRIEND, f"a{FRIEND}"),), ((ME, f"a{ME}"),)):
+            picture = share(FRIEND, characters=drawn)
+            how = {"guild_id": GUILD, "user_id": ME, "field": "power"}
+            how |= {"realm": Realm.MAIN, "as_of": AS_OF}
+            got.append(await service.create(world.deps, picture, **how))
+        return got
+
+    got, world = run(db, go)
+    assert got == [None] * 3 and world.bucket.asked == []
+    assert fetch(db, "SELECT count(*) FROM share_link") == [(0,)]
 
 
 # ── 만들기 ──────────────────────────────────────────────────────────────────

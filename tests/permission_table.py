@@ -85,6 +85,15 @@ BUTTONS = [
         public=_GREETING,
         members=True,
     ),
+    Button(  # 공유 링크가 적힌 동의 화면의 `참여하기`. 친구의 링크에 이름이 나온다(#369)
+        "mm:start:join:share",
+        ANYONE,
+        SERVER,
+        (_JOIN, "guild_welcome"),
+        before=("mm:me:join:leave",),
+        public=_GREETING,
+        members=True,
+    ),
     Button(  # 입력창의 제출. `registration` 은 이관 전 테이블이라 옛 키를 새 키로 덮는다
         "mm:start:submit",
         ANYONE,

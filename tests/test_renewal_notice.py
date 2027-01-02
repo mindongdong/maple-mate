@@ -46,7 +46,9 @@ class World:
         self.naps: list[float] = []
         self.told: list[int] = []  # 업적의 문장이 든 안내가 올라갔다고 적은 서버
         self.fetched: list[int] = []
-        self.config = SimpleNamespace(renewal_notice=True, game_achievements=True)
+        self.config = SimpleNamespace(
+            renewal_notice=True, game_achievements=True, share_notice=False
+        )
         self.deps = SimpleNamespace(session_factory="DB", config=self.config)
 
     def add(self, guild_id: int, *channels, joined=OPENED - timedelta(days=1), **more):
