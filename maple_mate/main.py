@@ -10,7 +10,6 @@ import asyncio
 import logging
 import os
 import signal
-import sys
 
 import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
@@ -18,7 +17,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from .api.core import create_app
 from .bot.core import MapleMateBot
 from .compare import luck_fill, luck_wait
-from .config import Config, ConfigError, load_config
+from .config import Config, load_or_exit
 from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
 from .nexon.client import NexonClient
@@ -170,15 +169,7 @@ async def serve(config: Config) -> None:
 
 
 def main() -> None:
-    try:
-        config = load_config()  # fail-fast: 필수 키 누락 시 ConfigError
-    except ConfigError as exc:
-        print(f"[기동 거부] {exc}", file=sys.stderr)
-        print(
-            "→ .env 의 필수 항목을 채운 뒤 다시 실행하세요 (.env.example 참고).",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    config = load_or_exit()
     try:
         asyncio.run(serve(config))
     except KeyboardInterrupt:

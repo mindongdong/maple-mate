@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+
+from .security.crypto import KeyCipher
 
 # 비어 있으면 안 되는 문자열 키
 _REQUIRED_STR_KEYS = (
@@ -68,9 +71,7 @@ class ConfigError(RuntimeError):
         if self.missing:
             parts.append("누락된 필수 환경변수: " + ", ".join(self.missing))
         if self.invalid:
-            parts.append(
-                "형식이 잘못된 환경변수(숫자 필요): " + ", ".join(self.invalid)
-            )
+            parts.append("형식이 잘못된 환경변수: " + ", ".join(self.invalid))
         super().__init__(" / ".join(parts) or "환경설정 오류")
 
 
@@ -209,3 +210,25 @@ def load_config(dotenv_path: str | None = None) -> Config:
 
     load_dotenv(dotenv_path)  # 이미 설정된 os.environ 값은 보존(override=False 기본)
     return Config.from_env(os.environ)
+
+
+def load_or_exit() -> Config:
+    """봇이 뜰 때. 설정이 잘못됐으면 변수의 이름만 말하고 코드 1로 끝낸다."""
+    try:
+        config = load_config()
+        try:
+            KeyCipher(config.fernet_master_key)
+        except ValueError:
+            raise ConfigError([], ["FERNET_MASTER_KEY"]) from None
+    except ConfigError as exc:
+        print(f"[기동 거부] {exc}", file=sys.stderr)
+        print(
+            "→ .env 의 필수 항목을 채운 뒤 다시 실행하세요 (.env.example 참고).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return config
+
+
+if __name__ == "__main__":  # 시작 명령이 DB 에 닿기 전에 먼저 본다 (Dockerfile)
+    load_or_exit()
