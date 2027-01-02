@@ -283,6 +283,7 @@ BUTTONS = [
     Button("mm:sch:back:", ANYONE, DM, sample=f"b{ME}"),
     Button("mm:sch:alert", ANYONE, DM, (_SCHEDULER,), before=("mm:me:alert:sch:off",)),
     # 비교. 유저 ID 는 36진수다 — `2t`, `2u` 가 `FRIEND`, `ME`
+    # 강화 운을 받는 동안의 `새로고침`(#416)도 `다시 시도` 처럼 `mm:retry:` 로 이 화면을 다시 연다
     Button("mm:compare:", MEMBER, SERVER, sample="power:main", members=True),
     Button("mm:rank:", MEMBER, SERVER, sample="level:main:1", members=True),
     Button("mm:graph:", MEMBER, SERVER, sample="main:30:0", members=True),

@@ -113,7 +113,7 @@ async def test_two_people_at_a_time_are_read(server, monkeypatch):
 async def test_the_screen_does_not_wait_for_a_long_background_lookup(
     server, monkeypatch
 ):
-    """봇이 막 떠서 뒤의 계산이 오래 걸려도 화면은 8초까지만 기다린다."""
+    """봇이 막 떠서 뒤의 계산이 오래 걸려도 화면은 8초까지만 기다린다. 불러올 수 없는 것은 아니다(#416)."""
     monkeypatch.setitem(data.LIMITS, "luck", 0.05)
     server.fill(1)
     server.nexon.latency = 0.3
@@ -123,7 +123,7 @@ async def test_the_screen_does_not_wait_for_a_long_background_lookup(
     )
     await asyncio.sleep(0.01)
     started = time.monotonic()
-    assert (await _ask(server)).value is Missing.UNAVAILABLE
+    assert (await _ask(server)).value is Missing.LOADING
     assert time.monotonic() - started < 0.2
     assert (await behind).value is Missing.NO_HISTORY  # 뒤의 계산은 끝까지 간다
     assert (await _ask(server)).value is Missing.NO_HISTORY
@@ -297,7 +297,7 @@ async def test_slow_people_are_left_out(server, monkeypatch):
     server.fill(1)
     server.nexon.latency = 0.3
     started = time.monotonic()
-    assert (await _ask(server)).value is Missing.UNAVAILABLE
+    assert (await _ask(server)).value is Missing.LOADING
     assert time.monotonic() - started < 0.5
     calls = len(server.nexon.history)
     await asyncio.sleep(0.1)
@@ -320,7 +320,7 @@ async def test_a_person_has_eight_seconds(server, monkeypatch, seconds, arrives)
 
     monkeypatch.setattr(data, "summarize", summarize)
     value = (await _ask(server)).value
-    assert value == (data.Luck(92, 35, 17) if arrives else Missing.UNAVAILABLE)
+    assert value == (data.Luck(92, 35, 17) if arrives else Missing.LOADING)
 
 
 async def test_people_who_quit_are_not_read(server):

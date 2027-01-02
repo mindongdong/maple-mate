@@ -79,6 +79,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | None:
         cast=(),
         missing=loaded.missing,
         as_of=loaded.as_of,
+        percent=loaded.percent,
         outage=loaded.outage,
         buttons=_buttons(ctx, page, last=page * RANKING >= len(places)),
     )

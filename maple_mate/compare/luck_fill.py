@@ -51,6 +51,13 @@ class Progress(NamedTuple):
     total: int
     state: State
 
+    @property
+    def percent(self) -> int:
+        """버림이고 99까지다. 다 받았어도 값을 내기 전이라 `100%` 는 없다."""
+        if self.state is State.DONE:
+            return 99
+        return min(self.done * 100 // self.total, 99)
+
 
 def start(deps: Deps, user_id: int, *, again: bool = False) -> asyncio.Task | None:
     """이 유저의 지난 기록을 뒤에서 받기 시작한다. 이미 받는 중이면 그 일을 돌려준다.
@@ -60,9 +67,11 @@ def start(deps: Deps, user_id: int, *, again: bool = False) -> asyncio.Task | No
     """
     if not deps.config.luck_backfill:
         return None
+    if again:  # 앞 키가 멈춘 까닭이다
+        _paused.pop(user_id, None)
     if user_id in _tasks:
         return _tasks[user_id]
-    if not again and _why(user_id) is not None:
+    if _why(user_id) is not None:
         return None
     task = asyncio.create_task(_run(deps, user_id))
     _tasks[user_id] = task
@@ -183,7 +192,13 @@ async def _fill(deps: Deps, target: HistoryTarget) -> State | None:
     if missing:
         account = _accounts.setdefault(account_of(deps, target), asyncio.Lock())
         async with account, _turn:
-            state = await luck.fill(deps, target, datetime.now(KST), allowed)
+            state = await luck.fill(
+                deps,
+                target,
+                datetime.now(KST),
+                allowed,
+                stored=lambda: _paused.pop(user_id, None),  # 다시 받기 시작했다
+            )
         if state is None:
             return None
         missing = await luck.gaps(deps, target, now)

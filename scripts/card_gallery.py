@@ -77,6 +77,7 @@ from maple_mate.bot.scheduler_week_card import Line, render_scheduler_week
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
+from maple_mate.bot.waiting_card import render_waiting
 from maple_mate.character.item_summary import Detail, Note
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
@@ -535,6 +536,11 @@ def _luck(*stands: Stand, **kwargs) -> bytes:
 def _lucky(place: int, top: int, tries: int, **kwargs) -> Stand:
     """top = `상위 N%` 의 N."""
     return _stand(place, **_tried(top, tries), **kwargs)
+
+
+def _waiting(frames: Sequence[bytes], name="주황버섯", owner="하늘") -> bytes:
+    given = {"title": luck.LABEL, "note": texts.LUCK_NOTE, "frame_ms": FRAME_MS}
+    return render_waiting(name, owner, frames, **given)
 
 
 def _hardest_luck() -> bytes:
@@ -1327,6 +1333,11 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     ),
     "강화 운, 큰 머리 장식": _masked_luck,
     "강화 운, 긴 이름과 그림 없음": _hardest_luck,
+    "강화 운, 받는 중": lambda: _waiting(_stand(3).frames),
+    "강화 운, 받기가 멈춤": lambda: _waiting([_picture("thief")]),
+    "강화 운, 받는 중 긴 이름과 그림 없음": lambda: _waiting(
+        [], name=LONG, owner=LONG * 2
+    ),
     "강화 운, 한 명": lambda: _solo(
         **_tried(34, 42), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
     ),
