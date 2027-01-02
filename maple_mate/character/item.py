@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from . import equipment_slots
+from .combat_power import Rate
 from .item_summary import ItemSummary, summarize
 
 
@@ -40,13 +41,17 @@ def _potential(grade: str | None, options: list[str | None]) -> PotentialView | 
 
 
 def parse_item(
-    raw: dict, slot: str, job: str | None = None, sub: dict | None = None
+    raw: dict,
+    slot: str,
+    job: str | None = None,
+    sub: dict | None = None,
+    rate: Rate | None = None,
 ) -> ItemSlotView:
     """장비 1개 → 표시용 뷰(순수함수). 스타포스는 정적표 보정, 잠재는 grade null 이면 숨김.
 
-    job 과 sub(제로의 대검)는 요약에만 쓴다.
+    job 과 sub(제로의 대검), rate(교환비)는 요약에만 쓴다.
     """
-    summary = summarize(raw, slot, job, sub)
+    summary = summarize(raw, slot, job, sub, rate)
     capable = equipment_slots.starforce_capable(
         slot, special_ring_level=summary.ring_level
     )
@@ -87,8 +92,11 @@ class Worn:
     best: bool  # 전투력을 계산한 세팅인지. 거짓이면 지금 낀 것이다
 
 
-def choose_worn(equipment: dict, preset: int | None = None) -> Worn | None:
-    """장비 응답 → 보여 줄 장비(순수함수). preset 은 전투력을 계산한 프리셋. 장비가 하나도 없으면 None.
+def choose_worn(
+    equipment: dict, preset: int | None = None, rate: Rate | None = None
+) -> Worn | None:
+    """장비 응답 → 보여 줄 장비(순수함수). preset 과 rate 는 전투력을 계산한 프리셋과 그때의 교환비.
+    장비가 하나도 없으면 None.
 
     고른 프리셋에 없는 부위를 지금 낀 것으로 메우지 않는다 — 실제로 없는 세팅이 된다.
     """
@@ -117,10 +125,11 @@ def choose_worn(equipment: dict, preset: int | None = None) -> Worn | None:
         for raw in items:
             if (same := _without_slot(raw)) not in seen:
                 seen.append(same)
-                rest.append(parse_item(raw, raw["item_equipment_slot"], job, sub))
+                slot = raw["item_equipment_slot"]
+                rest.append(parse_item(raw, slot, job, sub, rate))
     sub = _sword(shown)
     return Worn(
-        {slot: parse_item(raw, slot, job, sub) for slot, raw in slots.items()},
+        {slot: parse_item(raw, slot, job, sub, rate) for slot, raw in slots.items()},
         tuple(rest),
         best,
     )

@@ -650,6 +650,34 @@ def _flat_hats() -> bytes:
     return render_items("모자", [*people, _wearer(4, widest)])
 
 
+_WORTH_HAT = replace(_FLAT_HATS[2], total=("쿨감 3초", "STR 29%급"), flat=())
+
+
+def _worth_hats() -> bytes:
+    """올스탯과 고정값까지 더한 `%급`. 셋째 줄은 바꿀 것이 없고, 넷째 줄은 바꾸지 못했다."""
+    people = [
+        _wearer(2, _WORTH_HAT),
+        _wearer(1, replace(_FLAT_HATS[1], total=("DEX 17%급",), flat=())),
+        _wearer(3, _gear("에테르넬 시프햇", "hat_thief", 17, _U, _E, ("LUK 33%",))),
+        _wearer(4, _FLAT_HATS[2]),
+    ]
+    return render_items("모자", people)
+
+
+def _worth_weapons() -> bytes:
+    """`보뎀` 과 `공 n%` 뒤에 둔다. 가장 긴 줄, 제논, 데몬어벤져."""
+    totals = {
+        2: ("보뎀100%", "공36%", "STR 24%급"),
+        3: ("보뎀40%", "공30%", "올 13%급"),
+        1: ("공36%", "HP 11%급"),
+    }
+    people = [
+        _wearer(place, replace(_WEAPONS[place], total=total))
+        for place, total in totals.items()
+    ]
+    return render_items("무기", people)
+
+
 def _hardest_items(**marks) -> bytes:
     """남이 연 카드에서 누른 다섯 줄. 넘치는 글, 그림 없음, 끼지 않은 사람이 섞인다."""
     long = "아케인셰이드에너지체인", None
@@ -1247,6 +1275,8 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템, 한벌옷": _bottoms,
     "아이템, 이름뿐인 부위": _medals,
     "아이템, 고정값": _flat_hats,
+    "아이템, 잠재 환산": _worth_hats,
+    "아이템, 잠재 환산 무기": _worth_weapons,
     "아이템, 챌린저스": lambda: _weapons(6, 1, challengers=True),
     "아이템, 마지막 값": lambda: _weapons(2, 1, 3, 6, stale=True),
     "아이템, 긴 이름과 그림 없음": _hardest_items,
@@ -1263,6 +1293,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
     "아이템 자랑": lambda: _brag(2, _WEAPONS[2]),
     "아이템 자랑, 고정값": lambda: _brag(2, _FLAT_HATS[2]),
+    "아이템 자랑, 잠재 환산": lambda: _brag(2, _WORTH_HAT),
     "아이템 자랑, 특수 반지": lambda: _brag(
         1, _gear("리스트레인트 링", "ring_seed", ring_level=4)
     ),

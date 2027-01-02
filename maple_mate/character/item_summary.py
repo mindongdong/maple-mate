@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 
+from .combat_power import Rate
 from .equipment_slots import RING_SLOTS
 
 log = logging.getLogger(__name__)
@@ -102,7 +103,7 @@ class ItemSummary:
 
     knows_job: bool
     potential: tuple[str, ...] = ()  # 중요한 순서로 나눈 묶음
-    flat: tuple[str, ...] = ()  # % 로 바꾸지 않은 잠재의 고정값과 레벨당 값 (#403)
+    flat: tuple[str, ...] = ()  # % 로 바꾸지 못한 잠재의 고정값과 레벨당 값 (#403)
     flame: str = ""
     scroll: str = ""
     ring_level: int = 0  # 특수 반지의 레벨. 0 이면 특수 반지가 아니다
@@ -117,9 +118,16 @@ def to_int(value: object) -> int:
 
 
 def summarize(
-    raw: dict, slot: str, job: str | None, sub: dict | None = None
+    raw: dict,
+    slot: str,
+    job: str | None,
+    sub: dict | None = None,
+    rate: Rate | None = None,
 ) -> ItemSummary:
-    """장비 하나의 요약. job 은 `character_class`, sub 는 같은 세팅의 대검(제로만)."""
+    """장비 하나의 요약. job 은 `character_class`, sub 는 같은 세팅의 대검(제로만).
+
+    rate = 낀 사람의 교환비. 있으면 올스탯과 고정값까지 `STR 29%급` 으로 더한다(ADR-0037).
+    """
     main = MAIN_STATS.get(job or "", ())
     ring_level = to_int(raw.get("special_ring_level")) if slot in RING_SLOTS else 0
     if ring_level > 0:
@@ -128,7 +136,8 @@ def summarize(
     additional = _lines(raw, "additional_potential_option")
     flame, flame_note = _flame(raw, slot, job, main, sub)
     scroll, scroll_note = _scroll(raw, slot, job, main)
-    groups, flat = _potential((*potential, *additional), main) if main else ((), ())
+    lines = *potential, *additional
+    groups, flat = _potential(lines, main, rate) if main else ((), ())
     return ItemSummary(
         knows_job=bool(main),
         potential=groups,
@@ -436,9 +445,9 @@ def _short(text: str) -> str:
 
 
 def _potential(
-    lines: Iterable[str], main: tuple[str, ...]
+    lines: Iterable[str], main: tuple[str, ...], rate: Rate | None
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(같은 것끼리 더한 묶음, 고정값). 고정값은 %로 바꿔 더하지 않고, 부스탯과 방무는 세지 않는다."""
+    """(같은 것끼리 더한 묶음, 고정값). 교환비로 바꿔 더했으면 고정값이 없다. 방무는 세지 않는다."""
     total: Counter = Counter()
     for text in lines:
         if "확률" not in text and (option := _read(text)) and option.known:
@@ -454,23 +463,40 @@ def _potential(
         own = total[f"{main[0]}%"]
         stat, value = f"{main[0]} " if own else "올스탯 ", own + total["올스탯%"]
     flat = _flat(total, main, {word: attack})
-    for groups in (
-        (
-            ("보뎀", total["보공%"] + total["데미지%"], "%"),
-            (attack, total[f"{word}%"], "%"),
-            ("쿨감 ", total["쿨감초"], "초"),
-            ("크뎀 ", total["크뎀%"], "%"),
-            (stat, value, "%"),
-        ),
-        (("아획 ", total["아획%"], "%"), ("메획 ", total["메획%"], "%")),
-    ):
-        if found := tuple(
-            f"{name}{_decimal(value)}{unit}" for name, value, unit in groups if value
-        ):
-            return found, flat
-    if total[word]:  # 다른 묶음이 없으면 고정 공격력이 그 자리에 온다
+    found = _words(
+        ("보뎀", total["보공%"] + total["데미지%"], "%"),
+        (attack, total[f"{word}%"], "%"),
+        ("쿨감 ", total["쿨감초"], "초"),
+        ("크뎀 ", total["크뎀%"], "%"),
+        (stat, value, "%"),
+    ) or _words(("아획 ", total["아획%"], "%"), ("메획 ", total["메획%"], "%"))
+    if worth := math.floor(_worth(total, main, rate) + 0.5):
+        name = {XENON: "올", AVENGER: "HP"}.get(main, main[0])
+        plain = found[:-1] if value else found  # 바꾼 값이 맨 뒤의 스탯 묶음을 대신한다
+        return (*plain, f"{name} {worth}%급"), ()
+    if not found and total[word]:  # 다른 묶음이 없으면 고정 공격력이 그 자리에 온다
         return (f"{attack}+{_decimal(total[word])}",), flat[1:]
-    return (), flat
+    return found, flat
+
+
+def _words(*groups: tuple[str, Fraction, str]) -> tuple[str, ...]:
+    return tuple(
+        f"{name}{_decimal(value)}{unit}" for name, value, unit in groups if value
+    )
+
+
+def _worth(total: Counter, main: tuple[str, ...], rate: Rate | None) -> float:
+    """스탯과 공격력의 줄을 모두 주스탯 %로 바꿔 더한 값. 바꿀 줄이 없거나 바꿀 수 없으면 0."""
+    if rate is None or rate.main != main:
+        return 0
+    unit = {XENON: "올스탯%", AVENGER: "최대 HP%"}.get(main, f"{main[0]}%")
+    worth = {}
+    for kind, value in total.items():
+        levels, _, name = kind.rpartition("레벨당 ")
+        table = rate.percent if name.endswith("%") else rate.flat
+        times = rate.level // int(levels) if levels else 1
+        worth[kind] = value * times * table.get(name.removesuffix("%"), 0)
+    return sum(worth.values()) if any(worth[k] for k in worth if k != unit) else 0
 
 
 def _flat(

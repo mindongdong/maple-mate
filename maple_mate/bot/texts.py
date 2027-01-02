@@ -338,6 +338,9 @@ COMPARE_ITEM_NO_JOB = "{who}의 직업을 아직 몰라서 {what} 뺐어요"
 COMPARE_ITEM_DETAIL = "자세히"
 COMPARE_FRIEND_NEXT = "다음 친구"
 COMPARE_ITEM_NOW = "{who}은 지금 낀 장비예요"
+COMPARE_ITEM_WORTH = (
+    "%급은 올스탯과 레벨당 스탯, 공격력까지 주스탯 %로 바꿔 더한 값이에요"
+)
 # 소식의 `내 것과 비교` (#292). part = 번호를 뗀 부위와 `이에요`, `예요`
 GEAR_STAR = "{who}이 {star}성에 성공한 {part}"
 GEAR_LEGEND = "{who}이 레전드리를 띄운 {part}"

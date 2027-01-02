@@ -532,6 +532,10 @@ def _union_totals(m: PowerMaterials) -> dict[int, _Total]:
 # ── 전투력 식 ───────────────────────────────────────────────────────────────
 
 
+def _sub_stats(job: str, main: str) -> tuple[str, ...]:
+    return ("DEX", "STR") if job in _DOUBLE_SUB_JOBS else _SUB_STATS[main]
+
+
 def _score(t: _Total, job: str, main: str, kind: str, level: int) -> float:
     """전투력 계산값(최종 데미지·직업 고유 배수는 제외)."""
 
@@ -547,8 +551,7 @@ def _score(t: _Total, job: str, main: str, kind: str, level: int) -> float:
         power = 4 * (pure / 14 + (full - pure) / 17.5) + stat("STR")
         power = 0.00133 * power**1.5
     else:
-        subs = ("DEX", "STR") if job in _DOUBLE_SUB_JOBS else _SUB_STATS[main]
-        power = 4 * stat(main) + sum(stat(s) for s in subs)
+        power = 4 * stat(main) + sum(stat(s) for s in _sub_stats(job, main))
     return (
         power
         / 100
@@ -559,9 +562,56 @@ def _score(t: _Total, job: str, main: str, kind: str, level: int) -> float:
 
 
 @dataclass(frozen=True)
+class Rate:
+    """교환비: 옵션 1 이 주스탯 몇 %와 같은지(ADR-0037). 키는 옵션 문장의 이름이다."""
+
+    main: tuple[str, ...]  # 1% 가 단위인 주스탯. 제논은 셋, 데몬어벤져는 HP
+    level: int
+    percent: Mapping[str, float]  # `STR +1%`, `올스탯 +1%`, `최대 HP +1%`
+    flat: Mapping[str, float]  # `STR +1`, `올스탯 +1`, `최대 HP +1`, `공격력 +1`
+
+
+def _rate(t: _Total, job: str, main: str, kind: str, level: int) -> Rate | None:
+    """`_score` 를 그 합계에서 미분해 푼 교환비. 단위로 쓸 스탯이 없으면 None."""
+    base: dict[str, float] = {name: t.flat[name] for name in (*STATS, "HP")}
+    mains, shift, exponent = (main,), 0.0, 1.0
+    weights: dict[str, float]
+    if job == "제논":
+        mains, exponent = ("STR", "DEX", "LUK"), 0.9
+        weights = dict.fromkeys(mains, 4)
+    elif job == "데몬어벤져":
+        pure = 845 + 90 * level
+        mains, exponent = ("HP",), 1.5
+        weights = {"HP": 4 / 17.5, "STR": 1}
+        base["HP"] += pure
+        shift = 4 * pure * (1 / 14 - 1 / 17.5)
+    else:
+        weights = {main: 4} | dict.fromkeys(_sub_stats(job, main), 1)
+    unit = sum(weights[name] * base[name] for name in mains)  # 주스탯 1% 의 100배
+    if unit <= 0:
+        return None
+
+    grown = {name: 1 + t.pct[name] / 100 for name in weights}
+    power = shift + sum(
+        weight * (base[name] * grown[name] + t.fixed[name])
+        for name, weight in weights.items()
+    )
+    percent = {name: weight * base[name] / unit for name, weight in weights.items()}
+    flat = {name: 100 * weight * grown[name] / unit for name, weight in weights.items()}
+    for table in (percent, flat):
+        table["올스탯"] = sum(table.get(stat, 0) for stat in STATS)
+        if "HP" in table:
+            table["최대 HP"] = table.pop("HP")
+    flat[kind] = 100 * power / (exponent * t.attack[kind] * unit)
+    return Rate(mains, level, percent, flat)
+
+
+@dataclass(frozen=True)
 class Estimate:
     power: int
     preset: int  # 그 전투력이 나온 장비 프리셋
+    # 그 전투력이 나온 조합의 교환비
+    rate: Rate | None = field(default=None, compare=False)
 
 
 def estimate_best_power(m: PowerMaterials) -> Estimate:
@@ -630,11 +680,13 @@ def _estimate(m: PowerMaterials) -> Estimate:
     union = _union_totals(m)
     common, guild = _common_total(m, main, applied), _guild_total(m)
 
-    def score(preset: tuple[int, int, int, int], extra: _Total) -> float:
+    def total(preset: tuple[int, int, int, int], extra: _Total) -> _Total:
         e, h, a, u = preset
-        total = common + extra + equipment[e] + hyper[h] + ability[a] + union[u]
-        final_damage = 1.1 if _is_liberated(_preset_items(m, e)) else 1.0
-        return final_damage * _score(total, m.job, main, kind, m.level)
+        return common + extra + equipment[e] + hyper[h] + ability[a] + union[u]
+
+    def score(preset: tuple[int, int, int, int], extra: _Total) -> float:
+        final_damage = 1.1 if _is_liberated(_preset_items(m, preset[0])) else 1.0
+        return final_damage * _score(total(preset, extra), m.job, main, kind, m.level)
 
     zero = 1.287 if m.job == "제로" else 1.0  # 제로 고유 배수(실측)
     ratio = actual / zero / score(active, guild)
@@ -645,19 +697,18 @@ def _estimate(m: PowerMaterials) -> Estimate:
     if not _RATIO_RANGE[0] <= ratio <= _RATIO_RANGE[1]:
         raise EstimateError(f"전투력 비율 이탈({m.job}): {ratio:.3f}")
 
-    powers = {
-        e: round(
-            ratio
-            * zero
-            * max(
-                score((e, *rest), guild)
-                for rest in itertools.product(hyper, ability, union)
-            )
+    tops = {
+        e: max(
+            (score((e, *rest), guild), (e, *rest))
+            for rest in itertools.product(hyper, ability, union)
         )
         for e in equipment
     }
+    powers = {e: round(ratio * zero * value) for e, (value, _) in tops.items()}
     now = active[0]
     powers[now] = max(actual, powers[now])
     best = max(powers.values())
     preset = now if powers[now] == best else min(e for e in powers if powers[e] == best)
-    return Estimate(best, preset)
+    _, combination = tops[preset]
+    rate = _rate(total(combination, guild), m.job, main, kind, m.level)
+    return Estimate(best, preset, rate)

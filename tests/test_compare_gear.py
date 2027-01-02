@@ -11,6 +11,7 @@ import pytest
 from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.status import Missing
+from maple_mate.character.combat_power import Rate
 from maple_mate.compare import data, gear, ids, item
 from maple_mate.registration.realm import Realm
 
@@ -339,6 +340,24 @@ async def test_gear_in_another_preset_is_found(town, cards):
     assert (cards[0][0], cards[0][1][0].gear.name) == ("모자", HAT)
     assert labels(click.result, 1) == ["다음", "비교하기"]
     assert _said(click) == ["별명2 님이 22성에 성공한 모자예요"]
+
+
+async def test_gear_in_another_preset_is_converted(town, cards):
+    """전투력 합계에 없는 장비도 받아 둔 교환비로 바꾼다 (#403)."""
+    got = data._values["power", "o2"]
+    rate = Rate(("STR",), 280, {"STR": 1.0, "올스탯": 1.1}, {"STR": 0.1})
+    data._values["power", "o2"] = got._replace(value=replace(got.value, rate=rate))
+    found = _worn("모자", HAT, 22, "유니크", potential_option_2="올스탯 +6%")
+    _wear(town, 2, _worn("모자", "다른 모자"), p2=[found])
+    click = await _press(town, 3, _id())
+    hero, me = cards[0][1]
+    assert (hero.gear.total, hero.gear.flat) == (("STR 19%급",), ())
+    assert me.gear.total == ("STR 12%",)
+    assert _said(click)[-1] == texts.COMPARE_ITEM_WORTH
+    # 등급을 소식의 값으로 고친 줄은 합을 모른다. 풀이도 없다
+    click = await _press(town, 3, _id(feat="p"), at=60)
+    assert cards[1][1][0].gear.total == ()
+    assert texts.COMPARE_ITEM_WORTH not in _said(click)
 
 
 async def test_gear_that_is_now_worn_is_said(town, cards):

@@ -4,7 +4,7 @@
 - **개정:** 2026-12-30 — 익셉셔널 강화는 세고 아스트라 아워글라스는 세지 않는다(#315)
 - **개정:** 2026-12-30 — 소유자 결정. `/비교`의 `아이템`은 전투력을 계산한 세팅의 장비를 보여 준다(결정 7, #289)
 - **일자:** 2026-12-28
-- **관련 문서:** [combat_power.py](../../maple_mate/character/combat_power.py)(계산식·세트 규칙), [check_combat_power.py](../../scripts/check_combat_power.py)(패치 후 점검 도구), [check_combat_ratio.py](../../scripts/check_combat_ratio.py)(익셉셔널·아워글라스 확인), [ADR-0008](0008-unspecified-comparison-fanout-cap.md)(`/스펙` K=5·호출량), [ADR-0009](0009-challengers-realm-model.md)(챌린저스 realm)
+- **관련 문서:** [combat_power.py](../../maple_mate/character/combat_power.py)(계산식·세트 규칙), [check_combat_power.py](../../scripts/check_combat_power.py)(패치 후 점검 도구), [check_combat_ratio.py](../../scripts/check_combat_ratio.py)(익셉셔널·아워글라스 확인), [ADR-0008](0008-unspecified-comparison-fanout-cap.md)(`/스펙` K=5·호출량), [ADR-0009](0009-challengers-realm-model.md)(챌린저스 realm), [ADR-0037](0037-potential-main-stat-percent.md)(같은 식에서 꺼낸 잠재의 교환비)
 
 ## 맥락 (Context)
 

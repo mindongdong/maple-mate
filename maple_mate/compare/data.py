@@ -19,8 +19,9 @@ import discord
 from ..bot import status, texts
 from ..bot.embeds import Mate
 from ..bot.status import Missing
+from ..character.combat_power import Rate
 from ..character.item import Worn, choose_worn
-from ..character.service import fetch_best_power
+from ..character.service import BestPower, fetch_best_power
 from ..dependencies import Deps
 from ..error_log import service as error_log
 from ..history.luck import StillFilling, summarize
@@ -90,6 +91,7 @@ class Power:
     estimated: bool = False
     preset: int | None = None  # 계산값이 나온 장비 프리셋. 계산하지 못했으면 None
     preset_at: datetime | None = None  # 그 프리셋을 계산한 시각
+    rate: Rate | None = None  # 그때의 교환비. 잠재를 주스탯 %로 바꾼다(ADR-0037)
     worn: Worn | None = None  # 계산에 쓴 장비. 재료를 일부만 받았거나 비었으면 None
 
 
@@ -426,7 +428,7 @@ async def _power(deps: Deps, ocid: str) -> Power | Missing:
         basic = await nexon.character_basic(ocid)  # 계산하며 받은 응답을 다시 쓴다
         # 일부만 받았으면 응답을 이미 버려서, 장비를 보려면 넥슨을 또 부른다.
         complete = best.value is not None and best.complete
-        worn = await _worn_again(nexon, ocid, best.preset) if complete else None
+        worn = await _worn_again(nexon, ocid, best) if complete else None
     finally:
         nexon.forget(ocid)  # 재료 응답이 한 명에 약 0.7MB
     if best.value is None:
@@ -438,16 +440,21 @@ async def _power(deps: Deps, ocid: str) -> Power | Missing:
     power = Power(best.value, image, entry, best.estimated)
     if complete:
         at = datetime.now(KST) if best.preset else None
-        return replace(power, preset=best.preset, preset_at=at, worn=worn)
+        return replace(
+            power, preset=best.preset, preset_at=at, rate=best.rate, worn=worn
+        )
     if last := _computed(ocid):  # 한 번 덜 받은 것으로 보여 줄 세팅이 바뀌지 않게
-        return replace(power, preset=last.preset, preset_at=last.preset_at)
+        return replace(
+            power, preset=last.preset, preset_at=last.preset_at, rate=last.rate
+        )
     return power
 
 
-async def _worn_again(nexon: NexonClient, ocid: str, preset: int | None) -> Worn | None:
+async def _worn_again(nexon: NexonClient, ocid: str, best: BestPower) -> Worn | None:
     """전투력을 계산하며 받은 장비 응답을 다시 쓴다(넥슨 호출 0번). 장비 때문에 전투력을 잃지 않는다."""
     try:
-        return choose_worn(await nexon.character_item_equipment(ocid), preset)
+        equipment = await nexon.character_item_equipment(ocid)
+        return choose_worn(equipment, best.preset, best.rate)
     except Exception:
         log.warning("장비를 읽지 못함 (%s)", ocid, exc_info=True)
         return None
@@ -510,7 +517,8 @@ async def _worn(deps: Deps, ocid: str) -> Worn | Missing:
     finally:
         nexon.forget(ocid)  # 응답이 한 명에 약 0.7MB
     last = _computed(ocid)
-    return choose_worn(equipment, last and last.preset) or Missing.NOT_UPDATED
+    preset, rate = (last.preset, last.rate) if last else (None, None)
+    return choose_worn(equipment, preset, rate) or Missing.NOT_UPDATED
 
 
 _FETCH = {"power": _power, "level": _level, "item": _worn}

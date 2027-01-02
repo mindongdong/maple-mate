@@ -12,7 +12,7 @@ from ..nexon.client import NexonClient
 from ..nexon.errors import ErrorClass, NexonAPIError
 from ..nexon.recent import Recent
 from ..registration.realm import is_challengers
-from .combat_power import EstimateError, PowerMaterials, estimate_best_power
+from .combat_power import EstimateError, PowerMaterials, Rate, estimate_best_power
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +29,7 @@ class BestPower:
     issue: str | None = None  # 대체 사유 중 운영자가 봐야 할 것(없으면 None)
     preset: int | None = None  # 계산값이 나온 장비 프리셋. 계산하지 못했으면 None
     complete: bool = False  # 재료를 모두 받았는지. 계산을 포기했어도 참이다
+    rate: Rate | None = None  # 계산값이 나온 조합의 교환비(ADR-0037)
 
 
 @dataclass(frozen=True)
@@ -244,7 +245,11 @@ async def fetch_best_power(
             complete = True
             best = await asyncio.to_thread(estimate_best_power, materials)
             return BestPower(
-                best.power, estimated=True, preset=best.preset, complete=True
+                best.power,
+                estimated=True,
+                preset=best.preset,
+                complete=True,
+                rate=best.rate,
             )
         except (EstimateError, NexonAPIError, TimeoutError) as exc:
             log.info("최고 프리셋 전투력 계산 불가(%s): %r", ocid, exc)

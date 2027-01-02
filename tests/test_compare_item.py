@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import datetime
 
 import discord
@@ -23,6 +24,7 @@ from .compare_helpers import (
     labels,
     remember_powers,
 )
+from .test_combat_power import _item
 
 CHAL = Realm.CHALLENGERS
 
@@ -396,6 +398,62 @@ async def test_the_summary_is_on_the_row(server, cards):
     gear = cards[0][1][0].gear
     assert (gear.total, gear.flat) == (("보뎀40%", "공12%"), ("공 12",))
     assert gear.notes == ("보뎀14%", "7/9작")
+
+
+def _convertible(server, user_id: int, *options: str) -> None:
+    """전투력을 계산할 수 있는 모자. 잠재의 줄은 options 다."""
+    ocid = f"o{user_id}"
+    hat = _item("모자", attack_power=round(server.nexon.power[ocid] / 61.56))
+    hat["potential_option_grade"] = "유니크"
+    hat |= {f"potential_option_{n}": text for n, text in enumerate(options, 1)}
+    server.nexon.gear[ocid] = {
+        "character_class": "히어로",
+        "preset_no": 1,
+        "item_equipment": [hat],
+        "item_equipment_preset_1": [hat],
+    }
+
+
+async def test_a_converted_sum_is_explained_under_the_card(server, cards):
+    server.fill(2)
+    _convertible(server, 1, "올스탯 +6%", "STR +18")
+    _convertible(server, 2, "STR +9%")
+    click = await _press(server, 1, None)
+    click = await _press(server, 1, custom_ids(click.result)["아이템"], at=1)
+    assert texts.COMPARE_ITEM_WORTH not in click.result["embed"].description
+    click = await _press(server, 1, _id(2, 1, screen="top", slot="hat"), at=2)
+    assert [person.gear.total for person in cards[-1][1]] == [
+        ("STR 9%",),
+        ("STR 8%급",),
+    ]
+    assert click.result["embed"].description == texts.COMPARE_ITEM_WORTH
+
+
+async def test_no_converted_sum_has_no_explanation(server, cards):
+    server.fill(2)
+    _convertible(server, 1, "STR +9%")
+    _convertible(server, 2, "STR +12%")
+    await _press(server, 1, None)
+    click = await _press(server, 1, _id(2, 1, screen="top", slot="hat"), at=1)
+    assert texts.COMPARE_ITEM_WORTH not in (click.result["embed"].description or "")
+
+
+async def test_the_explanation_gives_way_to_reasons(server, cards):
+    """석 줄을 넘으면 이 줄부터 뺀다."""
+    server.fill(4)
+    _convertible(server, 1, "올스탯 +6%", "STR +18")
+    _convertible(server, 3, "STR +9%")
+    server.nexon.gear["o3"]["character_class"] = None
+    await _press(server, 1, None)
+    server.nexon.fail["o2"] = "OPENAPI00009"
+    del data._values["item", "o2"]
+    data._values["item", "o4"] = data._values["item", "o4"]._replace(
+        value=replace(data._values["item", "o4"].value, best=False)
+    )
+    click = await _press(server, 1, _id(1, 2, 3, 4, screen="top", slot="hat"), at=1)
+    said = click.result["embed"].description.split("\n")
+    assert cards[0][1][0].gear.total == ("STR 8%급",)
+    assert len(said) == 3 and texts.COMPARE_ITEM_WORTH not in said
 
 
 async def test_a_special_ring_and_an_overall(server, cards):

@@ -175,7 +175,11 @@ async def build(ctx: Context, asked: Asked, loaded: data.Loaded) -> Screen:
         missing=loaded.missing,
         as_of=loaded.as_of,
         outage=loaded.outage,
-        notes=[*_notes(slot, shown, worn), *not_best(shown, worn)],
+        notes=[
+            *_notes(slot, shown, worn),
+            *not_best(shown, worn),
+            *_converted(slot, worn),
+        ],
         buttons=[_menu(at(_PICK), slot), *_turns(at, slot, worn), detail, _back(asked)],
         counted=metrics.Item.ITEM_VIEW,
     )
@@ -290,6 +294,13 @@ def not_best(players: Sequence[Player], worn: Sequence[data.Worn]) -> list[str]:
         if not one.best and realm_of(player.world) is Realm.MAIN
     ]
     return [texts.COMPARE_ITEM_NOW.format(who=who(names))] if names else []
+
+
+def _converted(slot: str, worn: Sequence[data.Worn]) -> list[str]:
+    """`STR 29%급` 의 풀이. 석 줄을 넘으면 먼저 빠지게 맨 뒤에 둔다."""
+    items = [item for one in worn if (item := one.slots.get(SLOTS[slot]))]
+    words = (word for item in items for word in item.summary.potential)
+    return [texts.COMPARE_ITEM_WORTH] if any(w.endswith("급") for w in words) else []
 
 
 def who(names: Sequence[str]) -> str:

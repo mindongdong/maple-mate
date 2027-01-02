@@ -260,7 +260,7 @@ async def test_empty_equipment_does_not_hide_the_last_good_one(server):
 
 
 async def test_strange_equipment_does_not_cost_the_power(server, monkeypatch):
-    def broken(equipment, preset):
+    def broken(*_):
         raise KeyError("모르는 모양")
 
     server.fill(1)
@@ -268,6 +268,87 @@ async def test_strange_equipment_does_not_cost_the_power(server, monkeypatch):
     loaded = await _load(server, "power")
     [power] = loaded.values.values()
     assert power.value and power.worn is None
+
+
+# ── 잠재의 교환비 (#403) ────────────────────────────────────────────────────
+
+
+def _dress_hat(server, ocid: str, **stats) -> None:
+    """올스탯 6%와 고정 STR 18 이 붙은 모자 하나. stats = 그 모자의 수치."""
+    attack = round(server.nexon.power[ocid] / 61.56)
+    hat = _item("모자", attack_power=attack, **stats) | {
+        "potential_option_grade": "유니크",
+        "potential_option_1": "올스탯 +6%",
+        "potential_option_2": "STR +18",
+    }
+    server.nexon.gear[ocid] = {
+        "character_class": "히어로",
+        "preset_no": 1,
+        "item_equipment": [hat],
+        "item_equipment_preset_1": [hat],
+    }
+
+
+def _sum(loaded, user_id=1) -> tuple:
+    [worn] = [w for p, w in loaded.values.items() if p.discord_user_id == user_id]
+    summary = worn.slots["모자"].summary
+    return summary.potential, summary.flat
+
+
+# AP 1000 에 고정 18. 6 + 18 × 106 ÷ 1018 = 7.9
+WORTH, PLAIN = (("STR 8%급",), ()), (("올스탯 6%",), ("STR 18",))
+
+
+async def test_warm_equipment_is_converted_without_a_call(server):
+    server.fill(2)
+    _dress_hat(server, "o1")
+    # 같은 잠재라도 각자의 스탯으로 바꾼다. 부스탯이 많으면 올스탯이 더 크다
+    _dress_hat(server, "o2", dex=3000)
+    server.nexon.power["o2"] = round(server.nexon.power["o2"] * 1.8)
+    await _warm(server)
+    called = server.nexon.total
+    assert called == 2 * PER_POWER
+    loaded = await _load(server)
+    assert (_sum(loaded), _sum(loaded, 2)) == (WORTH, (("STR 12%급",), ()))
+    assert server.nexon.total == called
+
+
+async def test_equipment_alone_uses_the_last_rate(server, monkeypatch):
+    """장비만 다시 받거나 재료를 일부만 받은 때. 스탯을 따로 받지 않는다."""
+    server.fill(1)
+    _dress_hat(server, "o1")
+    await _warm(server)
+    await _half(server, monkeypatch, 41)
+    called = server.nexon.total
+    assert _sum(await _load(server)) == WORTH
+    assert server.nexon.total == called + 1
+
+
+async def test_a_rate_is_carried_for_a_day_at_most(server, monkeypatch):
+    server.fill(1)
+    _dress_hat(server, "o1")
+    await _warm(server)
+    kept = data._values["power", "o1"].value
+    old = replace(kept, preset_at=kept.preset_at - timedelta(hours=24))
+    data._values["power", "o1"] = data.Got(old, data._values["power", "o1"].at)
+    await _half(server, monkeypatch, 41)
+    assert _sum(await _load(server)) == PLAIN
+
+
+async def test_giving_up_the_calculation_does_not_convert(server):
+    server.fill(1)
+    _dress_hat(server, "o1")
+    server.nexon.power["o1"] *= 3  # 점검에 걸린다
+    await _warm(server)
+    assert _sum(await _load(server)) == PLAIN
+
+
+async def test_challengers_are_not_converted(server):
+    server.join(1, 50_000, world=Realm.CHALLENGERS)
+    server.nexon.world["o1c"] = "챌린저스"
+    _dress_hat(server, "o1c")
+    await _warm(server)
+    assert _sum(await _load(server, world=Realm.CHALLENGERS)) == PLAIN
 
 
 # ── 줄에 더한 나, 소식보다 새 값 ────────────────────────────────────────────

@@ -178,6 +178,26 @@ def test_flat_values_always_leave_a_mark(monkeypatch, total, flat, groups, small
     assert all(box[2] <= (WIDTH - PAD) * 2 for _, box, _ in boxes)
 
 
+@pytest.mark.parametrize("card", ["row", "brag"])
+def test_a_converted_sum_is_one_group(monkeypatch, card):
+    """`급` 까지 한 묶음이고 뒤에 고정값이 없다 (#403)."""
+    gear = replace(HAT, total=("쿨감 3초", "STR 29%급"), flat=())
+    drawn = texts(monkeypatch)
+    person = _wearer(gear)
+    _ = render_brag(person) if card == "brag" else render_items("모자", [person])
+    assert "STR 29%급" in _values(drawn) and _small(drawn) == []
+
+
+@pytest.mark.parametrize("card", ["row", "brag"])
+def test_the_widest_weapon_keeps_the_converted_sum(monkeypatch, card):
+    total = ("보뎀100%", "공36%", "STR 24%급")
+    gear = replace(HAT, total=total, flat=())
+    drawn = texts(monkeypatch)
+    person = _wearer(gear)
+    _ = render_brag(person) if card == "brag" else render_items("무기", [person])
+    assert set(total) <= set(_values(drawn))
+
+
 def test_flat_values_alone_have_their_line(monkeypatch):
     alone = replace(BEST, total=(), flat=("STR 12",))
     at = {value: (x, y) for value, x, y, *_ in _words(monkeypatch, _wearer(alone))}
