@@ -1,0 +1,114 @@
+# 약속을 잡을 수 있는 보스 (#413). 메뉴에는 이 순서로 나온다. 21개와 `그 밖의 일정` 이 한 메뉴(25개)에 들어간다.
+# key 는 DB 와 버튼에 남는다. 이미 잡힌 약속(14일 안)이 있을 수 있으니 바꾸거나 지우지 않는다.
+# party = 함께 들어가는 최대 인원(없으면 6), monthly = 한 달에 한 번 잡는 보스. 나머지는 목요일 0시에 초기화된다.
+# 근거(2027-01-02 확인): 보스와 난이도는 공식 가이드의 보스 표
+# https://maplestory.nexon.com/guide/n23gameinformation/articles/459
+# 림보 3명은 공식 소개 페이지, 발드릭스 3명은 기사이고, 6명은 공식에서 확인하지 못했다.
+
+[[boss]]
+key = "jupiter"
+name = "유피테르"
+levels = ["normal", "hard"]
+
+[[boss]]
+key = "bellona"
+name = "벨로나"
+levels = ["easy", "normal", "hard"]
+
+[[boss]]
+key = "radiant-malefic-star"
+name = "찬란한 흉성"
+levels = ["normal", "hard"]
+
+[[boss]]
+key = "baldrix"
+name = "발드릭스"
+levels = ["normal", "hard", "extreme"]
+party = 3
+
+[[boss]]
+key = "limbo"
+name = "림보"
+levels = ["normal", "hard", "extreme"]
+party = 3
+
+[[boss]]
+key = "kaling"
+name = "카링"
+levels = ["easy", "normal", "hard", "extreme"]
+
+[[boss]]
+key = "first-adversary"
+name = "최초의 대적자"
+levels = ["easy", "normal", "hard", "extreme"]
+
+[[boss]]
+key = "kalos"
+name = "칼로스"
+levels = ["easy", "normal", "chaos", "extreme"]
+
+[[boss]]
+key = "seren"
+name = "세렌"
+levels = ["normal", "hard", "extreme"]
+
+[[boss]]
+key = "black-mage"
+name = "검은 마법사"
+levels = ["hard", "extreme"]
+monthly = true
+
+[[boss]]
+key = "dunkel"
+name = "듄켈"
+levels = ["normal", "hard"]
+
+[[boss]]
+key = "verus-hilla"
+name = "진 힐라"
+levels = ["normal", "hard"]
+
+[[boss]]
+key = "gloom"
+name = "더스크"
+levels = ["normal", "chaos"]
+
+[[boss]]
+key = "will"
+name = "윌"
+levels = ["easy", "normal", "hard"]
+
+[[boss]]
+key = "lucid"
+name = "루시드"
+levels = ["easy", "normal", "hard"]
+
+[[boss]]
+key = "guardian-angel-slime"
+name = "가디언 엔젤 슬라임"
+levels = ["normal", "chaos"]
+
+[[boss]]
+key = "damien"
+name = "데미안"
+levels = ["normal", "hard"]
+
+[[boss]]
+key = "lotus"
+name = "스우"
+levels = ["normal", "hard", "extreme"]
+
+[[boss]]
+key = "magnus"
+name = "매그너스"
+levels = ["hard"]
+
+[[boss]]
+key = "vellum"
+name = "벨룸"
+levels = ["chaos"]
+
+[[boss]]
+key = "papulatus"
+name = "파풀라투스"
+levels = ["chaos"]

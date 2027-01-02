@@ -24,6 +24,7 @@ from maple_mate.leaderboard.service import RETENTION_DAYS as EXP_DAYS
 from maple_mate.metrics.service import Item
 from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.notification.scheduler import OPS_SUMMARY_HOUR, OPS_SUMMARY_MINUTE
+from maple_mate.plan import service as plans
 from maple_mate.registration.auto_sync import MAX_SAVED_CHARACTERS
 from maple_mate.registration.service import _OWNED, MAX_CHARACTERS_PER_USER
 
@@ -121,6 +122,13 @@ TABLES = {
         "code field realm slot friend_ids created_at expires_at closed_at",
     ),
     "guild_welcome": Stored(SERVER, ("환영한 기록",), "welcomed_at"),
+    "plan": Stored(
+        SERVER,
+        ("일정",),
+        "id kind boss difficulty title start_at channel_id message_id creator_id"
+        " capacity weekly moves reminded_at created_at",
+    ),
+    "plan_member": Stored(ME, ("들어간 일정",), "plan_id joined_at"),
     "news_state": Stored(SERVER, (_RIVALS,), "realm ocid level progress"),
     "news_pair_state": Stored(
         SERVER, (_RIVALS,), "realm ocid_a ocid_b leader anchor last_sent flipped_on"
@@ -261,6 +269,29 @@ def test_the_page_tells_how_to_leave_luck():
     """참여는 두고 강화 운에서만 빠질 수 있다(#287)."""
     assert "강화 운과 강화·파괴·업적 소식을 켰는지" in _rows(SERVER)["참여 여부"]
     assert "강화 운은 내 설정의 참여에서 따로 끌 수 있어요" in _section("out")
+
+
+def test_the_page_tells_about_plans():
+    """제목은 유저가 적은 글이 처음으로 저장되고 공개되는 곳이고, 키가 없는 사람도 저장한다(#413)."""
+    row = _rows(SERVER)["일정"]
+    for told in ("제목", "시작하는 시각", "만든 사람", "채널", "메시지 ID", "보스"):
+        assert told in row, told
+    assert "키를 등록하지 않아도" in _rows(ME)["들어간 일정"]
+    period = _rows("period")["일정과 들어간 사람"]
+    hours = plans.KEEP // timedelta(hours=1)
+    assert f"시작하고 {hours}시간 뒤" in period
+    for when in (
+        "취소하거나",
+        "마지막 사람이 빠지면",
+        "서버를 나가면",
+        "키를 삭제하면",
+    ):
+        assert when in period, when
+    out = _section("out")
+    (title,) = re.findall(r"^- .*적은 제목.*$", out, re.M)
+    assert "채널" in title and "누구나" in title
+    (name,) = re.findall(r"^- .*`같이 가기`.*$", out, re.M)
+    assert "참여하지 않아도" in name and "서버 별명" in name
 
 
 def test_the_page_tells_what_a_share_link_keeps():
