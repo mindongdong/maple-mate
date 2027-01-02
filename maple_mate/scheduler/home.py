@@ -131,6 +131,7 @@ async def home(
     if not stopped and bot and await is_apart(bot, deps.session_factory, user_id):
         apart = texts.ALERT_APART
         items.append(invite_button(bot))
+        refresh.row = to_settings.row = 2  # 메뉴와 앞의 버튼 다음 줄
     notes.append(hidden(excluded))
     lines = [
         status.missing_characters(got.failed),

@@ -126,10 +126,10 @@ def test_luck_is_written_one_way_on_a_card(monkeypatch, people, values):
 def _listed(top: int, tries: int, owner: str = "별명", **kwargs) -> RankCell:
     """목록의 강화 운 한 칸."""
     got = Luck(100 - top, tries, tries // 2)
-    return RankCell(48, "캐릭", owner, luck.label(got), sub=luck.sub(got), **kwargs)
+    return RankCell(48, "캐릭", owner, luck.label(got), sub=luck.listed(got), **kwargs)
 
 
-_EVERY = [(0, 1000), (8, 5), (48, 23), (99, 128), (100, 1000)]
+_EVERY = [(0, 20000), (8, 30), (48, 53), (99, 1128), (100, 20000)]
 
 
 def test_the_list_writes_luck_in_two_lines(monkeypatch):
@@ -139,11 +139,11 @@ def test_the_list_writes_luck_in_two_lines(monkeypatch):
     render_rank_page("순위", 20, [_listed(top, tries) for top, tries in _EVERY])
     values = ["상위 1% 미만", "상위 8%", "상위 48%", "상위 99%", "상위 99% 초과"]
     counts = [
-        "999+번 중 500번 성공",
-        "5번 중 2번 성공",
-        "23번 중 11번 성공",
-        "128번 중 64번 성공",
-        "999+번 중 500번 성공",
+        "999+번 중 999+번 성공",
+        "30번 중 15번 성공",
+        "53번 중 26번 성공",
+        "999+번 중 564번 성공",
+        "999+번 중 999+번 성공",
     ]
     assert [value for value, *_ in drawn if "%" in value] == values
     assert [value for value, *_ in drawn if "성공" in value] == counts
@@ -151,7 +151,7 @@ def test_the_list_writes_luck_in_two_lines(monkeypatch):
     assert len({size[value] for value in values}) == 1
     assert {size[count] for count in counts} == {size["캐릭"]}
     at = {value: y for value, _, y, *_ in drawn}
-    assert at["상위 48%"] < at["23번 중 11번 성공"]
+    assert at["상위 48%"] < at["53번 중 26번 성공"]
     # 횟수가 길어도 별명이 두 글자는 넘게 남는다
     names = [value for value, *_ in boxes if value.startswith("별명")]
     assert names == ["별명"] * 5
