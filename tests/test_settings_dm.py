@@ -108,6 +108,7 @@ async def test_the_pressed_message_is_changed(mine, custom_id):
         "mm:me:join",
         "mm:me:join:leave",
         "mm:me:join:enhance:off",
+        "mm:me:join:pick",
         "mm:me:char:rep",
         "mm:me:char:level",
         "mm:me:char:power",

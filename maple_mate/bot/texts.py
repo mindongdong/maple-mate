@@ -228,10 +228,7 @@ ME_JOIN = "참여"
 ME_JOIN_SUMMARY = "참여 중"
 ME_JOIN_SUMMARY_PAUSED = "쉬는 중"
 ME_JOIN_SUMMARY_NONE = "참여 전"
-ME_JOINED = (
-    "이 서버의 비교와 소식에 참여하고 있어요\n"
-    "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요"
-)
+ME_JOINED = "이 서버의 비교와 소식에 참여하고 있어요"
 ME_JOIN_PAUSED = (
     "쓸 수 있는 API 키가 없어 지금은 비교와 소식에 나오지 않아요."
     " 키를 등록하면 참여가 그대로 돌아와요"
@@ -242,11 +239,18 @@ ME_JOIN_ACHIEVEMENT = (
     "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
+ME_JOIN_PICK = "이 서버에서 켤 것"
 ME_JOIN_SWITCHES = {
     "luck": "강화 운",
     "enhance": "강화 소식",
     "destroy": "파괴 소식",
     "achievement": "업적 소식",
+}
+ME_JOIN_NOTES = {  # 메뉴를 열면 이름 밑에 나온다
+    "luck": "끄면 이 서버의 강화 운 순위에서 빠져요",
+    "enhance": "20성 이상 성공과 레전드리",
+    "destroy": "20성 이상에서 파괴",
+    "achievement": "새로 이룬 메이플 업적과 이 서버에서 몇 번째인지",
 }
 ME_LEAVE = "참여 취소"
 
