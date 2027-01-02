@@ -1,4 +1,4 @@
-"""공유 링크 ORM (#367, ADR-0037)."""
+"""공유 링크 ORM (#367, ADR-0038)."""
 
 from __future__ import annotations
 

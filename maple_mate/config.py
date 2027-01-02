@@ -40,7 +40,8 @@ _RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
 # 결과 공유 링크(#367). 0 이면 새로 만들지 않고, close 면 열린 링크도 모두 닫는다. 지우는 일은 늘 돈다.
 _SHARE_LINKS_KEY = "SHARE_LINKS"
 SHARE_OFF, SHARE_ON, SHARE_CLOSE = "0", "1", "close"
-# 공유 링크의 그림을 두는 저장소(S3 호환). `ShareBucket` 의 순서다. 켤 때만 있어야 한다.
+# 공유 링크의 그림을 두는 저장소(S3 호환). `ShareBucket` 의 순서다. 켜거나 모두 닫을 때는 다 있어야 하고,
+# 일부만 적은 것은 언제나 잘못이다.
 _SHARE_BUCKET_KEYS = (
     "SHARE_BUCKET_ENDPOINT",
     "SHARE_BUCKET_NAME",
@@ -99,7 +100,7 @@ class Config:
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
     renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
     share_links: str  # SHARE_OFF, SHARE_ON, SHARE_CLOSE. 기본은 SHARE_OFF
-    share_bucket: ShareBucket | None  # 저장소의 변수가 하나라도 비면 None
+    share_bucket: ShareBucket | None  # 저장소의 변수가 없으면 None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -165,7 +166,7 @@ class Config:
         if share_links not in (SHARE_OFF, SHARE_ON, SHARE_CLOSE):
             invalid.append(_SHARE_LINKS_KEY)
         bucket = {key: (env.get(key) or "").strip() for key in _SHARE_BUCKET_KEYS}
-        if share_links == SHARE_ON:
+        if share_links in (SHARE_ON, SHARE_CLOSE) or any(bucket.values()):
             missing += [key for key, value in bucket.items() if not value]
         invalid += [
             key

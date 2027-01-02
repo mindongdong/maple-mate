@@ -22,6 +22,10 @@ class StorageError(Exception):
     """저장소가 받지 않았거나 답하지 않았다. 글은 응답 코드나 오류의 이름뿐이다."""
 
 
+class NoAnswer(StorageError):
+    """저장소에 닿지 못했거나 제때 답이 없다."""
+
+
 def sign(
     bucket: ShareBucket, method: str, path: str, headers: Mapping[str, str], digest: str
 ) -> str:
@@ -84,7 +88,7 @@ class Storage:
                 headers=headers | {"authorization": signature},
             )
         except httpx.HTTPError as exc:
-            raise StorageError(type(exc).__name__) from None
+            raise NoAnswer(type(exc).__name__) from None
         # 404 도 실패다. 없는 파일이 아니라 없는 저장소라는 답이다
         if response.status_code not in (200, 204):
             raise StorageError(str(response.status_code))

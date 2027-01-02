@@ -16,10 +16,12 @@ from maple_mate.guilds import service as guilds
 from maple_mate.news import service as news
 from maple_mate.news.models import NewsMember
 from maple_mate.nexon.client import KST
+from maple_mate.notification import scheduler
 from maple_mate.registration import service as registration
 from maple_mate.registration.realm import Realm
 from maple_mate.share import service
 from maple_mate.share.models import ShareLink
+from maple_mate.share.storage import StorageError
 
 from ..share_helpers import FILES, FakeBucket, nothing_secret, share
 from .helpers import alembic, bot, fetch, insert, on_db
@@ -51,10 +53,11 @@ class World:
         )
 
     async def create(self, *friends: int, field: str = "power", **how) -> str | None:
+        """그림에는 사람마다 `a<유저>` 캐릭터가 나온다."""
         how = {"guild_id": GUILD, "user_id": ME, "realm": Realm.MAIN} | how
-        return await service.create(
-            self.deps, share(*friends), field=field, as_of=AS_OF, **how
-        )
+        drawn = tuple((user, f"a{user}") for user in (how["user_id"], *friends))
+        picture = share(*friends, characters=drawn)
+        return await service.create(self.deps, picture, field=field, as_of=AS_OF, **how)
 
     async def execute(self, statement, *values) -> None:
         if isinstance(statement, str):
@@ -63,10 +66,16 @@ class World:
             await session.execute(statement, *values)
             await session.commit()
 
+    async def waiting(self) -> list[str]:
+        """아직 지우지 못한 행의 코드."""
+        async with self.sf() as session:
+            return list(await session.scalars(sa.select(ShareLink.code)))
+
     async def settle(self) -> None:
         """뒤에서 지우는 일이 끝나기를 기다린다."""
         while service._clearing:
             await asyncio.gather(*service._clearing)
+            await asyncio.sleep(0)  # 끝난 일은 양보해야 `_clearing` 에서 빠진다
 
 
 @pytest.fixture
@@ -77,6 +86,7 @@ def run(monkeypatch):
         async def inside(sf):
             world = World(sf, switch)
             monkeypatch.setattr(service, "on_closed", lambda: service.clear(world.deps))
+            monkeypatch.setattr(service, "_after", None)
             got = await work(world)
             await world.settle()
             return got, world
@@ -408,7 +418,8 @@ def test_a_silent_bucket_does_not_stop_leaving(db, run, act, failure, caplog):
         await world.execute(
             "UPDATE share_link SET closed_at = now() - interval '1 day'"
         )
-        await service.sweep(world.deps)
+        with pytest.raises(StorageError, match="1개의 파일을 지우지 못해"):
+            await service.sweep(world.deps)
         still = world.bucket.of(code)
         async with world.sf() as session:
             waiting = list(await session.scalars(sa.select(ShareLink.code)))
@@ -448,13 +459,151 @@ def test_without_a_bucket_the_rows_wait(db, run, caplog):
     async def go(world):
         code = await world.create(FRIEND)
         world.deps.share_storage = None
-        world.deps.config.share_links = "close"
-        await service.sweep(world.deps)
+        world.deps.config.share_links = "0"
+        await service.remove(world.sf, ME, [code])
+        await world.settle()
+        with pytest.raises(StorageError, match="저장소의 변수가 없어"):
+            await service.sweep(world.deps)
         return code
 
     code, _ = run(db, go)
     assert closed(db) == {code: (None,) * 6}
     assert "저장소의 변수가 없어" in caplog.text and nothing_secret(caplog, code)
+
+
+async def seed_closed(world: World, count: int, *, minutes: int) -> list[str]:
+    """닫은 지 minutes 분이 지났고 파일이 남은 링크들. 먼저 닫은 것부터."""
+    codes = [f"old{n}" for n in range(count)]
+    at = datetime.now(UTC) - timedelta(minutes=minutes)
+    rows = [
+        {"code": c, "expires_at": at, "closed_at": at + timedelta(milliseconds=n)}
+        for n, c in enumerate(codes)
+    ]
+    await world.execute(sa.insert(ShareLink), rows)
+    for code in codes:
+        world.bucket.files |= {f"s/{code}/{file}": ("", b"") for file in FILES}
+    return codes
+
+
+def sweep_as_a_job(world: World) -> Awaitable[None]:
+    """봇의 스케줄러가 부르는 그대로."""
+    job = ("share_links", scheduler.run_share_job, None, world.deps)
+    return scheduler._run_once(*job)
+
+
+@pytest.mark.parametrize("file", FILES)
+@pytest.mark.parametrize("failure", [403, httpx.ReadTimeout("fake-sign")])
+def test_a_refused_file_fails_the_job_but_not_the_others(
+    db, run, file, failure, caplog
+):
+    """지우지 못한 것이 있으면 성공으로 적지 않아 `/health` 에서 늦은 잡이 된다."""
+
+    async def go(world):
+        codes = await seed_closed(world, 5, minutes=11)
+
+        async def refuse(method, name):
+            world.bucket.failure = failure if name == f"s/old1/{file}" else None
+
+        world.bucket.before = refuse
+        with pytest.raises(StorageError) as caught:
+            await sweep_as_a_job(world)
+        assert not any(code in str(caught.value) for code in codes)
+        left = await world.waiting(), {*world.bucket.files}
+        failed = await scheduler.last_runs(world.sf)
+        world.bucket.before = world.bucket.failure = None
+        await sweep_as_a_job(world)
+        return left, failed, await scheduler.last_runs(world.sf)
+
+    ((waiting, files), failed, after), world = run(db, go)
+    assert waiting == ["old1"] and f"s/old1/{file}" in files
+    assert all(name.startswith("s/old1/") for name in files)
+    assert "share_links" not in failed and "share_links" in after
+    assert fetch(db, "SELECT count(*) FROM share_link") == [(0,)]
+    assert world.bucket.files == {} and nothing_secret(caplog, "old1")
+
+
+def test_a_bucket_that_is_down_is_not_asked_for_every_link(db, run):
+    """한 번에 10초를 기다린다. 이어서 답이 없으면 저장소가 멈춘 것이다."""
+
+    async def go(world):
+        await seed_closed(world, 9, minutes=11)
+        world.bucket.failure = httpx.ConnectTimeout("mate-share")
+        with pytest.raises(StorageError, match="ConnectTimeout"):
+            await service.sweep(world.deps)
+        return len(world.bucket.asked), len(await world.waiting())
+
+    (asked, waiting), _ = run(db, go)
+    assert (asked, waiting) == (service.GIVE_UP, 9)
+
+
+def test_one_pass_clears_only_so_many_and_the_next_goes_on(db, run, monkeypatch):
+    """맨 앞의 것을 지우지 못해도, 행이 아직 남아 있어도 뒤의 것까지 차례가 온다."""
+    assert service.BATCH == 200
+    monkeypatch.setattr(service, "BATCH", 2)
+
+    async def go(world):
+        await seed_closed(world, 5, minutes=1)
+
+        async def refuse(method, name):
+            world.bucket.failure = 403 if "/old0/" in name else None
+
+        world.bucket.before = refuse
+        passes = []
+        for _ in range(4):
+            world.bucket.asked.clear()
+            try:
+                await service.sweep(world.deps)
+            except StorageError:
+                pass
+            left = {name.split("/")[1] for name in world.bucket.files}
+            passes.append((len(world.bucket.asked), left))
+        return passes
+
+    passes, _ = run(db, go)
+    assert passes == [
+        (4, {"old0", "old2", "old3", "old4"}),
+        (6, {"old0", "old4"}),
+        (3, {"old0"}),
+        (4, {"old0"}),  # 처음으로 돌아왔다
+    ]
+
+
+def test_the_job_runs_alone_without_holding_a_transaction(db, run):
+    """저장소가 느린 동안 트랜잭션을 열어 두면 DB 가 지난 행을 치우지 못한다."""
+
+    async def go(world):
+        await seed_closed(world, 2, minutes=11)
+        seen = []
+
+        async def look(method, name):
+            if not seen:
+                seen.append(None)
+                asked = len(world.bucket.asked)
+                await sweep_as_a_job(world)  # 다른 봇. 잠금이 없어 지나친다
+                assert len(world.bucket.asked) == asked
+            async with world.sf() as session:
+                seen.append(
+                    await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity"
+                            " WHERE datname = current_database()"
+                            " AND pid <> pg_backend_pid() AND xact_start IS NOT NULL"
+                        )
+                    )
+                )
+
+        world.bucket.before = look
+        assert await scheduler.last_runs(world.sf) == {}
+        await sweep_as_a_job(world)
+        locks = sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+        async with world.sf() as session, asyncio.timeout(5):
+            while await session.scalar(locks):  # 연결을 닫으며 놓는다
+                await asyncio.sleep(0.05)
+        return seen[1:], await scheduler.last_runs(world.sf)
+
+    (held, runs), world = run(db, go)
+    assert held == [0] * 6 and "share_links" in runs
+    assert world.bucket.files == {}
 
 
 def test_a_failed_cleanup_says_only_its_kind(db, run, caplog):
@@ -500,10 +649,18 @@ STOPS = {
         lambda sf: news.set_history_news(sf, GUILD, FRIEND, luck_shown=False),
     ),
     "봇이 서버에서 나감": ("power", left_server),
+    "친구가 그림의 캐릭터 빼기": (
+        "power",
+        lambda sf: show_only(sf, FRIEND, f"b{FRIEND}"),
+    ),
 }
 WHILE = {
     **STOPS,
-    "친구가 캐릭터 빼기": ("power", lambda sf: show_only(sf, FRIEND, "a102")),
+    "친구가 다른 캐릭터 빼기": ("power", lambda sf: show_only(sf, FRIEND, "a102")),
+}
+DRAWN = {
+    **STOPS,
+    "내가 그림의 캐릭터 빼기": ("power", lambda sf: show_only(sf, ME, f"b{ME}")),
 }
 
 
@@ -532,10 +689,10 @@ def test_someone_who_stops_while_it_uploads_is_not_shown(db, run, stop, file):
     assert set(closed(db).values()) == {(None,) * 6}
 
 
-@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("stop", DRAWN)
 def test_someone_who_stopped_while_it_was_drawn_is_not_shown(db, run, stop):
     """그림을 그린 뒤 행을 넣기 전에 그만뒀다. 행이 없어 닫히지 않으니 다시 물어 안다."""
-    field, act = STOPS[stop]
+    field, act = DRAWN[stop]
 
     async def go(world):
         await act(world.sf)
@@ -564,6 +721,90 @@ def test_others_may_stop(db, run):
 
     code, world = run(db, go)
     assert opened(db) == {code} and world.bucket.of(code) == {*FILES}
+
+
+def test_a_character_left_out_of_the_picture_does_not_matter(db, run):
+    async def go(world):
+        await show_only(world.sf, FRIEND, f"a{FRIEND}")
+        await show_only(world.sf, ME, f"a{ME}")
+        return await world.create(FRIEND)
+
+    code, _ = run(db, go)
+    assert opened(db) == {code}
+
+
+def test_the_same_character_of_someone_else_does_not_count(db, run):
+    """두 사람이 같은 키를 쓰면 캐릭터도 같다. 친구가 뺐으면 내게 남아 있어도 친구는 나오지 않는다."""
+    add_characters(db, ME, f"a{FRIEND}")
+
+    async def go(world):
+        await show_only(world.sf, FRIEND, f"b{FRIEND}")
+        return await world.create(FRIEND)
+
+    code, world = run(db, go)
+    assert code is None and nothing_left(db, world)
+
+
+# 바꾸는 중 → (분야, SQL)
+CHANGING = {
+    "참여 취소": ("power", f"DELETE FROM news_member WHERE discord_user_id = {FRIEND}"),
+    "이름 끄기": (
+        "power",
+        f"UPDATE news_member SET share_shown = false WHERE discord_user_id = {FRIEND}",
+    ),
+    "강화 운 끄기": (
+        "luck",
+        f"UPDATE news_member SET luck_shown = false WHERE discord_user_id = {FRIEND}",
+    ),
+    "캐릭터 빼기": (
+        "power",
+        f"UPDATE user_character SET excluded = true WHERE ocid = 'a{FRIEND}'",
+    ),
+}
+
+
+async def while_changing(world: World, sql: str, field: str = "power") -> str | None:
+    """바꾸는 쪽이 행이 생기기 전에 링크를 닫고 지나갔고, 확인할 때에도 아직 커밋하지 않았다."""
+    async with world.sf() as session:
+        await session.execute(sa.text(sql))
+        assert await service.close(session, service.involving(FRIEND)) == 0
+        making = asyncio.create_task(world.create(FRIEND, field=field))
+        await asyncio.wait({making}, timeout=0.5)
+        await session.commit()
+    return await making
+
+
+@pytest.mark.parametrize("change", CHANGING)
+def test_a_change_not_yet_committed_is_seen(db, run, change):
+    field, sql = CHANGING[change]
+    code, world = run(db, lambda world: while_changing(world, sql, field))
+    assert code is None and nothing_left(db, world)
+
+
+def test_a_daily_refresh_of_the_character_does_not_stop_it(db, run):
+    """매일 갱신이 그 캐릭터의 행을 고치는 중이면 기다렸다가 만든다."""
+    sql = f"UPDATE user_character SET level = 250 WHERE ocid = 'a{FRIEND}'"
+    code, _ = run(db, lambda world: while_changing(world, sql))
+    assert code is not None and opened(db) == {code}
+
+
+def test_a_link_lives_ten_minutes_until_it_is_finished(db, run):
+    """올리다가 봇이 꺼지면 이 시각에 닫힌다."""
+
+    async def go(world):
+        lives = []
+
+        async def look(method, name):
+            async with world.sf() as session:
+                life = ShareLink.expires_at - ShareLink.created_at
+                lives.append(await session.scalar(sa.select(life)))
+
+        world.bucket.before = look
+        assert await world.create(FRIEND)
+        return lives
+
+    lives, _ = run(db, go)
+    assert lives == [timedelta(minutes=10)] * 3
 
 
 @pytest.mark.parametrize("file", ["preview.png", "info.json"])

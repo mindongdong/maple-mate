@@ -264,6 +264,7 @@ BUTTONS = [
         SERVER,
         edits="봇이 올린 소식의 맨 아래에 누른 사람의 이름만 더하거나 뺀다(#304)",
     ),
+    Button("mm:news:aim", MEMBER, SERVER, members=True),
     Button(
         "mm:brag:",
         MEMBER,

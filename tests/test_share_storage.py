@@ -127,15 +127,17 @@ _BUCKET = {
 }
 
 
-@pytest.mark.parametrize("value", [None, "", "0", "close"])
-def test_the_bot_starts_without_a_bucket_unless_sharing_is_on(value):
+@pytest.mark.parametrize("value", [None, "", "0"])
+def test_the_bot_starts_without_a_bucket_while_sharing_is_off(value):
     env = _VALID if value is None else {**_VALID, "SHARE_LINKS": value}
     config = Config.from_env(env)
     assert (config.share_links, config.share_bucket) == (value or "0", None)
 
 
-def test_sharing_needs_every_bucket_variable():
-    on = {**_VALID, "SHARE_LINKS": "1"}
+@pytest.mark.parametrize("value", ["1", "close"])
+def test_sharing_and_closing_need_every_bucket_variable(value):
+    """닫을 때도 저장소의 파일을 지워야 페이지가 닫힌다."""
+    on = {**_VALID, "SHARE_LINKS": value}
     with pytest.raises(ConfigError) as exc:
         Config.from_env(on)
     assert exc.value.missing == [*_BUCKET]
@@ -144,8 +146,18 @@ def test_sharing_needs_every_bucket_variable():
             Config.from_env({**on, **_BUCKET, name: " "})
         assert exc.value.missing == [name]
     config = Config.from_env({**on, **_BUCKET})
-    assert (config.share_links, config.share_bucket) == ("1", BUCKET)
+    assert (config.share_links, config.share_bucket) == (value, BUCKET)
     assert not any(word in repr(config) for word in HIDDEN if word != "auto")
+
+
+@pytest.mark.parametrize("value", ["", "0", "1", "close"])
+def test_half_a_bucket_stops_the_bot(value):
+    """꺼져 있어도 열린 링크를 지우지 못한다. 빠진 것의 이름만 말한다."""
+    given = dict([*_BUCKET.items()][:3])
+    with pytest.raises(ConfigError) as exc:
+        Config.from_env({**_VALID, **given, "SHARE_LINKS": value})
+    assert exc.value.missing == [*_BUCKET][3:]
+    assert not any(word in str(exc.value) for word in given.values())
 
 
 @pytest.mark.parametrize(

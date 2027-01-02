@@ -156,6 +156,7 @@ class Message:
     item: str | None = None  # `내 것과 비교` 의 custom_id
     graph: str | None = None  # 주간 경험치 그래프의 `30일 보기` 의 custom_id
     cheer: bool = False  # `축하하기` 를 붙일 소식인지(#304)
+    aim: bool = False  # `같이 노릴 업적` 을 붙일 소식인지(#312)
 
     def to_files(self) -> list[discord.File]:
         return [discord.File(io.BytesIO(data), name) for name, data in self.files]
@@ -531,6 +532,7 @@ async def build_message(
         compare=compare,
         item=news.item_id if isinstance(news, Enhanced) else None,
         cheer=_cheers(news),
+        aim=isinstance(news, Achieved) and not news.item.alone,
     )
 
 
@@ -778,4 +780,6 @@ async def build_daily(
         compare=compare_id(field, realm),
         silent=True,
         cheer=not spilled,
+        # 1인 격파는 혼자 해낸 일이라 같이 가자는 말로 잇지 않는다
+        aim=any(not item.alone for person in people for item in person.achievements),
     )

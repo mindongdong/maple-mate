@@ -316,7 +316,8 @@ async def test_consent_is_what_who_and_how_to_stop(server, account):
     assert embed.title == "이 서버에 내 메이플 기록을 함께 공개할까요?"
     assert embed.description.split("\n") == [
         "레벨, 전투력, 장비, 강화, 업적이 별명과 함께 채널에 올라와요."
-        " 채널을 보는 사람은 누구나 볼 수 있어요",
+        " 채널을 보는 사람은 누구나 볼 수 있고,"
+        " 지금까지 이룬 업적도 업적 소식을 켠 친구에게 보여요",
         "언제든 내 설정에서 끄거나 그만둘 수 있어요",
     ]
     assert embed.fields == [] and embed.thumbnail.url is None

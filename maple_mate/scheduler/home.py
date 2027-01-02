@@ -45,6 +45,8 @@ class Screen:
     content: str | None = None  # 카드 위의 글
     today: int | None = None  # 홈에서 마감이 오늘인 수. 새로 받은 카드가 아니면 None
     later: int = 0  # 그 밖에 남은 수
+    weekly_bosses: int = 0  # today 가운데 오늘 밤 초기화되는 주간 보스
+    monthly_bosses: int = 0  # today 가운데 오늘 밤 초기화되는 월간 보스
     outage: bool = False  # 넥슨 장애의 두 화면
 
     def with_line(self, line: str | None) -> Screen:
@@ -140,12 +142,16 @@ async def home(
         apart,
         " · ".join(filter(None, notes)),
     ]
+    homeworks = [c.homework for c in got.characters]
+    weekly, monthly = service.bosses_due(homeworks, excluded, got.at.date())
     return Screen(
         **under("\n".join(filter(None, lines)), got.at),
         buttons=[*items, refresh, to_settings],
         picture=picture,
         today=sum(row.today for row in rows),
         later=sum(row.later for row in rows),
+        weekly_bosses=weekly,
+        monthly_bosses=monthly,
     )
 
 
