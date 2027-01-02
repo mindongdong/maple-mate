@@ -32,7 +32,7 @@ FORGOTTEN = {
 # 지우지 않고 닫는다. 저장소의 파일을 지운 뒤에 행을 지운다 (#367)
 CLOSED = "share_link"
 # `notice_state` 의 이름에 서버가 든 행
-MARKS = ("first-pair", "exp-graph", "news-off", "counted")
+MARKS = ("first-pair", "exp-graph", "news-off", "counted", "share-told")
 
 
 def seed(url: str) -> None:

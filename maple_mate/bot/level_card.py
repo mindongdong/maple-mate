@@ -43,6 +43,7 @@ from .card_parts import (
 
 # 두 사람
 PAIR_FLOOR, PAIR_X = 282, (168, 612)
+_CLOSE_X = (252, 528)  # 차이가 없을 때(공유 링크)
 _PAIR_HEIGHT, _PAIR_BAR, _PAIR_ROOM = 436, 200, 272
 # 세 사람
 _FLOOR, _HEIGHT, _CENTERS = 306, 474, (142, 390, 638)
@@ -72,19 +73,21 @@ def render_level(
     png: bool = False,
     **marks,
 ) -> bytes:
-    """racers 는 뒤 → 앞(왼쪽 → 오른쪽) 두세 명, gaps 는 이웃 사이의 (글, 주황인지)다. 비우면 차이가 없다.
+    """racers 는 뒤 → 앞(왼쪽 → 오른쪽) 두세 명, gaps 는 이웃 사이의 (글, 주황인지)다. 글이 비면 그 차이는 없다.
 
     week 는 7일 동안 오른 (별명, `0.4레벨`), marks 는 `title_row` 에 넘기는 표시다.
     """
     if len(racers) == 2:
-        c = pair_stage(racers, extra=36 if week else 0)
+        gap = gaps[0][0] if gaps else ""
+        xs = PAIR_X if gap else _CLOSE_X
+        c = pair_stage(racers, extra=36 if week else 0, xs=xs)
         tied = racers[0].rank == racers[1].rank
-        for racer, x, zoom in zip(racers, PAIR_X, (2.4, 3.2), strict=True):
+        for racer, x, zoom in zip(racers, xs, (2.4, 3.2), strict=True):
             zoom = 2.8 if tied else zoom
             body = load_character(racer.image)
             c.character(body, x, PAIR_FLOOR + 1, zoom=zoom, room=PAIR_FLOOR - 60)
-        if gaps:
-            pair_gap(c, gaps[0][0])
+        if gap:
+            pair_gap(c, gap)
     else:
         c = _three(racers, gaps, 36 if week else 0)
     if week:
@@ -96,17 +99,22 @@ def render_level(
 # ── 두 사람 ─────────────────────────────────────────────────────────────────
 
 
-def pair_stage(racers: Sequence[Racer], *, extra: int = 0) -> Canvas:
+def pair_stage(
+    racers: Sequence[Racer],
+    *,
+    extra: int = 0,
+    xs: tuple[float, float] = PAIR_X,
+) -> Canvas:
     """뒤처진 사람과 앞선 사람의 바닥선 아래까지. 캐릭터와 가운데 글은 부르는 쪽이 그린다."""
     row = name_row(Canvas(1, 1), racers)
-    lights = ((PAIR_X[1], 120, 300, 0.22),)
+    lights = ((xs[1], 120, 300, 0.22),)
     c = Canvas(WIDTH, _PAIR_HEIGHT + row + extra, lights)
     tied = racers[0].rank == racers[1].rank
     if not tied:
-        c.glow(PAIR_X[1], 190, 230, ACCENT[1], 0.12)
+        c.glow(xs[1], 190, 230, ACCENT[1], 0.12)
     c.hair(PAD, WIDTH - PAD, PAIR_FLOOR, 1)
     for i, (racer, x, percent) in enumerate(
-        zip(racers, PAIR_X, percents(racers), strict=True)
+        zip(racers, xs, percents(racers), strict=True)
     ):
         fill = ACCENT if i and not tied else NEUTRAL
         _draw_racer(c, racer, percent, x, PAIR_FLOOR, _PAIR_ROOM, _PAIR_BAR, row, fill)
@@ -142,7 +150,8 @@ def _three(
         body = load_character(racer.image)
         c.character(body, x, _FLOOR + 1, zoom=2.8, room=_FLOOR - 66)
     for i, (gap, hot) in enumerate(gaps):
-        _gap_pill(c, (_CENTERS[i] + _CENTERS[i + 1]) / 2, gap, hot)
+        if gap:
+            _gap_pill(c, (_CENTERS[i] + _CENTERS[i + 1]) / 2, gap, hot)
     for racer, x, percent in zip(racers, _CENTERS, percents(racers), strict=True):
         fill = METAL.get(racer.rank, NEUTRAL)
         _draw_racer(c, racer, percent, x, _FLOOR + 18, _ROOM, _BAR, row, fill)

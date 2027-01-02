@@ -159,30 +159,67 @@ def test_the_revision_adds_a_table_and_a_column_and_takes_only_them_back(user_db
     move("upgrade", HERE)
     assert set(fetch(user_db, COLUMNS)) == after
     assert rest() == kept
-    assert fetch(user_db, "SELECT DISTINCT share_shown FROM news_member") == [(False,)]
+    assert fetch(user_db, "SELECT DISTINCT share_shown FROM news_member") == [(None,)]
     assert fetch(user_db, "SELECT count(*) FROM share_link") == [(0,)]
     move("upgrade", "head")
     move("check")
 
 
-def test_nobody_is_shown_until_they_turn_it_on(legacy_db):
-    """이관된 사람도, 새로 참여한 사람도, 켰다가 취소하고 다시 참여한 사람도 꺼져 있다."""
+def test_who_has_not_been_told_is_neither_shown_nor_off(legacy_db):
+    """이관된 사람과 공유 링크가 없는 동의 화면을 본 사람은 안내 전이다. 읽고 참여한 사람만 처음부터 나온다 (#369)."""
     seed_legacy(legacy_db)
     ok(upgrade(legacy_db))
     shown = "SELECT share_shown FROM news_member"
-    assert set(fetch(legacy_db, shown)) == {(False,)}
+    assert set(fetch(legacy_db, shown)) == {(None,)}
 
-    async def go(sf) -> list[bool]:
+    async def go(sf) -> list[bool | None]:
         got = []
-        for _ in range(2):
-            await news.join(sf, 90, ME, achievements=True)
+        for shared in (False, True):
+            await news.join(sf, 90, ME, achievements=True, shared=shared)
             got.append((await news.get_member(sf, 90, ME)).share_shown)
-            await news.set_history_news(sf, 90, ME, share_shown=True)
+            for on in (True, False):
+                await news.set_history_news(sf, 90, ME, share_shown=on)
+                got.append((await news.get_member(sf, 90, ME)).share_shown)
+            await news.join(sf, 90, ME, achievements=True, shared=True)  # 이미 참여 중
             got.append((await news.get_member(sf, 90, ME)).share_shown)
             await news.leave(sf, 90, ME)
         return got
 
-    assert bot(legacy_db, go) == [False, True, False, True]
+    assert bot(legacy_db, go) == [None, True, False, False, True, True, False, False]
+
+
+@pytest.mark.parametrize("state", ["NULL", "false"])
+def test_a_friend_who_is_not_on_never_gets_into_a_link(db, run, state):
+    """안내 전과 본인이 끔은 둘 다 가려진다. 그 사람의 이름이 든 그림은 열리지 않는다."""
+    execute(
+        db,
+        f"UPDATE news_member SET share_shown = {state} WHERE discord_user_id = {FRIEND}",
+    )
+
+    async def go(world):
+        who = await service.shown_in(world.sf, GUILD)
+        return who, await world.create(FRIEND), await world.create(THIRD)
+
+    (who, hidden, seen), world = run(db, go)
+    assert who == {ME, THIRD} and hidden is None and seen
+    assert opened(db) == {seen}
+
+
+def test_a_picture_without_the_maker_or_a_friend_is_refused(db, run):
+    """누구의 캐릭터인지 모르는 그림은 뺀 캐릭터인지 확인할 수 없다. 저장소에도 올리지 않는다."""
+
+    async def go(world):
+        got = []
+        for drawn in ((), ((FRIEND, f"a{FRIEND}"),), ((ME, f"a{ME}"),)):
+            picture = share(FRIEND, characters=drawn)
+            how = {"guild_id": GUILD, "user_id": ME, "field": "power"}
+            how |= {"realm": Realm.MAIN, "as_of": AS_OF}
+            got.append(await service.create(world.deps, picture, **how))
+        return got
+
+    got, world = run(db, go)
+    assert got == [None] * 3 and world.bucket.asked == []
+    assert fetch(db, "SELECT count(*) FROM share_link") == [(0,)]
 
 
 # ── 만들기 ──────────────────────────────────────────────────────────────────
@@ -221,7 +258,6 @@ def test_a_link_keeps_its_files_apart_from_who_made_it(db, run):
         "title": "지우 님은 전투력 2위예요",
         "description": "친구 3명의 비교예요",
         "alt": "전투력. 1위 친구 4억대",
-        "hidden": False,
         "as_of": "2026-12-31T21:12:00+09:00",
         "expires_at": until,
     }
@@ -349,6 +385,36 @@ def test_what_closes_and_what_stays(db, run, event):
         deleted = [file for _, file in world.bucket.asked]
         assert {*deleted[: len(gone)]} == {"info.json"}
         assert "info.json" not in deleted[len(gone) :]
+
+
+def test_my_list_has_every_open_link_of_mine_and_nothing_else(db, run):
+    """다른 서버에서 만든 것도 지울 수 있다. 만드는 중이거나 기간이 지난 것은 없고, 남의 코드로는 지워지지 않는다 (#370)."""
+
+    async def go(world):
+        await world.execute(sa.insert(ShareLink), made(world))
+        for code, when in (("mine", 1), ("mine-luck", 3), ("mine-away", 2)):
+            await world.execute(
+                f"UPDATE share_link SET created_at = now() - interval '{when} days'"
+                f" WHERE code = '{code}'"
+            )
+        now = datetime.now(UTC)
+        soon = {"created_at": now, "expires_at": now + service.SETTLED}
+        past = {"created_at": now - timedelta(days=40), "expires_at": now}
+        for code, when in (("making", soon), ("over", past)):
+            row = {"code": code, "guild_id": GUILD, "discord_user_id": ME, **when}
+            await world.execute(sa.insert(ShareLink), [row])
+        listed = [link.code for link in await service.opened(world.sf, ME)]
+        assert await service.count_open(world.sf, ME) == 4  # 만드는 중인 것도 센다
+        alive = [await service.is_open(world.sf, c) for c in ("mine", "over", "no")]
+        assert alive == [True, False, False]
+        none = await service.remove(world.sf, ME, ["seen", "other", "no-such"])
+        every = await service.remove(world.sf, ME)
+        return listed, none, every, await service.opened(world.sf, ME)
+
+    (listed, none, every, after), _ = run(db, go)
+    assert listed == ["mine", "mine-away", "mine-luck"]
+    assert (none, every, after) == (0, 5, [])
+    assert opened(db) == {code for code, (_, maker, *_) in LINKS.items() if maker != ME}
 
 
 def test_a_link_closes_after_thirty_days(db, run):

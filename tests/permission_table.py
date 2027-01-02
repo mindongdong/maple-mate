@@ -24,7 +24,7 @@ CHANNEL, NEW_CHANNEL, OTHER_CHANNEL = 500, 501, 900
 
 class Who(Enum):
     ANYONE = "누구나. 누른 사람의 것만 읽고 바꾼다"
-    MEMBER = "이 서버에 참여한 사람. 아무것도 바꾸지 않고, 참여자만 보여 준다"
+    MEMBER = "이 서버에 참여한 사람. 내 공유 링크 말고는 아무것도 바꾸지 않고, 참여자만 보여 준다"
     MANAGER = "서버 관리 권한자. 그 서버의 설정만 바꾼다"
 
 
@@ -85,6 +85,15 @@ BUTTONS = [
         public=_GREETING,
         members=True,
     ),
+    Button(  # 공유 링크가 적힌 동의 화면의 `참여하기`. 친구의 링크에 이름이 나온다(#369)
+        "mm:start:join:share",
+        ANYONE,
+        SERVER,
+        (_JOIN, "guild_welcome"),
+        before=("mm:me:join:leave",),
+        public=_GREETING,
+        members=True,
+    ),
     Button(  # 입력창의 제출. `registration` 은 이관 전 테이블이라 옛 키를 새 키로 덮는다
         "mm:start:submit",
         ANYONE,
@@ -98,7 +107,13 @@ BUTTONS = [
     Button("mm:me:home", ANYONE, BOTH),
     Button("mm:me:char", ANYONE, BOTH),
     Button("mm:me:char:rep", ANYONE, SERVER, (_PROFILE,), values=(f"b{ME}",)),
-    Button("mm:me:char:show", ANYONE, BOTH, (_CHARACTER,), values=(f"b{ME}",)),
+    Button(  # 캐릭터를 빼면 내 이름이 나온 링크를 닫는다(#367)
+        "mm:me:char:show",
+        ANYONE,
+        BOTH,
+        (_CHARACTER, "share_link"),
+        values=(f"b{ME}",),
+    ),
     Button("mm:me:char:level", ANYONE, SERVER, ("user_exp_snapshot",)),
     Button("mm:me:char:power", ANYONE, SERVER),
     Button("mm:me:alert", ANYONE, BOTH),
@@ -169,6 +184,26 @@ BUTTONS = [
         SERVER,
         (_JOIN,),
         before=("mm:me:join:achievement:on",),
+    ),
+    # 공유 링크(#370). 목록은 내가 만든 것뿐이고 다른 서버의 이름은 나오지 않는다
+    Button("mm:me:share", ANYONE, SERVER),
+    Button(
+        "mm:me:share:pick",
+        ANYONE,
+        SERVER,
+        ("share_link",),
+        values=(f"made-{ME}",),
+        everywhere=True,
+    ),
+    Button("mm:me:share:clear", ANYONE, SERVER),
+    Button("mm:me:share:clear:yes", ANYONE, SERVER, ("share_link",), everywhere=True),
+    Button("mm:me:share:on", ANYONE, SERVER, (_JOIN,)),
+    Button(
+        "mm:me:share:off",
+        ANYONE,
+        SERVER,
+        (_JOIN, "share_link"),
+        before=("mm:me:share:on",),
     ),
     Button("mm:me:key", ANYONE, BOTH),
     Button("mm:me:key:delete", ANYONE, BOTH),
@@ -278,6 +313,19 @@ BUTTONS = [
         MEMBER,
         SERVER,
         public="친구를 부르는 글이라 채널에 올린다. 채널마다 하루 한 번(#113)",
+    ),
+    # 본인만 보는 답에 링크가 온다. 채널에는 올라가지 않고, 누른 사람의 이름으로만 만든다(#371)
+    Button(
+        "mm:share:",
+        MEMBER,
+        SERVER,
+        ("share_link",),
+        sample="c:power:main",
+        members=True,
+    ),
+    Button("mm:share:", MEMBER, SERVER, ("share_link",), sample="b:main:hat"),
+    Button(  # 그 답의 `링크 지우기`. 남의 코드면 지워지지 않는다
+        "mm:unshare:", ANYONE, SERVER, ("share_link",), sample=f"made-{ME}"
     ),
 ]
 

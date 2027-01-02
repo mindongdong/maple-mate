@@ -95,7 +95,12 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
             session_factory=sf,
             cipher=CIPHER,
             nexon=None,
-            config=SimpleNamespace(card_motion=True, game_achievements=True),
+            config=SimpleNamespace(
+                card_motion=True,
+                game_achievements=True,
+                share_links="0",
+                share_notice=False,
+            ),
         )
         friend = SimpleNamespace(mutual_guilds=["서버"])
         click.client = SimpleNamespace(deps=deps, get_user={user: friend}.get)

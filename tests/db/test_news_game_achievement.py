@@ -212,7 +212,9 @@ def test_a_check_from_the_key_to_the_table(user_db, monkeypatch, caplog):
     ]
     insert(user_db, "channel_settings", channels)
     nexon, clock, found = Nexon(), [NIGHT], []
-    config = SimpleNamespace(card_motion=True, game_achievements=True)
+    config = SimpleNamespace(
+        card_motion=True, game_achievements=True, share_links="0", share_notice=False
+    )
 
     class Clock(datetime):
         @classmethod

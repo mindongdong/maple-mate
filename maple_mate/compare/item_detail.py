@@ -16,6 +16,8 @@ from ..bot import drawing, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_detail_card import render_item_detail
 from ..character.item_summary import Detail
+from ..registration.realm import realm_of
+from ..share import button as share
 from . import brag, data, ids, item
 from .context import Context, Notice, Player, Screen
 
@@ -46,6 +48,13 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
     shown = [ready[n] for n in around[:1]] + [p for p in mine if p in loaded.values]
     worn = [loaded.values[player] for player in shown]
     offer = brag.button(ctx, asked.slot, mine, loaded, primary=True)
+    link = None
+    if brag.has(asked.slot, mine, loaded):
+        world = realm_of(mine[0].world)
+        link = share.button(ctx, ids.share_brag_id(world, asked.slot))
+    first = [*_next(asked, around[1:]), *([offer] if offer else [])]
+    for button in first:  # `링크로 공유하기` 는 둘째 줄에 혼자 선다
+        button.row = 0
     return Screen(
         await _draw(ctx, asked.slot, shown, worn),
         cast=shown,
@@ -53,7 +62,7 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         as_of=loaded.as_of,
         outage=loaded.outage,
         notes=[*([texts.BRAG_BEFORE] if offer else []), *item.not_best(shown, worn)],
-        buttons=[*_next(asked, around[1:]), *([offer] if offer else [])],
+        buttons=[*first, *([link] if link else [])],
     )
 
 

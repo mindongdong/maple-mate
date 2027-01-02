@@ -15,6 +15,7 @@ from maple_mate.news import broadcast, service
 from maple_mate.news.service import Place
 from maple_mate.nexon.client import KST
 from maple_mate.onboarding import renewal_notice as notice
+from maple_mate.onboarding import share_notice
 from maple_mate.onboarding.welcome import TUTORIAL_URL
 
 from .guild_helpers import refusal
@@ -46,7 +47,9 @@ class World:
         self.naps: list[float] = []
         self.told: list[int] = []  # 업적의 문장이 든 안내가 올라갔다고 적은 서버
         self.fetched: list[int] = []
-        self.config = SimpleNamespace(renewal_notice=True, game_achievements=True)
+        self.config = SimpleNamespace(
+            renewal_notice=True, game_achievements=True, share_notice=False
+        )
         self.deps = SimpleNamespace(session_factory="DB", config=self.config)
 
     def add(self, guild_id: int, *channels, joined=OPENED - timedelta(days=1), **more):
@@ -605,12 +608,19 @@ async def test_starting_the_bot_opens_it_before_the_scheduler(
         order.append("행")
         return await opened(sf)
 
+    async def hidden(sf):
+        order.append("공유 링크 안내")
+        if db_down:
+            raise OSError
+        return 0
+
     monkeypatch.setattr(notice, "_opened", seen)
+    monkeypatch.setattr(share_notice, "_unsent", hidden)
     monkeypatch.setattr(core.emojis, "sync", nothing)
     monkeypatch.setattr(core, "start_scheduler", lambda *a: order.append("스케줄러"))
     bot = core.MapleMateBot(deps=world.deps, dev_guild_id=None)
     monkeypatch.setattr(bot.tree, "sync", nothing)
     world.db_down = db_down
     await bot.setup_hook()
-    assert order == ["행", "스케줄러"]
+    assert order == ["행", "공유 링크 안내", "스케줄러"]
     assert notice._here.started is not None
