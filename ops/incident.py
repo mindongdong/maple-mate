@@ -68,6 +68,7 @@ JOBS = (
     "news",
     "account_sync",
     "compare_warm",
+    "luck_backfill",
     "cs_answers",
     "catch_up",
     "db_backup",
