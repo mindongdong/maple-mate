@@ -104,6 +104,7 @@ BUTTONS = [
     Button("mm:me:alert", ANYONE, BOTH),
     Button("mm:me:alert:hour", ANYONE, BOTH, (_SCHEDULER,), values=("8",)),
     Button("mm:me:alert:show", ANYONE, BOTH, (_SCHEDULER,), values=("daily",)),
+    Button("mm:me:alert:chars", ANYONE, BOTH, (_CHARACTER,), values=(f"b{ME}",)),
     Button("mm:me:alert:sch:off", ANYONE, BOTH, (_SCHEDULER,)),
     Button(
         "mm:me:alert:sch:on",
@@ -132,7 +133,7 @@ BUTTONS = [
         "mm:me:alert:resume", ANYONE, BOTH, (_BLOCK,)
     ),
     Button("mm:me:join", ANYONE, SERVER),
-    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN, "news_pending")),
+    Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN, "news_pending", "share_link")),
     Button(  # 네 가지를 한 번에 켜고 끈다(#404)
         "mm:me:join:pick", ANYONE, SERVER, (_JOIN,), values=("enhance", "achievement")
     ),
@@ -178,7 +179,7 @@ BUTTONS = [
         (
             *(_PROFILE, _CHARACTER, _ALERT, _BLOCK, _SCHEDULER, _JOIN),
             *("user_exp_snapshot", _MARK, _ACHIEVED),
-            *("news_state", "news_best", "news_pending"),
+            *("news_state", "news_best", "news_pending", "share_link"),
             # 이관 전 테이블
             *("registration", "character", "exp_snapshot"),
             *("scheduler_subscription", "notification_subscription"),

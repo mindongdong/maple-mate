@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -347,6 +348,27 @@ def seed_everything(url: str, user: int) -> None:
     )
     on_db(url, lambda conn: conn.execute(pending, line))
     add_history(url, f"key-{user}", f"old-{user}")
+    add_links(url, (GUILD, user, []), (OTHER_GUILD, user, []))
+
+
+def add_links(url: str, *links: tuple[int, int, list[int]]) -> None:
+    """공유 링크(#367). (서버, 만든 유저, 이름이 보이는 친구들)"""
+    insert(
+        url,
+        "share_link",
+        [
+            {
+                "code": f"code-{secrets.token_hex(4)}",
+                "guild_id": guild,
+                "discord_user_id": user,
+                "field": "power",
+                "realm": "본서버",
+                "friend_ids": friends,
+                "expires_at": T0 + timedelta(days=30),
+            }
+            for guild, user, friends in links
+        ],
+    )
 
 
 def owners(url: str, table: str) -> set[int]:
@@ -431,6 +453,7 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
     insert(user_db, "notice_state", marks)
     error = {"error_type": "internal", "discord_user_id": user, "guild_id": GUILD}
     insert(user_db, "error_log", [{**error, "target_ocid": f"a{user}"}])
+    add_links(user_db, (GUILD, friend, [user]))  # 친구의 링크에 내가 보인다
     accounts = [CIPHER.account_key(f"{kind}-{user}") for kind in ("key", "old")]
 
     def traces() -> set[str]:
@@ -456,6 +479,9 @@ def test_deleting_the_key_leaves_no_trace_in_any_table(user_db):
     assert traces() == {"notice_state", *(table for (table,) in personal)}
     bot(user_db, lambda sf: service.delete_user(sf, CIPHER, user))
     assert traces() == {"error_log"}  # 90일 뒤 지운다
+    # 링크는 저장소의 파일을 지울 때까지 코드와 시각만 남는다. 내가 나오지 않은 친구의 것은 그대로다
+    links = "SELECT discord_user_id, count(*) FROM share_link GROUP BY 1 ORDER BY 1"
+    assert fetch(user_db, links) == [(friend, 2), (None, 3)]
 
 
 def test_history_of_a_key_a_friend_also_uses_is_kept(user_db):

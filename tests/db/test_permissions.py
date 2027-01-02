@@ -303,6 +303,7 @@ class Press:
 def _message(press: Press, opener: int) -> SimpleNamespace:
     menus = {
         me.SHOW_ID: [f"{letter}{ME}" for letter in "ab"],
+        me.SCHEDULER_SHOW_ID: [f"{letter}{ME}" for letter in "ab"],
         me.PICK_ID: ["luck", "enhance", "destroy", "achievement"],
     }
     row = SimpleNamespace(
@@ -431,6 +432,10 @@ def _only_mine(press: Press, button: Button) -> None:
                 if table == "notice_state":  # 이름의 끝이 서버다
                     marks = f"exp-graph:{GUILD}", f"news-off:{GUILD}"
                     assert row["category"] in marks, row
+            elif table == "share_link" and row["closed_at"]:
+                # 닫으면 코드와 시각만 남는다(#367). 닫기 전의 행은 아래에서 본다
+                assert _owners(row) == set() and row["guild_id"] is None, row
+                continue
             else:
                 assert _owners(row) == {press.user.id}, (table, row)
             if "guild_id" in row and not button.everywhere:
@@ -521,6 +526,8 @@ def test_when_nexon_is_down_the_answer_stays_private(world, monkeypatch, button)
         ("mm:me:char:rep", (f"b{FRIEND}",), SERVER),
         ("mm:me:char:show", (f"b{FRIEND}",), SERVER),
         ("mm:me:char:show", (f"a{ME}", f"b{FRIEND}"), SERVER),
+        ("mm:me:alert:chars", (f"b{FRIEND}",), SERVER),
+        ("mm:me:alert:chars", (f"a{ME}", f"b{FRIEND}"), DM),
         ("mm:sch:char", (f"b{FRIEND}",), DM),
         (f"mm:sch:char:b{FRIEND}", (), DM),
     ],

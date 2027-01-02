@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -107,6 +108,7 @@ class Mine:
             (service, "set_representative"),
             (service, "reset_representative"),
             (service, "show_characters"),
+            (service, "show_in_scheduler"),
             (service, "delete_user"),
             (notification, "subscribe_dm"),
             (notification, "unsubscribe_dm"),
@@ -405,7 +407,9 @@ async def test_characters_show_the_picture_and_two_menus(mine):
     opened = await press(mine, me.CHARACTER_ID)
     assert [how for how, _ in opened.log] == ["change", "edit"]
     assert texts.START_LOADING in opened.log[0][1]["embed"].description
-    assert opened.text == "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
+    assert opened.text == (
+        "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요. 스케줄러에서만 빼려면 알림에서 골라요"
+    )
     assert [f.filename for f in opened.log[-1][1]["attachments"]] == ["characters.webp"]
     first, shown, *_ = opened.items
     assert first.placeholder == "대표 캐릭터 바꾸기"
@@ -610,7 +614,8 @@ async def test_alerts_show_what_is_on(mine):
         "DM으로 받을 알림\n누르면 켜지고 꺼져요\n\n"
         "**스케줄러 시각**　21:00\n"
         "**스케줄러에 보여 줄 내용**　일일, 주간, 보스, 길드\n"
-        "고른 내용은 알림과 스케줄러 화면에 함께 적용돼요. 하나는 남겨야 해요"
+        "**스케줄러에 보여 줄 캐릭터**　3개 중 3개\n"
+        "고른 내용과 캐릭터만 스케줄러와 알림에 나와요. 비교와 소식은 그대로예요"
     )
     assert clicked.buttons == {
         "스케줄러 켜짐": "mm:me:alert:sch:off",
@@ -625,8 +630,9 @@ async def test_alerts_show_what_is_on(mine):
     assert [(i.row, i.type.name) for i in clicked.items[3:]] == [
         (1, "select"),
         (2, "select"),
-        (3, "button"),
-        (3, "button"),
+        (3, "select"),
+        (4, "button"),
+        (4, "button"),
     ]
 
 
@@ -699,6 +705,91 @@ async def test_picking_changes_only_that(mine, state):
 async def test_a_wrong_pick_changes_nothing(mine, custom_id, values):
     clicked = await press(mine, custom_id, *values)
     assert mine.calls == [] and clicked.text.startswith("DM으로 받을 알림")
+
+
+# ── 스케줄러에서만 캐릭터 빼기 (#190) ───────────────────────────────────────
+
+
+def _hide(mine, *ocids: str) -> None:
+    mine.characters = [
+        replace(c, scheduler_hidden=c.ocid in ocids) for c in mine.characters
+    ]
+
+
+async def test_the_characters_in_the_scheduler_are_a_menu(mine):
+    _hide(mine, "o2")
+    clicked = await press(mine, me.ALERT_ID)
+    assert "**스케줄러에 보여 줄 캐릭터**　3개 중 2개\n" in clicked.text
+    menu, picked = _menu(clicked, "mm:me:alert:chars")
+    assert (menu.placeholder, picked) == ("스케줄러에 보여 줄 캐릭터", ["o1", "o3"])
+    assert (menu.min_values, menu.max_values) == (1, 3)
+    assert [(o.label, o.description) for o in menu.options] == [
+        ("핑크빈", "Lv.287 · 스카니아"),
+        ("별사탕", "Lv.276 · 스카니아"),
+        ("달팽이", "Lv.265 · 챌린저스3"),
+    ]
+
+
+async def test_characters_hidden_everywhere_are_not_in_that_menu(mine):
+    mine.characters[0] = replace(mine.characters[0], excluded=True)
+    clicked = await press(mine, me.ALERT_ID)
+    menu, picked = _menu(clicked, me.SCHEDULER_SHOW_ID)
+    assert [o.value for o in menu.options] == picked == ["o2", "o3"]
+    assert "　2개 중 2개\n" in clicked.text
+
+
+async def test_that_menu_holds_the_top_twenty_five(mine):
+    mine.characters = [
+        CharacterInfo(f"o{i}", f"캐릭{i}", 290 - i, i == 0) for i in range(26)
+    ]
+    _hide(mine, "o0", "o25")
+    clicked = await press(mine, me.ALERT_ID)
+    menu, picked = _menu(clicked, me.SCHEDULER_SHOW_ID)
+    assert [o.value for o in menu.options] == [f"o{i}" for i in range(25)]
+    assert picked == [f"o{i}" for i in range(1, 25)]
+    assert "　25개 중 24개\n" in clicked.text
+
+
+async def test_when_only_hidden_ones_are_left_the_menu_says_what_is_shown(mine):
+    """스케줄러에는 남은 것이 모두 나온다(`scheduler.in_scheduler`). 메뉴도 같다."""
+    mine.characters = mine.characters[:2]
+    _hide(mine, "o1", "o2")
+    clicked = await press(mine, me.ALERT_ID)
+    assert _menu(clicked, me.SCHEDULER_SHOW_ID)[1] == ["o1", "o2"]
+    assert "　2개 중 2개\n" in clicked.text
+
+
+@pytest.mark.parametrize(
+    ("count", "key"),
+    [(0, KeyInfo(KeyState.READY)), (1, KeyInfo(KeyState.READY)), (3, NO_KEY)],
+    ids=["캐릭터 없음", "캐릭터 하나", "키 없음"],
+)
+async def test_there_is_nothing_to_choose(mine, count, key):
+    mine.characters, mine.key = mine.characters[:count], key
+    clicked = await press(mine, me.ALERT_ID)
+    ids = [getattr(item, "custom_id", None) for item in clicked.items]
+    assert me.SCHEDULER_SHOW_ID not in ids
+    assert "스케줄러에 보여 줄 캐릭터" not in clicked.text
+    assert clicked.text.endswith(
+        "고른 내용은 알림과 스케줄러 화면에 함께 적용돼요. 하나는 남겨야 해요"
+    )
+
+
+@pytest.mark.parametrize("guild_id", [GUILD_ID, None], ids=["서버", "봇 DM"])
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_the_alerts_fit_in_five_rows(mine, guild_id, stopped):
+    mine.dm_stopped = stopped
+    clicked = await press(mine, me.ALERT_ID, guild_id=guild_id)
+    rows = clicked.log[-1][1]["view"].to_components()
+    kinds = [{part["type"] for part in row["components"]} for row in rows]
+    assert kinds == [{2}, {3}, {3}, {3}, {2}]
+
+
+async def test_picking_characters_for_the_scheduler_changes_only_the_menu(mine):
+    """메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터(o3)는 고르지 않은 것으로 보지 않는다."""
+    clicked = await press(mine, me.SCHEDULER_SHOW_ID, "o1", offered=("o1", "o2"))
+    assert mine.calls == [("show_in_scheduler", {"o1", "o2"}, ["o1"])]
+    assert clicked.text.startswith("DM으로 받을 알림")
 
 
 async def test_homework_is_not_said_in_the_alerts(mine):

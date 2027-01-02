@@ -280,8 +280,9 @@ _SCHEDULER = (
 
 
 def picked(items) -> tuple[list[str], list[str]]:
-    """알림 칸의 두 메뉴에 골라져 있는 값."""
-    menus = [item for item in items if hasattr(item, "options")]
+    """알림 칸의 시각과 보여 줄 내용 메뉴에 골라져 있는 값."""
+    ids = (me.HOUR_ID, me.BUCKET_ID)
+    menus = [item for item in items if item.custom_id in ids]
     hour, shown = ([o.value for o in menu.options if o.default] for menu in menus)
     return hour, shown
 

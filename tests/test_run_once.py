@@ -78,6 +78,7 @@ async def test_every_job_is_locked_by_its_own_id():
             "compare_warm",
             "account_sync",
             "luck_backfill",
+            "share_links",
         }
         for job in jobs:
             assert job.func is scheduler._run_once and job.args[0] == job.id
@@ -93,7 +94,7 @@ async def test_characters_are_refreshed_every_morning_apart_from_other_jobs():
         sync = jobs.pop("account_sync")
         due = sync.get_next_fire_time(None, at)
         assert due == datetime(2026, 12, 30, 8, 20, tzinfo=KST)
-        del jobs["compare_warm"]  # 분이 아니라 간격으로 돈다
+        del jobs["compare_warm"], jobs["share_links"]  # 분이 아니라 간격으로 돈다
         for job_id, trigger in jobs.items():
             assert trigger.get_next_fire_time(None, due) != due, job_id
     finally:

@@ -20,6 +20,7 @@
 | 운영자 토큰 | `OPERATOR_TOKEN` | 임의의 긴 문자열 | 아래 [운영자 토큰 확인](#운영자-토큰-확인) |
 | DB 비밀번호 | `DATABASE_URL` | Railway의 Postgres 서비스에서 비밀번호를 다시 만든다. 변수가 참조가 아니라 직접 넣은 값이면 새 주소로 바꾼다 | `/health`의 `db`가 `ok`. 옛 주소로는 접속되지 않는다. `db-backup`을 한 번 돌려 백업도 되는지 본다 |
 | 백업 저장소 키 | `db-backup`의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | 저장소 `backup-bucket`의 Credentials 탭에서 다시 만든다. 변수는 참조라 그대로 두고 `db-backup`을 다시 배포한다. 이 키로 백업 전체를 읽을 수 있으므로, 샜으면 아래 [암호화 키](#암호화-키)도 함께 샜는지 본다 | `db-backup`을 한 번 돌려 `백업 완료`가 나온다([확인](db-backup.md#확인)) |
+| 공유 저장소 키 | `SHARE_BUCKET_ACCESS_KEY_ID`, `SHARE_BUCKET_SECRET_ACCESS_KEY` | 공유용 저장소의 Credentials 탭에서 다시 만든다. 읽고 쓰는 키라, 샜으면 남이 링크의 그림과 글을 바꾸거나 모두 읽을 수 있다. 읽기만 되는 키가 샜을 때도 모든 링크를 읽을 수 있으니 그 키를 다시 만들어 사이트(Vercel)에 넣는다. 어느 쪽이든 `SHARE_LINKS=close`로 열린 링크를 모두 닫고 다시 켠다 | 새 링크가 만들어지고 지워진다. 로그에 `공유 링크의 파일을 지우지 못해`가 없다 |
 | 암호화 키 | `FERNET_MASTER_KEY` | 새 Fernet 키 | 아래 [암호화 키](#암호화-키) |
 
 임의의 긴 문자열과 Fernet 키는 개인 컴퓨터에서 만들어 바로 Railway에 붙여 넣는다.

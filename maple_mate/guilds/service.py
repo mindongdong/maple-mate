@@ -26,6 +26,8 @@ from ..news.models import (
     NewsState,
 )
 from ..notification.models import ChannelSettings, NoticeState
+from ..share import service as share
+from ..share.models import ShareLink
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -34,7 +36,8 @@ _BOTS = NoticeState.last_identifier
 # 두 번의 확인 사이. 장애로 연결이 거듭 끊기면 `on_ready`가 몇 초 만에 또 온다
 CONFIRM_GAP = timedelta(hours=1)
 
-# `guild_id` 열이 있는 표는 둘 중 하나에 든다(tests/db/test_guild_cleanup.py가 확인한다).
+# `guild_id` 열이 있는 표는 둘 중 하나에 든다(tests/db/test_guild_cleanup.py가 확인한다). `share_link`만 다르다.
+# 행을 바로 지우면 저장소의 파일이 남아 `forget`이 따로 닫는다(#367).
 FORGET = (
     ChannelSettings,
     NewsMember,
@@ -102,7 +105,7 @@ async def forget(
     signalled: bool,
     still_gone: Callable[[], bool],
 ) -> int | None:
-    """나간 서버의 행을 한 트랜잭션으로 지운다. 지운 행 수.
+    """나간 서버의 행을 한 트랜잭션으로 지우고 공유 링크를 닫는다. 지우거나 닫은 행 수.
 
     퇴장 신호가 없었으면(signalled 거짓) 처음에는 없다고 적기만 하고 None 을 준다. CONFIRM_GAP 이 지난
     다음 확인에도 없을 때 지운다. 다른 봇이 적힌 서버면 표시에서 이 봇만 뺀다.
@@ -117,7 +120,7 @@ async def forget(
         bots = {*(row.last_identifier or "").split()} if row else set()
         others = bots - {str(bot_id), absent}
         again = absent in bots and row.updated_at <= datetime.now(UTC) - CONFIRM_GAP
-        deleted = 0
+        deleted = closed = 0
         if not (signalled or again):
             deleted = None
             if row:
@@ -136,6 +139,8 @@ async def forget(
                 delete(NoticeState).where(NoticeState.category.in_(marks))
             )
             deleted += result.rowcount
+            closed = await share.close(session, ShareLink.guild_id == guild_id)
+            deleted += closed
             if row and again and not deleted:
                 await session.delete(row)
             elif row:
@@ -144,4 +149,6 @@ async def forget(
         if not still_gone():
             return 0
         await session.commit()
+    if closed:
+        share.clear_soon()
     return deleted

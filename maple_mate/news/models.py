@@ -47,6 +47,10 @@ class NewsMember(Base):
     luck_shown: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
+    # 친구의 공유 링크에 이름과 캐릭터로 나올지(#367). 스스로 켜기 전에는 꺼져 있다.
+    share_shown: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
 
 class GuildWelcome(Base):

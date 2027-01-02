@@ -20,6 +20,7 @@ from ..notification.scheduler import shutdown as shutdown_scheduler
 from ..notification.scheduler import start_scheduler
 from ..registration import key_state
 from ..scheduler.commands import OPEN_COMMAND
+from ..share import service as share
 from . import command_links, emojis, old_buttons, texts
 from .embeds import make_embed
 
@@ -74,6 +75,7 @@ class MapleMateBot(discord.Client):
         from ..onboarding.key_notice import send_dead_key
 
         key_state.on_dead = partial(send_dead_key, self)
+        share.on_closed = partial(share.clear, self.deps)
         self._register_commands()
         if self._dev_guild_id:
             guild = discord.Object(id=self._dev_guild_id)

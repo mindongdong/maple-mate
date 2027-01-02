@@ -21,12 +21,13 @@ from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
 from .nexon.client import NexonClient
 from .security.crypto import KeyCipher
+from .share.storage import Storage
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-# 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자가 들어 있다.
+# 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자, 공유 링크의 코드가 들어 있다.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("maple_mate")
 
@@ -48,7 +49,11 @@ def build_deps(config: Config) -> tuple[Deps, object]:
     nexon = NexonClient(config.nexon_app_key, throttle=config.nexon_throttle)
     cipher = KeyCipher(config.fernet_master_key)
     deps = Deps(
-        config=config, session_factory=session_factory, nexon=nexon, cipher=cipher
+        config=config,
+        session_factory=session_factory,
+        nexon=nexon,
+        cipher=cipher,
+        share_storage=Storage(config.share_bucket) if config.share_bucket else None,
     )
     return deps, engine
 
@@ -139,6 +144,8 @@ async def serve(config: Config) -> None:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await deps.nexon.aclose()
+        if deps.share_storage is not None:
+            await deps.share_storage.aclose()
         if not bot.is_closed():
             await bot.close()
         await engine.dispose()

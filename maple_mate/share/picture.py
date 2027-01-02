@@ -37,6 +37,8 @@ class Share:
     description: str
     alt: str  # 그림을 못 보는 사람을 위한 글
     friends: Sequence[int] = ()  # 이름이 나온 친구의 유저 ID. 그림과 글에는 없다
+    # 이름이 나온 사람(만든 사람도)의 (유저 ID, ocid). `service.create` 가 아직 빼지 않았는지 볼 때만 쓴다
+    characters: Sequence[tuple[int, str]] = ()
     hidden: bool = False  # 가린 친구가 있는지
 
 
@@ -111,6 +113,7 @@ async def of_compare(
         description=texts.SHARE_NOTE.format(count=len(places)),
         alt=". ".join([alt, *more]),
         friends=tuple(p.discord_user_id for p in open_ if p.discord_user_id != ctx.me),
+        characters=tuple((p.discord_user_id, p.ocid) for p in open_),
         hidden=hidden,
     )
 
@@ -286,6 +289,7 @@ async def of_brag(ctx: Context, me: Player, slot: str, worn: data.Worn) -> Share
         alt=texts.SHARE_BRAG_ALT.format(
             who=_both_names(me), part=part, gear=_gear(person.gear)
         ),
+        characters=((me.discord_user_id, me.ocid),),
     )
 
 

@@ -201,6 +201,7 @@ async def test_a_friend_who_turned_it_on_is_only_the_character(server, given, ki
     assert "캐릭3" in share.alt and "캐릭3" in shown
     assert not any(name in shown for name in ("별명3", "별명2", "캐릭2"))
     assert share.friends == (3,) and share.hidden
+    assert sorted(share.characters) == [(1, "o1"), (3, "o3")]  # 가린 친구는 없다
 
 
 async def test_friends_lists_only_people_on_the_card(server, given):
@@ -468,6 +469,7 @@ async def test_brag_is_mine_alone(server, given):
     for word in ("별명1", "캐릭1", "모자", "앱솔랩스 헬름", "22성", "잠재 레전드리"):
         assert word in share.alt
     assert share.friends == () and not share.hidden
+    assert share.characters == ((1, "o1"),)
     for data_, size in ((share.card, (1560, 640)), (share.preview, (800, 400))):
         image = Image.open(io.BytesIO(data_))
         assert (image.format, image.size) == ("PNG", size)

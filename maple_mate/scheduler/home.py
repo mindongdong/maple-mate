@@ -135,6 +135,8 @@ async def home(
         items.append(invite_button(bot))
         refresh.row = to_settings.row = 2  # 메뉴와 앞의 버튼 다음 줄
     notes.append(hidden(excluded))
+    if got.hidden:
+        notes.append(texts.SCHEDULER_HIDDEN_CHARACTERS.format(count=got.hidden))
     lines = [
         status.missing_characters(got.failed),
         apart,

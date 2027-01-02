@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -36,6 +37,23 @@ _CARD_MOTION_KEY = "CARD_MOTION"
 _GAME_ACHIEVEMENTS_KEY = "GAME_ACHIEVEMENTS"
 # 기존 서버에 한 번 올리는 개편 안내. 소유자가 글을 본 뒤 1 로 켠다(#275).
 _RENEWAL_NOTICE_KEY = "RENEWAL_NOTICE"
+# 결과 공유 링크(#367). 0 이면 새로 만들지 않고, close 면 열린 링크도 모두 닫는다. 지우는 일은 늘 돈다.
+_SHARE_LINKS_KEY = "SHARE_LINKS"
+SHARE_OFF, SHARE_ON, SHARE_CLOSE = "0", "1", "close"
+# 공유 링크의 그림을 두는 저장소(S3 호환). `ShareBucket` 의 순서다. 켜거나 모두 닫을 때는 다 있어야 하고,
+# 일부만 적은 것은 언제나 잘못이다.
+_SHARE_BUCKET_KEYS = (
+    "SHARE_BUCKET_ENDPOINT",
+    "SHARE_BUCKET_NAME",
+    "SHARE_BUCKET_REGION",
+    "SHARE_BUCKET_ACCESS_KEY_ID",
+    "SHARE_BUCKET_SECRET_ACCESS_KEY",
+)
+# 잘못 적은 값이 주소가 되지 않게 모양을 본다
+_BUCKET_SHAPES = {
+    "SHARE_BUCKET_ENDPOINT": re.compile(r"https://[a-z0-9.-]+/?"),
+    "SHARE_BUCKET_NAME": re.compile(r"[a-z0-9][a-z0-9.-]+"),
+}
 
 
 class ConfigError(RuntimeError):
@@ -55,6 +73,17 @@ class ConfigError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ShareBucket:
+    """공유 링크의 저장소. 주소와 이름도 로그에 남기지 않는다."""
+
+    endpoint: str = field(repr=False)
+    name: str = field(repr=False)
+    region: str = field(repr=False)
+    access_key_id: str = field(repr=False)
+    secret_access_key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class Config:
     # 비밀은 repr 에서 뺀다 — 객체가 로그나 오류에 찍혀도 값이 나오지 않는다.
     discord_bot_token: str = field(repr=False)
@@ -70,6 +99,8 @@ class Config:
     card_motion: bool  # 카드를 움직이는지. 끄면 모두 멈춘 그림이다. 기본은 켬
     game_achievements: bool  # 메이플 업적을 소식으로 올리는지. 기본은 켬
     renewal_notice: bool  # 기존 서버에 개편 안내를 한 번 올리는지. 기본은 끔
+    share_links: str  # SHARE_OFF, SHARE_ON, SHARE_CLOSE. 기본은 SHARE_OFF
+    share_bucket: ShareBucket | None  # 저장소의 변수가 없으면 None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
@@ -131,6 +162,18 @@ class Config:
                 invalid.append(key)
             switches[key] = raw == "1"
 
+        share_links = (env.get(_SHARE_LINKS_KEY) or "").strip() or SHARE_OFF
+        if share_links not in (SHARE_OFF, SHARE_ON, SHARE_CLOSE):
+            invalid.append(_SHARE_LINKS_KEY)
+        bucket = {key: (env.get(key) or "").strip() for key in _SHARE_BUCKET_KEYS}
+        if share_links in (SHARE_ON, SHARE_CLOSE) or any(bucket.values()):
+            missing += [key for key, value in bucket.items() if not value]
+        invalid += [
+            key
+            for key, shape in _BUCKET_SHAPES.items()
+            if bucket[key] and not shape.fullmatch(bucket[key])
+        ]
+
         if missing or invalid:
             raise ConfigError(missing, invalid)
 
@@ -148,6 +191,10 @@ class Config:
             card_motion=switches[_CARD_MOTION_KEY],
             game_achievements=switches[_GAME_ACHIEVEMENTS_KEY],
             renewal_notice=switches[_RENEWAL_NOTICE_KEY],
+            share_links=share_links,
+            share_bucket=ShareBucket(*bucket.values())
+            if all(bucket.values())
+            else None,
         )
 
 
