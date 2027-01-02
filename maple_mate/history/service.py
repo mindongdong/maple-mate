@@ -12,19 +12,20 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import Row, Select, delete, select
+from sqlalchemy import Row, Select, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
 
 from ..dependencies import Deps
 from ..news.models import NewsMember
+from ..nexon.client import HISTORY_PAGE
 from ..registration.key_state import hold_key, watch
-from .cache import is_cache_fresh
+from .cache import is_cache_fresh, is_settled
 from .equipment_level import EXCLUDED_ITEMS, MIN_AGGREGATE_LEVEL
 from .expected_cost import (
     ClimbItem,
@@ -361,6 +362,45 @@ async def stored_days(
     return {day: at for day, at in rows if is_cache_fresh(day, at, now)}
 
 
+async def calls_since(
+    deps: Deps, target: HistoryTarget, dates: Sequence[date], since: datetime
+) -> int:
+    """dates 가운데 since 뒤에 받은 날짜에 넥슨을 부른 수. 기록이 한 쪽을 넘은 날은 쪽마다 센다."""
+    _, account_key = _keys(deps, target)
+    records = func.jsonb_array_length(HistoryCache.payload[CACHE_TYPE])
+    pages = func.greatest(1, func.ceil(records / float(HISTORY_PAGE)))
+    async with deps.session_factory() as session:
+        called = await session.scalar(
+            select(func.sum(pages)).where(
+                HistoryCache.account_key == account_key,
+                HistoryCache.type == CACHE_TYPE,
+                HistoryCache.date.between(min(dates), max(dates)),
+                HistoryCache.fetched_at >= since,
+            )
+        )
+    return int(called or 0)
+
+
+async def count_stored_days(
+    session_factory: async_sessionmaker[AsyncSession],
+    account_keys: Iterable[str],
+    dates: Sequence[date],
+) -> dict[str, int]:
+    """계정 이름표 → dates 가운데 확정본을 저장해 둔 날짜 수. dates 는 모두 지난 날짜다. 여럿이어도 SELECT 한 번."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(HistoryCache.account_key, func.count())
+            .where(
+                HistoryCache.account_key.in_(list(account_keys)),
+                HistoryCache.type == CACHE_TYPE,
+                HistoryCache.date.between(min(dates), max(dates)),
+                is_settled(HistoryCache.date, HistoryCache.fetched_at),
+            )
+            .group_by(HistoryCache.account_key)
+        )
+        return {account: days for account, days in rows}
+
+
 async def stored_attempts(
     deps: Deps, target: HistoryTarget, dates: Sequence[date], now: datetime
 ) -> list[StarforceAttempt]:
@@ -433,7 +473,7 @@ async def fetch_starforce_records(
     부르지 않는다.
     """
     now = now or datetime.now(timezone.utc)
-    api_key, account_key = _keys(deps, target)
+    _, account_key = _keys(deps, target)
     cached = await _cached_records(deps.session_factory, account_key, dates, now)
 
     records: list[dict] = []
@@ -441,17 +481,27 @@ async def fetch_starforce_records(
         if query_date in cached:
             records.extend(cached[query_date])
             continue
-        async with watch(
-            deps.session_factory, target.discord_user_id, target.api_key_encrypted
-        ):
-            page = await deps.nexon.starforce_history(api_key, query_date.isoformat())
+        page, kept = await fetch_day(deps, target, query_date, now)
         records.extend(page)
-        if not await _store_records(
-            deps.session_factory, account_key, query_date, page, now, target
-        ):
+        if not kept:
             break
 
     return parse_attempts(records)  # 계정 전체(닉 필터 없음)
+
+
+async def fetch_day(
+    deps: Deps, target: HistoryTarget, day: date, now: datetime
+) -> tuple[list[dict], bool]:
+    """하루치를 넥슨에서 받아 저장한다. (기록, 저장했는지). 받는 사이 키를 바꾸거나 지웠으면 저장하지 않는다."""
+    api_key, account_key = _keys(deps, target)
+    async with watch(
+        deps.session_factory, target.discord_user_id, target.api_key_encrypted
+    ):
+        page = await deps.nexon.starforce_history(api_key, day.isoformat())
+    kept = await _store_records(
+        deps.session_factory, account_key, day, page, now, target
+    )
+    return page, kept
 
 
 def history_cache_cutoff(now: datetime) -> date:

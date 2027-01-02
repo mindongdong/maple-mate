@@ -77,7 +77,9 @@ class Click:
             session_factory=sf,
             nexon=None,
             cipher=CIPHER,
-            config=SimpleNamespace(card_motion=True, game_achievements=True),
+            config=SimpleNamespace(
+                card_motion=True, game_achievements=True, luck_backfill=False
+            ),
         )
         self.client = discord
         self.response = SimpleNamespace(

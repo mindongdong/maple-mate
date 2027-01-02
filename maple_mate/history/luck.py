@@ -1,7 +1,7 @@
 """한 사람의 최근 1년 강화 요약 (#117, #400) — `/비교` 강화 운 분야의 값.
 
 스타포스의 운과 강화 횟수만 낸다. 쓴 메소는 PC방·MVP 할인을 알 수 없어 내지 않는다. 지난 기록은 화면을 열 때
-받지 않고 `compare/warm.py` 의 잡이 `fill` 로 미리 받는다.
+받지 않고 `compare/luck_fill.py` 가 `fill` 로 뒤에서 받는다.
 """
 
 from __future__ import annotations
@@ -10,10 +10,12 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time
+from enum import Enum, auto
 from typing import NamedTuple
 
 from ..dependencies import Deps
 from ..error_log import service as error_log
+from ..nexon.client import HISTORY_PAGE, PERSONAL_KEY_PER_DAY
 from ..nexon.errors import NexonAPIError
 from .equipment_level import (
     EXCLUDED_ITEMS,
@@ -27,6 +29,8 @@ from .service import (
     MIN_AGGREGATE_STAR,
     HistoryTarget,
     aggregate_starforce,
+    calls_since,
+    fetch_day,
     fetch_starforce_records,
     resolve_period,
     stored_attempts,
@@ -37,9 +41,12 @@ log = logging.getLogger(__name__)
 
 # 1년에서 이만큼까지 비어 있으면 값을 낼 때 받는다. 오늘, 자정 직후의 어제, 봇이 쉰 날이다.
 GAPS_AT_ONCE = 7
-# 미리 받기가 한 사람의 개인 키로 하루에 받는 날짜 수. 하루 1,000번 가운데 소식과 스케줄러의 몫을 남긴다.
-FILL_PER_DAY = 200
-_FILL_STEP = 20  # 이만큼마다 아직 받아도 되는지 다시 본다
+# 미리 받기가 한 사람의 개인 키로 하루에 부르는 수. 1년 치를 한 번에 받고도 소식, 업적, 스케줄러의 몫 600번이
+# 남는다(ADR-0040). 그 기능들이 몫보다 더 썼으면 모두 합쳐 900번에서 멈춘다.
+FILL_PER_DAY = 400
+_SPARE = 100
+# 한 사람의 날짜를 둘씩 함께 받는다. 답이 0.2초보다 늦어도 넥슨의 초당 한도에 맞춘 간격(0.2초)을 채운다.
+_LANES = 2
 
 # 1년 치를 읽고 계산하는 것은 한 번에 두 사람까지. 스무 명을 한꺼번에 읽으면 메모리가 200MB 쯤 튄다.
 _turn = asyncio.Semaphore(2)
@@ -47,6 +54,15 @@ _turn = asyncio.Semaphore(2)
 
 class StillFilling(Exception):
     """지난 1년의 기록을 아직 다 받지 못했다."""
+
+
+class State(Enum):
+    """지난 1년의 기록을 받는 일이 어디까지 왔는지."""
+
+    FILLING = auto()
+    LIMITED = auto()  # 개인 키의 하루 몫이 다해 다음 날 잇는다
+    RETRYING = auto()  # 받지 못해 조금 뒤 다시 받는다
+    DONE = auto()
 
 
 class Summary(NamedTuple):
@@ -95,28 +111,67 @@ def _year(now: datetime) -> list[date]:
     return resolve_period("최근1년", None, None, now.astimezone(KST).date())
 
 
+def past_days(now: datetime) -> list[date]:
+    """미리 받아 둘 날짜. 오늘과 어제는 값을 낼 때 받는다."""
+    return _year(now)[:-2]
+
+
+def is_ready(missing: int) -> bool:
+    """`past_days` 에서 이만큼 비어 있어도 값을 낼 수 있는지. 나머지는 `summarize` 가 그 자리에서 받는다."""
+    return missing <= GAPS_AT_ONCE - 2
+
+
+async def gaps(deps: Deps, target: HistoryTarget, now: datetime) -> list[date]:
+    """아직 받지 않은 지난 날짜. 최근부터다."""
+    days = past_days(now)
+    stored = await stored_days(deps, target, days, now)
+    return [day for day in reversed(days) if day not in stored]
+
+
 async def fill(
     deps: Deps,
     target: HistoryTarget,
     now: datetime,
     allowed: Callable[[], Awaitable[bool]],
-) -> int:
-    """지난 1년에서 비어 있는 날을 최근부터 오늘 몫까지 받는다. 받은 날짜 수를 돌려준다.
+) -> State | None:
+    """지난 1년에서 비어 있는 날을 최근부터 오늘 몫까지 받는다. 다 받았으면 DONE, 몫이 다했으면 LIMITED.
 
-    오늘과 어제는 값을 낼 때 받는다. 저장한 날짜가 곧 진행 상태라, 봇이 다시 떠도 이어서 받고 오늘 몫을 넘지
-    않는다. allowed 가 거짓이면 멈춘다. 넥슨 오류는 그대로 올린다.
+    저장한 날짜가 곧 진행 상태라, 봇이 다시 떠도 이어서 받고 오늘 몫을 넘지 않는다. 하루치를 부를 때마다 먼저
+    allowed 를 보고, 거짓이거나 그 사이 키가 바뀌었으면 멈추고 None. 넥슨 오류는 그대로 올린다.
     """
-    days = _year(now)[:-2]
-    stored = await stored_days(deps, target, days, now)
+    missing = await gaps(deps, target, now)
+    if not missing:
+        return State.DONE
     midnight = datetime.combine(now.astimezone(KST), time(), KST)
-    left = FILL_PER_DAY - sum(at >= midnight for at in stored.values())
-    gaps = [day for day in reversed(days) if day not in stored][: max(left, 0)]
-    for start in range(0, len(gaps), _FILL_STEP):
-        if not await allowed():
-            return start
-        step = gaps[start : start + _FILL_STEP]
-        await fetch_starforce_records(deps, target, step, now=now)
-    return len(gaps)
+    used = await calls_since(deps, target, past_days(now), midnight)
+    api_key = deps.cipher.decrypt(target.api_key_encrypted)
+    todo, state = iter(missing), State.DONE
+
+    async def lane() -> None:
+        nonlocal used, state
+        for day in todo:
+            if state is not State.DONE:
+                return
+            called = deps.nexon.calls_today(api_key)
+            if used >= FILL_PER_DAY or called >= PERSONAL_KEY_PER_DAY - _SPARE:
+                state = State.LIMITED
+                return
+            used += 1
+            if not await allowed():
+                state = None
+                return
+            page, kept = await fetch_day(deps, target, day, now)
+            used += max(len(page) - 1, 0) // HISTORY_PAGE
+            if not kept:
+                state = None
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            for _ in range(_LANES):
+                group.create_task(lane())
+    except ExceptionGroup as failed:
+        raise failed.exceptions[0] from None
+    return state
 
 
 def top_percent(score: float) -> int:

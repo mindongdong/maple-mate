@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 
+from sqlalchemy import ColumnElement, func
+
 KST = timezone(timedelta(hours=9))
 TODAY_TTL = timedelta(minutes=5)
 # 넥슨 반영 지연의 공식 최댓값(큐브·잠재 재설정 30분). 이만큼 지나야 전날 기록이 다 들어온다.
@@ -37,3 +39,11 @@ def is_cache_fresh(
         + SETTLE_DELAY
     )
     return fetched_at >= settled_at or (now - fetched_at) < ttl
+
+
+def is_settled(
+    query_date: ColumnElement[date], fetched_at: ColumnElement[datetime]
+) -> ColumnElement[bool]:
+    """지난 날짜의 확정본인지. `is_cache_fresh` 의 규칙을 DB 에서 센다."""
+    settled_at = query_date + (timedelta(days=1) + SETTLE_DELAY)
+    return fetched_at >= func.timezone("Asia/Seoul", settled_at)

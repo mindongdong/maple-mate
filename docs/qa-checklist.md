@@ -187,7 +187,7 @@ QA_OUT=/tmp/qa TEST_DATABASE_URL=<로컬 Postgres 주소> uv run pytest -m db te
 | 넥슨 장애·점검, 24시간 안에 받은 값 없음 | 보지 않는다 | `tests/test_compare_states.py` |
 | 데이터 없는 친구 | 강화 기록이 없거나 10성 이상 강화가 30번보다 적은 친구가 있으면 15번 | `tests/test_compare_screen.py`, `tests/test_compare_states.py`, `tests/test_compare_luck.py` |
 | 내 데이터 없음 | 내가 강화 기록이 없거나 10성 이상 강화가 30번보다 적으면 15번 | `tests/test_compare_states.py`, `tests/test_compare_luck.py`, `tests/db/test_qa_walk.py` |
-| 강화 운에 설 사람이 모두 지난 기록을 받는 중 | 보지 않는다. 0.2.2를 내보낸 날에만 잠깐 나온다 | `tests/test_compare_luck.py` |
+| 강화 운에 설 사람이 모두 지난 기록을 받는 중 | 보지 않는다. 처음 참여한 사람에게 1~2분만 나온다 | `tests/test_compare_luck.py` |
 | 강화 운을 끈 사람이 `강화 운`을 누름 | 19번 | `tests/test_compare_states.py`, `tests/test_compare_luck.py` |
 | 참여하지 않은 친구를 우클릭 `나와 비교` | 3번 | `tests/test_compare_pair.py`, `tests/db/test_qa_walk.py` |
 | 내가 연 화면의 오래된 버튼 | 29번 | `tests/test_compare_screen.py`, `tests/test_button_lifetime.py` |

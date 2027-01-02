@@ -358,7 +358,8 @@ LOADING = "지난 1년의 강화 기록을 받는 중이에요. 다 받으면 �
 
 
 async def test_everyone_is_still_being_filled(server, cards):
-    """배포한 직후다. 넥슨을 부르지 않고, 이름을 늘어놓지 않는다."""
+    """배포한 직후다. 화면은 넥슨을 부르지 않고, 이름을 늘어놓지 않는다."""
+    server.deps.config.luck_backfill = False
     server.fill(3)
     server.unfilled = {1, 2, 3}
     click = await _press(server, 2)
@@ -382,6 +383,7 @@ async def test_everyone_is_still_being_filled(server, cards):
 
 async def test_some_are_still_being_filled(server, cards):
     """다 받은 사람만 카드에 서고, 아직인 사람은 카드 밑에 이유가 나온다. 본인에게는 이유만 나온다."""
+    server.deps.config.luck_backfill = False
     server.fill(4)
     server.unfilled = {4}
     for uid in (1, 2, 3):

@@ -14,7 +14,16 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from maple_mate.compare import brag, commands, data, gate, limits, people, solo, warm
+from maple_mate.compare import (
+    brag,
+    commands,
+    data,
+    gate,
+    limits,
+    luck_fill,
+    people,
+    solo,
+)
 from maple_mate.error_log import service as error_log
 from maple_mate.history import luck
 from maple_mate.history import service as history_service
@@ -332,6 +341,11 @@ def _fake_history(server: Server, monkeypatch) -> None:
             if min(dates) <= day <= max(dates)
         ]
 
+    async def calls_since(deps, target, dates, since):
+        account = history_service.account_of(deps, target)
+        found = await rows(None, account, dates)
+        return sum(at >= since for day, at in found)
+
     async def write(session_factory, account, day, records, now, target):
         stored[account, day] = now, records
         return True
@@ -357,7 +371,12 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(data, "get_history_targets", get_history_targets)
     monkeypatch.setattr(history_service, "_rows", rows)
     monkeypatch.setattr(history_service, "_store_records", write)
-    monkeypatch.setattr(warm, "get_users_history_targets", users_targets)
+    monkeypatch.setattr(luck, "calls_since", calls_since)
+    monkeypatch.setattr(luck_fill, "get_users_history_targets", users_targets)
+    monkeypatch.setattr(luck_fill, "_turn", asyncio.Semaphore(5))
+    monkeypatch.setattr(luck_fill, "_AGAIN", ())
+    for kept in (luck_fill._tasks, luck_fill._paused, luck_fill._short):
+        kept.clear()
     monkeypatch.setattr(people, "luck_on", luck_on)
     monkeypatch.setattr(luck, "_turn", asyncio.Semaphore(2))  # 이벤트 루프에 묶인다
     monkeypatch.setattr(luck, "load_learned_levels", learned)
@@ -455,6 +474,8 @@ async def server(monkeypatch):
     monkeypatch.setattr(people, "progress_on", progress_on)
     _fake_history(server, monkeypatch)
     yield server
+    for task in luck_fill._tasks.values():  # 화면이 뒤에서 시작한 것
+        task.cancel()
     await server.client.aclose()
 
 

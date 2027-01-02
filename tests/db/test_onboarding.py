@@ -80,7 +80,9 @@ class Click:
             session_factory=sf,
             nexon=nexon,
             cipher=CIPHER,
-            config=SimpleNamespace(card_motion=True, game_achievements=True),
+            config=SimpleNamespace(
+                card_motion=True, game_achievements=True, luck_backfill=False
+            ),
         )
         friend = SimpleNamespace(mutual_guilds=["서버"])
         self.client = SimpleNamespace(deps=deps, get_user={user_id: friend}.get)

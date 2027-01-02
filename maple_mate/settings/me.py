@@ -23,7 +23,7 @@ from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import data as compare_data
-from ..compare import limits
+from ..compare import limits, luck_fill
 from ..dependencies import Deps
 from ..mychar.commands import handle_my_exp, handle_my_spec
 from ..news import service as news
@@ -673,6 +673,8 @@ async def _pick_joining(deps: Deps, interaction: discord.Interaction) -> None:
         await news.set_history_news(
             deps.session_factory, interaction.guild_id, interaction.user.id, **values
         )
+        if values.get("luck_shown"):
+            luck_fill.start(deps, interaction.user.id)
     await _open_joining(deps, interaction)
 
 
@@ -685,6 +687,8 @@ async def _set_news(
         interaction.user.id,
         **{column: on},
     )
+    if on and column == "luck_shown":
+        luck_fill.start(deps, interaction.user.id)
     await _open_joining(deps, interaction)
 
 

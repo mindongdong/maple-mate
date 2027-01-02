@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -10,20 +11,30 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from maple_mate.compare import people
+from maple_mate.compare import luck_fill, people
 from maple_mate.history import luck
+from maple_mate.history.cache import SETTLE_DELAY, is_cache_fresh
 from maple_mate.history.potential_service import fetch_potential_records
 from maple_mate.history.service import (
     KST,
     HistoryTarget,
     _store_records,
+    calls_since,
+    count_stored_days,
     fetch_starforce_records,
     stored_attempts,
 )
 from maple_mate.registration import service as registration
 
 from .helpers import bot, fetch
-from .test_accounts import CIPHER, add_history, cached, join, register_key
+from .test_accounts import (
+    CIPHER,
+    add_characters,
+    add_history,
+    cached,
+    join,
+    register_key,
+)
 from .test_accounts import Nexon as KeyCheck
 
 pytestmark = pytest.mark.db
@@ -181,48 +192,147 @@ def test_two_people_letting_go_of_one_key_leave_no_history(user_db, first, secon
 
 
 class Year(KeyCheck):
-    """부른 날짜를 적는다. `at` 번째를 받는 사이에 change 를 한 번 한다."""
+    """부른 (키, 날짜)를 적는다. `at` 번째를 받는 사이에 change 를 한 번 한다."""
 
     def __init__(self, at: int = -1, change=None):
         super().__init__()
         self.at, self.change = at, change
-        self.days: list[date] = []
+        self.asked: list[tuple[str, date]] = []
+        self.changed = 0
+
+    @property
+    def days(self) -> list[date]:
+        return [day for _, day in self.asked]
+
+    @property
+    def later(self) -> list[str]:
+        """바꾼 뒤에 부른 키."""
+        return [key for key, _ in self.asked[self.changed :]]
+
+    def calls_today(self, key):
+        return 0
 
     async def starforce_history(self, key, day):
-        self.days.append(date.fromisoformat(day))
-        if len(self.days) == self.at:
+        self.asked.append((key, date.fromisoformat(day)))
+        if len(self.asked) == self.at:
             await self.change()
+            self.changed = len(self.asked)
         return [{"before_starforce_count": 17, "target_item": day}]
 
 
-async def _fill(sf, nexon: Year, target: HistoryTarget, now: datetime = NOW) -> int:
+def _deps(sf, nexon: Year) -> SimpleNamespace:
+    config = SimpleNamespace(luck_backfill=True)
+    return SimpleNamespace(
+        session_factory=sf, nexon=nexon, cipher=CIPHER, config=config
+    )
+
+
+async def _fill(sf, nexon: Year, target: HistoryTarget, now: datetime = NOW):
     def allowed():
         return people.luck_on(sf, target.discord_user_id, target.api_key_encrypted)
 
-    deps = SimpleNamespace(session_factory=sf, nexon=nexon, cipher=CIPHER)
-    return await luck.fill(deps, target, now, allowed)
+    return await luck.fill(_deps(sf, nexon), target, now, allowed)
 
 
 def _ago(*days: int) -> set[date]:
     return {NOW.date() - timedelta(days=day) for day in days}
 
 
-def test_a_year_is_filled_in_two_days_and_survives_a_restart(user_db):
+def test_a_used_up_share_survives_a_restart(user_db, monkeypatch):
+    monkeypatch.setattr(luck, "FILL_PER_DAY", 200)
     register_key(user_db, ME, "mine")
     join(user_db, (1, ME))
     target, nexon = _target(user_db), Year()
     later = NOW + timedelta(hours=2)
     next_day = NOW + timedelta(hours=3, minutes=5)  # 0시 5분
-    counts = [
-        bot(user_db, lambda sf: _fill(sf, nexon, target, now))
+    got = [
+        (bot(user_db, lambda sf: _fill(sf, nexon, target, now)), len(nexon.days))
         for now in (NOW, later, next_day, next_day)
     ]
-    assert counts == [200, 0, 163, 0]
-    assert nexon.days == sorted(nexon.days[:200], reverse=True) + sorted(
-        nexon.days[200:], reverse=True
-    )
-    assert len(set(nexon.days)) == 363
+    limited, done = luck.State.LIMITED, luck.State.DONE
+    assert got == [(limited, 200), (limited, 200), (done, 363), (done, 363)]
+    assert set(nexon.days[:200]) == _ago(*range(2, 202))
     assert set(nexon.days) == _ago(*range(1, 364))  # 다음 날의 그저께부터 364일 전까지
+
+
+def test_a_year_comes_in_one_day(user_db):
+    register_key(user_db, ME, "mine")
+    join(user_db, (1, ME))
+    target, nexon = _target(user_db), Year()
+    assert bot(user_db, lambda sf: _fill(sf, nexon, target)) is luck.State.DONE
+    assert len(nexon.days) == 363 and set(nexon.days) == _ago(*range(2, 365))
+
+
+def test_pages_of_a_day_are_counted_after_a_restart(user_db):
+    """기록 0개와 1,000개는 한 번, 1,001개는 두 번, 2,500개는 세 번 부른 날이다."""
+    register_key(user_db, ME, "mine")
+    target = _target(user_db)
+    midnight = NOW.replace(hour=0)
+    days = sorted(_ago(*range(2, 8)))
+
+    async def work(sf):
+        account = CIPHER.account_key("mine")
+        for day, records in zip(days, (0, 1000, 1001, 2500), strict=False):
+            await _store_records(sf, account, day, [{}] * records, NOW, target)
+        before = midnight - timedelta(seconds=1)  # 어제 받은 날은 세지 않는다
+        await _store_records(sf, account, days[4], [{}] * 5000, before, target)
+        return await calls_since(_deps(sf, Year()), target, days, midnight)
+
+    assert bot(user_db, work) == 1 + 1 + 2 + 3
+
+
+def test_progress_of_many_people(user_db, monkeypatch):
+    """몇 명이든 SELECT 두 번. 날이 끝나기 전에 받은 날짜는 세지 않고, 같은 키는 같이 나아간다."""
+    monkeypatch.setattr(luck_fill, "datetime", SimpleNamespace(now=lambda tz: NOW))
+    people_keys = {ME: "mine", FRIEND: "theirs", 103: "theirs", 104: "dead"}
+    for user, key in people_keys.items():
+        register_key(user_db, user, key)
+    fetch(
+        user_db,
+        "UPDATE user_profile SET key_invalid_at = now() WHERE discord_user_id = 104"
+        " RETURNING 1",
+    )
+    target = _target(user_db)
+    settled = datetime.combine(DAY + timedelta(days=1), datetime.min.time(), KST)
+    settled += SETTLE_DELAY
+
+    async def work(sf):
+        account = CIPHER.account_key("mine")
+        days = sorted(_ago(*range(4, 14)))
+        for day in days:
+            await _store_records(sf, account, day, [], NOW, target)
+        for at in (settled - timedelta(seconds=1), settled):
+            await _store_records(sf, account, DAY, [], at, target)
+            counted = await count_stored_days(sf, [account], luck.past_days(NOW))
+            assert counted == {account: 10 + is_cache_fresh(DAY, at, NOW)}
+            assert is_cache_fresh(DAY, at, NOW) is (at == settled)
+        seen = []
+        engine = sf.kw["bind"].sync_engine
+        sa.event.listen(engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+        deps = _deps(sf, Year())
+        got = await luck_fill.progress(deps, [*people_keys, 105])
+        return got, [sql for sql in seen if "FROM" in sql]
+
+    got, selects = bot(user_db, work)
+    nothing = (0, 363, luck.State.FILLING)
+    assert got == {ME: (11, 363, luck.State.FILLING), FRIEND: nothing, 103: nothing}
+    assert len(selects) == 2
+
+
+def test_a_new_key_is_filled_from_the_start(user_db):
+    """받는 사이 키를 바꿨다. 앞 키로는 더 부르지 않고 새 키로 1년을 받는다."""
+    register_key(user_db, ME, "mine")
+    join(user_db, (1, ME))
+    add_characters(user_db, ME, "o")
+
+    async def work(sf):
+        nexon = Year(at=30, change=lambda: _replace(sf))
+        await luck_fill.start(_deps(sf, nexon), ME)
+        return Counter(nexon.later)
+
+    asked = bot(user_db, work)
+    assert asked.pop("mine", 0) < luck._LANES and asked == {"another": 363}
+    assert stored(user_db, "mine") == set()
 
 
 def test_a_year_is_read_with_one_select(user_db):
@@ -243,7 +353,7 @@ def test_a_year_is_read_with_one_select(user_db):
     selects, attempts = bot(user_db, read)
     assert len(selects) == 1
     assert [a.target_item for a in attempts] == [
-        str(d) for d in days if d in _ago(*range(2, 202))
+        str(d) for d in days if d in _ago(*range(2, 365))
     ]
 
 
@@ -257,9 +367,10 @@ def test_filling_ends_when_the_key_is_gone(user_db, change):
     async def work(sf):
         nexon = Year(at=30, change=lambda: change(sf))
         await _fill(sf, nexon, target)
-        return len(nexon.days)
+        return nexon.later
 
-    assert bot(user_db, work) == 30
+    # 바꾸기 직전에 확인을 마친 것 하나까지만 부른다
+    assert len(bot(user_db, work)) < luck._LANES
     assert stored(user_db, "mine") == stored(user_db, "another") == set()
 
 

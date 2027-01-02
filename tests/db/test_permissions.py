@@ -402,7 +402,9 @@ def _act(url: str, press: Press, command=None) -> Press:
                 nexon=nexon,
                 cipher=CIPHER,
                 combat_power_cache={},
-                config=SimpleNamespace(card_motion=True, game_achievements=True),
+                config=SimpleNamespace(
+                    card_motion=True, game_achievements=True, luck_backfill=False
+                ),
             )
             get_channel = press.guild and press.guild.get_channel
             press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다

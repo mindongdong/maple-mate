@@ -122,7 +122,9 @@ class Walk:
             nexon=nexon,
             cipher=CIPHER,
             combat_power_cache={},
-            config=SimpleNamespace(card_motion=True, game_achievements=True),
+            config=SimpleNamespace(
+                card_motion=True, game_achievements=True, luck_backfill=False
+            ),
         )
         self.bot = MapleMateBot(deps=self.deps, dev_guild_id=None)
         self.bot._register_commands()

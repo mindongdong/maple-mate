@@ -19,7 +19,7 @@ from ..bot import cooldowns, status, texts
 from ..bot.embeds import Mate, make_embed
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import data as compare_data
-from ..compare import ids, people
+from ..compare import ids, luck_fill, people
 from ..compare.people import Standing
 from ..dependencies import Deps
 from ..news.service import join
@@ -350,6 +350,7 @@ async def _submit(deps: Deps, interaction: discord.Interaction) -> None:
         fetch.forget(me)
         compare_data.forget(me)
         listed = await _sync(deps, me)
+        luck_fill.start(deps, me, again=True)  # 전부터 참여 중이면 새 키로 다시 받는다
         kept = await service.chosen_representative(deps.session_factory, me)
         await after_key(deps, interaction, listed=listed)
         if chosen and kept is None:
@@ -404,6 +405,7 @@ async def _join(deps: Deps, interaction: discord.Interaction) -> None:
         interaction.user.id,
         achievements=deps.config.game_achievements,
     )
+    luck_fill.start(deps, interaction.user.id)
     try:
         await after_join(deps, interaction)
     finally:  # 본인이 화면을 닫았어도 환영은 한다
