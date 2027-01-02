@@ -16,6 +16,7 @@ import discord
 from ..bot import drawing, status, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_brag_card import render_brag
+from ..bot.item_compare_card import Wearer
 from ..bot.names import with_object
 from ..character.motion import pose_image
 from ..metrics import service as metrics
@@ -99,12 +100,9 @@ async def show(ctx: Context, values: list[str]) -> Notice | None:
 async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> None:
     """소식과 같은 모양의 글. 디스코드의 답이라 봇 권한이 더 필요하지 않다."""
     worn, name = loaded.values[me], item.SLOTS[slot]
-    face, person = await asyncio.gather(
-        _cheering(ctx, me), item.wearer(ctx, me, worn, slot)
-    )
     picture = await drawing.draw(
         render_brag,
-        replace(person, image=face),
+        await cheering(ctx, me, slot, worn),
         challengers=ctx.world is Realm.CHALLENGERS,
     )
     title = texts.BRAG.format(
@@ -132,6 +130,12 @@ async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> Non
     )
 
 
-async def _cheering(ctx: Context, me: Player) -> bytes | None:
-    url = await data.image_url(ctx.deps, me)
-    return await data.picture(pose_image(ctx.deps.nexon, url, "A00", "E09"), None)
+async def cheering(ctx: Context, me: Player, slot: str, worn: data.Worn) -> Wearer:
+    """환호하는 나와 그 부위의 장비."""
+
+    async def face() -> bytes | None:
+        url = await data.image_url(ctx.deps, me)
+        return await data.picture(pose_image(ctx.deps.nexon, url, "A00", "E09"), None)
+
+    image, person = await asyncio.gather(face(), item.wearer(ctx, me, worn, slot))
+    return replace(person, image=image)

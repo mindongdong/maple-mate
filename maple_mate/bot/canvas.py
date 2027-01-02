@@ -520,10 +520,13 @@ class Canvas:
 
     # ── 파일 ────────────────────────────────────────────────────────────────
 
-    def still(self) -> bytes:
-        """움직이지 않는 카드."""
+    def still(self, *, png: bool = False) -> bytes:
+        """움직이지 않는 카드. png = 밖으로 나가는 그림. 카카오톡은 WebP 를 받지 않는다."""
         out = io.BytesIO()
-        self.image.save(out, "WEBP", quality=86, method=4)
+        if png:
+            self.image.save(out, "PNG")
+        else:
+            self.image.save(out, "WEBP", quality=86, method=4)
         return out.getvalue()
 
 

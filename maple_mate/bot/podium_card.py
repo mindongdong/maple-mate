@@ -81,11 +81,12 @@ def render_podium(
     gap_note: tuple[str, str] = ("", ""),
     frame_ms: int,
     motion: bool = True,
+    png: bool = False,
     **marks,
 ) -> bytes:
     """1~5명과 얼굴 칸들 → 계속 걷는 그림. 그림이 하나도 없으면 실루엣만 있는 멈춘 그림이다.
 
-    motion 은 `Config.card_motion` 이고, 끄면 걷기의 둘째 장(`A02.1`)만 보낸다.
+    motion 은 `Config.card_motion` 이고, 끄면 걷기의 둘째 장(`A02.1`)만 보낸다. png 는 그 한 장을 PNG 로 준다.
     gap 은 두 명일 때 가운데에 놓는 차이, gap_note 는 그 밑의 (앞선 사람, 이어 적을 말), marks 는 `title_row` 에 넘기는 표시다.
     """
     if len(stands) == 2:
@@ -118,7 +119,7 @@ def render_podium(
         title_row(c, title, **marks)  # 높은 장식이 글을 가리지 않게 맨 나중에
         frames.append(c)
     if len(frames) == 1:
-        return frames[0].still()
+        return frames[0].still(png=png)
     return moving([frame.image for frame in frames], [frame_ms] * len(frames))
 
 

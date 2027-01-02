@@ -30,7 +30,9 @@ _ICON_X = MOMENT_X + _ICON
 _NAME_X = _ICON_X + _ICON + 20
 
 
-def render_brag(person: Wearer, *, challengers: bool = False) -> bytes:
+def render_brag(
+    person: Wearer, *, challengers: bool = False, png: bool = False
+) -> bytes:
     """왼쪽에 전신, 오른쪽에 장비 그림과 별명, 아이템의 전체 이름, 그 아래에 아이템 줄과 같은 글."""
     gear = person.gear
     c = moment_stage(GRADE_COLORS.get(gear.potential, NEUTRAL[1]), 0.1)
@@ -50,7 +52,7 @@ def render_brag(person: Wearer, *, challengers: bool = False) -> bytes:
     if has_words(gear):
         c.hair(MOMENT_X, MOMENT_END, 178, 0.7)
         draw_words(c, gear, MOMENT_X, 236, MOMENT_ROOM)
-    return c.still()
+    return c.still(png=png)
 
 
 def _item_lines(c, name: str, room: float) -> list[str]:

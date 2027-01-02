@@ -51,12 +51,15 @@ _BAR, _ROOM = 176, 216
 
 @dataclass(frozen=True)
 class Racer:
-    """카드에 서는 한 사람. ratio = 그 레벨에서 채운 경험치(0~1), image = 자세 PNG."""
+    """카드에 서는 한 사람. ratio = 그 레벨에서 채운 경험치(0~1), image = 자세 PNG.
+
+    ratio 가 None 이면 %와 막대가 없다(공유 링크에서 가린 친구).
+    """
 
     name: str
     owner: str  # 서버 별명
     level: int
-    ratio: float
+    ratio: float | None
     rank: int
     image: bytes | None = None  # 없거나 깨졌으면 실루엣
 
@@ -66,9 +69,10 @@ def render_level(
     gaps: Sequence[tuple[str, bool]],
     *,
     week: tuple[str, str] | None = None,
+    png: bool = False,
     **marks,
 ) -> bytes:
-    """racers 는 뒤 → 앞(왼쪽 → 오른쪽) 두세 명, gaps 는 이웃 사이의 (글, 주황인지)다.
+    """racers 는 뒤 → 앞(왼쪽 → 오른쪽) 두세 명, gaps 는 이웃 사이의 (글, 주황인지)다. 비우면 차이가 없다.
 
     week 는 7일 동안 오른 (별명, `0.4레벨`), marks 는 `title_row` 에 넘기는 표시다.
     """
@@ -79,13 +83,14 @@ def render_level(
             zoom = 2.8 if tied else zoom
             body = load_character(racer.image)
             c.character(body, x, PAIR_FLOOR + 1, zoom=zoom, room=PAIR_FLOOR - 60)
-        pair_gap(c, gaps[0][0])
+        if gaps:
+            pair_gap(c, gaps[0][0])
     else:
         c = _three(racers, gaps, 36 if week else 0)
     if week:
         _draw_week(c, *week)
     title_row(c, "레벨", **marks)
-    return c.still()
+    return c.still(png=png)
 
 
 # ── 두 사람 ─────────────────────────────────────────────────────────────────
@@ -173,25 +178,33 @@ def _draw_racer(
     level = [
         ("Lv.", SIZE_BODY, MUTED, False),
         (str(racer.level), SIZE_VALUE, NAME, True),
-        (f"  {percent}", SIZE_NOTE, MUTED, False),
     ]
+    if racer.ratio is None:
+        one_line(c, x, y + row + 52, level)
+        return
+    level.append((f"  {percent}", SIZE_NOTE, MUTED, False))
     one_line(c, x, y + row + 52, level)
     exp_bar(c, x - bar / 2, x + bar / 2, y + row + 78, racer.ratio, fill)
 
 
 def percents(racers: Sequence[Racer]) -> list[str]:
-    """사람마다 적을 %. 차이가 있는데 같은 글이 되는 사람들은 둘째 자리까지 적는다."""
-    levels = [(racer.level, racer.ratio) for racer in racers]
-    short = [(level, exp_text(ratio)) for level, ratio in levels]
-    return [
-        exp_text(ratio, 2)
-        if any(
-            other == same and values != (level, ratio)
-            for other, values in zip(short, levels, strict=True)
+    """사람마다 적을 %. 차이가 있는데 같은 글이 되는 사람들은 둘째 자리까지 적는다.
+
+    %를 적지 않는 사람은 비어 있고 견주지도 않는다. 그 사람 때문에 자릿수가 늘면 그 사람의 %가 드러난다.
+    """
+    levels = [(r.level, r.ratio) for r in racers if r.ratio is not None]
+
+    def written(racer: Racer) -> str:
+        if racer.ratio is None:
+            return ""
+        short = exp_text(racer.ratio)
+        close = any(
+            level == racer.level and ratio != racer.ratio and exp_text(ratio) == short
+            for level, ratio in levels
         )
-        else same[1]
-        for same, (level, ratio) in zip(short, levels, strict=True)
-    ]
+        return exp_text(racer.ratio, 2) if close else short
+
+    return [written(racer) for racer in racers]
 
 
 def _draw_week(c: Canvas, owner: str, gain: str) -> None:

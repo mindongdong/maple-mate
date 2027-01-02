@@ -60,6 +60,7 @@ from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
 from maple_mate.bot.podium_card import Stand, render_podium
+from maple_mate.bot.preview_card import render_brag_preview, render_preview
 from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
 from maple_mate.bot.scheduler_done_card import render_scheduler_done
@@ -73,6 +74,7 @@ from maple_mate.compare import data
 from maple_mate.compare.fields import level, luck
 from maple_mate.onboarding.key_notice import dead_key
 from maple_mate.scheduler.service import HomeRow
+from maple_mate.share.picture import rough_luck, rough_power
 
 _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
@@ -187,8 +189,8 @@ def _hardest_spec(count: int) -> bytes:
 def _racer(place: int, value: float = 0, **kwargs) -> Racer:
     name, owner, *_, look, _ = _FRIENDS[place - 1]
     value = value or 288.89 - place * 0.35
-    given = {"rank": place} | kwargs
-    return Racer(name, owner, int(value), value % 1, image=_picture(look), **given)
+    given = {"name": name, "owner": owner, "rank": place} | kwargs
+    return Racer(level=int(value), ratio=value % 1, image=_picture(look), **given)
 
 
 def _level(*racers: Racer, me: int = -1, **kwargs) -> bytes:
@@ -815,6 +817,77 @@ def _hardest_brag() -> bytes:
     return render_brag(Wearer(LONG, LONG * 3, None, gear), challengers=True)
 
 
+# 공유용 그림 (#366). 지우가 만든 링크다. 가린 친구는 실루엣, `친구`, 어림수이고, 켠 친구는 캐릭터 이름만 나온다
+
+
+def _shared(place: int) -> dict:
+    """가린 친구에게서 지우는 것."""
+    value = rough_power(round(_FRIENDS[place - 1][3] * 10**8))
+    return {"name": "", "owner": texts.SHARE_FRIEND, "value": value, "sub": ""}
+
+
+def _share(*seen: int, **kwargs) -> bytes:
+    """seen = 켠 친구의 순위."""
+    stands = []
+    for place in (2, 1, 3):
+        stand = replace(_stand(place), sub="")
+        if place in seen:
+            stand = replace(stand, owner=stand.name)
+        elif place != 2:
+            stand = replace(stand, frames=(), **_shared(place))
+        stands.append(stand)
+    return _podium(*stands, motion=False, png=True, **kwargs)
+
+
+def _share_pair() -> bytes:
+    friend = replace(_stand(1), frames=(), **_shared(1))
+    me = replace(_stand(2), sub="")
+    return _podium(me, friend, gap="", motion=False, png=True)
+
+
+def _share_sixth() -> bytes:
+    """만든 사람이 6위면 시상대의 셋과 그 칸 하나다."""
+    stands = [replace(_stand(i), frames=(), **_shared(i)) for i in (2, 1, 3)]
+    return _podium(*stands, cells=[_cell(6)], motion=False, png=True)
+
+
+def _share_luck() -> bytes:
+    tops = {1: 8, 3: 34}
+    friends = {
+        place: replace(
+            _stand(place),
+            frames=(),
+            **_shared(place) | {"value": rough_luck(100 - top)},
+        )
+        for place, top in tops.items()
+    }
+    me = _lucky(2, 21, 42)
+    return _luck(me, friends[1], friends[3], motion=False, png=True)
+
+
+def _share_level(*others: int) -> bytes:
+    """나는 2위다. others = 가린 친구의 순위, 앞선 사람이 나중."""
+    racers = [replace(_racer(2), rank=2)]
+    for place in others:
+        friend = _racer(place, name="", owner=texts.SHARE_FRIEND)
+        friend = replace(friend, ratio=None, image=None)
+        racers.insert(0 if place > 2 else len(racers), friend)
+    return render_level(racers, [], week=("지우", "0.4레벨"), png=True)
+
+
+def _share_preview(*seen: int, me: int = 2) -> bytes:
+    """가린 친구는 실루엣이다. seen = 그림이 나오는 친구의 순위."""
+    places = [2, 1, 3] + ([me] if me > 3 else [])
+    return render_preview(
+        [(i, _stand(i).frames[1] if i in (me, *seen) else None) for i in places]
+    )
+
+
+def _brag_preview() -> bytes:
+    image = (_CHARACTERS / "warrior_A00_E09.png").read_bytes()
+    return render_brag_preview(image, _FLAT_HATS[2])
+
+
 def _row(name: str, today: int = 0, later: int = 0, *, done: int = 0) -> HomeRow:
     return HomeRow(name, name, today, later, done)
 
@@ -1273,6 +1346,24 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         5, _gear("칠요의 몬스터파커", "medal")
     ),
     "아이템 자랑, 긴 이름과 그림 없음": _hardest_brag,
+    "공유, 모두 가림": _share,
+    "공유, 한 명만 보임": lambda: _share(3),
+    "공유, 두 명": _share_pair,
+    "공유, 내가 6위": _share_sixth,
+    "공유, 레벨": lambda: _share_level(3, 1),
+    "공유, 레벨 두 명": lambda: _share_level(1),
+    "공유, 강화 운": _share_luck,
+    "공유, 아이템 자랑": lambda: _brag(2, _FLAT_HATS[2], png=True),
+    "공유 미리보기, 모두 가림": _share_preview,
+    "공유 미리보기, 한 명만 보임": lambda: _share_preview(3),
+    "공유 미리보기, 두 명": lambda: render_preview(
+        [(2, _stand(2).frames[1]), (1, None)]
+    ),
+    "공유 미리보기, 내가 6위": lambda: _share_preview(me=6),
+    "공유 미리보기, 세 자리 순위": lambda: render_preview(
+        [(119, _picture("mage")), (118, None), (117, None)]
+    ),
+    "공유 미리보기, 아이템 자랑": _brag_preview,
     "소식, 역전": _overtake,
     "소식, 역전 걷는 그림 없음": lambda: _overtake(motion=False),
     "소식, 다시 역전": lambda: _overtake("사흘 만에", again=True),
@@ -1613,7 +1704,8 @@ def main(argv: list[str] | None = None) -> None:
         if isinstance(sample, discord.Embed):
             _embed(sample).save(out / f"{name}.png")
         else:
-            (out / f"{name}.webp").write_bytes(sample)
+            suffix = "png" if sample.startswith(b"\x89PNG") else "webp"
+            (out / f"{name}.{suffix}").write_bytes(sample)
     sheet(drawn).save(out / "gallery.png")
     print(f"{len(drawn)}장과 gallery.png: {out}")
     if update:
