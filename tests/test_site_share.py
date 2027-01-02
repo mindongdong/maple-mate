@@ -36,7 +36,6 @@ ENV = {
 }
 PAGE, CARD, PREVIEW = (CODE,), (CODE, "card.png"), (CODE, "preview.png")
 ENDED, DOWN = "이 링크는 끝났어요", "지금은 열 수 없어요"
-NAMES_HIDDEN = "친구의 이름은 가렸어요"
 
 
 def _node(script: str, given: dict, env: dict[str, str] | None = None) -> dict:
@@ -222,10 +221,37 @@ def test_the_first_html_has_the_preview():
     assert {*wanted} <= page.in_head
 
 
-@pytest.mark.parametrize("hidden", [True, False])
-def test_hidden_friends_are_told_only_when_there_are_some(hidden):
-    """자랑에는 가린 친구가 없어 늘 거짓이다."""
-    assert (NAMES_HIDDEN in _open(files=_files(hidden=hidden))["body"]) is hidden
+def _pictures(body: str) -> list[str]:
+    """화면의 그림. 보내는 화면의 것이 맨 뒤다."""
+    return [one["src"] for one in _Page(body).of("img")]
+
+
+def test_the_mascot_says_which_screen_it_is():
+    card, preview = f"/s/{CODE}/card.png", f"/s/{CODE}/preview.png"
+    opened = ["/logo.png", card, "/mascot/hello.png", preview]
+    assert _pictures(_open()["body"]) == opened
+    assert _pictures(_open(files={})["body"]) == ["/mascot/sleep.png"]
+    assert _pictures(_open(failure="down")["body"]) == ["/mascot/stuck.png"]
+    for path in (
+        "logo.png",
+        "mascot/hello.png",
+        "mascot/sleep.png",
+        "mascot/stuck.png",
+    ):
+        assert (SITE / "public" / path).exists()
+
+
+def test_the_sender_sees_the_talk_preview():
+    """대화방에서처럼 그림, 제목, 설명이 한 덩어리다."""
+    page = _Page(_open()["body"])
+    lines = [line.strip() for line in page.send.splitlines() if line.strip()]
+    assert lines == [
+        "받은 사람에게는 이렇게 보여요",
+        "지우 님은 전투력 2위예요",
+        "친구 3명의 비교예요",
+        "보내기",
+        "주소 복사",
+    ]
 
 
 def test_the_dark_screen_needs_no_script():
@@ -235,6 +261,7 @@ def test_the_dark_screen_needs_no_script():
         r"@media \(prefers-color-scheme: dark\) \{ :root \{(.*?)\}", css
     )
     assert "--bg-base: #0F172A;" in dark and "--tx-primary: #E2E8F0;" in dark
+    assert "--hero-band-bg: #1C1008;" in dark
     assert ".dark" not in css and "/*" not in css
 
 
@@ -262,7 +289,7 @@ def test_a_nickname_is_only_ever_text():
     description = nasty["description"]
     assert page.meta["description"] == page.meta["og:description"] == description
     assert page.of("img")[1]["alt"] == nasty["alt"]
-    assert page.of("img")[2]["alt"] == nasty["title"]  # 보내는 화면의 미리보기
+    assert nasty["title"] in page.send and description in page.send
 
 
 # ── 그림 ────────────────────────────────────────────────────────────────────

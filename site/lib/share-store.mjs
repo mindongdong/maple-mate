@@ -1,4 +1,4 @@
-/** 공유 링크의 저장소를 읽는다 (#368, ADR-0037). 올리고 지우는 쪽은 봇의 maple_mate/share/storage.py.
+/** 공유 링크의 저장소를 읽는다 (#368, ADR-0038). 올리고 지우는 쪽은 봇의 maple_mate/share/storage.py.
  *  저장소의 주소와 키, 링크의 코드는 오류의 글에 넣지 않는다. */
 import { createHash, createHmac } from 'node:crypto'
 

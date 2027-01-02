@@ -50,3 +50,51 @@ button {
   color: var(--tx-muted);
   font-size: 14px;
 }
+/* 메이트가 무엇인지 한 줄. 마스코트가 옆에서 인사한다 */
+.mm-share-about {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--hero-band-bg);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.mm-share-about img {
+  flex: none;
+}
+/* 보내는 화면. 대화방에 뜨는 것처럼 그림, 제목, 설명이 한 덩어리다 */
+.mm-share-talk {
+  overflow: hidden;
+  padding-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.mm-share-talk img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 10px;
+}
+.mm-share-talk p {
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.mm-share-talk p:last-child {
+  color: var(--tx-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+/* 끝난 링크와 저장소 장애 */
+.mm-missing {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 88px 20px;
+}
+@media (max-width: 720px) {
+  .mm-missing .mm-btn {
+    width: 100%;
+  }
+}

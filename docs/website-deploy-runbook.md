@@ -29,7 +29,7 @@ Vercel 은 이 저장소의 **하위 디렉터리** `site/` 를 루트로 배포
 
 ## 공유 링크의 저장소
 
-`/s/<코드>`는 공유용 저장소를 읽는다([ADR-0037](adr/0037-share-links.md)). 아래 다섯 변수가 없어도 사이트의 다른 쪽은 빌드되고 열린다. `/s/<코드>`만 `지금은 열 수 없어요`(503)다.
+`/s/<코드>`는 공유용 저장소를 읽는다([ADR-0038](adr/0038-share-links.md)). 아래 다섯 변수가 없어도 사이트의 다른 쪽은 빌드되고 열린다. `/s/<코드>`만 `지금은 열 수 없어요`(503)다.
 
 1. Railway → 공유용 저장소(`backup-bucket`이 아니다) → **Credentials** → **Add read-only credentials**.
 2. Vercel → 프로젝트 → **Settings → Environment Variables**. 환경은 **Production**만 고른다. 값은 Railway의 같은 탭에서 바로 옮기고 다른 곳에 적지 않는다. 키 두 개는 **Sensitive**로 둔다.

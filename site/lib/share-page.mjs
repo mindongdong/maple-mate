@@ -1,4 +1,4 @@
-/** 공유 링크의 페이지와 그림 (#368, ADR-0037). 자바스크립트 없이 모두 보이는 HTML 한 장이다.
+/** 공유 링크의 페이지와 그림 (#368, ADR-0038). 자바스크립트 없이 모두 보이는 HTML 한 장이다.
  *  React 페이지로는 503 을 줄 수 없고, 404 의 화면도 자바스크립트가 있어야 그려진다.
  *  보내는 사람의 화면은 `#send` 로 열었을 때 public/share.js 가 <template> 에서 꺼낸다. */
 import { readFileSync } from 'node:fs'
@@ -40,7 +40,7 @@ function style() {
 
 const STYLE = style()
 
-const document = ({ title, head = NONE, main, after = NONE }) => html`<!doctype html>
+const document = ({ title, head = NONE, name = 'mm-share', main, after = NONE }) => html`<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -53,7 +53,7 @@ ${head}
 <style>${STYLE}</style>
 </head>
 <body>
-<main class="mm-share">
+<main class="${name}">
 ${main}
 </main>
 ${after}
@@ -91,8 +91,10 @@ function opened(code, info, { site, invite }) {
 <h1>${info.title}</h1>
 <img class="mm-share-card" src="${path}/card.png" alt="${info.alt}">
 <p class="mm-share-note">${korean(info.as_of, MINUTE)} 기준 · Data based on NEXON Open API</p>
-${info.hidden ? html`<p class="mm-share-note">친구의 이름은 가렸어요</p>` : NONE}
+<div class="mm-share-about">
+<img src="/mascot/hello.png" width="64" height="64" alt="">
 <p>메이트는 디스코드 서버의 친구들끼리 메이플 캐릭터를 비교하는 봇이에요.</p>
+</div>
 <div class="mm-actions">
 ${ABOUT}
 <a class="mm-btn" href="${invite}">우리 서버에 초대하기</a>
@@ -100,7 +102,11 @@ ${ABOUT}
 <p class="mm-share-note">${korean(info.expires_at, DAY)}에 사라져요</p>`,
     after: html`<template>
 <h1>받은 사람에게는 이렇게 보여요</h1>
-<img class="mm-share-card" src="${path}/preview.png" alt="${info.title}" width="800" height="400">
+<div class="mm-share-talk">
+<img src="${path}/preview.png" alt="" width="800" height="400">
+<p>${info.title}</p>
+<p>${info.description}</p>
+</div>
 <div class="mm-actions">
 <button class="mm-btn mm-btn--main" type="button">보내기</button>
 <button class="mm-btn" type="button">주소 복사</button>
@@ -112,20 +118,19 @@ ${ABOUT}
 
 const ENDED = document({
   title: '이 링크는 끝났어요',
-  main: html`<div class="mm-missing">
-<img src="/mascot/sleep.png" width="128" height="128" alt="">
+  name: 'mm-missing',
+  main: html`<img src="/mascot/sleep.png" width="128" height="128" alt="">
 <h1>이 링크는 끝났어요</h1>
 <p>30일이 지났거나 그 전에 닫혔어요. 다시 보려면 보낸 사람에게 새 링크를 부탁해 주세요</p>
-${ABOUT}
-</div>`,
+${ABOUT}`,
 })
 
 const DOWN = document({
   title: '지금은 열 수 없어요',
-  main: html`<div class="mm-missing">
+  name: 'mm-missing',
+  main: html`<img src="/mascot/stuck.png" width="128" height="128" alt="">
 <h1>지금은 열 수 없어요</h1>
-<p>잠시 뒤에 다시 열어 주세요</p>
-</div>`,
+<p>잠시 뒤에 다시 열어 주세요</p>`,
 })
 
 // ── 응답 ──
