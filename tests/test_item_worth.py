@@ -87,6 +87,9 @@ def _card(job, options, additional=(), slot="모자", rate=None) -> tuple:
         ("제논", ["올스탯 +9%", "STR +12%", "공격력 +12", "LUK +18"], "올 {}%급"),
         ("제논", ["올스탯 +9%", "캐릭터 기준 9레벨 당 DEX +2"], "올 {}%급"),
         ("데몬어벤져", ["최대 HP +12%", "최대 HP +900", "공격력 +12"], "HP {}%급"),
+        ("데몬어벤져", ["최대 HP +12%", "STR +12%", "STR +9%"], "HP {}%급"),
+        ("데몬어벤져", ["최대 HP +12%", "올스탯 +9%", "올스탯 +7%"], "HP {}%급"),
+        ("데몬어벤져", ["최대 HP +9%", "STR +180", "올스탯 +120"], "HP {}%급"),
     ],
 )
 def test_the_rate_gives_the_same_as_the_score(job, options, form):
@@ -112,6 +115,46 @@ def test_flat_attack_by_the_written_out_formula():
     expected = 100 * (main * 4 + sub) / (4 * 6000 * 3500)
     assert rate.flat["공격력"] == pytest.approx(expected)
     assert "마력" not in rate.flat
+
+
+def test_avenger_by_the_written_out_formula():
+    """STR 은 HP 17.5 ÷ 4 와 같다. 단위는 순수 HP 와 장비 HP 를 더한 값의 1%."""
+    rate = _rate("데몬어벤져")
+    pure, hp, strength = 845 + 90 * LEVEL, 40000, 2000
+    unit = (pure + hp) * 4 / 17.5  # STR 로 센 HP 1% 의 100배
+    assert rate.percent == pytest.approx(
+        {"최대 HP": 1, "STR": strength / unit, "올스탯": strength / unit}
+    )
+    full = (pure + hp) * 4 + 120000
+    power = 4 * (pure / 14 + (full - pure) / 17.5) + strength * 2 + 400
+    assert rate.flat == pytest.approx(
+        {
+            "최대 HP": 400 / (pure + hp),
+            "STR": 200 / unit,
+            "올스탯": 200 / unit,
+            "공격력": 100 * power / (1.5 * 3500 * unit),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "strange",
+    [
+        "캐릭터 기준 9레벨당 올스탯 +100",
+        "캐릭터 기준 9레벨 당 올스탯 +100",
+        "캐릭터 기준 9레벨당 최대 HP +9000",
+        "0레벨 당 STR +100",
+        "레벨당 STR +100",
+    ],
+)
+@pytest.mark.parametrize("job", ["히어로", "제논", "데몬어벤져"])
+def test_a_strange_per_level_line_is_skipped(job, strange):
+    """확인하지 못한 문장은 세지 않고, 혼자면 바꾸지 않은 모양 그대로다."""
+    rate = _rate(job)
+    known = ["공격력 +30", "최대 HP +9%", "올스탯 +9%"]
+    assert _card(job, known, [strange], rate=rate) == _card(job, known, rate=rate)
+    alone = summarize(_potential([strange]), "모자", job)
+    assert _card(job, [strange], rate=rate) == (alone.potential, alone.flat)
 
 
 @pytest.mark.parametrize(

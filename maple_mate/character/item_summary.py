@@ -492,9 +492,11 @@ def _worth(total: Counter, main: tuple[str, ...], rate: Rate | None) -> float:
     unit = {XENON: "올스탯%", AVENGER: "최대 HP%"}.get(main, f"{main[0]}%")
     worth = {}
     for kind, value in total.items():
-        levels, _, name = kind.rpartition("레벨당 ")
+        levels, per, name = kind.rpartition("레벨당 ")
+        if per and not (levels.isdecimal() and int(levels)):  # 확인하지 못한 문장
+            continue
         table = rate.percent if name.endswith("%") else rate.flat
-        times = rate.level // int(levels) if levels else 1
+        times = rate.level // int(levels) if per else 1
         worth[kind] = value * times * table.get(name.removesuffix("%"), 0)
     return sum(worth.values()) if any(worth[k] for k in worth if k != unit) else 0
 
