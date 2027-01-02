@@ -318,6 +318,18 @@ async def test_a_friend_without_a_character_or_a_picture_is_still_there(
     assert "별명2 · 별명3" in _words(drawn)
 
 
+async def test_a_friend_without_a_character_and_a_name_to_draw(club, monkeypatch):
+    """별명이 이모지뿐이면 캐릭터 이름을 쓰는데 그것도 없다. 이름 자리를 비우지 않는다."""
+    club.join(1)
+    club.join(2, MAGNUS, hero=False)
+    club.server.members[2] = "🍀"
+    club.server.has_key.add(2)
+    club.join(3, MAGNUS)
+    drawn = texts(monkeypatch)
+    await club.press()
+    assert "별명3 · 친구" in _words(drawn)
+
+
 async def test_a_challengers_friend_has_a_face_too(club):
     club.join(1)
     club.join(2, MAGNUS, hero=False)

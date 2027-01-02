@@ -59,9 +59,16 @@ START_CONSENT_TITLE = "이 서버에 내 메이플 기록을 함께 공개할까
 # 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 업적은 말하지 않는다 (#309)
 START_CONSENT = {
     on: f"레벨, 전투력, 장비, {what} 별명과 함께 채널에 올라와요."
-    " 채널을 보는 사람은 누구나 볼 수 있어요\n"
+    f" 채널을 보는 사람은 누구나 볼 수 {seen}\n"
     "언제든 내 설정에서 끄거나 그만둘 수 있어요"
-    for on, what in ((True, "강화, 업적이"), (False, "강화가"))
+    for on, what, seen in (
+        (  # `같이 노릴 업적`(#312)
+            True,
+            "강화, 업적이",
+            "있고, 지금까지 이룬 업적도 업적 소식을 켠 친구에게 보여요",
+        ),
+        (False, "강화가", "있어요"),
+    )
 }
 START_CONSENT_MORE = "공개되는 정보"
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
@@ -660,6 +667,7 @@ NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
 NEWS_AIM = "같이 노릴 업적"  # 버튼과 카드의 제목
 NEWS_AIM_AHEAD = "먼저 가 본 친구"
 NEWS_AIM_REST = " 외 {count}명"
+NEWS_AIM_NAMELESS = "친구"  # 별명을 그릴 수 없고 대표 캐릭터도 없는 친구
 # 아직 못 한 친구는 이름도 수도 적지 않는다. 몇 명뿐이면 누구인지 드러난다
 NEWS_AIM_NOBODY = ("아직 아무도 안 가 봤어요", "같이 가 볼까요?")
 NEWS_AIM_ALONE = "친구가 참여하면 먼저 가 본 친구가 함께 나와요"

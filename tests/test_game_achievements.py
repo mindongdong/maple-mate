@@ -94,6 +94,7 @@ _STEP = 'name = "가!", what = "나", how = "첫 격파", said = "다"'
         pytest.param(f'{{ {_STEP}, grade = "전설" }}', id="모르는 등급"),
         pytest.param(f"{{ {_STEP} }}", id="등급 없음"),
         pytest.param(f'{{ {_STEP}, grade = "레어", rank = 1 }}', id="모르는 칸"),
+        pytest.param(f'{{ {_STEP}, grade = "레어", tier = "6" }}', id="수가 아닌 단계"),
         pytest.param(
             f'{{ {_STEP}, grade = "레어" }}, '
             f'{{ {_STEP.replace("가!", "가?")}, grade = "에픽" }}',
@@ -278,7 +279,7 @@ def _aims(*done: str) -> list[str]:
 _BOSSES = list(dict.fromkeys(i.group for i in ACHIEVEMENTS if i.how == "첫 격파"))
 
 
-def test_aims_are_the_first_kills_closest_in_the_list():
+def test_aims_are_the_first_kills_from_the_easiest():
     assert _aims() == [
         "하드 매그너스 첫 격파",
         "카오스 벨룸 첫 격파",
@@ -286,10 +287,33 @@ def test_aims_are_the_first_kills_closest_in_the_list():
     ]
     early = _BOSSES[: _BOSSES.index("검은 마법사")]
     assert _aims(*early, "이지 칼로스 첫 격파") == [
-        "하드 검은 마법사 첫 격파",
         "노멀 세렌 첫 격파",
-        "노멀 칼로스 첫 격파",
+        "하드 검은 마법사 첫 격파",
+        "이지 최초의 대적자 첫 격파",
     ]
+
+
+_KILLS = [item for item in ACHIEVEMENTS if item.tier]
+
+
+def test_hard_lotus_is_not_followed_by_extreme_lotus():
+    """목록에서는 익스트림 스우가 앞이지만 하드 루시드, 하드 윌보다 훨씬 어렵다."""
+    low = [item.feat for item in _KILLS if item.tier < 6]
+    assert _aims(*low, "하드 스우 첫 격파") == [
+        "하드 데미안 첫 격파",
+        "하드 루시드 첫 격파",
+        "하드 윌 첫 격파",
+    ]
+
+
+@pytest.mark.parametrize("top", range(max(item.tier for item in _KILLS)))
+def test_no_aim_is_far_above_what_was_done(top):
+    """잡은 것 중 가장 어려운 것이 어느 단계여도 셋은 바로 위의 세 단계 안에 있다."""
+    done = [item.feat for item in _KILLS if item.tier <= top]
+    tiers = {item.feat: item.tier for item in _KILLS}
+    found = [tiers[feat] for feat in _aims(*done)]
+    assert found == sorted(found) and found
+    assert all(top < tier <= top + 3 for tier in found)
 
 
 def test_each_boss_has_one_aim_and_it_is_the_next_step():
@@ -299,6 +323,21 @@ def test_each_boss_has_one_aim_and_it_is_the_next_step():
     assert _aims(*rest, "노멀 세렌 첫 격파") == ["하드 세렌 첫 격파"]
     assert _aims(*rest, "하드 세렌 첫 격파") == ["익스트림 세렌 첫 격파"]
     assert _aims(*rest, "하드 세렌 1인 격파") == ["익스트림 세렌 첫 격파"]
+
+
+def test_every_first_kill_has_a_tier_except_the_ones_not_seen_in_the_game():
+    """게임에 있는지 확인하지 못한 보스는 단계가 없고, 단계가 없으면 권하지 않는다."""
+    without = [i.what for i in ACHIEVEMENTS if i.how == "첫 격파" and not i.tier]
+    assert without == ["익스트림 림보", "익스트림 발드릭스"]
+    assert {item.how for item in _KILLS} == {"첫 격파"}
+    rest = [boss for boss in _BOSSES if boss not in ("림보", "발드릭스")]
+    assert _aims(*rest, "하드 림보 첫 격파", "하드 발드릭스 첫 격파") == []
+
+
+def test_a_harder_step_of_the_same_boss_is_a_higher_tier():
+    for boss in _BOSSES:
+        tiers = [item.tier for item in _KILLS if item.group == boss]
+        assert tiers == sorted(set(tiers))
 
 
 def test_someone_who_did_everything_has_no_aims():

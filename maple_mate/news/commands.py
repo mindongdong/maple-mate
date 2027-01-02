@@ -208,11 +208,12 @@ async def _aim_screen(deps: Deps, interaction: discord.Interaction) -> dict:
     faces = await _faces(
         deps, guild.id, {uid for line in ahead for uid in line[:_FACES]}
     )
+    nobody = (texts.NEWS_AIM_NAMELESS, None)
     goals = [
         Goal(
             item.what,
             item.how,
-            [Ahead(names[u], *faces.get(u, ("", None))) for u in line[:_FACES]],
+            [Ahead(names[u], *faces.get(u, nobody)) for u in line[:_FACES]],
             len(line),
         )
         for item, line in zip(items, ahead, strict=True)
