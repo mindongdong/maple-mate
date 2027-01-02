@@ -58,6 +58,7 @@ from ..notification.models import (
 from ..notification.service import lock_marks
 from ..scheduler.models import ALERTED_KEY, UserSchedulerSubscription
 from ..security.crypto import InvalidToken, KeyCipher
+from ..share import service as share
 from . import legacy
 from .key_state import watch
 from .models import UserCharacter, UserProfile
@@ -385,6 +386,7 @@ async def exclude_characters(
     본인 것이 아닌 ocid 는 무시. 대표로 지정된 캐릭터를 빼면 대표 포인터를 NULL(자동=최고 레벨)로
     되돌린다. 남은 캐릭터가 0개가 되면 스케줄러알림도 끈다(캐릭터 없이 매시 잡이 조용히 건너뛰기만
     하는 상태 방지). 경험치 스냅샷은 남긴다 — 90일 prune 이 정리하며, 재등록 시 추이가 이어진다.
+    내가 나온 친구의 공유 링크는 닫는다(#367). 링크에는 어느 캐릭터인지 적지 않아 모두 닫는다.
     """
     wanted = set(ocids)
     if not wanted:
@@ -411,6 +413,7 @@ async def exclude_characters(
             )
             .values(representative_ocid=None)
         )
+        closed = await share.close(session, share.showing(discord_user_id))
         unsubscribed = False
         if len(targets) == len(chars):  # 전부 뺌 → 캐릭터가 필요한 알림도 끈다
             result = await session.execute(
@@ -423,6 +426,8 @@ async def exclude_characters(
             )
             unsubscribed = (result.rowcount or 0) > 0
         await session.commit()
+    if closed:
+        share.clear_soon()
     return [c.maple_nickname for c in targets], unsubscribed
 
 
@@ -435,7 +440,7 @@ async def show_characters(
     """메뉴에 있던 캐릭터(offered) 중 고른 것만 남기고 나머지는 뺀다. 메뉴에 없던 캐릭터는 그대로 둔다.
 
     하나도 안 골랐거나 메뉴나 본인 캐릭터에 없는 값이 섞였으면 아무것도 바꾸지 않고 False. 대표를 빼면
-    자동으로 돌아간다.
+    자동으로 돌아간다. 새로 뺀 것이 있으면 내가 나온 친구의 공유 링크를 닫는다(#367).
     """
     chosen = set(chosen)
     async with session_factory() as session:
@@ -449,6 +454,7 @@ async def show_characters(
         menu = {c.ocid: c for c in mine if c.ocid in offered}
         if not chosen or not chosen <= menu.keys():
             return False
+        left_out = any(not menu[ocid].excluded for ocid in menu.keys() - chosen)
         for ocid, character in menu.items():
             changed = character.missed_on in (KEY_CHANGED, EMPTY_ONCE)
             if character.excluded and ocid in chosen and not changed:
@@ -456,7 +462,12 @@ async def show_characters(
             character.excluded = ocid not in chosen
         if profile is not None and profile.representative_ocid in menu.keys() - chosen:
             profile.representative_ocid = None
+        closed = 0
+        if left_out:
+            closed = await share.close(session, share.showing(discord_user_id))
         await session.commit()
+    if closed:
+        share.clear_soon()
     return True
 
 
@@ -572,7 +583,7 @@ async def delete_user(
 
     유저 단위 행 전부, 모든 서버의 참여와 환영 기록, 소식의 직전 값과 최고값,
     보낼 줄(남의 줄에 적힌 상대도), 강화 소식과 알림의 표시, 이력 캐시,
-    보관 중인 서버별 테이블의 행이다.
+    보관 중인 서버별 테이블의 행이다. 내가 만들었거나 나온 공유 링크는 닫고, 저장소의 파일은 기다리지 않는다(#367).
     다시 등록하면 새 유저다.
     """
     mine = UserCharacter.discord_user_id == discord_user_id
@@ -610,7 +621,10 @@ async def delete_user(
                 delete(table).where(table.discord_user_id == discord_user_id)
             )
         await legacy.delete_user(session, discord_user_id)
+        closed = await share.close(session, share.involving(discord_user_id))
         await session.commit()
+    if closed:
+        share.clear_soon()
     return had_key
 
 

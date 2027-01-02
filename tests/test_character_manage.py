@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
+from sqlalchemy.dialects import postgresql
 
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import commands as reg_commands
@@ -81,7 +82,7 @@ async def test_exclude_characters_only_own_and_resets_rep_pointer():
     )
 
     assert (removed, unsubscribed) == (["부캐"], False)  # 1개 남음 → 구독 유지
-    _, exclude_stmt, update_stmt = session.statements
+    _, exclude_stmt, update_stmt, close_stmt = session.statements
     assert "user_character.ocid IN" in _sql(exclude_stmt)
     params = exclude_stmt.compile().params  # 행은 남기고 표시만 한다
     assert exclude_stmt.is_update and params["excluded"] is True
@@ -91,6 +92,10 @@ async def test_exclude_characters_only_own_and_resets_rep_pointer():
     params = update_stmt.compile().params
     assert params["discord_user_id_1"] == 10
     assert params["representative_ocid_1"] == ["o2"]
+    # 내가 나온 친구의 공유 링크도 닫는다 (#367)
+    assert close_stmt.is_update and "share_link.friend_ids @>" in str(
+        close_stmt.compile(dialect=postgresql.dialect())
+    )
     assert session.committed
 
 

@@ -431,6 +431,10 @@ def _only_mine(press: Press, button: Button) -> None:
                 if table == "notice_state":  # 이름의 끝이 서버다
                     marks = f"exp-graph:{GUILD}", f"news-off:{GUILD}"
                     assert row["category"] in marks, row
+            elif table == "share_link" and row["closed_at"]:
+                # 닫으면 코드와 시각만 남는다(#367). 닫기 전의 행은 아래에서 본다
+                assert _owners(row) == set() and row["guild_id"] is None, row
+                continue
             else:
                 assert _owners(row) == {press.user.id}, (table, row)
             if "guild_id" in row and not button.everywhere:

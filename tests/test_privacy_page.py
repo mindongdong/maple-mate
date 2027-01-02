@@ -113,7 +113,12 @@ TABLES = {
     "news_member": Stored(
         SERVER,
         ("참여 여부",),
-        "created_at luck_shown enhance_news destroy_news achievement_news",
+        "created_at luck_shown enhance_news destroy_news achievement_news share_shown",
+    ),
+    "share_link": Stored(
+        SERVER,
+        ("공유 링크",),
+        "code field realm slot friend_ids created_at expires_at closed_at",
     ),
     "guild_welcome": Stored(SERVER, ("환영한 기록",), "welcomed_at"),
     "news_state": Stored(SERVER, (_RIVALS,), "realm ocid level progress"),
@@ -250,6 +255,14 @@ def test_the_page_tells_how_to_leave_luck():
     assert "강화 운은 내 설정의 참여에서 따로 끌 수 있어요" in _section("out")
 
 
+def test_the_page_tells_what_a_share_link_keeps():
+    """저장하는 것만 먼저 적는다(#367). 보관 기간과 지우는 방법은 #369 가 적는다."""
+    assert "친구의 공유 링크에 나오기를 켰는지" in _rows(SERVER)["참여 여부"]
+    row = _rows(SERVER)["공유 링크"]
+    for told in ("코드", "만든 사람", "이름이 보이는 친구", "만료 시각", "부위"):
+        assert told in row, told
+
+
 def test_the_page_tells_how_many_rolls_go_out():
     """동의 화면의 `소식` 과 같은 말을 한다(#306)."""
     assert "레전드리를 몇 번 만에 띄웠는지" in _section("out")
@@ -332,6 +345,7 @@ def test_the_second_check_fits_in_a_day():
 def test_what_a_removed_server_takes_with_it():
     """서버마다 저장하는 것은 모두 지우고, 남는 것은 페이지에 적힌 둘이다."""
     named = {"notice_state"}  # 서버 ID 가 열이 아니라 이름에 있다
+    named.add("share_link")  # 지우지 않고 따로 닫는다. 저장소의 파일을 먼저 지워야 한다
     ours = {name for name, stored in TABLES.items() if stored.anchor == SERVER}
     assert {table.__tablename__ for table in FORGET} == ours - named
     assert {*LEFT_BEHIND} == {"error_log", *LEGACY_TABLES}

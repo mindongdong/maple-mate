@@ -34,6 +34,7 @@ from ..nexon.client import KST
 from ..nexon.errors import NexonAPIError, to_error_log_type
 from ..scheduler.commands import open_button, settings_button
 from ..scheduler.home import VIEW_TIMEOUT
+from ..share import service as share
 from . import notice_service, service
 from .dm import send_alert
 from .models import NoticeState
@@ -547,6 +548,10 @@ async def run_notice_job(bot: discord.Client, deps: Deps) -> None:
     )
 
 
+async def run_share_job(bot: discord.Client, deps: Deps) -> None:
+    await share.sweep(deps)
+
+
 async def _run_once(
     job_id: str,
     job: Callable[[discord.Client, Deps], Awaitable[None]],
@@ -726,6 +731,18 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         id="luck_backfill",
         name="강화 기록 미리 받기",
         next_run_time=datetime.now(KST) + warm.LUCK_FIRST,
+        coalesce=True,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _run_once,
+        trigger=IntervalTrigger(
+            seconds=int(share.EVERY.total_seconds()), timezone=KST_ZONE
+        ),
+        args=["share_links", run_share_job, bot, deps],
+        id="share_links",
+        name="공유 링크 지우기",
+        next_run_time=datetime.now(KST) + share.FIRST,
         coalesce=True,
         max_instances=1,
     )

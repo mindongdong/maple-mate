@@ -46,6 +46,8 @@ from ..registration.service import (
     fetch_each,
     get_my_character_targets,
 )
+from ..share import service as share
+from ..share.models import ShareLink
 from ..union.service import union_latest
 from . import enhance, game_achievements, rolls
 from .daily import GAME, HOUR, JUDGED, KINDS, LISTED, Feat
@@ -132,10 +134,11 @@ async def set_history_news(
     user_id: int,
     **values: bool,
 ) -> None:
-    """강화(`enhance_news`), 파괴(`destroy_news`), 업적(`achievement_news`) 소식과 강화 운(`luck_shown`)을
-    이 서버에서 켜고 끈다. 참여하지 않았으면 그대로다.
+    """강화(`enhance_news`), 파괴(`destroy_news`), 업적(`achievement_news`) 소식과 강화 운(`luck_shown`),
+    친구의 공유 링크에 나오기(`share_shown`)를 이 서버에서 켜고 끈다. 참여하지 않았으면 그대로다.
 
     끈 소식의 아직 올리지 않은 줄은 버린다. 10시 전에 다시 켜도 그 전에 잡힌 것은 올라오지 않는다(#348).
+    강화 운과 공유 링크를 끄면 내가 나온 그 서버의 링크를 닫는다(#367).
     """
     off = [
         kind
@@ -154,7 +157,15 @@ async def set_history_news(
         if off:
             lines = _drop_lines(guild_id, user_id).where(NewsPending.kind.in_(off))
             await session.execute(lines)
+        closed, here = 0, ShareLink.guild_id == guild_id
+        if values.get("share_shown") is False:
+            closed += await share.close(session, here, share.showing(user_id))
+        if values.get("luck_shown") is False:
+            luck = ShareLink.field == share.LUCK
+            closed += await share.close(session, here, luck, share.involving(user_id))
         await session.commit()
+    if closed:
+        share.clear_soon()
 
 
 async def join(
@@ -175,7 +186,10 @@ async def join(
 
 
 async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) -> None:
-    """참여 취소. 아직 올리지 않은 일일 소식의 줄도 버린다. 비교 기억은 다음 확인의 `prune` 이 지운다."""
+    """참여 취소. 아직 올리지 않은 일일 소식의 줄도 버리고, 이 서버에서 내가 만들었거나 나온 공유 링크를 닫는다.
+
+    비교 기억은 다음 확인의 `prune` 이 지운다.
+    """
     async with session_factory() as session:
         await session.execute(
             delete(NewsMember).where(
@@ -183,7 +197,12 @@ async def leave(session_factory: SessionFactory, guild_id: int, user_id: int) ->
             )
         )
         await session.execute(_drop_lines(guild_id, user_id))
+        closed = await share.close(
+            session, ShareLink.guild_id == guild_id, share.involving(user_id)
+        )
         await session.commit()
+    if closed:
+        share.clear_soon()
     await _forget_if_silent(session_factory, guild_id)
 
 
