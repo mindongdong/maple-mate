@@ -204,6 +204,9 @@ def test_where_it_cannot_go_up(run, user_db):
             (await world.command(ME, may_write=False)).said,
             (await world.press(ME, make, may_write=False)).said,
             (await world.press(ME, make, mate=quiet)).said,
+            # 고르기 전에 알린다
+            (await world.command(ME, mate=quiet)).said,
+            (await world.press(ME, "mm:plan:new", mate=quiet)).said,
         ]
         world.server.fails["send"] = NO_ACCESS
         said.append((await world.press(ME, make)).said)
@@ -212,7 +215,7 @@ def test_where_it_cannot_go_up(run, user_db):
         return said
 
     mine, mate = texts.PLAN_CANNOT_WRITE, texts.PLAN_CLOSED
-    assert run(go) == [mine, mine, mate, mate, texts.BROKEN]
+    assert run(go) == [mine, mine, *[mate] * 4, texts.BROKEN]
     assert fetch(user_db, "SELECT count(*) FROM plan") == [(0,)]
 
 

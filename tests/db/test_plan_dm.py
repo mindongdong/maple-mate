@@ -265,7 +265,10 @@ def test_a_channel_i_or_mate_cannot_write_in(run, user_db, change):
     """메뉴에 나오지 않고, 고른 뒤에 바뀌었으면 올리지 않는다."""
 
     async def go(world):
+        assert texts.PLAN_NO_PLACE not in (await world.press("mm:plan:new")).said
         change(world.server)
+        first = await world.press("mm:plan:new")  # 고르기 전에 알린다
+        assert "what" in first.items and texts.PLAN_NO_PLACE in first.said
         menu = await world.press("mm:plan:level:seren", "hard")
         made = await world.press(f"mm:plan:make:{_code(place=CHANNEL)}")
         assert world.server.sent == []
