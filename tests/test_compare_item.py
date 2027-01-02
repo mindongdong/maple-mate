@@ -384,6 +384,7 @@ async def test_the_summary_is_on_the_row(server, cards):
         "레전드리",
         potential_option_1="보스 몬스터 데미지 +40%",
         potential_option_2="공격력 +12%",
+        potential_option_3="공격력 +12",
         item_add_option={"boss_damage": "14"},
         scroll_upgrade="7",
         scroll_upgradeable_count="2",
@@ -393,7 +394,7 @@ async def test_the_summary_is_on_the_row(server, cards):
         server.nexon.gear[ocid] = gear
     await _press(server, 1, _id(2, 1))
     gear = cards[0][1][0].gear
-    assert gear.total == ("보뎀40%", "공12%")
+    assert (gear.total, gear.flat) == (("보뎀40%", "공12%"), ("공 12",))
     assert gear.notes == ("보뎀14%", "7/9작")
 
 

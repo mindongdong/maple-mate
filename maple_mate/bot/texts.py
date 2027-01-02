@@ -355,6 +355,7 @@ GEAR_BRAG_LEFT = "이 장비를 자랑한 친구는 지금 참여하고 있지 �
 CARD_NOT_WORN = "끼지 않았어요"
 CARD_OVERALL = "한벌옷이에요"
 CARD_NO_POTENTIAL = "잠재 없음"
+CARD_FLAT = "고정값"
 CARD_NONE = "없음"
 CARD_SPECIAL_RING = "특수 반지 {level}레벨"
 
