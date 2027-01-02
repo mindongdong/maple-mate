@@ -41,7 +41,7 @@ class Plan(Base):
     message_id: Mapped[int | None] = mapped_column(BigInteger)  # 올리는 동안 비어 있다
     creator_id: Mapped[int | None] = mapped_column(BigInteger)  # 떠났으면 비운다
     capacity: Mapped[int | None] = mapped_column(Integer)
-    # 매주 같은 때. 켜는 버튼은 아직 없다(#415)
+    # 매주 같은 때(#415). 시작해서 다음 주의 일정을 만들면 끈다(`service.renew`)
     weekly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )

@@ -24,8 +24,10 @@ from ..dependencies import Deps
 from ..metrics import service as metrics
 from ..onboarding import start
 from ..registration.service import has_personal_key
-from ..scheduler import home
+from ..scheduler import fetch, home
+from ..scheduler import service as scheduler
 from . import builder, card, places, post, rules, service
+from .left import Left, bosses_left
 from .rules import BOSSES, Draft, What
 from .service import Refused, Saved, State
 
@@ -146,8 +148,19 @@ async def _first(deps: Deps, interaction: discord.Interaction, **how) -> None:
     now, me = _now(), interaction.user.id
     mine = await service.upcoming(deps.session_factory, me, now)
     hosted = [saved for saved in mine if saved.host == me]
-    end = _end(interaction)
-    await _show(interaction, builder.first(mine, now, hosted=hosted, end=end, **how))
+    how |= {"hosted": hosted, "end": _end(interaction)}
+    if _in_dm(interaction):  # 스케줄러가 있는 곳이다
+        how["left"] = await _left(deps, me)
+    await _show(interaction, builder.first(mine, now, **how))
+
+
+async def _left(deps: Deps, user_id: int) -> list[Left]:
+    """스케줄러 홈이 오늘 받아 둔 값에 남은 보스. 넥슨을 부르지 않는다."""
+    homeworks = fetch.kept(user_id)
+    if not homeworks:
+        return []
+    saved = await scheduler.get_subscription(deps.session_factory, user_id)
+    return bosses_left(homeworks, saved.excluded if saved else frozenset())
 
 
 async def _open(deps: Deps, interaction: discord.Interaction, rest: str = "") -> None:
@@ -223,7 +236,8 @@ async def _pick_when(
     if when is None:
         await _first(deps, interaction)
         return
-    await _second(deps, interaction, Draft(draft.what, *when, draft.place))
+    draft = replace(draft, day=when[0], minute=when[1])
+    await _second(deps, interaction, draft)
 
 
 def _replaced(
@@ -242,6 +256,14 @@ async def _day(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
 
 async def _time(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
     await _pick_when(deps, interaction, rest, day=False)
+
+
+async def _weekly(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
+    draft = Draft.read(rest)
+    if draft is None:
+        await _first(deps, interaction)
+        return
+    await _second(deps, interaction, replace(draft, weekly=not draft.weekly))
 
 
 async def _place(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
@@ -290,7 +312,12 @@ async def _post(deps: Deps, interaction: discord.Interaction, draft: Draft) -> d
     await _hold(interaction)
     try:
         made = await post.publish(
-            interaction.client, channel, draft.what, draft.start, interaction.user.id
+            interaction.client,
+            channel,
+            draft.what,
+            draft.start,
+            interaction.user.id,
+            weekly=draft.weekly,
         )
     except discord.Forbidden:
         if _in_dm(interaction):
@@ -314,7 +341,9 @@ async def _keep(deps: Deps, interaction: discord.Interaction, draft: Draft) -> d
     sf, me = deps.session_factory, interaction.user.id
     if not await has_personal_key(sf, me):
         return (await home.no_key(deps, me)).edit()
-    made = await service.create(sf, draft.what, draft.start, me, _now())
+    made = await service.create(
+        sf, draft.what, draft.start, me, _now(), weekly=draft.weekly
+    )
     if isinstance(made, Refused):
         return builder.notice(_REFUSED[made], builder.again_button())
     await _count(deps, made)
@@ -554,6 +583,7 @@ _STEPS: dict[str, Step] = {
     builder.TITLE_ID: _title,
     builder.DAY_ID: _day,
     builder.TIME_ID: _time,
+    builder.WEEKLY_ID: _weekly,
     builder.PLACE_ID: _place,
     builder.MAKE_ID: _make,
     builder.CLOSE_ID: _close,

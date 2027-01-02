@@ -108,7 +108,7 @@ def test_from_the_command_to_the_card(run, user_db):
         assert seen.items["make"].disabled
         seen = await world.press(ME, seen.items["time"].custom_id, "1290")
         assert not seen.items["make"].disabled
-        assert seen.buttons == ["만들기", "처음으로"]
+        assert seen.buttons == ["매주 같은 때", "만들기", "처음으로"]
         make = seen.items["make"].custom_id
         done = await world.press(ME, make)
         assert done.said == "하드 세렌 약속을 이 채널에 올렸어요"
@@ -294,6 +294,25 @@ def test_coming_and_going_changes_the_card(run, user_db):
     ]
     counted = fetch(user_db, "SELECT count FROM usage_metric WHERE item = 'plan_join'")
     assert counted == [(2,)]
+
+
+def test_a_card_is_not_covered_by_a_plan_being_posted(run):
+    """올리는 중인 일정의 번호를 지어내 남의 카드에서 누른다."""
+
+    async def go(world):
+        _, card = await world.make(ME)
+        before = world.server.text(card)
+        where = {"guild_id": 1, "channel_id": world.server.channel.id}
+        made = await service.create(
+            world.sf, What(title="다른 일정"), _start(3), THIRD, _start(0), **where
+        )
+        said = []
+        for step in ("join", "leave"):
+            pressed = f"mm:plan:{step}:{made.saved.plan.id}"
+            said.append((await world.press(FRIEND, pressed, card=card)).said)
+        return said, world.server.text(card) == before
+
+    assert run(go) == ([texts.PLAN_GONE] * 2, True)
 
 
 def test_a_participant_is_not_asked_to_start(run, user_db):

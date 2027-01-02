@@ -160,6 +160,14 @@ def test_a_nickname_that_cannot_be_drawn_is_the_character(monkeypatch):
     assert "돌의정령" in [value for value, *_ in drawn]
 
 
+@pytest.mark.parametrize("count", [1, 7])
+def test_someone_without_any_name_we_can_draw(monkeypatch, count):
+    """별명이 이모지뿐이고 캐릭터도 없는 사람. `같이 노릴 업적` 처럼 `친구` 다."""
+    drawn = texts(monkeypatch)
+    _plan([*_people(count - 1), Member("🍁🍁")])
+    assert [value for value, *_ in drawn][-1] == "친구"
+
+
 # ── 시각 ────────────────────────────────────────────────────────────────────
 
 
@@ -169,7 +177,7 @@ def test_a_nickname_that_cannot_be_drawn_is_the_character(monkeypatch):
         (TUESDAY, {"오후 ", "9:30", "1월 5일 화요일"}),
         (
             datetime(2027, 1, 6, 15, 30, tzinfo=UTC),
-            {"오전 ", "12:30", "1월 7일 목요일"},
+            {"밤 ", "12:30", "1월 6일 수요일"},
         ),
         (datetime(2027, 1, 9, 3, 0, tzinfo=UTC), {"오후 ", "12:00", "1월 9일 토요일"}),
     ],
@@ -258,6 +266,13 @@ def test_the_words_for_who_cannot_see_it():
     assert said == (
         "일정 카드. 하드 세렌 약속, 1월 5일 화요일 오후 9:30, 시작했어요. 지우, 수아"
     )
+
+
+def test_the_words_say_the_night_of_the_day():
+    """그림, 글, 홈의 줄이 같은 날을 말한다."""
+    at = datetime(2027, 1, 6, 15, 30, tzinfo=UTC)
+    people = [Member("지우")]
+    assert "1월 6일 수요일 밤 12:30" in plan_alt(SEREN, at, people)
 
 
 def test_the_words_fit_in_discord():

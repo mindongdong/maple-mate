@@ -79,6 +79,12 @@ async def load(deps: Deps, user_id: int, *, fresh: bool = False) -> Loaded:
         return known
 
 
+def kept(user_id: int) -> list[Homework]:
+    """오늘 받아 둔 캐릭터마다의 마지막 값. 넥슨을 부르지 않는다. 받은 적이 없으면 비어 있다."""
+    today, values = datetime.now(KST).date(), _today.get(user_id, {})
+    return [c.homework for c in values.values() if c.at.date() == today]
+
+
 def forget(user_id: int) -> None:
     """키를 지우거나 바꿨을 때, 캐릭터를 빼거나 넣었을 때. 지금 받고 있는 값도 남지 않는다."""
     for kept in (_loaded, _today, _locks):

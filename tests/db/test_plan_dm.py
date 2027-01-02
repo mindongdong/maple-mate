@@ -13,6 +13,10 @@ from maple_mate.compare import limits
 from maple_mate.nexon.client import KST
 from maple_mate.plan import picture, places, post, rules, service
 from maple_mate.plan.rules import ALONE, BOSSES, Draft, What
+from maple_mate.scheduler import fetch as fetched
+from maple_mate.scheduler import service as scheduler
+from maple_mate.scheduler.category_filter import BUCKET_BOSS
+from maple_mate.scheduler.service import CYCLE_WEEKLY, BossItem, Homework
 
 from ..plan_helpers import CHANNEL, GUILD, NO_ACCESS, Click, Server, labels, make_bot
 from .helpers import bot as with_db
@@ -111,7 +115,7 @@ def test_from_the_scheduler_to_the_channel(run, user_db):
         assert seen.items["make"].disabled and texts.PLAN_PICK_PLACE in seen.said
         seen = await world.press(seen.items["place"].custom_id, str(CHANNEL))
         assert _picked(seen) == ["단풍마을 · #보스-파티"]
-        assert seen.buttons == ["만들기", "처음으로"]
+        assert seen.buttons == ["매주 같은 때", "만들기", "처음으로"]
         assert not seen.items["make"].disabled and world.server.sent == []
         return await world.press(seen.items["make"].custom_id), world.server
 
@@ -482,3 +486,68 @@ def test_posting_limits_are_told(run):
     *_, here, mine = run(go)
     assert here == "한 서버에는 다가오는 일정을 3개까지 올릴 수 있어요"
     assert mine == "다가오는 일정은 한 사람이 10개까지 만들 수 있어요"
+
+
+# ── 넥슨 스케줄러에 남은 보스 (#415) ────────────────────────────────────────
+
+
+def _kept(*bosses: tuple[str, str], name="별사탕", days=0) -> dict:
+    """홈이 받아 둔 값 하나. bosses = (이름, 난이도)."""
+    items = [BossItem(boss, level, False, CYCLE_WEEKLY) for boss, level in bosses]
+    homework = Homework(name, "스카니아", 285, [], [], items, 0, 12)
+    at = _now() + timedelta(days=days)
+    return {f"o{name}": fetched.Fetched(f"o{name}", homework, None, at)}
+
+
+@pytest.fixture
+def kept(monkeypatch) -> dict:
+    """유저 → 받아 둔 값. 봇에 넥슨이 없어 새로 부르면 실패한다."""
+    values: dict = {}
+    monkeypatch.setattr(fetched, "_today", values)
+    return values
+
+
+def test_a_boss_i_have_left_goes_straight_to_the_time(run, kept):
+    kept[ME] = _kept(("선택받은 세렌", "hard"))
+
+    async def go(world):
+        seen = await world.press("mm:plan:new")
+        option = seen.items["what"].options[1]
+        picked = await world.press("mm:plan:what", option.value)
+        other = await world.press("mm:plan:new", user=FRIEND)
+        here = await world.press("mm:plan:new", dm=False)
+        counts = [len(s.items["what"].options) for s in (seen, other, here)]
+        return (option.label, option.description), picked, counts
+
+    option, picked, counts = run(go)
+    assert option == ("하드 세렌", "별사탕이 이번 주에 남겼어요")
+    assert picked.said.startswith("**하드 세렌 약속**") and "day" in picked.items
+    assert counts == [23, 22, 22]  # 남에게도, 서버에서도 나오지 않는다
+
+
+def test_the_bosses_stay_while_i_pick_a_level(run, kept):
+    kept[ME] = _kept(("루시드", "hard")) | _kept(("루시드", "easy"), name="단풍잎")
+
+    async def go(world):
+        seen = await world.press("mm:plan:what", "lucid")
+        return seen.items["what"].options[1], "level" in seen.items
+
+    option, level = run(go)
+    assert (option.value, option.default, level) == ("lucid", True, True)
+
+
+def test_values_of_yesterday_and_hidden_bosses_are_not_used(run, kept):
+    kept[ME] = _kept(("세렌", "hard"), days=-1)
+    kept[FRIEND] = _kept(("세렌", "hard"))
+
+    async def go(world):
+        await scheduler.set_subscription(
+            world.sf,
+            discord_user_id=FRIEND,
+            hour=21,
+            excluded=frozenset({BUCKET_BOSS}),
+        )
+        seen = [await world.press("mm:plan:new", user=u) for u in (ME, FRIEND)]
+        return [len(s.items["what"].options) for s in seen]
+
+    assert run(go) == [22, 22]

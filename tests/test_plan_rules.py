@@ -195,9 +195,10 @@ def test_a_draft_reads_back_and_fits_in_an_id():
             Draft(what, date(2027, 1, 9)),
             Draft(what, None, 1290),
             Draft(what, date(2027, 1, 9), 1560, 2**63 - 1),
+            Draft(what, date(2027, 1, 9), 1560, 2**63 - 1, True),
         ):
             assert Draft.read(draft.code) == draft
-            assert len(f"mm:plan:place:{draft.code}") <= 100
+            assert len(f"mm:plan:weekly:{draft.code}") <= 100
 
 
 @pytest.mark.parametrize(
@@ -207,11 +208,17 @@ def test_a_draft_reads_back_and_fits_in_an_id():
         *("b.seren.hard:20271301:-:-", "b.seren.hard:2027019:-:-"),
         *("b.seren.hard:-:1291:-", "b.seren.hard:-:9999:-", "b.seren.hard:-:-5:-"),
         *("b.seren.hard:-:-:x", "b.seren.hard:-:٣:-", "b.seren.hard:-:-:" + "9" * 30),
-        "b.nobody.hard:-:-:-",
+        *("b.nobody.hard:-:-:-", "b.seren.hard:-:-:-:x", "b.seren.hard:-:-:-:w:w"),
     ],
 )
 def test_a_forged_draft_is_nothing(code):
     assert Draft.read(code) is None
+
+
+def test_a_monthly_boss_is_never_weekly():
+    """버튼의 값을 지어내도 매주가 되지 않는다."""
+    assert not Draft.read("b.black-mage.hard:20270109:1290:-:w").weekly
+    assert Draft.read("b.seren.hard:20270109:1290:-:w").weekly
 
 
 def test_when_a_draft_can_be_made():

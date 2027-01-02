@@ -1,4 +1,4 @@
-"""일정의 1분 잡 — 30분 전에 부르고, 시작하면 카드를 고치고, 하루 뒤 지운다 (#413)."""
+"""일정의 1분 잡 — 30분 전에 부르고, 시작하면 카드를 고치고, 매주 일정을 잇고, 하루 뒤 지운다 (#413, #415)."""
 
 from __future__ import annotations
 
@@ -32,6 +32,13 @@ async def run_plan_job(bot: discord.Client, deps: Deps) -> None:
         await _calmly(plan_id, _mend(bot, plan_id))
         if plan_id in todo and plan_id not in post.stale:
             _begun.add(plan_id)
+    # 지우기보다 먼저 잇는다. 카드가 지워진 일정은 위에서 고치다 없어졌다
+    for plan_id, guild_id in await service.to_renew(sf, now):
+        if guild_id is None or _here(bot, guild_id):
+            await _calmly(plan_id, _renew(bot, deps, plan_id))
+    for plan_id, guild_id in await service.to_post(sf, now):
+        if _here(bot, guild_id):
+            await _calmly(plan_id, post.publish_next(bot, plan_id))
     if deleted := await service.sweep(sf, now):
         log.info("지난 일정 %d개를 지움", deleted)
 
@@ -57,6 +64,12 @@ async def _remind(bot: discord.Client, deps: Deps, plan_id: int) -> None:
         if saved and await post.redraw_calmly(bot, plan_id):
             at = card.when(saved.plan.start_at, "R")
             await post.call(bot, saved, texts.PLAN_REMIND, at=at)
+
+
+async def _renew(bot: discord.Client, deps: Deps, plan_id: int) -> None:
+    new = await service.renew(deps.session_factory, plan_id, datetime.now(UTC))
+    if new and not new.alone:
+        await post.publish_next(bot, new.plan.id)
 
 
 async def _mend(bot: discord.Client, plan_id: int) -> None:

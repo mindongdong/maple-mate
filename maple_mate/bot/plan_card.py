@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..plan import rules
 from . import texts
 from .canvas import (
     ACCENT,
@@ -28,8 +29,7 @@ from .canvas import (
     span,
 )
 from .card_parts import both_names, moving, name_tag, one_line, title_row
-from .embeds import KST
-from .scheduler_home_card import clock, day_text, headcount
+from .scheduler_home_card import day_text, headcount
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
 _RIGHT = WIDTH - PAD
@@ -99,7 +99,8 @@ def render_plan(
         base.seat(x, floor + 1, zoom=zoom)
     for person, x in zip(people, xs, strict=False):
         room = column - 8
-        name_tag(base, x, floor + 38, room, owner=person.owner, name=person.name)
+        owner, name = _names(base, person)
+        name_tag(base, x, floor + 38, room, owner=owner, name=name)
 
     half = 44 if seats < 5 else 36
     poses = []  # 사람마다 (그릴 장들, 머리 끝과 발)
@@ -140,10 +141,15 @@ def _faces(
         row, place = divmod(i, _STAND_MAX)
         x, y = PAD + column * (place + 0.5), _FACE_TOP + _FACE_ROW * row
         c.face(load_character(person.image), x, y + _FACE, _FACE)
-        owner, _ = both_names(c, person.owner, person.name)
-        owner = c.fit(owner, SIZE_BODY, True, column - 12)
+        owner = c.fit(_names(c, person)[0], SIZE_BODY, True, column - 12)
         c.text(x, y + 90, owner, SIZE_BODY, NAME, bold=True, anchor="ms")
     return c
+
+
+def _names(c: Canvas, person: Member) -> tuple[str, str]:
+    """이름표의 두 이름. 그릴 수 있는 것이 하나도 없으면(이모지뿐인 별명) `친구` 다."""
+    owner, name = both_names(c, person.owner, person.name)
+    return owner or texts.NEWS_AIM_NAMELESS, name
 
 
 def _head(
@@ -155,17 +161,24 @@ def _head(
         c.text(PAD, 112, texts.PLAN_CARD_STARTED, SIZE_BIG, NAME, bold=True)
         c.text(_RIGHT, 110, _moment(at), SIZE_BODY, MUTED, anchor="rs")
         return
-    half, hour = clock(at)
+    day, half, hour = _when(at)
     parts = (
         (f"{half} ", SIZE_NAME, ACCENT[1], True),
         (hour, SIZE_MOMENT, ACCENT[:2], True),
     )
     wide = one_line(c, PAD, 118, parts, "l")
-    c.text(PAD + wide + 16, 118, day_text(at.astimezone(KST)), SIZE_BODY, TEXT)
+    c.text(PAD + wide + 16, 118, day, SIZE_BODY, TEXT)
     count = headcount(people, capacity)
     c.number(_RIGHT, 116, count, SIZE_BIG, NAME, unit=TEXT, anchor="rs")
 
 
 def _moment(at: datetime) -> str:
     """`1월 5일 화요일 오후 9:30`."""
-    return " ".join([day_text(at.astimezone(KST)), *clock(at)])
+    return " ".join(_when(at))
+
+
+def _when(at: datetime) -> tuple[str, str, str]:
+    """(`1월 5일 화요일`, `오후`, `9:30`). 밤 2시까지는 고른 날의 밤이다(`1월 6일 수요일 밤 12:30`)."""
+    day, minute = rules.split(at)
+    half, hour = rules.time_text(minute).split()
+    return day_text(day), half, hour

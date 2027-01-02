@@ -12,6 +12,7 @@ from maple_mate.plan.models import Plan
 from maple_mate.plan.rules import BOSSES, Draft, What
 from maple_mate.plan.service import Saved
 
+from .button_rows import LIMIT, row_width
 from .plan_helpers import labels
 
 NOW = datetime(2027, 1, 2, 15, 40, tzinfo=KST)  # 토요일
@@ -51,6 +52,18 @@ def test_a_boss_party():
     )
     assert labels(said["view"]) == ["같이 가기", "빠지기", "일정 관리", "일정 추가"]
     assert said["attachments"] == []
+
+
+def test_a_weekly_plan_says_its_day():
+    """밤 12시 반은 고른 날의 밤이다. 시작했거나 취소한 카드에는 없다."""
+    plan = saved(1, day=date(2027, 1, 6), minute=24 * 60 + 30, weekly=True)
+    foot = card.message(plan, NAMES, NOW)["content"].split("\n")[-1]
+    assert foot == (
+        "-# 지우 님이 올린 일정 · 매주 수요일 · 시작 30분 전에 이 채널에서 불러요"
+    )
+    started = card.message(plan, NAMES, plan.plan.start_at)["content"]
+    cancelled = card.message(plan, NAMES, NOW, cancelled=True)["content"]
+    assert "매주" not in started + cancelled
 
 
 def test_something_else_has_no_seats():
@@ -230,7 +243,25 @@ def test_making_waits_for_a_time_that_has_not_passed():
     assert [_make(s).disabled for s in (empty, past, ready)] == [True, True, False]
     assert empty["content"] == "**하드 세렌 약속**\n날짜와 시각을 골라 주세요"
     assert past["content"].endswith("\n이미 지난 시각이에요")
-    assert labels(ready["view"]) == ["만들기", "처음으로"]
+    assert labels(ready["view"]) == ["매주 같은 때", "만들기", "처음으로"]
+
+
+def test_every_week_is_a_switch():
+    day = date(2027, 1, 5)
+    off = builder.second(Draft(SEREN, day, 1290), NOW)
+    on = builder.second(Draft(SEREN, day, 1290, weekly=True), NOW)
+    assert labels(on["view"]) == ["매주 같은 때 켜짐", "만들기", "처음으로"]
+    widths = [row_width(labels(screen["view"])) for screen in (off, on)]
+    assert widths == [212, 236] and max(widths) <= LIMIT
+    for screen, weekly in ((off, False), (on, True)):
+        for name in ("day", "time", "make", "weekly"):
+            code = _menu(screen, f"{name}:").custom_id.split(":", 3)[3]
+            assert Draft.read(code).weekly is weekly
+
+
+def test_a_monthly_boss_has_no_such_switch():
+    screen = builder.second(Draft(BLACK_MAGE, date(2027, 1, 5), 1290), NOW)
+    assert labels(screen["view"]) == ["만들기", "처음으로"]
 
 
 @pytest.mark.parametrize("what", [SEREN, BLACK_MAGE, RACE])
@@ -278,6 +309,19 @@ def test_the_panel_starts_at_the_time_it_has():
     assert not _menu(picked, "move").disabled
 
 
+def test_changing_a_weekly_plan_says_what_follows():
+    plan = saved(1, 2, weekly=True)
+    assert (
+        "-# 매주 화요일 · 바꾸면 다음 주에도 그때 잡아요"
+        in (builder.panel(plan, NOW)["content"])
+    )
+    stuck = builder.panel(saved(1, weekly=True, moves=3), NOW)["content"]
+    assert "-# 매주 화요일\n" in stuck
+    asked = builder.ask_cancel(plan)["embed"].description
+    assert "다음 주부터도 만들지 않아요" in asked
+    assert "다음 주" not in builder.ask_cancel(saved(1))["embed"].description
+
+
 def test_the_panel_without_moves_left_only_cancels():
     screen = builder.panel(saved(1, 2, moves=3), NOW)
     assert "더 바꿀 수 없어요" in screen["content"]
@@ -285,7 +329,7 @@ def test_the_panel_without_moves_left_only_cancels():
 
 
 def test_every_id_fits():
-    long = Draft(What(title="가" * 20), date(2027, 1, 5), 1290, 2**63 - 1)
+    long = Draft(What(title="가" * 20), date(2027, 1, 5), 1290, 2**63 - 1, True)
     screens = [builder.second(long, NOW), builder.first([], NOW)]
     screens += [builder.panel(saved(1, id=2**63 - 1), NOW)]
     screens += [card.message(saved(1, id=2**63 - 1), NAMES, NOW)]
