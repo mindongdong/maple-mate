@@ -1,5 +1,7 @@
 # 핸드오프 — CI/CD 구축 (GitHub Actions + Render, 다음 세션 인계)
 
+> 당시 기록이다. 지금 배포는 [STATE.md](STATE.md#운영-환경)를 본다.
+
 > 반복 개발(이슈 → 개선 → PR)의 **안전망**으로 CI/CD를 세운다. 이 문서는 콜드스타트 인계서로,
 > **현재 상태 · 확정된 것 · 다음 세션이 사용자와 확정할 결정 · 구현 범위 · 완료 정의**에 집중한다.
 > 다음 세션은 §3의 미확정 결정을 먼저 확정(필요 시 grill/plan)한 뒤 §4를 구현한다.
@@ -14,7 +16,7 @@
 
 - [deploy-plan.md](deploy-plan.md) §1 — 배포 아키텍처(단일 인스턴스·Render). CI/CD는 이 배포 위에 얹는다.
 - [deploy-handoff.md](deploy-handoff.md) — 직전 배포 작업(단계 0+1). 본 문서의 **선행 PR #11**.
-- [../render.yaml](../render.yaml) — Render Blueprint. `autoDeploy: true` + `branch` 미지정(=기본 브랜치 main) → **현재 main 머지 시 Render가 이미 자동 배포함**.
+- ../render.yaml — Render Blueprint. `autoDeploy: true` + `branch` 미지정(=기본 브랜치 main) → **현재 main 머지 시 Render가 이미 자동 배포함**.
 - [../Dockerfile](../Dockerfile) — 시작 명령 `alembic upgrade head && python -m maple_mate`. **마이그레이션이 매 배포 자동 실행** → 깨진 마이그레이션 = prod 직격(본 작업의 핵심 동기).
 - [../pyproject.toml](../pyproject.toml) — uv 프로젝트(`package = false`), pytest 설정(`addopts = "-m 'not live'"`), Python `>=3.12,<3.13` 단일.
 

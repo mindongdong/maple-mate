@@ -1,5 +1,7 @@
 # 작업지시서 — CI/CD 구축 (GitHub Actions + Render)
 
+> 당시 기록이다. 지금 배포는 [STATE.md](STATE.md#운영-환경)를 본다.
+
 > [cicd-handoff.md](cicd-handoff.md)의 미확정 결정(D1~D6)을 그릴링 세션(2026-06-09)에서 전부 확정한
 > **실행용 SSOT**. 핸드오프는 배경·근거, 이 문서는 "확정된 대로 무엇을 만드는가"에 집중한다.
 
@@ -12,7 +14,7 @@
 - **선행 PR #11 = MERGED** (squash → `origin/main` `5cafcfb`). 핸드오프의 "PR #11 미머지"는 **stale**.
 - 로컬 `phase-6-deploy`(=`b3f10c1`)는 squash 머지로 내용이 main 에 반영된 **죽은 브랜치** → 폐기.
 - **새 브랜치**: 최신 `origin/main`(`5cafcfb`)을 fetch → 거기서 **`phase-7-cicd`** 분기.
-- 빌드 위에 얹는 구조: Render 가 main 을 이미 autoDeploy 중([../render.yaml](../render.yaml)). 빠진 건 머지 전 게이트(CI)뿐.
+- 빌드 위에 얹는 구조: Render 가 main 을 이미 autoDeploy 중(../render.yaml). 빠진 건 머지 전 게이트(CI)뿐.
 
 ## 1. 확정 결정 (그릴링 세션)
 

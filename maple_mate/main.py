@@ -35,7 +35,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("maple_mate")
 
 HTTP_HOST = "0.0.0.0"
-# 운영(Render 등)은 $PORT 를 주입한다. 없으면 로컬 기본 8080.
+# 운영(Railway 등)은 $PORT 를 주입한다. 없으면 로컬 기본 8080.
 HTTP_PORT = int(os.environ.get("PORT", "8080"))
 
 # 평소의 요청은 헬스 체크와 운영자 호출뿐이다. Railway 입구도 머리글을 32KB까지만 받는다.
