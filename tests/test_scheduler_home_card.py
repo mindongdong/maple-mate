@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
 from maple_mate.bot import scheduler_home_card
 from maple_mate.bot.canvas import ACCENT, PAD, SIZE_MOMENT, WIDTH, Canvas
 from maple_mate.bot.scheduler_done_card import render_scheduler_done
-from maple_mate.bot.scheduler_home_card import render_scheduler_home
+from maple_mate.bot.scheduler_home_card import HomePlan, home_alt, render_scheduler_home
 from maple_mate.scheduler.service import HomeRow
 
 from .card_helpers import PICTURE, colors, far, frames, opened, text_boxes, texts
@@ -29,8 +29,8 @@ THREE = [
 ]
 
 
-def _draw(rows, faces=None):
-    return render_scheduler_home(rows, faces or {}, MONDAY)
+def _draw(rows, faces=None, **kwargs):
+    return render_scheduler_home(rows, faces or {}, MONDAY, **kwargs)
 
 
 def _many(count):
@@ -177,6 +177,62 @@ def test_five_characters_stand_two_in_a_row(monkeypatch):
 def test_missing_picture_is_a_silhouette():
     with_face = _draw(THREE, {"핑크빈": PICTURE})
     assert _draw(THREE, {"핑크빈": None}) == _draw(THREE) != with_face
+
+
+# ── 일정 줄 (#415) ──────────────────────────────────────────────────────────
+
+TONIGHT = datetime(2026, 12, 28, 12, 30, tzinfo=UTC)  # 한국은 오후 9:30
+SEREN = HomePlan("하드 세렌", TONIGHT, 3, 6)
+COINS = HomePlan("이벤트 코인 쓰기", datetime(2027, 1, 1, 9, 0, tzinfo=UTC), alone=True)
+RACE = HomePlan("길드 플래그 레이스", datetime(2027, 1, 2, 11, 0, tzinfo=UTC), 12)
+
+
+def test_two_plans_stand_at_the_bottom(monkeypatch):
+    """남은 수에는 세지 않는다."""
+    drawn = texts(monkeypatch)
+    _draw(THREE, plans=[SEREN, COINS, RACE])
+    words = [value for value, *_ in drawn]
+    at = words.index("일정")
+    assert words.index("다 끝냄") < at and words[2] == "5개 남음"
+    assert words[at:] == [
+        *("일정", "외 1개"),
+        *("오늘 오후 9:30", "3/6명", "하드 세렌"),
+        *("1/1 금 오후 6:00", "나만", "이벤트 코인 쓰기"),
+    ]
+    assert [word for word, *_ in _orange(drawn)] == ["5개 남음"]
+    below = min(y for _, _, y, *_ in drawn[at:])
+    assert below > max(y for _, _, y, *_ in drawn[:at])
+
+
+def test_an_open_plan_counts_only_the_people(monkeypatch):
+    drawn = texts(monkeypatch)
+    _draw(THREE, plans=[RACE])
+    words = [value for value, *_ in drawn if value]
+    assert words[-4:] == ["일정", "1/2 토 오후 8:00", "12명", "길드 플래그 레이스"]
+
+
+@pytest.mark.parametrize("rows", [THREE, _many(5), [*_many(24), _row(done=1)]])
+def test_long_plans_stay_inside_and_apart(monkeypatch, rows):
+    drawn = text_boxes(monkeypatch)
+    late = datetime(2026, 12, 30, 13, 30, tzinfo=UTC)  # 12/30 수 오후 10:30
+    wide = [HomePlan("W" * 20, late, 25), HomePlan("가" * 20, late, 6, 6)]
+    image = opened(_draw(rows, plans=[*wide, *[SEREN] * 97]))
+    boxes = [box for value, box, _ in drawn if value]
+    assert any(value.startswith("WWW") and value.endswith("…") for value, *_ in drawn)
+    for i, a in enumerate(boxes):
+        assert a[2] <= 2 * (WIDTH - PAD) + 2 and a[3] <= image.height
+        for b in boxes[i + 1 :]:
+            assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+
+
+def test_the_words_for_who_cannot_see_the_home():
+    rows = [_row("핑크빈", 3, 5), _row("별사탕", 0, 4), _row("초록달팽이", done=1)]
+    said = "오늘의 스케줄러. 3개 남음. 핑크빈 3개 남음, 별사탕 오늘은 끝, 초록달팽이 다 끝냈어요"
+    assert home_alt(rows, MONDAY) == said
+    assert home_alt(rows, MONDAY, [SEREN, COINS, RACE]) == (
+        f"{said}. 일정 오늘 오후 9:30 하드 세렌 3/6명, "
+        "1/1 금 오후 6:00 이벤트 코인 쓰기 나만, 외 1개"
+    )
 
 
 # ── 다 끝낸 날 ──────────────────────────────────────────────────────────────

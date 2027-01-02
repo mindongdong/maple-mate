@@ -438,6 +438,15 @@ SCHEDULER_DM_FAILED = (
     "메이트와의 DM에서 /스케줄러를 입력해 주세요"
 )
 
+# ── 일정 카드 (#415) ────────────────────────────────────────────────────────
+
+PLAN_CARD_STARTED = "시작했어요"
+PLAN_CARD_LINE = "일정"  # 스케줄러 홈 카드의 일정 줄
+PLAN_CARD_MORE = "외 {count}개"
+PLAN_CARD_ALONE = "나만"  # 채널에 올리지 않은 일정
+# 그림을 못 보는 사람을 위한 글. count = "3/6명", people = "지우, 서준, 하늘"
+PLAN_CARD_ALT = "일정 카드. {title}, {at}, {count}. {people}"
+
 # ── 카드에서 빠진 이유. who = "민지 님", "민지 님 외 11명" ──────────────────
 
 MISSING_NOT_UPDATED = "{who}은 아직 넥슨 기록이 갱신되기 전이라 빠졌어요"
