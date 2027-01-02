@@ -1,4 +1,5 @@
-"""메이플 업적 소식 카드 — 혼자 이룬 순간, 같은 업적을 이룬 친구들, 일일 소식의 한 사람 (순수 렌더, #310).
+"""메이플 업적 카드 — 혼자 이룬 순간, 같은 업적을 이룬 친구들, 일일 소식의 한 사람 (순수 렌더, #310),
+다음에 같이 이룰 것(#312).
 
 업적은 계정에 붙어 어느 캐릭터가 이뤘는지 알 수 없다. 그래서 캐릭터 이름은 별명을 그릴 수 없을 때만 적는다.
 """
@@ -23,6 +24,7 @@ from .canvas import (
     TEXT,
     WIDTH,
     Canvas,
+    load_character,
 )
 from .card_parts import (
     MOMENT_END,
@@ -35,6 +37,7 @@ from .card_parts import (
     moment_name,
     moment_stage,
     same_size,
+    title_row,
 )
 
 MAX_TOGETHER = 3  # 넘친 사람은 부르는 쪽이 글로 적는다
@@ -44,6 +47,8 @@ _SIZES = (SIZE_BIG, SIZE_VALUE, SIZE_NAME)
 _FLOOR, _TOGETHER_HEIGHT = 340, 406
 _CENTERS = {2: (260, 520), 3: (150, 390, 630)}
 _NAME_ROOM = {2: 250, 3: 220}
+_AIM_TOP, _AIM_ROW = 70, 100  # 같이 노릴 업적: 첫 줄의 위, 한 줄의 높이
+_AIM_X, _AIM_FACE = 360, 26  # 친구 칸의 왼쪽 끝, 얼굴 반지름
 
 
 @dataclass(frozen=True)
@@ -159,3 +164,64 @@ def render_achievement_day(
         y += step
     c.text(MOMENT_X, y - 8, rest, SIZE_BODY, TEXT)
     return hop_once(c, winner.image, winner.jump, motion=motion)
+
+
+# ── 같이 노릴 업적 (#312) ───────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Ahead:
+    """먼저 이룬 친구. 그림이 없으면 실루엣이다."""
+
+    name: str  # 서버 별명
+    character: str  # 별명을 그릴 수 없을 때 대신 쓴다
+    image: bytes | None
+
+
+@dataclass(frozen=True)
+class Goal:
+    """내가 다음으로 이룰 것 하나."""
+
+    what: str  # 노멀 세렌
+    how: str  # 첫 격파
+    ahead: Sequence[Ahead] = ()  # 이름과 얼굴을 보일 친구. 둘까지
+    count: int = 0  # 먼저 이룬 친구 모두의 수
+
+
+def render_aims(goals: Sequence[Goal], *, alone: bool) -> bytes:
+    """한 줄에 하나. 오른쪽 칸은 먼저 이룬 친구다. alone = 이 서버에 나뿐이라 비워 둔다. 움직이지 않는다."""
+    c = Canvas(WIDTH, _AIM_TOP + _AIM_ROW * len(goals) + 8)
+    title_row(c, texts.NEWS_AIM)
+    for i, goal in enumerate(goals):
+        y = _AIM_TOP + _AIM_ROW * i
+        c.hair(PAD, WIDTH - PAD, y)
+        what = c.fit(goal.what, SIZE_NAME, True, _AIM_X - 20 - PAD)
+        c.text(PAD, y + 46, what, SIZE_NAME, NAME, bold=True)
+        c.text(PAD, y + 76, goal.how, SIZE_BODY, GOLD[1])
+        if goal.ahead:
+            _ahead(c, goal, y + _AIM_ROW / 2)
+        elif not alone:
+            for line, down in zip(texts.NEWS_AIM_NOBODY, (46, 76), strict=True):
+                c.text(_AIM_X, y + down, line, SIZE_BODY, TEXT)
+    return c.still()
+
+
+def _ahead(c: Canvas, goal: Goal, middle: float) -> None:
+    """얼굴, 그 옆에 `먼저 가 본 친구` 와 `서준 · 지우 외 1명`. 긴 이름만 줄인다."""
+    x = _AIM_X
+    for friend in goal.ahead:
+        c.face(load_character(friend.image), x + _AIM_FACE, middle, _AIM_FACE)
+        x += _AIM_FACE * 2 + 6
+    x += 8
+    c.text(x, middle - 8, texts.NEWS_AIM_AHEAD, SIZE_NOTE, MUTED)
+    rest = goal.count - len(goal.ahead)
+    tail = texts.NEWS_AIM_REST.format(count=rest) if rest else ""
+    names = [c.printable(friend.name) or friend.character for friend in goal.ahead]
+    gaps = c.width(" · " * (len(names) - 1) + tail, SIZE_BODY, True)
+    left = WIDTH - PAD - x - gaps
+    wide = [c.width(name, SIZE_BODY, True) for name in names]
+    shown = [  # 짧은 이름이 남긴 자리는 긴 이름이 쓴다
+        c.fit(name, SIZE_BODY, True, left - min(sum(wide) - own, left / 2))
+        for name, own in zip(names, wide, strict=True)
+    ]
+    c.text(x, middle + 22, " · ".join(shown) + tail, SIZE_BODY, NAME, bold=True)

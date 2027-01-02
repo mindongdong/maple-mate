@@ -1155,3 +1155,64 @@ async def test_enhance_names_cannot_inject_markdown():
     message = await _enhance(news)
     assert "@everyone" not in message.title and "\\*\\*굵게" in message.title
     assert _body(message).startswith("\\[링크]")
+
+
+# ── 같이 노릴 업적 (#312) ───────────────────────────────────────────────────
+
+AIM = "mm:news:aim"
+
+
+def _buttons(*sent: Message) -> list[tuple[str, int]]:
+    """(글자, 줄). 폭은 `conftest.py` 가 본다."""
+    rows = broadcast.payload(sent)["view"].to_components()
+    return [(b["label"], n) for n, row in enumerate(rows) for b in row["components"]]
+
+
+def _achieved(feat: str) -> messages.Achieved:
+    item = next(item for item in ACHIEVEMENTS if item.feat == feat)
+    people = (messages.Achiever("민지", "단풍이", "a"),)
+    return messages.Achieved(item, Realm.MAIN, people)
+
+
+@pytest.mark.parametrize("feat", ["하드 세렌 첫 격파", "제네시스 무기 해방"])
+async def test_an_achievement_card_leads_to_the_next_goal(feat):
+    message = await build_message(_Nexon(), _achieved(feat), _scene())
+    assert _buttons(message) == [
+        ("비교하기", 0),
+        ("같이 노릴 업적", 0),
+        ("축하하기", 0),
+        ("내 설정", 1),
+    ]
+    assert broadcast.payload([message])["view"].children[1].custom_id == AIM
+
+
+async def test_a_solo_kill_does_not():
+    message = await build_message(_Nexon(), _achieved("하드 세렌 1인 격파"), _scene())
+    assert _buttons(message) == [("비교하기", 0), ("축하하기", 0), ("내 설정", 0)]
+
+
+@pytest.mark.parametrize(
+    ("feats", "aims"),
+    [
+        (["노멀 루시드 첫 격파"], True),
+        ([SLIME], False),
+        ([SLIME, "노멀 루시드 첫 격파"], True),
+        ([], False),
+    ],
+)
+async def test_the_daily_news_with_an_achievement_leads_to_it_too(feats, aims):
+    people = [_achiever("민지", *feats, more=[("level", 288)]), _person("하늘")]
+    daily = await build_daily(_Nexon(), Realm.MAIN, people, NOW)
+    assert (("같이 노릴 업적", 0) in _buttons(daily)) is aims
+
+
+async def test_two_worlds_in_one_message_keep_the_button():
+    """축하는 누구에게 하는지 몰라 빠지지만 이 버튼은 누른 사람의 것이다."""
+    plain = await build_daily(_Nexon(), Realm.MAIN, [_person("하늘")], NOW)
+    person = _achiever("민지", "노멀 루시드 첫 격파")
+    other = await build_daily(_Nexon(), Realm.CHALLENGERS, [person], NOW)
+    assert _buttons(plain, other) == [
+        ("비교하기", 0),
+        ("같이 노릴 업적", 0),
+        ("내 설정", 1),
+    ]

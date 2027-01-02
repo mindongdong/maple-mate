@@ -237,6 +237,14 @@ def test_the_page_tells_about_achievements():
     assert "바로" in _rows("period")["메이플 업적을 이뤘는지"]
 
 
+def test_the_page_tells_who_sees_old_achievements():
+    """참여하기 전에 이룬 것도 `같이 노릴 업적` 에서 같은 서버의 켠 친구에게 보인다(#312)."""
+    assert "`같이 노릴 업적`" in _rows(ME)["메이플 업적을 이뤘는지"]
+    [line] = re.findall(r"^- .*`같이 노릴 업적`.*$", _section("out"), re.M)
+    for said in ("참여하기 전에 이룬", "같은 서버", "업적 소식을 켠", "이름"):
+        assert said in line, said
+
+
 def test_the_page_tells_what_goes_out_to_the_channel():
     """유니온의 새 기록도 일일 소식으로 채널에 올라간다(#355)."""
     out = _rows("out")["참여한 서버의 채널"]
