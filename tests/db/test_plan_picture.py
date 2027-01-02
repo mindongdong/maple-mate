@@ -19,7 +19,7 @@ from maple_mate.plan import broadcast, picture, post, rules, service
 from maple_mate.plan.rules import BOSSES, What
 
 from ..compare_helpers import FakeNexon
-from ..plan_helpers import Click, Server, make_bot
+from ..plan_helpers import GUILD, Click, Server, make_bot
 from .helpers import bot as with_db
 from .test_accounts import CIPHER, add_characters, add_profile, join
 from .test_plan_press import forget_presses
@@ -88,7 +88,7 @@ def run(user_db):
     for user in (ME, FRIEND, THIRD):
         add_profile(user_db, user)
         add_characters(user_db, user, f"o{user}")
-    join(user_db, (1, ME), (1, FRIEND))
+    join(user_db, (GUILD, ME), (GUILD, FRIEND))
 
     def go(work):
         async def wrapped(sf):

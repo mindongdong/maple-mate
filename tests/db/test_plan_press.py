@@ -19,7 +19,7 @@ from maple_mate.plan import commands, picture, post, rules, service
 from maple_mate.plan.rules import BOSSES, Draft, What
 
 from ..guild_helpers import refusal
-from ..plan_helpers import NO_ACCESS, Click, Server, make_bot
+from ..plan_helpers import CHANNEL, GUILD, NO_ACCESS, Click, Server, make_bot
 from .helpers import bot as with_db
 from .helpers import fetch
 from .test_accounts import add_characters, add_profile, join
@@ -193,7 +193,7 @@ def test_the_channel_is_where_it_was_pressed(run, user_db):
         await world.press(ME, f"mm:plan:make:{code}:999")
 
     run(go)
-    assert fetch(user_db, "SELECT guild_id, channel_id FROM plan") == [(1, 500)]
+    assert fetch(user_db, "SELECT guild_id, channel_id FROM plan") == [(GUILD, CHANNEL)]
 
 
 def test_where_it_cannot_go_up(run, user_db):
@@ -302,7 +302,7 @@ def test_a_card_is_not_covered_by_a_plan_being_posted(run):
     async def go(world):
         _, card = await world.make(ME)
         before = world.server.text(card)
-        where = {"guild_id": 1, "channel_id": world.server.channel.id}
+        where = {"guild_id": GUILD, "channel_id": world.server.channel.id}
         made = await service.create(
             world.sf, What(title="다른 일정"), _start(3), THIRD, _start(0), **where
         )
@@ -318,7 +318,7 @@ def test_a_card_is_not_covered_by_a_plan_being_posted(run):
 def test_a_participant_is_not_asked_to_start(run, user_db):
     add_profile(user_db, FRIEND)
     add_characters(user_db, FRIEND, "a")
-    join(user_db, (1, FRIEND))
+    join(user_db, (GUILD, FRIEND))
 
     async def go(world):
         plan_id, card = await world.make(ME)
@@ -552,7 +552,7 @@ def test_leaving_the_server_changes_the_cards(run, user_db):
         both, card = await world.make(ME, FRIEND)
         alone, other = await world.make(ME, days=3)
         del world.server.members[ME]
-        gone = SimpleNamespace(guild_id=1, user=SimpleNamespace(id=ME))
+        gone = SimpleNamespace(guild_id=GUILD, user=SimpleNamespace(id=ME))
         await world.bot.on_raw_member_remove(gone)
         return world.server.text(card), world.server.text(other)
 

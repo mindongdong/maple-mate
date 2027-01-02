@@ -193,13 +193,18 @@ class Draft:
     @staticmethod
     def read(code: str) -> Draft | None:
         """버튼에 담긴 값. 하나라도 읽을 수 없으면 None."""
-        found = re.fullmatch(r"([^:]+):([^:]+:[^:]+):(-|[0-9]{1,19})(:w)?", code)
+        found = re.fullmatch(r"([^:]+):([^:]+:[^:]+):(-|[0-9]{1,20})(:w)?", code)
         what = found and What.read(found[1])
         when = found and read_when(found[2])
         if not what or not when:
             return None
         place = None if found[3] == "-" else int(found[3])
         return Draft(what, *when, place, bool(found[4]) and not what.monthly)
+
+
+def read_place(text: str) -> int | None:
+    """`올릴 곳` 메뉴의 값. 채널의 ID 는 지금 19자리이고 20자리까지 자란다. 읽을 수 없으면 None."""
+    return int(text) if re.fullmatch(r"[0-9]{1,20}", text) else None
 
 
 def write_when(day: date | None, minute: int | None) -> str:

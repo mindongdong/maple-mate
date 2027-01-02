@@ -161,6 +161,62 @@ def test_the_last_place_is_already_picked(run):
     assert run(go) == (("단풍마을 · #보스-파티", "지난번에 올린 곳", True), [])
 
 
+@pytest.mark.parametrize("chosen", ["1200000000000000999", "9" * 20, "x", "٣"])
+def test_a_choice_that_is_not_in_the_menu_leaves_it_empty(run, chosen):
+    """지난번에 올린 곳으로 바꾸지 않는다. 고른 적 없는 채널에 올라간다."""
+
+    async def go(world):
+        await world.post(ME)
+        seen = await world.press(f"mm:plan:place:{_code(place=CHANNEL)}", chosen)
+        said = [_picked(seen), seen.items["make"].disabled]
+        # 날짜를 고쳐도 비어 있다
+        day = f"{_now().date() + timedelta(days=3):%Y%m%d}"
+        seen = await world.press(seen.items["day"].custom_id, day)
+        return [*said, _picked(seen), texts.PLAN_PICK_PLACE in seen.said]
+
+    assert run(go) == [[], True, [], True]
+
+
+def test_a_channel_with_a_twenty_digit_id(run):
+    async def go(world):
+        number = world.server.channel.id = 2**64 - 1
+        seen = await world.press(f"mm:plan:place:{_code()}", str(number))
+        seen = await world.press(seen.items["time"].custom_id, "1320")
+        return _picked(seen)
+
+    assert run(go) == ["단풍마을 · #보스-파티"]
+
+
+def test_after_one_for_me_no_channel_is_picked(run):
+    """마지막에 나만 보는 일정을 만들었으면 모르고 채널에 올리지 않게 비워 둔다."""
+
+    async def go(world):
+        said = []
+        for make in (world.post, world.keep, world.post):
+            await make(ME, days=len(said) + 2)
+            seen = await world.press("mm:plan:level:seren", "hard")
+            said.append(_picked(seen))
+        return said
+
+    there = ["단풍마을 · #보스-파티"]
+    assert run(go) == [there, [], there]
+
+
+def test_a_weekly_plan_going_on_is_not_what_i_made_last(run):
+    """나만 보는 일정을 만든 뒤에 봇이 이어 올린 매주 일정은 내가 고른 곳이 아니다."""
+
+    async def go(world):
+        where = {"guild_id": GUILD, "channel_id": CHANNEL, "weekly": True}
+        made = await service.create(world.sf, SEREN, _start(2), ME, _now(), **where)
+        await service.posted(world.sf, made.saved.plan.id, 900)
+        await world.keep()
+        new = await service.renew(world.sf, made.saved.plan.id, _start(3))
+        await service.posted(world.sf, new.plan.id, 901)
+        return _picked(await world.press("mm:plan:level:seren", "hard"))
+
+    assert run(go) == []
+
+
 def test_without_a_server_it_is_only_for_me(run, user_db):
     async def go(world):
         world.bot.guilds = []
@@ -232,13 +288,16 @@ def test_a_place_that_was_not_offered(run, user_db, place):
 
 def test_discord_says_no(run, user_db):
     async def go(world):
+        await world.post(ME)
         world.server.fails["send"] = NO_ACCESS
         seen = await world.press(f"mm:plan:make:{_code(place=CHANNEL)}")
-        return seen.said, "place" in seen.items
+        return seen.said, _picked(seen)
 
-    said, again = run(go)
-    assert texts.PLAN_PLACE_CLOSED in said and again
-    assert fetch(user_db, "SELECT count(*) FROM plan") == [(0,)]
+    said, picked = run(go)
+    assert (
+        texts.PLAN_PLACE_CLOSED in said and picked == []
+    )  # 막힌 곳을 또 고르지 않는다
+    assert fetch(user_db, "SELECT count(*) FROM plan") == [(1,)]
 
 
 def test_the_channel_counts_presses_from_both_sides(run):

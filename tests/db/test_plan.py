@@ -420,7 +420,7 @@ def test_cancelling_while_someone_comes_in(run, user_db):
         said = []
         for user in range(200, 208):
             plan_id = await world.make(user, what=GUILD_RACE)
-            joined, (state, gone) = await asyncio.gather(
+            joined, (state, [gone]) = await asyncio.gather(
                 world.join(plan_id, FRIEND), world.cancel(plan_id, user=user)
             )
             assert state is State.DONE

@@ -12,9 +12,19 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum, auto
 
-from sqlalchemy import BigInteger, ColumnElement, delete, func, literal, or_, select
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    and_,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from .models import Plan, PlanMember
 from .rules import BOSSES, MOST, What
@@ -24,6 +34,7 @@ SessionFactory = async_sessionmaker[AsyncSession]
 AHEAD = timedelta(minutes=30)  # 시작 얼마 전에 부르는지
 KEEP = timedelta(hours=24)  # 시작하고 얼마 뒤에 지우는지
 WEEK = timedelta(days=7)
+KEEP_WEEKLY = WEEK * 4  # 서버가 안 보여 잇지 못한 매주 일정을 남겨 두는 동안. 임시값
 AGAIN = timedelta(minutes=1)  # 매주 일정의 카드를 못 올렸으면 얼마 뒤에 다시 올리는지
 UNPOSTED = timedelta(
     minutes=10
@@ -150,6 +161,23 @@ async def recent_places(
             .order_by(Plan.created_at.desc(), Plan.id.desc())
         )
         return [tuple(row) for row in rows]
+
+
+async def made_alone(sf: SessionFactory, user_id: int) -> bool:
+    """이 사람이 마지막으로 만든 일정이 나만 보는 것인지.
+
+    매주 일정은 봇이 다음 주의 것을 만들어도 들어온 때가 그대로라, 그때를 만든 때로 본다.
+    """
+    made = func.least(Plan.created_at, PlanMember.joined_at)
+    async with sf() as session:
+        places = await session.scalars(
+            select(Plan.guild_id)
+            .join(PlanMember, PlanMember.plan_id == Plan.id)
+            .where(Plan.creator_id == user_id, PlanMember.discord_user_id == user_id)
+            .order_by(made.desc(), Plan.id.desc())
+            .limit(1)
+        )
+        return places.all() == [None]
 
 
 # ── 만들기 ──────────────────────────────────────────────────────────────────
@@ -366,17 +394,32 @@ async def cancel(
     *,
     guild_id: int | None,
     manager: bool,
-) -> tuple[State, Saved | None]:
+) -> tuple[State, list[Saved]]:
+    """지운다. now = 누른 때. 돌려주는 것은 지운 일정과, 시작이 겹쳐 봇이 그사이 만든 다음 주의 일정이다."""
     async with sf() as session:
         state, plan = await _held(session, plan_id, guild_id, now)
         if plan is None:
-            return state, None
+            return state, []
         saved = Saved(plan, await _people(session, plan_id))
         if not (manager or saved.host == user_id):
-            return State.DENIED, None
-        await session.execute(delete(Plan).where(Plan.id == plan_id))
+            return State.DENIED, []
+        gone = [saved]
+        if following := await _next(session, plan):
+            gone.append(Saved(following, await _people(session, following.id)))
+        ids = [one.plan.id for one in gone]
+        await session.execute(delete(Plan).where(Plan.id.in_(ids)))
         await session.commit()
-        return State.DONE, saved
+        return State.DONE, gone
+
+
+async def _next(session: AsyncSession, plan: Plan) -> Plan | None:
+    """`renew` 가 이 일정에서 만든 다음 주의 것. 사람마다 들어온 때를 그대로 옮겨 적어 그것으로 안다."""
+    old, new = aliased(PlanMember), aliased(PlanMember)
+    same = old.discord_user_id == new.discord_user_id, old.joined_at == new.joined_at
+    made = select(new.plan_id).join(old, and_(*same)).where(old.plan_id == plan.id)
+    return await session.scalar(
+        select(Plan).where(Plan.id > plan.id, Plan.id.in_(made)).limit(1)
+    )
 
 
 # ── 잡 (`broadcast.py`) ─────────────────────────────────────────────────────
@@ -486,14 +529,14 @@ async def to_post(sf: SessionFactory, now: datetime) -> list[tuple[int, int]]:
 async def sweep(sf: SessionFactory, now: datetime) -> int:
     """시작하고 24시간이 지난 일정과, 올리다 그만둔 일정을 지운다. 지운 수.
 
-    매주 일정은 그만두지 않고 다시 올린다(`to_post`).
+    매주 일정은 다음 주 것을 만들 때까지 `KEEP_WEEKLY` 동안 두고, 올리지 못했으면 다시 올린다(`to_post`).
     """
+    over = (Plan.start_at <= now - KEEP) & ~Plan.weekly
+    over |= Plan.start_at <= now - KEEP_WEEKLY
     stuck = Plan.guild_id.is_not(None) & Plan.message_id.is_(None) & ~Plan.weekly
     stuck &= Plan.created_at <= now - UNPOSTED
     async with sf() as session:
-        result = await session.execute(
-            delete(Plan).where(or_(Plan.start_at <= now - KEEP, stuck))
-        )
+        result = await session.execute(delete(Plan).where(or_(over, stuck)))
         await session.commit()
         return result.rowcount or 0
 

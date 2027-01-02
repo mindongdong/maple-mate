@@ -183,7 +183,7 @@ async def _what(deps: Deps, interaction: discord.Interaction, rest: str) -> None
     if value == builder.OTHER:  # 입력창은 첫 답으로만 열 수 있다
         await interaction.response.send_modal(builder.title_modal())
     elif what := What.read(f"b.{value}"):
-        await _second(deps, interaction, Draft(what))
+        await _second(deps, interaction, Draft(what), opening=True)
     else:
         await _first(deps, interaction, boss=BOSSES.get(value))
 
@@ -193,7 +193,7 @@ async def _level(deps: Deps, interaction: discord.Interaction, rest: str) -> Non
     if what is None:
         await _first(deps, interaction)
         return
-    await _second(deps, interaction, Draft(what))
+    await _second(deps, interaction, Draft(what), opening=True)
 
 
 async def _title(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
@@ -202,17 +202,28 @@ async def _title(deps: Deps, interaction: discord.Interaction, rest: str) -> Non
     if not title:
         await _first(deps, interaction, note=texts.PLAN_TITLE_AGAIN)
         return
-    await _second(deps, interaction, Draft(What(title=title)))
+    await _second(deps, interaction, Draft(What(title=title)), opening=True)
 
 
-async def _second(deps: Deps, interaction: discord.Interaction, draft: Draft) -> None:
-    await _show(interaction, await _when_and_where(deps, interaction, draft))
+async def _second(
+    deps: Deps, interaction: discord.Interaction, draft: Draft, *, opening: bool = False
+) -> None:
+    screen = await _when_and_where(deps, interaction, draft, opening=opening)
+    await _show(interaction, screen)
 
 
 async def _when_and_where(
-    deps: Deps, interaction: discord.Interaction, draft: Draft, note: str | None = None
+    deps: Deps,
+    interaction: discord.Interaction,
+    draft: Draft,
+    note: str | None = None,
+    *,
+    opening: bool = False,
 ) -> dict:
-    """둘째 화면. 봇 DM 에서는 올릴 곳도 고른다. 처음에는 내가 지난번에 올린 채널이 골라져 있다."""
+    """둘째 화면. 봇 DM 에서는 올릴 곳도 고른다.
+
+    처음 열 때(opening)만 내가 지난번에 올린 채널을 골라 둔다. 고른 곳이 메뉴에 없으면 비워 두고 다시 고르게 한다.
+    """
     if not _in_dm(interaction):
         return builder.second(draft, _now(), note=note)
     bot, me = interaction.client, interaction.user.id
@@ -220,8 +231,10 @@ async def _when_and_where(
     if not channels:
         draft = replace(draft, place=rules.ALONE)
         return builder.second(draft, _now(), note=texts.PLAN_NO_PLACE)
-    if draft.place not in {rules.ALONE, *(channel.id for channel in channels)}:
+    if opening:
         draft = replace(draft, place=last)
+    elif draft.place not in {rules.ALONE, *(channel.id for channel in channels)}:
+        draft = replace(draft, place=None)
     if draft.place is None and draft.ready(_now()):
         note = note or texts.PLAN_PICK_PLACE
     menu = builder.places(draft, channels, last)
@@ -267,7 +280,7 @@ async def _weekly(deps: Deps, interaction: discord.Interaction, rest: str) -> No
 
 
 async def _place(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
-    draft, picked = Draft.read(rest), builder.read_id(_picked(interaction))
+    draft, picked = Draft.read(rest), rules.read_place(_picked(interaction))
     if draft is None:
         await _first(deps, interaction)
         return
@@ -455,7 +468,10 @@ async def _press(
 
 
 async def _mine(
-    deps: Deps, interaction: discord.Interaction, plan_id: int | None
+    deps: Deps,
+    interaction: discord.Interaction,
+    plan_id: int | None,
+    now: datetime | None = None,
 ) -> Saved | None:
     """바꿀 수 있는 일정. 아니면 까닭을 알리고 None. 바꿀 때 `service` 가 잠근 채로 다시 본다.
 
@@ -465,7 +481,7 @@ async def _mine(
     if plan_id is not None:
         saved = await service.load(deps.session_factory, plan_id)
     if saved and (_here(interaction, saved) or saved.host == interaction.user.id):
-        if saved.plan.start_at <= _now():
+        if saved.plan.start_at <= (now or _now()):
             state = State.STARTED
         elif _manager(interaction, saved) or saved.host == interaction.user.id:
             return saved
@@ -553,7 +569,9 @@ async def _ask_cancel(deps: Deps, interaction: discord.Interaction, rest: str) -
 
 
 async def _cancel(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
-    saved = await _mine(deps, interaction, builder.read_id(rest))
+    # 시작 직전에 눌렀으면 처리하는 사이에 시작했어도 취소다. 봇이 다음 주 것을 벌써 만들었으면 함께 지운다
+    pressed = interaction.created_at
+    saved = await _mine(deps, interaction, builder.read_id(rest), pressed)
     if saved is None:
         return
     await _hold(interaction)
@@ -563,13 +581,15 @@ async def _cancel(deps: Deps, interaction: discord.Interaction, rest: str) -> No
             deps.session_factory,
             plan_id,
             me,
-            _now(),
+            pressed,
             guild_id=saved.plan.guild_id,
             manager=_manager(interaction, saved),
         )
-        if state is State.DONE and not gone.alone:
-            await post.finish(bot, gone)
-            await post.call(bot, gone, texts.PLAN_CANCELLED_CALL, but=me, buttons=False)
+        if state is State.DONE and not saved.alone:
+            for one in gone:
+                await post.finish(bot, one)
+            text = texts.PLAN_CANCELLED_CALL
+            await post.call(bot, gone[0], text, but=me, buttons=False)
     said = _SAYS.get(state, texts.PLAN_CANCEL_DONE)
     await _show(interaction, builder.notice(said, _end(interaction)))
 

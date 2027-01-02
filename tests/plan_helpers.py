@@ -11,7 +11,7 @@ from maple_mate.bot.core import MapleMateBot
 
 from .guild_helpers import refusal
 
-GUILD, CHANNEL = 1, 500
+GUILD, CHANNEL = 1100000000000000001, 1200000000000000500  # 요즘의 ID 는 19자리다
 MATE = 900  # 봇
 UNKNOWN_MESSAGE, UNKNOWN_CHANNEL = refusal(404, 10008), refusal(404, 10003)
 NO_ACCESS = refusal(403, 50001)
@@ -145,6 +145,7 @@ class Click:
         mate: discord.Permissions | None = None,
         dm: bool = False,
         group_dm: bool = False,
+        at: datetime | None = None,
     ) -> None:
         self.screens: list[dict] = []  # 본인만 본 것
         self.modal = None
@@ -158,7 +159,7 @@ class Click:
             text = {"type": 4, "value": typed}
             self.data["components"] = [{"type": 18, "component": text}]
         self.client, self.extras = bot, {}
-        self.created_at = datetime.now(UTC)
+        self.created_at = at or datetime.now(UTC)  # 누른 때. 디스코드가 정한다
         self.guild, self.guild_id = server.guild, server.guild.id
         self.channel, self.channel_id = server.channel, server.channel.id
         self.user = server.members.get(user) or SimpleNamespace(id=user)

@@ -118,8 +118,8 @@ async def publish(
 
 async def _send(
     bot: discord.Client, channel: discord.abc.Messageable, saved: Saved
-) -> None:
-    """카드를 새 글로 올리고 그 번호를 적는다. 아무도 부르지 않는다."""
+) -> bool:
+    """카드를 새 글로 올리고 그 번호를 적는다. 아무도 부르지 않는다. 올리는 사이에 일정이 없어졌으면 False."""
     plan = saved.plan
     screen = await _screen(bot, saved)
     files = screen.pop("attachments")
@@ -127,8 +127,8 @@ async def _send(
         # 답을 못 들은 사이에 올라갔으면 디스코드가 또 올리지 않고 그 글을 돌려준다(몇 분 동안)
         nonce = f"plan-{plan.id}"
         message = await channel.send(**screen, files=files, nonce=nonce)
-    await service.posted(bot.deps.session_factory, plan.id, message.id)  # type: ignore[attr-defined]
     plan.message_id = message.id
+    return await service.posted(bot.deps.session_factory, plan.id, message.id)  # type: ignore[attr-defined]
 
 
 async def publish_next(bot: discord.Client, plan_id: int) -> None:
@@ -144,7 +144,8 @@ async def publish_next(bot: discord.Client, plan_id: int) -> None:
         plan = saved.plan
         channel = bot.get_partial_messageable(plan.channel_id, guild_id=plan.guild_id)
         try:
-            await _send(bot, channel, saved)
+            if not await _send(bot, channel, saved):  # 그사이 취소했다
+                await finish(bot, saved)
         except discord.HTTPException as exc:
             if exc.status >= 500 or exc.status == 429:
                 raise

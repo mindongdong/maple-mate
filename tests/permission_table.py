@@ -21,7 +21,7 @@ from maple_mate.nexon.client import KST
 # 표를 눌러 볼 때 나오는 사람과 서버. 캐릭터의 ocid 는 `a<유저>`, `b<유저>` 다.
 FRIEND, ME, OUTSIDER, ELSEWHERE = 101, 102, 103, 104
 GUILD, OTHER_GUILD = 1, 2
-CHANNEL, NEW_CHANNEL, OTHER_CHANNEL = 500, 501, 900
+CHANNEL, NEW_CHANNEL, OTHER_CHANNEL = (1200000000000000000 + n for n in (500, 501, 900))
 
 
 class Who(Enum):

@@ -41,7 +41,7 @@ def find(
 async def choose(
     deps: Deps, bot: discord.Client, user_id: int
 ) -> tuple[list[discord.TextChannel], int | None]:
-    """메뉴에 나올 채널과, 그 가운데 내가 지난번에 올린 채널.
+    """메뉴에 나올 채널과, 그 가운데 내가 지난번에 올린 채널. 마지막 일정이 나만 보는 것이면 없다.
 
     내가 지난번에 올린 곳과 그 서버가 맨 앞이다. 서버마다 최근에 일정이 올라간 곳, 소식 채널, 서버의 채널 순서이고,
     서버가 여럿이면 고르게 나눈다.
@@ -71,7 +71,7 @@ async def choose(
         order = dict.fromkeys([c for c in front if c in channels]) | channels
         lists.append([channels[channel] for channel in order])
     shown = _evenly(lists)
-    last = mine[0][1] if mine else None
+    last = mine[0][1] if mine and not await service.made_alone(sf, user_id) else None
     return shown, last if last in {channel.id for channel in shown} else None
 
 

@@ -8,7 +8,7 @@ import pytest
 
 from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.nexon.client import KST
-from maple_mate.plan import rules
+from maple_mate.plan import builder, rules
 from maple_mate.plan.rules import BOSSES, Draft, What
 
 NOON = datetime(2027, 1, 2, 12, 0, tzinfo=KST)  # 토요일
@@ -196,6 +196,7 @@ def test_a_draft_reads_back_and_fits_in_an_id():
             Draft(what, None, 1290),
             Draft(what, date(2027, 1, 9), 1560, 2**63 - 1),
             Draft(what, date(2027, 1, 9), 1560, 2**63 - 1, True),
+            Draft(what, date(2027, 1, 9), 1560, 2**64 - 1, True),
         ):
             assert Draft.read(draft.code) == draft
             assert len(f"mm:plan:weekly:{draft.code}") <= 100
@@ -213,6 +214,34 @@ def test_a_draft_reads_back_and_fits_in_an_id():
 )
 def test_a_forged_draft_is_nothing(code):
     assert Draft.read(code) is None
+
+
+_IDS = [10**17 + 1, 10**18 - 1, 10**18, 1200000000000000500, 2**63 - 1]
+
+
+@pytest.mark.parametrize("number", [0, *_IDS, 10**19, 2**64 - 1])
+def test_a_channel_of_any_length_is_read(number):
+    """디스코드의 ID 는 지금 19자리이고 20자리까지 자란다."""
+    assert rules.read_place(str(number)) == number
+    draft = Draft.read(f"b.seren.hard:20270109:1290:{number}")
+    assert draft.place == number and Draft.read(draft.code) == draft
+
+
+@pytest.mark.parametrize("text", ["", "-", "-1", "x", "1e5", " 1", "٣", "9" * 21])
+def test_what_is_not_a_channel(text):
+    assert rules.read_place(text) is None
+
+
+@pytest.mark.parametrize("number", [1, *_IDS])
+def test_the_number_of_a_plan_is_read(number):
+    assert builder.read_id(str(number)) == number
+    assert builder.read_move(f"{number}:-:1290") == (number, None, 1290)
+
+
+@pytest.mark.parametrize("text", ["", "x", "-1", "٣", str(2**63), str(2**64 - 1)])
+def test_a_number_the_db_cannot_hold_is_not_a_plan(text):
+    assert builder.read_id(text) is None
+    assert builder.read_move(f"{text}:-:1290") is None
 
 
 def test_a_monthly_boss_is_never_weekly():

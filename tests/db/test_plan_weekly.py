@@ -14,7 +14,7 @@ from maple_mate.plan.rules import BOSSES, Draft, What
 from maple_mate.registration import service as registration
 
 from ..guild_helpers import refusal
-from ..plan_helpers import NO_ACCESS, UNKNOWN_CHANNEL
+from ..plan_helpers import GUILD, NO_ACCESS, UNKNOWN_CHANNEL
 from .helpers import bot as with_db
 from .helpers import fetch
 from .test_accounts import CIPHER
@@ -227,6 +227,87 @@ def test_a_channel_it_can_no_longer_write_to_stops_it(run, error):
     assert stopped and len(server.sent) == 1
 
 
+@pytest.mark.parametrize("first", ["취소", "잇기", "함께"])
+def test_a_cancel_at_the_very_start_wins(run, first):
+    """시작 직전에 누른 취소가 잇는 잡과 겹쳐도 다음 주의 일정이 남지 않는다."""
+
+    async def go(world):
+        plan_id, _ = await world.weekly(ME, FRIEND)
+        pressed = datetime.now(UTC)
+        await world.starts_in(plan_id, milliseconds=1)
+        await asyncio.sleep(0.01)
+        cancel = world.press(ME, f"mm:plan:drop:{plan_id}", at=pressed)
+        works = [cancel, world.tick()]
+        if first == "함께":
+            seen, _ = await asyncio.gather(*works)
+        else:
+            works = works if first == "취소" else works[::-1]
+            seen = [await work for work in works][0 if first == "취소" else 1]
+        await world.tick(2)
+        cards = [
+            shown["content"]
+            for shown in world.server.cards.values()
+            if shown["content"].startswith("**")
+        ]
+        return seen.said, await world.plans(), cards, world.calls()
+
+    said, plans, cards, calls = run(go)
+    assert said == texts.PLAN_CANCEL_DONE and plans == []
+    assert all("취소됐어요" in text for text in cards)
+    assert len(cards) == (2 if first == "잇기" else len(cards))
+    assert [rang for _, rang in calls] == [[FRIEND]]  # 한 번만 부른다
+
+
+def test_a_cancel_while_the_next_card_goes_up(run):
+    """다음 주 카드를 올리는 사이에 취소했으면 올라간 카드도 취소로 바뀐다."""
+
+    async def go(world):
+        plan_id, _ = await world.weekly(ME)
+        pressed = datetime.now(UTC)
+        await world.starts_in(plan_id, milliseconds=1)
+        await asyncio.sleep(0.01)
+        send = world.server.send
+
+        async def slow(**message):
+            await world.press(ME, f"mm:plan:drop:{plan_id}", at=pressed)
+            return await send(**message)
+
+        world.server.channel.send = world.server.send = slow
+        await world.tick()
+        return await world.plans(), world.server.text(world.server.sent[-1]["id"])
+
+    plans, text = run(go)
+    assert plans == [] and "취소됐어요" in text
+
+
+def test_after_the_start_only_the_next_week_can_be_cancelled(run):
+    async def go(world):
+        plan_id, _ = await world.weekly(ME)
+        await world.starts_in(plan_id, seconds=-1)
+        await world.tick()
+        seen = await world.press(ME, f"mm:plan:drop:{plan_id}")
+        return seen.said, len(await world.plans())
+
+    assert run(go) == (texts.PLAN_ALREADY_STARTED, 2)
+
+
+def test_cancelling_one_leaves_another_like_it(run):
+    """한 번뿐인 것을 시작 직전에 취소해도, 따로 만든 다음 주의 매주 일정은 그대로다."""
+
+    async def go(world):
+        other, _ = await world.weekly(ME, FRIEND, days=9)
+        plan_id, _ = await world.make(ME, FRIEND)
+        later, _ = await world.weekly(ME, FRIEND, what=RACE, days=9)
+        pressed = datetime.now(UTC)
+        await world.starts_in(plan_id, milliseconds=1)
+        await asyncio.sleep(0.01)
+        seen = await world.press(ME, f"mm:plan:drop:{plan_id}", at=pressed)
+        left = [saved.plan.id for saved in await world.plans()]
+        return seen.said, left == [other, later]
+
+    assert run(go) == (texts.PLAN_CANCEL_DONE, True)
+
+
 # ── 디스코드가 아플 때 ──────────────────────────────────────────────────────
 
 
@@ -253,7 +334,7 @@ def test_a_card_just_being_posted_is_left_alone(run):
     """사람이 지금 올리고 있는 매주 일정에 잡이 카드를 또 올리지 않는다."""
 
     async def go(world):
-        where = {"guild_id": 1, "channel_id": world.server.channel.id}
+        where = {"guild_id": GUILD, "channel_id": world.server.channel.id}
         now = datetime.now(UTC)
         await service.create(world.sf, RACE, _start(2), ME, now, weekly=True, **where)
         await world.tick()
@@ -290,6 +371,40 @@ def test_while_the_server_is_away_it_waits(run):
     assert run(go) == 2
 
 
+def test_a_server_away_for_days_goes_on(run):
+    """하루 넘게 서버가 안 보여도 매주 일정은 지우지 않고, 돌아오면 잇는다."""
+
+    async def go(world):
+        weekly, _ = await world.weekly(ME, FRIEND)
+        once, _ = await world.make(ME)
+        for plan_id in (weekly, once):
+            await world.starts_in(plan_id, days=-6)
+        world.server.guild.unavailable = True
+        await world.tick(2)
+        kept = [saved.plan.id for saved in await world.plans()]
+        world.server.guild.unavailable = False
+        await world.tick(2)
+        return kept == [weekly], await world.plans()
+
+    kept, [new] = run(go)
+    assert kept and new.plan.weekly and new.people == (ME, FRIEND)
+    assert new.plan.start_at > datetime.now(UTC)
+
+
+def test_a_weekly_plan_does_not_stay_forever(run):
+    async def go(world):
+        plan_id, _ = await world.weekly(ME)
+        world.server.guild.unavailable = True
+        left = []
+        for ago in (service.KEEP_WEEKLY - timedelta(minutes=1), service.KEEP_WEEKLY):
+            await world.starts_in(plan_id, seconds=-ago.total_seconds())
+            await world.tick()
+            left.append(len(await world.plans()))
+        return left
+
+    assert run(go) == [1, 0]
+
+
 # ── 상한과 사람 ─────────────────────────────────────────────────────────────
 
 
@@ -297,7 +412,7 @@ def test_its_place_is_kept_for_the_next_week(run):
     """시작하고 다음 주 것을 만들기 전에 남이 자리를 가져가지 못한다. 그래서 만들 때 상한에 걸리지 않는다."""
 
     async def go(world):
-        where = {"guild_id": 1, "channel_id": world.server.channel.id}
+        where = {"guild_id": GUILD, "channel_id": world.server.channel.id}
         now = datetime.now(UTC)
         ids = [(await world.weekly(ME, days=n))[0] for n in range(1, 4)]
         for user in range(200, 207):

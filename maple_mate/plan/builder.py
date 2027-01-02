@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 
@@ -373,5 +374,6 @@ def read_move(rest: str) -> tuple[int, date | None, int | None] | None:
 
 
 def read_id(text: str) -> int | None:
-    """일정의 번호. 64비트를 넘으면 DB 가 오류를 낸다."""
-    return int(text) if text.isascii() and text.isdigit() and len(text) <= 18 else None
+    """일정의 번호. DB 의 BIGINT 에 들지 않으면 None."""
+    number = int(text) if re.fullmatch(r"[0-9]{1,19}", text) else 2**63
+    return number if number < 2**63 else None
