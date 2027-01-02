@@ -332,7 +332,6 @@ COMPARE_ITEM = "아이템"
 COMPARE_ITEM_PICK = "부위 고르기"
 COMPARE_ITEM_NO_JOB = "{who}의 직업을 아직 몰라서 {what} 뺐어요"
 COMPARE_ITEM_DETAIL = "자세히"
-COMPARE_FRIEND_PREVIOUS = "이전 친구"
 COMPARE_FRIEND_NEXT = "다음 친구"
 COMPARE_ITEM_NOW = "{who}은 지금 낀 장비예요"
 # 소식의 `내 것과 비교` (#292). part = 번호를 뗀 부위와 `이에요`, `예요`

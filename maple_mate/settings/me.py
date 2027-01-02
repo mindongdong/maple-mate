@@ -309,12 +309,14 @@ async def characters(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     mine = [c for c in everyone if not c.excluded]
     items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
     if mine and not in_dm:
+        back = _back()
+        back.row = 3  # 메뉴 둘과 앞의 두 버튼 다음 줄
         items = [
             _representative_menu(mine),
             _show_menu(everyone),
             _grey(texts.ME_LEVEL, LEVEL_ID),
             _grey(texts.ME_POWER, POWER_ID),
-            _back(),
+            back,
         ]
     note = texts.ME_CHARACTER_NOTE_DM if in_dm else texts.ME_CHARACTER_NOTE
     return _screen(
@@ -467,7 +469,8 @@ async def alerts(
     links.append(_back())
     guide = texts.ME_ALERT_GUIDE
     if await notification.dm_stopped(deps.session_factory, user_id):
-        links.insert(0, resume_button())
+        # DM 을 받지 못하는 동안에는 `DM에서 스케줄러 열기` 를 뺀다. 한 줄에 다 들어가지도 않는다
+        links = [resume_button(), _back()]
         guide = f"{texts.ALERT_STOPPED}\n\n{guide}"
     elif in_dm and await is_apart(bot, deps.session_factory, user_id):
         links.insert(0, invite_button(bot))

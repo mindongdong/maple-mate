@@ -201,7 +201,9 @@ async def test_versus_shows_the_same_two_to_everyone(server, drawn):
 
 
 async def test_versus_has_no_ranking_button(server, monkeypatch):
-    button = discord.ui.Button(label="전체 순위", custom_id="mm:rank:power:main:-")
+    button = discord.ui.Button(
+        label="전체 순위", custom_id="mm:rank:power:main:-", row=1
+    )
     monkeypatch.setattr("maple_mate.compare.rank.button", lambda ctx: button)
     server.fill(12)
     assert "전체 순위" in labels((await _compare(server, 1)).result)

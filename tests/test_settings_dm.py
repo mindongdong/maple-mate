@@ -239,6 +239,18 @@ async def test_a_stop_is_the_only_reason_told(mine, custom_id):
     assert texts.ALERT_INVITE not in clicked.buttons
 
 
+async def test_stopped_alerts_in_a_server_do_not_lead_to_the_dm(mine):
+    """DM 을 보낼 수 없는 동안에는 `DM에서 스케줄러 열기` 가 없다. 다시 켜면 돌아온다 (#404)."""
+    mine.dm_stopped = True
+    clicked = await press(mine, me.ALERT_ID, guild_id=1)
+    links = [b.label for b in clicked.items if b.row == 3]
+    assert links == [texts.ALERT_RESUME, texts.BACK]
+    mine.dm_stopped = False
+    clicked = await press(mine, me.ALERT_ID, guild_id=1)
+    links = [b.label for b in clicked.items if b.row == 3]
+    assert links == [texts.SCHEDULER_OPEN_IN_DM, texts.BACK]
+
+
 @pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])
 async def test_my_settings_in_a_server_never_ask_to_invite(mine, custom_id):
     """그 서버를 함께 쓴다. 캐시가 비어 있어도 묻지 않는다."""
