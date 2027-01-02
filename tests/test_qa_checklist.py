@@ -58,6 +58,12 @@ def test_every_step_has_a_number_and_what_to_do_when_wrong():
     assert {row[0] for row in _rows(CHECKLIST, WALK[0])} < bold
 
 
+def test_no_number_is_used_twice():
+    """절마다 따로 더해도 번호 하나가 한 줄만 가리킨다."""
+    numbers = [int(n) for n in re.findall(r"^\| \**(\d+)\** \|", CHECKLIST, re.M)]
+    assert sorted(numbers) == [*range(1, len(numbers) + 1)]
+
+
 def test_what_is_not_done_in_production_is_seen_elsewhere():
     """대신 보는 테스트가 없으면 보지 못한다고 적는다."""
     rows = _rows(CHECKLIST, "운영에서 하지 않는 것")
