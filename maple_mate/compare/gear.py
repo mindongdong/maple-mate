@@ -134,7 +134,8 @@ def _caught_up(gear: ItemSlotView, feat: str) -> ItemSlotView:
     if feat not in _POTENTIALS:
         return replace(gear, starforce=str(int(feat[1:])))
     legend = {_POTENTIALS[feat]: PotentialView(_LEGEND, ())}
-    return replace(gear, summary=replace(gear.summary, potential=()), **legend)
+    summary = replace(gear.summary, potential=(), flat=())
+    return replace(gear, summary=summary, **legend)
 
 
 def _said(hero: Player, feat: str, slot: str) -> str:
