@@ -9,11 +9,13 @@ from types import SimpleNamespace
 import pytest
 
 from maple_mate.history.service import HistoryTarget
-from maple_mate.news import broadcast, service
+from maple_mate.news import broadcast, commands, service
 from maple_mate.news.game_achievements import ACHIEVEMENTS, Saved
 from maple_mate.nexon.client import KST
 from maple_mate.registration import service as registration
 
+from ..card_helpers import texts as drawn_texts
+from ..compare_helpers import FakeNexon
 from .helpers import alembic, bot, fetch, insert
 from .test_account_merge import seed
 from .test_account_migration import ok, upgrade
@@ -270,3 +272,84 @@ def test_a_check_from_the_key_to_the_table(user_db, monkeypatch, caplog):
     assert fetch(user_db, SAVED) == [(ME, 0)]
     config.game_achievements = False
     assert run() == {} and nexon.keys == [] and fetch(user_db, SAVED) == []
+
+
+# ── 같이 노릴 업적 (#312) ───────────────────────────────────────────────────
+
+MAGNUS = next(item for item in ACHIEVEMENTS if item.how == "첫 격파")
+WENT = {201: "서준", 202: "지우", 203: "하늘"}  # 이뤘고 이 서버에서 켠 친구
+HIDDEN = {
+    211: "끈친구",
+    212: "떠난친구",
+    213: "처음적는친구",
+    214: "아직인친구",
+    215: "다른서버친구",
+    216: "죽은키친구",
+    217: "안참여한친구",
+}
+
+
+def _aim(url: str, monkeypatch, user: int = ME) -> tuple[list[str], str]:
+    """(카드에 그린 글, 카드 밑 글)."""
+    drawn = drawn_texts(monkeypatch)
+    names = {ME: "나", **WENT, **HIDDEN}
+    del names[212]
+
+    def get_member(uid):
+        return SimpleNamespace(display_name=names[uid]) if uid in names else None
+
+    guild = SimpleNamespace(id=GUILD, chunked=True, get_member=get_member)
+    who = SimpleNamespace(id=user)
+    press = SimpleNamespace(guild=guild, guild_id=GUILD, user=who)
+
+    async def work(sf):
+        async with FakeNexon().client() as nexon:
+            deps = SimpleNamespace(
+                session_factory=sf,
+                nexon=nexon,
+                cipher=CIPHER,
+                config=SimpleNamespace(game_achievements=True),
+            )
+            return await commands._aim_screen(deps, press)
+
+    screen = bot(url, work)
+    return [word for word, *_ in drawn if word], screen["embed"].description
+
+
+def _seed_friends(url: str, *users: int) -> None:
+    for user in users:
+        add_profile(url, user, key_invalid_at=NIGHT if user == 216 else None)
+        add_characters(url, user, f"o{user}", world="스카니아")
+        if user != 217:
+            guild = OTHER_GUILD if user == 215 else GUILD
+            join(url, (guild, user))
+            switch(url, guild, user, user != 211)
+        states = {item.id: False for item in ACHIEVEMENTS}
+        states[MAGNUS.id] = user not in (ME, 214)
+        save(url, user, Saved(0 if user == 213 else 1, states))
+
+
+def test_only_friends_who_show_theirs_are_named(user_db, monkeypatch):
+    _seed_friends(user_db, ME, *WENT, *HIDDEN)
+    drawn, note = _aim(user_db, monkeypatch)
+    assert drawn[:5] == [
+        "같이 노릴 업적",
+        *("하드 매그너스", "첫 격파", "먼저 가 본 친구"),
+        "서준 · 지우 외 1명",
+    ]
+    assert drawn.count("아직 아무도 안 가 봤어요") == 2
+    assert not any(name in word for name in HIDDEN.values() for word in (*drawn, note))
+
+
+def test_hidden_friends_look_like_nobody_went(user_db, monkeypatch):
+    _seed_friends(user_db, ME, *HIDDEN)
+    drawn, note = _aim(user_db, monkeypatch)
+    assert drawn.count("아직 아무도 안 가 봤어요") == 3
+    assert "먼저 가 본 친구" not in drawn
+    assert not any(name in word for name in HIDDEN.values() for word in (*drawn, note))
+
+
+def test_someone_who_turned_it_off_sees_nobody(user_db, monkeypatch):
+    _seed_friends(user_db, *WENT, 211)
+    drawn, said = _aim(user_db, monkeypatch, 211)
+    assert drawn == [] and said.startswith("업적 소식을 켜면 볼 수 있어요")

@@ -159,7 +159,65 @@ async def test_only_the_week_left_is_one_dm_too(mine, job):
 async def test_a_wednesday_counts_the_weekly_bosses(mine, job):
     mine.at = WEDNESDAY
     [(_, sent)] = await job()
-    assert _said(sent, 30) == _left(11)
+    left, reset = _left(11)
+    due = "주간 보스 6개는 오늘 자정에 초기화돼요"
+    assert _said(sent, 30) == [left, due, reset]
+
+
+@pytest.mark.parametrize(
+    ("day", "due"),
+    [
+        ("2026-12-29", None),
+        ("2026-12-30", "주간 보스 3개는 오늘 자정에 초기화돼요"),
+        ("2026-12-31", "월간 보스 1개는 오늘 자정에 초기화돼요"),
+        ("2027-03-31", "주간 보스 3개와 월간 보스 1개는 오늘 자정에 초기화돼요"),
+    ],
+    ids=["다른 요일", "수요일", "말일", "말일인 수요일"],
+)
+async def test_bosses_that_reset_tonight_are_one_more_line(mine, job, day, due):
+    """모든 캐릭터의 합이다. 카드는 홈과 같고 글만 한 줄 는다 (#189)."""
+    mine.at = datetime.fromisoformat(f"{day}T21:00+09:00").astimezone(KST)
+    mine.nexon.answers = {
+        "bean": _state("핑크빈", daily=1, boss=2),
+        "star": _state("별사탕", boss=1),
+        "snail": _state("초록달팽이", boss=1, cycle="bossMonthly"),
+    }
+    [(_, sent)] = await job()
+    *said, as_of = sent["content"].split("\n")
+    assert as_of == f"-# {day} 21:00 기준 · NEXON Open API"
+    assert said[1:-1] == ([due] if due else [])
+    assert len(said) <= 3 and _items(sent)[1] == [REFRESH, SETTINGS]
+
+
+@pytest.mark.parametrize("count", [1, 25])
+async def test_the_boss_line_is_one_for_any_number_of_characters(mine, job, count):
+    mine.at = WEDNESDAY
+    mine.characters = [(f"o{i}", f"이름{i}") for i in range(count)]
+    for ocid, name in mine.characters:
+        mine.nexon.answers[ocid] = _state(name, boss=1)
+    [(_, sent)] = await job()
+    left, reset = _left(count)
+    due = f"주간 보스 {count}개는 오늘 자정에 초기화돼요"
+    assert _said(sent, 30) == [left, due, reset]
+
+
+@pytest.mark.parametrize("hide", [True, False], ids=["보스를 숨김", "보스가 없음"])
+async def test_without_bosses_to_show_there_is_no_boss_line(mine, job, hide):
+    mine.at = WEDNESDAY
+    left = _state("핑크빈", daily=2, boss=3 if hide else 0)
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), left)
+    if hide:
+        mine.subscription = Subscription(ME, 21, frozenset({BUCKET_BOSS}))
+    [(_, sent)] = await job()
+    assert "자정" not in sent["content"] and sent["content"].startswith(_left(6)[0])
+
+
+async def test_the_boss_line_goes_away_when_the_message_changes(mine, job, press):
+    """홈에는 적지 않는다. 카드의 `오늘까지` 에 이미 들어 있다."""
+    mine.at = WEDNESDAY
+    await job()
+    changed = _changed(await press("mm:sch:refresh"))
+    assert changed["content"] == AS_OF.replace("28", "30")
 
 
 async def test_the_line_above_goes_away_when_the_message_changes(mine, job, press):
@@ -214,7 +272,8 @@ async def test_nothing_to_show_sends_nothing(mine, job, answer):
 
 @pytest.mark.parametrize("known", [True, False])
 async def test_an_outage_is_told_once_instead(mine, job, known):
-    """오늘 받은 값이 있으면 그 카드, 없으면 오류 (#186). 글은 붙이지 않는다."""
+    """오늘 받은 값이 있으면 그 카드, 없으면 오류 (#186). 글은 붙이지 않는다. 보스 마감인 날도 같다."""
+    mine.at = WEDNESDAY
     if known:
         await fetch.load(job.deps, ME)
     mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), error("OPENAPI00011"))

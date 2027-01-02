@@ -59,9 +59,16 @@ START_CONSENT_TITLE = "이 서버에 내 메이플 기록을 함께 공개할까
 # 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 업적은 말하지 않는다 (#309)
 START_CONSENT = {
     on: f"레벨, 전투력, 장비, {what} 별명과 함께 채널에 올라와요."
-    " 채널을 보는 사람은 누구나 볼 수 있어요\n"
+    f" 채널을 보는 사람은 누구나 볼 수 {seen}\n"
     "언제든 내 설정에서 끄거나 그만둘 수 있어요"
-    for on, what in ((True, "강화, 업적이"), (False, "강화가"))
+    for on, what, seen in (
+        (  # `같이 노릴 업적`(#312)
+            True,
+            "강화, 업적이",
+            "있고, 지금까지 이룬 업적도 업적 소식을 켠 친구에게 보여요",
+        ),
+        (False, "강화가", "있어요"),
+    )
 }
 START_CONSENT_MORE = "공개되는 정보"
 START_TWO_WORLDS = "본서버와 챌린저스는 따로 비교해요"
@@ -246,6 +253,7 @@ ME_JOIN_PAUSED = (
 # 업적이 적힌 동의 화면을 보지 않고 참여한 사람도 켜기 전에 읽는다. 업적 소식을 닫으면 나오지 않는다 (#348)
 ME_JOIN_ACHIEVEMENT = (
     "업적 소식을 켜면 새로 이룬 메이플 업적과 이 서버에서 몇 번째인지가 채널에 올라와요\n"
+    "켜면 지금까지 이룬 업적도 친구들이 볼 수 있어요\n"  # `같이 노릴 업적`(#312)
     "업적 소식을 꺼도 친구의 순서를 셀 때는 이름 없이 들어가요"
 )
 ME_NOT_JOINED = "아직 이 서버에 참여하지 않았어요"
@@ -260,7 +268,7 @@ ME_JOIN_NOTES = {  # 메뉴를 열면 이름 밑에 나온다
     "luck": "끄면 이 서버의 강화 운 순위에서 빠져요",
     "enhance": "20성 이상 성공과 레전드리",
     "destroy": "20성 이상에서 파괴",
-    "achievement": "새로 이룬 메이플 업적과 이 서버에서 몇 번째인지",
+    "achievement": "새로 이룬 업적의 소식. 지금까지 이룬 업적도 친구들이 볼 수 있어요",
 }
 ME_LEAVE = "참여 취소"
 
@@ -395,6 +403,10 @@ SCHEDULER_ALERT_TODAY_DONE = "오늘 스케줄러는 끝냈어요. 주간·월�
 SCHEDULER_ALERT_DONE = "오늘 스케줄러를 다 끝냈어요"
 # 정시 알림의 글 밑. 디스코드가 읽는 때에 맞춰 "3시간 후" 로 바꿔 보여 준다
 SCHEDULER_ALERT_RESET = "일일 초기화 <t:{at}:R>"
+# 수요일의 주간 보스, 말일의 월간 보스. 둘 다면 "주간 보스 3개와 월간 보스 1개는 …"
+SCHEDULER_ALERT_BOSS_RESET = "{bosses}는 오늘 자정에 초기화돼요"
+SCHEDULER_ALERT_WEEKLY_BOSSES = "주간 보스 {count}개"
+SCHEDULER_ALERT_MONTHLY_BOSSES = "월간 보스 {count}개"
 SCHEDULER_PICK = "캐릭터 골라서 자세히 보기"
 SCHEDULER_ALL = "전체 보기"
 SCHEDULER_WEEKLY = "주간"
@@ -665,7 +677,46 @@ NEWS_GAME_PLACE_CARD = "이 서버에서 {place}"
 NEWS_GAME_PLACE = f"{NEWS_GAME_PLACE_CARD}예요"
 NEWS_GAME_NAME = "업적 ‘{name}’"  # 게임 안의 이름
 
+# ── 같이 노릴 업적 (#312) ───────────────────────────────────────────────────
+
+NEWS_AIM = "같이 노릴 업적"  # 버튼과 카드의 제목
+NEWS_AIM_AHEAD = "먼저 가 본 친구"
+NEWS_AIM_REST = " 외 {count}명"
+NEWS_AIM_NAMELESS = "친구"  # 별명을 그릴 수 없고 대표 캐릭터도 없는 친구
+# 아직 못 한 친구는 이름도 수도 적지 않는다. 몇 명뿐이면 누구인지 드러난다
+NEWS_AIM_NOBODY = ("아직 아무도 안 가 봤어요", "같이 가 볼까요?")
+NEWS_AIM_ALONE = "친구가 참여하면 먼저 가 본 친구가 함께 나와요"
+NEWS_AIM_SHARED = "업적 소식을 켠 친구끼리만 보여요. 지금까지 이룬 업적이 함께 나와요"
+NEWS_AIM_DONE = "다음 보스를 기다리는 중이에요"
+NEWS_AIM_OFF = (
+    "업적 소식을 켜면 볼 수 있어요. 켜면 지금까지 이룬 업적도 친구들이 볼 수 있어요"
+)
+NEWS_AIM_CHECKING = "업적을 확인하는 중이에요. 조금 뒤에 다시 눌러 주세요"
+NEWS_AIM_NOT_JOINED = "이 서버에 참여한 친구만 볼 수 있어요"
+NEWS_AIM_CLOSED = "지금은 볼 수 없어요"
+
 # 운영 요약에 나오는 글. 금요일 마지막 회차까지 보내지 못한 주에 한 번 (#380)
 SUNDAY_MISSING = "이번 주 썬데이를 아직 보내지 못했어요"
 # 다시 보내지는 않는다. kind 는 오류의 종류
 SUNDAY_UNMARKED = "썬데이를 보냈다는 표시를 적지 못했어요 ({kind})"
+
+# ── 공유용 그림과 글 (#366). 디스코드 밖으로 나가 이름에 역슬래시를 붙이지 않는다 ──
+
+SHARE_FRIEND = "친구"  # 가린 친구의 이름
+# 가린 친구의 어림수
+SHARE_EOK = "{eok}억대"
+SHARE_MAN = "{man}천만대"
+SHARE_MAN_LESS = "1천만 아래"
+SHARE_LEVEL = "Lv.{level}"
+SHARE_LUCK = "상위 {top}%대"
+SHARE_LUCK_BEST = "상위 10% 안"
+SHARE_TITLE = "{name} 님은 {field} {rank}위예요"  # rank = "2", "공동 2"
+SHARE_NOTE = "메이트 · {count}명 비교"
+SHARE_BRAG_NOTE = "메이트 · 아이템 자랑"
+# 그림을 못 보는 사람을 위한 글. people = "1위 친구 4억대, 2위 지우(돌의정령) 4억 1050만"
+SHARE_ALT = "{field} 비교. {people}"
+SHARE_PERSON = "{rank}위 {who} {value}"
+SHARE_BRAG_ALT = "{who}의 {part}. {gear}"
+SHARE_STAR = "{star}성"
+SHARE_POTENTIAL = "잠재 {grade}"
+SHARE_ADDITIONAL = "에디셔널 {grade}"
