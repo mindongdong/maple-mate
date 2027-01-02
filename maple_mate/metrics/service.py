@@ -43,12 +43,15 @@ class Item(StrEnum):
     NEWS_REACTION = "news_reaction"  # 소식 메시지의 버튼을 누름
     ITEM_NEWS = "item_news"  # 소식과 자랑 카드의 `내 것과 비교` 를 누름
     BRAG = "brag"  # 채널에 올라간 자랑 카드
+    SHARE_COMPARE = "share_compare"  # 비교 카드로 만든 공유 링크
+    SHARE_BRAG = "share_brag"  # 자랑으로 만든 공유 링크
+    SHARE_CLOSED = "share_closed"  # 만든 사람이 지운 공유 링크
 
 
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값
 
 _COMPARE_SCREENS = (
-    *("compare", "rank", "graph", "pair", "item", "info", "gear", "invite"),
+    *("compare", "rank", "graph", "pair", "item", "info", "gear", "invite", "share"),
 )
 _NEWS_PREFIX = "mm:news:"  # `축하하기` 와 옛 소식의 버튼
 _GEAR_PREFIX = "mm:gear:"

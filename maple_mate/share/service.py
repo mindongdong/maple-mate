@@ -60,11 +60,31 @@ INFO_VERSION = 1  # `info.json` 의 모양. 사이트가 보고 읽는다
 LUCK = "luck"  # `compare.fields.luck.KEY`. 부르면 순환 import 다
 BRAG = "brag"  # 아이템 자랑
 
+# 아직 끝나지 않은 링크. 만드는 중인 것도 든다
+_OPEN = (ShareLink.closed_at.is_(None), ShareLink.expires_at > func.now())
+
 # 닫은 링크가 생겼을 때 할 일. 봇이 켜질 때 `clear` 를 넣는다
 on_closed: Callable[[], Awaitable[None]] | None = None
 _clearing: set[asyncio.Task[None]] = set()
 # `BATCH` 를 채웠을 때 마지막으로 본 (닫은 시각, 코드). 다음에는 그 뒤부터 본다. 처음부터면 None
 _after: tuple[datetime, str] | None = None
+
+
+def is_on(deps: Deps) -> bool:
+    """새 링크를 만들 수 있는지. 아니면 버튼도, 동의 화면과 내 설정의 칸도 없다."""
+    return deps.config.share_links == SHARE_ON
+
+
+async def shown_in(session_factory: SessionFactory, guild_id: int) -> set[int]:
+    """이 서버에서 친구의 링크에 이름이 나오는 참여자. 안내 전인 사람과 끈 사람은 없다."""
+    async with session_factory() as session:
+        return set(
+            await session.scalars(
+                select(NewsMember.discord_user_id).where(
+                    NewsMember.guild_id == guild_id, NewsMember.share_shown.is_(True)
+                )
+            )
+        )
 
 
 # ── 닫기 ────────────────────────────────────────────────────────────────────
@@ -102,15 +122,52 @@ async def close(session: AsyncSession, *which: ColumnElement[bool]) -> int:
 
 
 async def remove(
-    session_factory: SessionFactory, user_id: int, codes: Collection[str]
+    session_factory: SessionFactory,
+    user_id: int,
+    codes: Collection[str] | None = None,
 ) -> int:
-    """만든 사람이 지운다. 지운 수. 남의 코드와 이미 닫힌 코드는 지나친다."""
+    """만든 사람이 지운다. 지운 수. 남의 코드와 이미 닫힌 코드는 지나친다. codes 가 없으면 내 것을 모두 지운다."""
+    which = [made_by(user_id)]
+    if codes is not None:
+        which.append(ShareLink.code.in_(codes))
     async with session_factory() as session:
-        closed = await close(session, made_by(user_id), ShareLink.code.in_(codes))
+        closed = await close(session, *which)
         await session.commit()
     if closed:
         clear_soon()
     return closed
+
+
+async def opened(session_factory: SessionFactory, user_id: int) -> list[ShareLink]:
+    """이 사람이 만든 열린 링크. 어느 서버에서 만들었든 새것부터. 아직 만드는 중인 것은 뺀다."""
+    async with session_factory() as session:
+        return list(
+            await session.scalars(
+                select(ShareLink)
+                .where(
+                    made_by(user_id),
+                    *_OPEN,
+                    ShareLink.expires_at > ShareLink.created_at + SETTLED,
+                )
+                .order_by(ShareLink.created_at.desc(), ShareLink.code)
+            )
+        )
+
+
+async def count_open(session_factory: SessionFactory, user_id: int) -> int:
+    """이 사람이 열어 둔 링크 수. 만드는 중인 것도 센다."""
+    async with session_factory() as session:
+        return await session.scalar(
+            select(func.count()).select_from(ShareLink).where(made_by(user_id), *_OPEN)
+        )
+
+
+async def is_open(session_factory: SessionFactory, code: str) -> bool:
+    async with session_factory() as session:
+        found = await session.scalar(
+            select(ShareLink.code).where(ShareLink.code == code, *_OPEN)
+        )
+    return found is not None
 
 
 # ── 만들기 ──────────────────────────────────────────────────────────────────
@@ -129,11 +186,15 @@ async def create(
 ) -> str | None:
     """링크를 만들고 코드를 준다. 만들 수 없으면 None 이고 그 링크는 열리지 않는다. as_of 는 값의 시각.
 
+    이름이 나오는 사람마다 그림의 캐릭터가 적혀 있어야 한다. 없으면 뺀 캐릭터인지 확인할 수 없어 만들지 않는다.
+
     올리는 사이에 그만둔 사람을 놓치지 않게 행부터 넣는다. 그 뒤에 그만두면 `close` 가 이 행을 닫고, 그 전에
     그만뒀으면 `_agreed` 에서 드러난다. 끝으로 행이 아직 열려 있을 때만 기간을 30일로 늘린다.
     """
     storage = deps.share_storage
-    if deps.config.share_links != SHARE_ON or storage is None:
+    if not is_on(deps) or storage is None:
+        return None
+    if not {user_id, *share.friends} <= {user for user, _ in share.characters}:
         return None
     sf, code = deps.session_factory, secrets.token_urlsafe(16)
     row = insert(ShareLink).values(
@@ -206,7 +267,7 @@ async def _agreed(
     asked = [
         NewsMember.guild_id == guild_id,
         NewsMember.discord_user_id.in_(people),
-        or_(NewsMember.discord_user_id == user_id, NewsMember.share_shown),
+        or_(NewsMember.discord_user_id == user_id, NewsMember.share_shown.is_(True)),
     ]
     if field == LUCK:
         asked.append(NewsMember.luck_shown)

@@ -169,9 +169,17 @@ async def set_history_news(
 
 
 async def join(
-    session_factory: SessionFactory, guild_id: int, user_id: int, *, achievements: bool
+    session_factory: SessionFactory,
+    guild_id: int,
+    user_id: int,
+    *,
+    achievements: bool,
+    shared: bool = False,
 ) -> None:
-    """achievements = 동의 화면이 메이플 업적을 말했는지. 아니면 업적 소식은 꺼진 채다."""
+    """achievements = 동의 화면이 메이플 업적을 말했는지. 아니면 업적 소식은 꺼진 채다.
+
+    shared = 동의 화면이 공유 링크를 말했는지. 아니면 안내 전이라 친구의 링크에서 가려진다(#369).
+    """
     async with session_factory() as session:
         await session.execute(
             pg_insert(NewsMember)
@@ -179,6 +187,7 @@ async def join(
                 guild_id=guild_id,
                 discord_user_id=user_id,
                 achievement_news=achievements,
+                share_shown=True if shared else None,
             )
             .on_conflict_do_nothing()
         )

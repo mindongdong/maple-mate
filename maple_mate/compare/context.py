@@ -93,3 +93,5 @@ class Notice:
     cast: Sequence[Player] = ()  # `아이템` 이 비교할 사람
     retry: bool = False  # `다시 시도` 를 붙인다
     counted: Item | None = None  # 답한 뒤에 셀 사용 지표
+    content: str | None = None  # 안내 위의 글. 공유 링크의 주소
+    picture: bytes | None = None  # 안내에 넣는 PNG. 공유될 그림

@@ -16,6 +16,7 @@ from ..metrics import service as metrics
 from ..onboarding.key_notice import show_merge_notice
 from ..registration.realm import Realm
 from ..settings.notices import show_stops
+from ..share import commands as share
 from . import (
     brag,
     data,
@@ -63,6 +64,7 @@ _ROUTES: dict[str, Route] = {
     "gear": gear.show,
     "brag": brag.show,
     "invite": solo.invite,
+    "share": share.show,
 }
 
 
@@ -125,8 +127,8 @@ async def handle_component(interaction: discord.Interaction) -> None:
         return
     deps: Deps = interaction.client.deps  # type: ignore[attr-defined]
     # `자세히` 는 보던 화면을 두고 새 메시지로 연다. 그 안의 친구 넘기기(차례가 붙는다)와 `다시 시도` 는 그 메시지를 바꾼다.
-    # `자랑하기` 와 `친구 초대하기` 도 보던 화면을 두고 새 메시지로 답한다.
-    apart = screen == "brag" or custom_id == "mm:invite"
+    # `자랑하기`, `친구 초대하기`, `링크로 공유하기` 도 보던 화면을 두고 새 메시지로 답한다.
+    apart = screen in ("brag", "share") or custom_id == "mm:invite"
     apart = apart or (screen == "info" and len(values) < 6)
     apart = apart and not ids.is_retry(custom_id)
     # `자세히` 는 본인만 보는 화면이라 채널의 카드를 바꾸지 않는다.

@@ -1,8 +1,8 @@
 """share_link: 결과 공유 링크, news_member.share_shown: 친구의 공유 링크에 나오기 (#367)
 
-빈 표 하나와 칸 하나를 더한다. 지금 참여 중인 사람의 칸은 모두 거짓이라, 스스로 켜기 전에는 친구의 링크에 이름이
-나오지 않는다. 있던 값은 바꾸지 않는다. 내리면 표와 칸만 없어진다. 저장소의 파일은 남으므로 내리기 전에
-`SHARE_LINKS=close` 로 모두 닫는다.
+빈 표 하나와 칸 하나를 더한다. 칸은 비어 있으면 안내 전, 참이면 나옴, 거짓이면 본인이 끔이다. 지금 참여 중인 사람은
+모두 비어 있어, 서버에 안내가 올라가거나 스스로 켜기 전에는 친구의 링크에 이름이 나오지 않는다(#369). 있던 값은
+바꾸지 않는다. 내리면 표와 칸만 없어진다. 저장소의 파일은 남으므로 내리기 전에 `SHARE_LINKS=close` 로 모두 닫는다.
 
 Revision ID: e1c6a3f7b248
 Revises: d9b5f2c8e1a4
@@ -45,15 +45,7 @@ def upgrade() -> None:
         sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("code"),
     )
-    op.add_column(
-        "news_member",
-        sa.Column(
-            "share_shown",
-            sa.Boolean(),
-            server_default=sa.text("false"),
-            nullable=False,
-        ),
-    )
+    op.add_column("news_member", sa.Column("share_shown", sa.Boolean(), nullable=True))
 
 
 def downgrade() -> None:

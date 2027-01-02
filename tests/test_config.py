@@ -179,6 +179,17 @@ def test_renewal_notice_takes_only_zero_or_one():
     assert exc.value.invalid == ["RENEWAL_NOTICE"]
 
 
+# ── SHARE_NOTICE (#369) ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, False), ("", False), ("1", True), ("0", False)]
+)
+def test_share_notice_is_off_unless_one(value, expected):
+    env = _VALID if value is None else {**_VALID, "SHARE_NOTICE": value}
+    assert Config.from_env(env).share_notice is expected
+
+
 async def test_build_deps_injects_nexon_throttle():
     # 조립부(main.build_deps)가 NEXON_THROTTLE 을 NexonClient 앱 키 버킷 간격으로 주입.
     from cryptography.fernet import Fernet
