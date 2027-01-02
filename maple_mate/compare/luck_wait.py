@@ -130,7 +130,7 @@ async def _look(ctx: Context, me: Player, friends: Sequence[int]) -> View | None
     mine = got.pop(user_id)
     if mine.state not in (State.DONE, State.LIMITED):
         # 받다 만 채로 남지 않게. 받는 중이면 그대로이고, 멈췄으면 1분이 지나야 다시 시작한다
-        luck_fill.start(ctx.deps, user_id)
+        luck_fill.start(ctx.deps, user_id, once=True)
     ended = State.DONE, State.LIMITED
     together = len(got) == len(friends) and all(
         one.state not in ended for one in got.values()

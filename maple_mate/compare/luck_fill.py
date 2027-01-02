@@ -59,11 +59,14 @@ class Progress(NamedTuple):
         return min(self.done * 100 // self.total, 99)
 
 
-def start(deps: Deps, user_id: int, *, again: bool = False) -> asyncio.Task | None:
+def start(
+    deps: Deps, user_id: int, *, again: bool = False, once: bool = False
+) -> asyncio.Task | None:
     """이 유저의 지난 기록을 뒤에서 받기 시작한다. 이미 받는 중이면 그 일을 돌려준다.
 
     참여하지 않았거나 강화 운을 껐거나 다 받은 사람이면 넥슨을 부르지 않고 끝난다.
     오늘 몫이 다했거나 방금 실패한 사람은 다시 시작하지 않는다. again = 그래도 시작한다. 키를 새로 등록했을 때다.
+    once = 넥슨이 아직 멈춰 있으면 한 번만 해 보고 그만둔다. 실패한 호출도 넥슨의 하루 횟수에 들 수 있다.
     """
     if not deps.config.luck_backfill:
         return None
@@ -73,7 +76,7 @@ def start(deps: Deps, user_id: int, *, again: bool = False) -> asyncio.Task | No
         return _tasks[user_id]
     if _why(user_id) is not None:
         return None
-    task = asyncio.create_task(_run(deps, user_id))
+    task = asyncio.create_task(_run(deps, user_id, once))
     _tasks[user_id] = task
     return task
 
@@ -140,11 +143,11 @@ async def _target(deps: Deps, user_id: int) -> HistoryTarget | None:
     return None
 
 
-async def _run(deps: Deps, user_id: int) -> None:
+async def _run(deps: Deps, user_id: int, once: bool) -> None:
     """다 받거나, 오늘 몫이 다하거나, 그만두거나, 이어서 실패할 때까지."""
     try:
-        for wait in (*_AGAIN, None):
-            state = await _try(deps, user_id)
+        for wait in (None,) if once else (*_AGAIN, None):
+            state = await _try(deps, user_id, once=once)
             if state is None or state is State.DONE:
                 _paused.pop(user_id, None)
                 return
@@ -156,11 +159,11 @@ async def _run(deps: Deps, user_id: int) -> None:
         del _tasks[user_id]
 
 
-async def _try(deps: Deps, user_id: int) -> State | None:
+async def _try(deps: Deps, user_id: int, *, once: bool) -> State | None:
     """한 번 이어서 받는다. 받을 수 없게 된 사람이면 None."""
     try:
         while target := await _target(deps, user_id):
-            state = await _fill(deps, target)
+            state = await _fill(deps, target, once)
             if state is not None:
                 return state
             # 그만뒀거나 키를 바꿨다. 새 키가 있으면 그 키로 처음부터 본다
@@ -181,7 +184,7 @@ async def _try(deps: Deps, user_id: int) -> State | None:
     return None
 
 
-async def _fill(deps: Deps, target: HistoryTarget) -> State | None:
+async def _fill(deps: Deps, target: HistoryTarget, once: bool) -> State | None:
     user_id, now = target.discord_user_id, datetime.now(KST)
     allowed = partial(
         people.luck_on, deps.session_factory, user_id, target.api_key_encrypted
@@ -198,6 +201,7 @@ async def _fill(deps: Deps, target: HistoryTarget) -> State | None:
                 datetime.now(KST),
                 allowed,
                 stored=lambda: _paused.pop(user_id, None),  # 다시 받기 시작했다
+                once=once,
             )
         if state is None:
             return None

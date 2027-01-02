@@ -238,7 +238,7 @@ engine = SimpleNamespace(dispose=closing("db"))
 config = SimpleNamespace(
     operator_token="t" * 32, dev_guild_id=None, discord_bot_token="x"
 )
-main.load_config = lambda: config
+main.load_or_exit = lambda: config
 main.build_deps = lambda config: (deps, engine)
 main.MapleMateBot, main.make_server = Bot, made
 main.luck_fill.stop = closing("luck")

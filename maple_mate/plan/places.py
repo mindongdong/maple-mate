@@ -38,15 +38,11 @@ def find(
     return channel if _writable(channel, user_id) else None
 
 
-async def choose(
-    deps: Deps, bot: discord.Client, user_id: int
-) -> tuple[list[discord.TextChannel], int | None]:
-    """메뉴에 나올 채널과, 그 가운데 내가 지난번에 올린 채널. 마지막 일정이 나만 보는 것이면 없다.
-
-    내가 지난번에 올린 곳과 그 서버가 맨 앞이다. 서버마다 최근에 일정이 올라간 곳, 소식 채널, 서버의 채널 순서이고,
-    서버가 여럿이면 고르게 나눈다.
-    """
-    open_to = {
+def _open_to(
+    bot: discord.Client, user_id: int
+) -> dict[int, dict[int, discord.TextChannel]]:
+    """내가 있는 서버 → 글을 쓸 수 있는 채널. 서버의 채널 순서다."""
+    return {
         guild.id: {
             channel.id: channel
             for _, channels in guild.by_category()
@@ -56,6 +52,22 @@ async def choose(
         for guild in bot.guilds
         if guild.get_member(user_id)
     }
+
+
+def is_any(bot: discord.Client, user_id: int) -> bool:
+    """올릴 수 있는 채널이 하나라도 있는지."""
+    return any(_open_to(bot, user_id).values())
+
+
+async def choose(
+    deps: Deps, bot: discord.Client, user_id: int
+) -> tuple[list[discord.TextChannel], int | None]:
+    """메뉴에 나올 채널과, 그 가운데 내가 지난번에 올린 채널. 마지막 일정이 나만 보는 것이면 없다.
+
+    내가 지난번에 올린 곳과 그 서버가 맨 앞이다. 서버마다 최근에 일정이 올라간 곳, 소식 채널, 서버의 채널 순서이고,
+    서버가 여럿이면 고르게 나눈다.
+    """
+    open_to = _open_to(bot, user_id)
     if not any(open_to.values()):
         return [], None
     sf = deps.session_factory

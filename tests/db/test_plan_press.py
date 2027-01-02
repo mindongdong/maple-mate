@@ -204,6 +204,9 @@ def test_where_it_cannot_go_up(run, user_db):
             (await world.command(ME, may_write=False)).said,
             (await world.press(ME, make, may_write=False)).said,
             (await world.press(ME, make, mate=quiet)).said,
+            # 고르기 전에 알린다
+            (await world.command(ME, mate=quiet)).said,
+            (await world.press(ME, "mm:plan:new", mate=quiet)).said,
         ]
         world.server.fails["send"] = NO_ACCESS
         said.append((await world.press(ME, make)).said)
@@ -212,8 +215,20 @@ def test_where_it_cannot_go_up(run, user_db):
         return said
 
     mine, mate = texts.PLAN_CANNOT_WRITE, texts.PLAN_CLOSED
-    assert run(go) == [mine, mine, mate, mate, texts.BROKEN]
+    assert run(go) == [mine, mine, *[mate] * 4, texts.BROKEN]
     assert fetch(user_db, "SELECT count(*) FROM plan") == [(0,)]
+
+
+def test_my_plan_opens_where_mate_cannot_write(run):
+    """메이트가 글을 못 쓰게 된 채널에서도 내 일정은 고치거나 지울 수 있다."""
+
+    async def go(world):
+        await world.press(ME, f"mm:plan:make:{_code()}")
+        quiet = discord.Permissions(view_channel=True)
+        return await world.command(ME, mate=quiet)
+
+    seen = run(go)
+    assert "pick" in seen.items and texts.PLAN_CLOSED in seen.said
 
 
 def test_the_limits_are_told(run):

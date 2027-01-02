@@ -144,13 +144,23 @@ def _picked(interaction: discord.Interaction) -> str:
 # ── 만들기 ──────────────────────────────────────────────────────────────────
 
 
-async def _first(deps: Deps, interaction: discord.Interaction, **how) -> None:
+async def _first(
+    deps: Deps, interaction: discord.Interaction, *, closed: bool = False, **how
+) -> None:
+    """closed = 메이트가 글을 못 쓰는 채널. 고치거나 지울 내 일정이 있을 때만 화면을 연다."""
     now, me = _now(), interaction.user.id
     mine = await service.upcoming(deps.session_factory, me, now)
     hosted = [saved for saved in mine if saved.host == me]
+    if closed:
+        if not hosted:
+            await _show(interaction, builder.notice(texts.PLAN_CLOSED))
+            return
+        how["note"] = texts.PLAN_CLOSED
     how |= {"hosted": hosted, "end": _end(interaction)}
     if _in_dm(interaction):  # 스케줄러가 있는 곳이다
         how["left"] = await _left(deps, me)
+        if not places.is_any(interaction.client, me):
+            how.setdefault("note", texts.PLAN_NO_PLACE)
     await _show(interaction, builder.first(mine, now, **how))
 
 
@@ -173,6 +183,9 @@ async def _open(deps: Deps, interaction: discord.Interaction, rest: str = "") ->
             return
     elif not limits.can_write(interaction):
         await _show(interaction, builder.notice(texts.PLAN_CANNOT_WRITE))
+        return
+    elif not _mate_can_write(interaction):
+        await _first(deps, interaction, closed=True)
         return
     await _first(deps, interaction)
 

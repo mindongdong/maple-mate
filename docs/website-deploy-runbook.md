@@ -37,8 +37,8 @@ Railway 화면의 이름은 조금 다를 수 있다([문서](https://docs.railw
 
 1. **저장소:** Railway의 프로젝트 화면 → `Create` → `Bucket`. 이름은 `share-bucket`, 지역은 DB와 같은 싱가포르. 지역은 나중에 바꿀 수 없고 처리방침에 적는다. `backup-bucket`은 쓰지 않는다. `Deploy`. 배포해야 다음의 규칙을 넣을 수 있다.
 2. **31일 삭제 규칙:** `share-bucket` → `Settings` → `Delete old files (lifecycle rules)` → 모든 파일, `31`일 → `Deploy`. 봇이 30일에 지우고, 이 규칙은 봇이 지우지 못한 파일을 지운다. 30일보다 짧으면 열려 있는 링크가 깨진다. `backup-bucket`에 넣지 않는다.
-3. **주소 방식:** `share-bucket` → `Credentials`의 주소 방식이 virtual-hosted인지 본다. 아니면 봇과 사이트가 저장소를 찾지 못한다.
-4. **봇의 변수:** 봇 서비스 → `Variables`에 다섯 줄을 한 번에 넣고 `Deploy`. 일부만 넣으면 봇이 뜨지 않는다. 값이 아니라 참조라 키를 옮겨 적지 않는다. `SHARE_LINKS`는 아직 넣지 않는다.
+3. **주소 방식:** `share-bucket` → `Credentials`의 주소 방식이 virtual-hosted인지 본다. 아니면 봇과 사이트가 저장소를 찾지 못한다. 그때는 여기서 멈춘다. 4번의 변수를 넣지 않고 `SHARE_LINKS`도 켜지 않은 채, 화면에 나온 주소 방식의 이름만 총괄에게 알린다. 코드를 먼저 고쳐야 한다.
+4. **봇의 변수:** 봇 서비스 → `Variables`에 아래 다섯 줄을 **한꺼번에** 넣고 `Deploy`를 한 번만 누른다. 일부만 넣으면 새로 켜지는 봇이 뜨지 않는다. 지울 때도 다섯 개를 한꺼번에 지운다. **이 `Deploy`는 운영 봇을 한 번 다시 켠다.** 정시와 15분의 배수는 피하고, 누른 뒤 봇이 온라인인지 본다. 값이 아니라 참조라 키를 옮겨 적지 않는다. `SHARE_LINKS`는 아직 넣지 않는다.
 
    ```
    SHARE_BUCKET_ENDPOINT=${{share-bucket.ENDPOINT}}
@@ -62,8 +62,8 @@ Railway 화면의 이름은 조금 다를 수 있다([문서](https://docs.railw
    | `SHARE_BUCKET_READ_SECRET_ACCESS_KEY` | `READ_ONLY_SECRET_ACCESS_KEY` | **다르다** |
 
    이름을 `NEXT_PUBLIC_`으로 시작하지 않는다. 그러면 브라우저로 나간다.
-3. **Deployments** → 지금 배포의 메뉴 → **Redeploy**. 변수는 새 배포부터 읽힌다. `/s/<코드>`가 든 1.0.0이 아직 나가지 않았으면 누르지 않는다. 1.0.0의 배포가 읽는다.
-4. 1.0.0의 사이트가 나간 뒤 `https://maplemate.site/s/aaaaaaaaaaaaaaaaaaaaaa`(a 22개)를 연다. 글자 수가 다르면 저장소를 읽지 않아 변수가 틀려도 끝난 링크로 보인다.
+3. **Deployments** → 지금 배포의 메뉴 → **Redeploy**. 변수는 새 배포부터 읽힌다. `/s/<코드>`가 든 0.3.0이 아직 나가지 않았으면 누르지 않는다. 0.3.0의 배포가 읽는다.
+4. 0.3.0의 사이트가 나간 뒤 `https://maplemate.site/s/aaaaaaaaaaaaaaaaaaaaaa`(a 22개)를 연다. 글자 수가 다르면 저장소를 읽지 않아 변수가 틀려도 끝난 링크로 보인다.
 
    | 보이는 것 | 뜻 |
    |---|---|

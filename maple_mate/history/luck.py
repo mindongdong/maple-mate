@@ -202,6 +202,8 @@ async def fill(
     now: datetime,
     allowed: Callable[[], Awaitable[bool]],
     stored: Callable[[], object] = lambda: None,
+    *,
+    once: bool = False,
 ) -> State | None:
     """지난 1년에서 비어 있는 날을 최근부터 오늘 몫까지 받는다. 다 받았으면 DONE, 몫이 다했으면 LIMITED,
     실패한 날이 있으면 RETRYING. 오늘 되풀이해 실패한 날은 부르지 않고, 그런 날만 `is_ready` 안으로 남으면 DONE.
@@ -209,6 +211,7 @@ async def fill(
     저장한 날짜가 곧 진행 상태라, 봇이 다시 떠도 이어서 받고 오늘 몫을 넘지 않는다. 하루치를 부를 때마다 먼저
     allowed 를 보고, 거짓이거나 그 사이 키가 바뀌었으면 멈추고 None. 저장할 때마다 stored 를 부른다. 모든 날짜에 걸리는 오류와, `is_ready` 를
     넘게 실패했을 때의 마지막 오류는 그대로 올린다. 넥슨이 멈춘 것이라 어느 날짜의 탓으로 세지 않는다.
+    once = 하나도 받지 못하고 둘이 실패하면 바로 그만둔다. 넥슨이 돌아왔는지만 볼 때다.
     """
     missing = await gaps(deps, target, now)
     account, failures = account_of(deps, target), _failures_of(now)
@@ -219,10 +222,10 @@ async def fill(
     used = await calls_since(deps, target, past_days(now), midnight)
     api_key = deps.cipher.decrypt(target.api_key_encrypted)
     todo = (day for day in missing if day not in given_up)
-    failed, state = [], State.DONE
+    failed, state, came = [], State.DONE, False
 
     async def lane() -> None:
-        nonlocal used, state
+        nonlocal used, state, came
         for day in todo:
             if state is not State.DONE:
                 return
@@ -238,10 +241,12 @@ async def fill(
                 page, kept = await fetch_day(deps, target, day, now)
             except Exception as exc:
                 failed.append(day)
-                if _fails_every_day(exc) or not is_ready(len(failed)):
+                still_down = once and not came and len(failed) > 1
+                if _fails_every_day(exc) or not is_ready(len(failed)) or still_down:
                     raise
                 _log_failure(target, exc)
                 continue
+            came = True
             used += max(len(page) - 1, 0) // HISTORY_PAGE
             if kept:
                 stored()
