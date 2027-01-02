@@ -404,6 +404,17 @@ async def test_the_daily_limit_stands_still(waiting):
     assert has_picture(edited) and waiting.drawn == [(4, True), (1, True)]
 
 
+@pytest.mark.parametrize(
+    ("state", "restarted"), [(State.LIMITED, False), (State.RETRYING, True)]
+)
+async def test_only_what_can_go_on_today_is_started_again(waiting, state, restarted):
+    """한 번은 누른 것이고, 그 뒤는 화면이 다시 시작한 것이다."""
+    paused(1, state)
+    await press(waiting, waited=14 * 60)
+    await until(lambda: 1 not in luck_wait._watches)
+    assert (len(waiting.started) > 1) is restarted
+
+
 async def test_it_stops_and_walks_again(waiting):
     """멈추면 서 있는 그림, 다시 받으면 걷는 그림. 그 밖에는 올리지 않는다."""
     received(waiting, 1, 140)
@@ -429,9 +440,9 @@ async def test_it_takes_up_by_itself_when_nexon_is_back(waiting, monkeypatch, co
     monkeypatch.setattr(luck_fill, "start", START)
     runs, attempt = [], luck_fill._try
 
-    async def counted(deps, user_id):
+    async def counted(deps, user_id, **how):
         runs.append(user_id)
-        return await attempt(deps, user_id)
+        return await attempt(deps, user_id, **how)
 
     monkeypatch.setattr(luck_fill, "_try", counted)
     received(waiting, 1, 340)
@@ -449,6 +460,30 @@ async def test_it_takes_up_by_itself_when_nexon_is_back(waiting, monkeypatch, co
     assert read(stopped)[0] in (texts.LUCK_STOPPED, texts.LUCK_MAINTENANCE)
     await until(lambda: 1 not in luck_wait._watches)
     assert runs == [1] * 4
+    assert files(again(click)[-1])[0].filename == "compare.webp"
+
+
+async def _next_minute(server) -> int:
+    """화면이 다시 시작한 것이 끝날 때까지. 그사이 넥슨을 부른 수."""
+    before = len(server.nexon.history)
+    state, at = luck_fill._paused[1]
+    luck_fill._paused[1] = state, at - timedelta(minutes=1)
+    await until(lambda: len(server.nexon.history) > before and not luck_fill._tasks)
+    return len(server.nexon.history) - before
+
+
+async def test_an_outage_does_not_use_up_the_day(waiting, monkeypatch):
+    """화면이 다시 시작한 것은 한 번만 불러 본다. 실패한 호출도 넥슨이 하루 횟수에 셀 수 있다."""
+    monkeypatch.setattr(luck_fill, "start", START)
+    monkeypatch.setattr(luck_fill, "_AGAIN", (0, 0))
+    waiting.nexon.fail[personal_key(1)] = "OPENAPI00001"
+    click = await press(waiting)
+    await until(lambda: 1 in luck_fill._paused and not luck_fill._tasks)
+    for _ in range(13):  # 화면이 떠 있는 14분
+        assert await _next_minute(waiting) <= 1 + luck._LANES
+    waiting.nexon.fail.clear()
+    await _next_minute(waiting)
+    await until(lambda: 1 not in luck_wait._watches)
     assert files(again(click)[-1])[0].filename == "compare.webp"
 
 

@@ -443,6 +443,13 @@ async def test_a_day_that_always_fails_is_left_out(empty, clock, monkeypatch, do
     assert await _progress(empty) == (363, 363, State.DONE)
 
 
+async def test_one_try_goes_past_a_day_that_always_fails(empty, clock, monkeypatch):
+    """화면이 다시 시작한 것은 처음의 둘이 모두 실패해야 그만둔다. 맨 앞의 날짜 하나가 나머지를 막지 않는다."""
+    _break(empty, monkeypatch, _day(clock, 2).__eq__)
+    await _start(empty, once=True)
+    assert await _progress(empty) == (362, 363, State.DONE)
+
+
 async def test_a_day_that_cannot_be_stored_is_left_out(empty, clock, monkeypatch, done):
     monkeypatch.setattr(luck_fill, "_AGAIN", (0, 0))
     store, bad = service._store_records, clock.now.date() - timedelta(days=40)
