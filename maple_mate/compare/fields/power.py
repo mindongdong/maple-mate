@@ -111,7 +111,7 @@ async def draw(
         asyncio.gather(
             *(
                 data.picture(
-                    walk_frames(nexon, values[p.player].image_url, _emotion(p, stands)),
+                    walk_frames(nexon, values[p.player].image_url, emotion(p, stands)),
                     [],
                 )
                 for p in stands
@@ -119,6 +119,33 @@ async def draw(
         ),
         draw_cells(ctx, values, cells, label, sub=cell),
     )
+    people, between = standing(
+        values, stands, walks, label=label, behind=behind, lead=lead, sub=sub
+    )
+    return await drawing.draw(
+        render_podium,
+        people,
+        title=title,
+        cells=faces,
+        count=count,
+        frame_ms=FRAME_MS,
+        motion=ctx.deps.config.card_motion,
+        **between,
+        **ctx.marks,
+    )
+
+
+def standing(
+    values: Mapping[Player, Any],
+    stands: Sequence[cast.Place],
+    walks: Sequence[Sequence[bytes]],
+    *,
+    label: Callable[[Any], str],
+    behind: Callable[[Any, Any], str],
+    lead: Callable[[cast.Place, cast.Place], tuple[str, str]],
+    sub: Callable[[Any], str] | None = None,
+) -> tuple[list[Stand], dict]:
+    """단상에 설 사람들과, 둘이 설 때 가운데에 적는 차이(`render_podium` 의 gap, gap_note). 인자는 `draw` 와 같다."""
     first = min(stands, key=lambda place: place.rank)
 
     def under(place: cast.Place) -> str:
@@ -133,31 +160,19 @@ async def draw(
     ahead = stands[-1].player
     owner = Canvas(1, 1).printable(ahead.owner) or ahead.nickname
 
-    return await drawing.draw(
-        render_podium,
-        [
-            Stand(
-                place.player.nickname,
-                place.player.owner,
-                label(values[place.player]),
-                rank=place.rank,
-                sub=under(place),
-                place=texts.PAIR_PLACE.format(
-                    rank=f"{'공동 ' if place.tied else ''}{place.rank}"
-                ),
-                frames=frames,
-            )
-            for place, frames in zip(stands, walks, strict=True)
-        ],
-        title=title,
-        cells=faces,
-        gap=gap,
-        gap_note=(owner, note),
-        count=count,
-        frame_ms=FRAME_MS,
-        motion=ctx.deps.config.card_motion,
-        **ctx.marks,
-    )
+    people = [
+        Stand(
+            place.player.nickname,
+            place.player.owner,
+            label(values[place.player]),
+            rank=place.rank,
+            sub=under(place),
+            place=texts.PAIR_PLACE.format(rank=place.written),
+            frames=frames,
+        )
+        for place, frames in zip(stands, walks, strict=True)
+    ]
+    return people, {"gap": gap, "gap_note": (owner, note)}
 
 
 async def draw_cells(
@@ -195,7 +210,7 @@ async def draw_cells(
     return cells
 
 
-def _emotion(place: cast.Place, stands: Sequence[cast.Place]) -> str:
+def emotion(place: cast.Place, stands: Sequence[cast.Place]) -> str:
     """걷는 표정(`DESIGN.md` 자세와 표정). 둘이면 앞선 사람과 다른 사람만 가른다."""
     if len(stands) == 2:
         return "E09" if place.rank == min(p.rank for p in stands) else "E02"

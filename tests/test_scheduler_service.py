@@ -29,6 +29,7 @@ from maple_mate.scheduler.service import (
     ContentItem,
     HomeRow,
     Homework,
+    bosses_due,
     difficulty_ko,
     due_today,
     home_rows,
@@ -393,6 +394,38 @@ def test_bosses_are_counted_today_only_on_their_last_day(world, day, today, late
     """챌린저스 월드도 초기화가 같다."""
     [row] = home_rows([("o1", _bosses_only(world))], _NONE, _day(day))
     assert (row.today, row.later, row.left, row.done) == (today, later, 2, 1)
+
+
+def _bosses(*cycles: str, done: bool = False) -> Homework:
+    bosses = [BossItem("스우", "hard", done, cycle) for cycle in cycles]
+    return replace(_character("핑크빈", left=(2, 1, 0, 1)), boss=bosses)
+
+
+@pytest.mark.parametrize(
+    ("day", "expected"),
+    [
+        ("2026-12-29", (0, 0)),  # 화요일
+        ("2026-12-30", (3, 0)),  # 수요일
+        ("2026-12-31", (0, 1)),  # 목요일이고 말일
+        ("2027-01-01", (0, 0)),
+        ("2027-03-31", (3, 1)),  # 수요일이고 말일
+    ],
+)
+def test_bosses_due_counts_every_character_on_the_last_day(day, expected):
+    """매일 초기화되는 일간 보스와 주기를 모르는 보스는 세지 않는다."""
+    given = [
+        _bosses(CYCLE_WEEKLY, CYCLE_WEEKLY, CYCLE_DAILY, "bossSeason"),
+        _bosses(CYCLE_WEEKLY, CYCLE_MONTHLY),
+        _character("보스 없음", left=(1, 1, 0, 1)),
+    ]
+    assert bosses_due(given, _NONE, _day(day)) == expected
+
+
+def test_bosses_due_leaves_out_what_is_done_or_hidden():
+    both, day = (CYCLE_WEEKLY, CYCLE_MONTHLY), _day("2027-03-31")
+    assert bosses_due([_bosses(*both, done=True)], _NONE, day) == (0, 0)
+    assert bosses_due([_bosses(*both)], frozenset({BUCKET_BOSS}), day) == (0, 0)
+    assert bosses_due([_bosses(*both)], frozenset({BUCKET_DAILY}), day) == (1, 1)
 
 
 def test_home_row_counts_today_and_the_rest_apart():

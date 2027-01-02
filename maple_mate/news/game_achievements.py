@@ -10,6 +10,7 @@ import tomllib
 import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 _GRADES = {"노멀", "레어", "에픽", "유니크", "레전드리"}
@@ -19,6 +20,7 @@ _FIELDS = {"name", "what", "how", "said", "grade"}
 # 한 사람이 한 번의 확인에서 이만큼의 묶음을 새로 이룬 것으로 나오면 기준이 틀렸던 것으로 본다.
 # 한 메시지에 담는 소식 수(5)보다 하나 많다.
 FLOOD = 6
+AIMS = 3  # `같이 노릴 업적` 에 적는 줄
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,9 @@ class Achievement:
     how: str  # 1인 격파
     said: str  # 하드 세렌 1인 격파에 성공했어요
     grade: str
+    tier: int = (
+        0  # 첫 격파의 난도. 클수록 어렵고, 0 이면 `같이 노릴 업적` 에 나오지 않는다
+    )
 
     @property
     def instant(self) -> bool:
@@ -52,11 +57,12 @@ def to_id(name: str) -> str:
 
 
 def load(path: Path) -> tuple[Achievement, ...]:
-    """목록 파일 → 업적. 칸이나 등급이 잘못됐거나 id 가 겹치면 ValueError."""
+    """목록 파일 → 업적. 칸이나 등급, 단계가 잘못됐거나 id 가 겹치면 ValueError."""
     listed: dict[str, Achievement] = {}
     for group in tomllib.loads(path.read_text(encoding="utf-8"))["group"]:
         for step in group["steps"]:
-            if set(step) != _FIELDS or step["grade"] not in _GRADES:
+            known = step.keys() - {"tier"} == _FIELDS and step["grade"] in _GRADES
+            if not known or not isinstance(step.get("tier", 0), int):
                 raise ValueError(f"읽을 수 없는 업적: {step}")
             item = Achievement(id=to_id(step["name"]), group=group["name"], **step)
             if not item.id or item.id in listed:
@@ -115,6 +121,7 @@ class Saved:
 
     accounts: int = 0
     states: Mapping[str, bool] = field(default_factory=dict)
+    at: datetime | None = field(default=None, compare=False)  # 저장해 둔 것의 확인 시각
 
 
 def compare(saved: Saved, data: object) -> tuple[list[Achievement], Saved] | None:
@@ -131,6 +138,21 @@ def compare(saved: Saved, data: object) -> tuple[list[Achievement], Saved] | Non
         return new, Saved(saved.accounts, states)
     settled = saved.states and not new
     return [], Saved(len(listed) if settled else 0, states)
+
+
+def aims(states: Mapping[str, bool]) -> list[Achievement]:
+    """보스마다 다음으로 이룰 첫 격파 하나씩, 쉬운 것부터 (#312). states 는 누른 사람의 것이다.
+
+    낮은 난도를 건너뛰고 높은 난도를 잡은 사람에게 낮은 난도를 권하지 않는다.
+    """
+    found: dict[str, Achievement] = {}
+    for item in ACHIEVEMENTS:
+        done = states.get(item.id)
+        if done:
+            found.pop(item.group, None)
+        elif done is False and item.tier:
+            found.setdefault(item.group, item)
+    return sorted(found.values(), key=lambda item: item.tier)[:AIMS]
 
 
 ACHIEVEMENTS = load(Path(__file__).with_name("game_achievements.toml"))
