@@ -17,7 +17,7 @@ from .test_share_picture import _share
 ME, NAMED, UNNAMED = (900000000000000000 + n for n in (101, 102, 103))
 
 
-async def test_the_page_gets_no_ids_and_no_server_names_of_friends(server):
+async def test_the_page_gets_no_ids_and_no_server_names(server):
     """링크를 아는 사람은 누구나 `info.json` 을 읽을 수 있다."""
     for user, score in (
         (NAMED, 410_507_777),
@@ -30,11 +30,12 @@ async def test_the_page_gets_no_ids_and_no_server_names_of_friends(server):
     assert share.friends == (NAMED,) and share.hidden
     now = datetime.now(UTC)
     info = service._info(share, now, now + timedelta(days=30)).decode()
-    assert json.loads(info)["hidden"] is True
-    assert "지우" in info and f"캐릭{NAMED}" in info  # 켠 친구는 메이플 닉네임으로
+    assert json.loads(info)["title"] == f"캐릭{ME} 님은 전투력 3위예요"
+    assert f"캐릭{NAMED}" in info
     for user in (ME, NAMED):  # 테스트의 메이플 닉네임에는 유저 ID 가 들어 있다
         info = info.replace(f"캐릭{user}", "")
-    for secret in (str(ME), str(NAMED), str(UNNAMED), "하늘별명", "바다별명", "48210"):
+    names = server.members.values()
+    for secret in (str(ME), str(NAMED), str(UNNAMED), *names, "48210", "7859", "1.5"):
         assert secret not in info
 
 

@@ -77,6 +77,7 @@ SCALE = 2
 _BODY_X = 150  # 원본 300×300 에서 캐릭터 몸 중심
 _FACE_Y = 153  # 원본에서 얼굴 중심
 _CHIN_Y = 172  # 원본에서 턱
+_HOOD_TALL = 68  # 그림이 없는 캐릭터의 키
 _UNITS = {SIZE_HERO: SIZE_VALUE, SIZE_MOMENT: SIZE_VALUE, SIZE_BIG: SIZE_NAME}
 
 
@@ -452,13 +453,13 @@ class Canvas:
         흔들리지 않게 넘긴다. up 만큼 뜨고, 그림자는 바닥에 남는다.
         """
         reach = reach or (span([image], half) if image else None)
-        if reach is None:
-            self._silhouette(cx, floor, min(zoom, room / 68))
-            return
-        top, foot = reach
+        top, foot = reach or (0, _HOOD_TALL)
         zoom = min(zoom, room / (foot - top))
         if shadow:
             self.glow(cx, floor - 1, 15 * zoom, _SHADE, 0.75, 3.2 * zoom)
+        if reach is None:
+            self._silhouette(cx, floor, zoom)
+            return
         body = fade_sides(image, half)
         body = body.crop((_BODY_X - half, max(0, top), _BODY_X + half, foot))
         self._paste(body, cx, floor - up, zoom)
@@ -507,16 +508,11 @@ class Canvas:
         self.image.paste(body, at, body)
 
     def _silhouette(self, cx, floor, zoom: float) -> None:
-        wide, tall = round(37 * zoom * SCALE), round(67 * zoom * SCALE)
-        fine = 3
-        mask = Image.new("L", (wide * fine, tall * fine))
-        draw = ImageDraw.Draw(mask)
-        w, h = mask.size
-        draw.ellipse((w * 0.06, 0, w * 0.94, w * 0.88), fill=255)
-        draw.rounded_rectangle((w * 0.21, w * 0.8, w * 0.79, h - 1), w * 0.24, fill=255)
-        mask = mask.resize((wide, tall), Image.Resampling.LANCZOS)
-        at = round(cx * SCALE - wide / 2), round(floor * SCALE) - tall
-        self.image.paste(ramp((_SILHOUETTE, TRACK), wide, tall), at, mask)
+        body, factor = _hood(), zoom * SCALE
+        size = round(body.width * factor), round(body.height * factor)
+        body = body.resize(size, Image.Resampling.NEAREST)
+        at = round(cx * SCALE - size[0] / 2), round(floor * SCALE) - size[1]
+        self.image.paste(body, at, body)
 
     # ── 파일 ────────────────────────────────────────────────────────────────
 
@@ -552,6 +548,39 @@ def _parts(text: str, size: int) -> list[tuple[str, int, bool]]:
             word = word[:-1] + "\u2009"
         parts.append((word, unit, False))
     return parts
+
+
+@lru_cache(maxsize=1)
+def _hood() -> Image.Image:
+    """두건을 쓴 회색 캐릭터 (46×68). 도트라 캐릭터 그림처럼 그대로 키운다."""
+    hair, edge = COLOR["line"], COLOR["neutral-dark"]
+    mask = Image.new("L", (46, _HOOD_TALL))
+    d = ImageDraw.Draw(mask)
+    d.ellipse([(5, 1), (41, 38)], 255)
+    d.polygon([(7, 14), (3, 5), (4, 2), (9, 1), (22, 1)], 255)
+    d.rounded_rectangle([(6, 18), (40, 39)], 8, 255)
+    d.polygon([(16, 38), (29, 38), (34, 55), (11, 55)], 255)
+    for x in (16, 25):
+        d.rectangle((x, 55, x + 4, 64), 255)
+        d.rectangle((x, 64, x + 6, 67), 255)
+    body = Image.new("RGBA", mask.size)
+    for y in range(mask.height):
+        for x in range(mask.width):
+            if not mask.getpixel((x, y)):
+                continue
+            color = mix(hair, _SILHOUETTE, y / mask.height)
+            lit = not mask.getpixel((x, y - 1)) if y else True
+            if lit or (y < 32 and not mask.getpixel((x - 1, y))):
+                color = edge
+            if y >= 56:
+                color = TILE if y < 64 else _SILHOUETTE
+            body.putpixel((x, y), (*color, 255))
+    d = ImageDraw.Draw(body)
+    d.rounded_rectangle([(13, 17), (39, 35)], 8, (*mix(hair, edge, 0.7), 255))
+    for x in (21, 31):
+        d.rectangle((x, 24, x + 1, 28), (*PANEL, 255))
+    d.line([(16, 39), (29, 39)], (*TILE, 255))
+    return body
 
 
 @lru_cache(maxsize=16)

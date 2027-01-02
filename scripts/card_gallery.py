@@ -63,7 +63,11 @@ from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
 from maple_mate.bot.podium_card import Stand, render_podium
-from maple_mate.bot.preview_card import render_brag_preview, render_preview
+from maple_mate.bot.preview_card import (
+    render_brag_preview,
+    render_level_preview,
+    render_preview,
+)
 from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
 from maple_mate.bot.scheduler_done_card import render_scheduler_done
@@ -74,10 +78,10 @@ from maple_mate.bot.status import Missing, missing_lines
 from maple_mate.character.item_summary import Detail, Note
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
-from maple_mate.compare.fields import level, luck
+from maple_mate.compare.fields import level, luck, power
 from maple_mate.onboarding.key_notice import dead_key
 from maple_mate.scheduler.service import HomeRow
-from maple_mate.share.picture import rough_luck, rough_power
+from maple_mate.share.picture import rough_power
 
 _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
@@ -830,11 +834,15 @@ def _hardest_open(**marks) -> bytes:
     return render_item_detail("포켓 아이템", people, **marks)
 
 
-def _brag(place: int, gear: Gear, **kwargs) -> bytes:
+def _proud(place: int, gear: Gear) -> Wearer:
     """축하하는 표정으로 선다."""
     *_, look, _ = _FRIENDS[place - 1]
     image = (_CHARACTERS / f"{look}_A00_E09.png").read_bytes()
-    return render_brag(replace(_wearer(place, gear), image=image), **kwargs)
+    return replace(_wearer(place, gear), image=image)
+
+
+def _brag(place: int, gear: Gear, **kwargs) -> bytes:
+    return render_brag(_proud(place, gear), **kwargs)
 
 
 def _hardest_brag() -> bytes:
@@ -844,70 +852,80 @@ def _hardest_brag() -> bytes:
     return render_brag(Wearer(LONG, LONG * 3, None, gear), challengers=True)
 
 
-# 공유용 그림 (#366). 지우가 만든 링크다. 가린 친구는 실루엣, `친구`, 어림수이고, 켠 친구는 캐릭터 이름만 나온다
+# 공유용 그림 (#366). 돌의정령이 만든 링크다. 이름은 모두 캐릭터 이름이고, 가린 친구는 두건 캐릭터와 `친구` 다
 
 
-def _shared(place: int) -> dict:
+def _named(person: Stand | Racer | Wearer) -> Stand | Racer | Wearer:
+    return replace(person, owner=person.name)
+
+
+def _hooded(stand: Stand, value: str) -> Stand:
     """가린 친구에게서 지우는 것."""
-    value = rough_power(round(_FRIENDS[place - 1][3] * 10**8))
-    return {"name": "", "owner": texts.SHARE_FRIEND, "value": value, "sub": ""}
+    friend = texts.SHARE_FRIEND
+    return replace(stand, name="", owner=friend, value=value, sub="", frames=())
 
 
-def _share(*seen: int, **kwargs) -> bytes:
-    """seen = 켠 친구의 순위."""
-    stands = []
-    for place in (2, 1, 3):
-        stand = replace(_stand(place), sub="")
-        if place in seen:
-            stand = replace(stand, owner=stand.name)
-        elif place != 2:
-            stand = replace(stand, frames=(), **_shared(place))
+def _share(*seen: int, me: int = 2) -> bytes:
+    """seen = 이름이 나오는 친구의 순위. 4위 아래의 나는 네 번째 단상에 선다."""
+    shown, stands = {me, *seen}, []
+    score = {place: round(_FRIENDS[place - 1][3] * 10**8) for place in range(1, 11)}
+    for place in (2, 1, 3, *([me] if me > 3 else [])):
+        stand = _named(_stand(place, sub=""))
+        if place not in shown:
+            stand = _hooded(stand, rough_power(score[place]))
+        elif place > 1 and 1 in shown:
+            stand = replace(stand, sub=power.behind(score[1], score[place]))
         stands.append(stand)
-    return _podium(*stands, motion=False, png=True, **kwargs)
+    return _podium(*stands, motion=False, png=True)
 
 
-def _share_pair() -> bytes:
-    friend = replace(_stand(1), frames=(), **_shared(1))
-    me = replace(_stand(2), sub="")
-    return _podium(me, friend, gap="", motion=False, png=True)
-
-
-def _share_sixth() -> bytes:
-    """만든 사람이 6위면 시상대의 셋과 그 칸 하나다."""
-    stands = [replace(_stand(i), frames=(), **_shared(i)) for i in (2, 1, 3)]
-    return _podium(*stands, cells=[_cell(6)], motion=False, png=True)
-
-
-def _share_luck() -> bytes:
-    tops = {1: 8, 3: 34}
-    friends = {
-        place: replace(
-            _stand(place),
-            frames=(),
-            **_shared(place) | {"value": rough_luck(100 - top)},
-        )
-        for place, top in tops.items()
-    }
-    me = _lucky(2, 21, 42)
-    return _luck(me, friends[1], friends[3], motion=False, png=True)
-
-
-def _share_level(*others: int) -> bytes:
-    """나는 2위다. others = 가린 친구의 순위, 앞선 사람이 나중."""
-    racers = [replace(_racer(2), rank=2)]
-    for place in others:
-        friend = _racer(place, name="", owner=texts.SHARE_FRIEND)
-        friend = replace(friend, ratio=None, image=None)
-        racers.insert(0 if place > 2 else len(racers), friend)
-    return render_level(racers, [], week=("지우", "0.4레벨"), png=True)
-
-
-def _share_preview(*seen: int, me: int = 2) -> bytes:
-    """가린 친구는 실루엣이다. seen = 그림이 나오는 친구의 순위."""
-    places = [2, 1, 3] + ([me] if me > 3 else [])
-    return render_preview(
-        [(i, _stand(i).frames[1] if i in (me, *seen) else None) for i in places]
+def _share_pair(*, hidden: bool = False) -> bytes:
+    me, friend = (
+        replace(_named(_stand(i)), sub="", place=texts.SHARE_PLACE.format(rank=i))
+        for i in (2, 1)
     )
+    if hidden:
+        friend = _hooded(friend, rough_power(482_100_000))
+        return _podium(me, friend, close=True, motion=False, png=True)
+    return _pair(me, friend, "+7160만", motion=False, png=True)
+
+
+def _share_luck(*seen: int, me: int = 2) -> bytes:
+    """가린 친구의 단상에는 순위뿐이다."""
+    stands = []
+    for place in (2, 1, 3, *([me] if me > 3 else [])):
+        got = _won({1: 8, 2: 21, 3: 34}.get(place, 57), 42 + place)
+        sub = (luck.cell if me > 3 else luck.sub)(got)
+        stand = _named(_stand(place, value=luck.label(got), sub=sub))
+        stands.append(stand if place in (me, *seen) else _hooded(stand, ""))
+    return _luck(*stands, motion=False, png=True)
+
+
+def _hardest_share(draw: Callable[..., bytes], value: str, sub: str) -> bytes:
+    """네 단상에 가장 긴 이름과 값. 그림이 없는 사람도 두건 캐릭터다."""
+    stands = [Stand(LONG, LONG, value, rank=rank, sub=sub) for rank in (2, 1, 3, 117)]
+    return draw(*stands, motion=False, png=True, **MARKS)
+
+
+def _share_level(*others: int, seen: Sequence[int] = ()) -> bytes:
+    """나는 2위다. others = 함께 선 친구의 순위. 이름이 나오는 이웃 사이에만 차이가 있다."""
+    racers = [_named(_racer(i)) for i in sorted((2, *others), reverse=True)]
+    for i, racer in enumerate(racers):
+        if racer.rank not in (2, *seen):
+            friend = texts.SHARE_FRIEND
+            racers[i] = replace(racer, name="", owner=friend, ratio=None, image=None)
+    gaps = [
+        (level.gap(a.level + a.ratio, b.level + b.ratio), b.rank == 2)
+        if a.name and b.name
+        else ("", False)
+        for b, a in pairwise(racers)
+    ]
+    return render_level(racers, gaps, week=("돌의정령", "0.4레벨"), png=True)
+
+
+def _walker(place: int, *seen: int) -> tuple[int, bytes | None]:
+    """미리보기에 서는 한 사람. 가린 친구는 그림이 없다."""
+    return place, _stand(place).frames[1] if place in seen else None
 
 
 def _brag_preview() -> bytes:
@@ -1373,22 +1391,56 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         5, _gear("칠요의 몬스터파커", "medal")
     ),
     "아이템 자랑, 긴 이름과 그림 없음": _hardest_brag,
+    "공유, 모두 보임": lambda: _share(1, 3),
+    "공유, 한 명만 가림": lambda: _share(1),
+    "공유, 1위를 가림": lambda: _share(3),
     "공유, 모두 가림": _share,
-    "공유, 한 명만 보임": lambda: _share(3),
+    "공유, 내가 6위": lambda: _share(1, 2, 3, me=6),
+    "공유, 내가 6위 모두 가림": lambda: _share(me=6),
+    "공유, 긴 이름과 그림 없음": lambda: _hardest_share(_podium, BIG, "−1234.5억"),
     "공유, 두 명": _share_pair,
-    "공유, 내가 6위": _share_sixth,
-    "공유, 레벨": lambda: _share_level(3, 1),
-    "공유, 레벨 두 명": lambda: _share_level(1),
-    "공유, 강화 운": _share_luck,
-    "공유, 아이템 자랑": lambda: _brag(2, _FLAT_HATS[2], png=True),
-    "공유 미리보기, 모두 가림": _share_preview,
-    "공유 미리보기, 한 명만 보임": lambda: _share_preview(3),
-    "공유 미리보기, 두 명": lambda: render_preview(
-        [(2, _stand(2).frames[1]), (1, None)]
+    "공유, 두 명 가림": lambda: _share_pair(hidden=True),
+    "공유, 레벨": lambda: _share_level(1, 3, seen=(1, 3)),
+    "공유, 레벨 1위를 가림": lambda: _share_level(1, 3, seen=(3,)),
+    "공유, 레벨 모두 가림": lambda: _share_level(1, 3),
+    "공유, 레벨 두 명": lambda: _share_level(1, seen=(1,)),
+    "공유, 레벨 두 명 가림": lambda: _share_level(1),
+    "공유, 강화 운": lambda: _share_luck(1, 3),
+    "공유, 강화 운 한 명만 가림": lambda: _share_luck(3),
+    "공유, 강화 운 내가 6위": lambda: _share_luck(1, me=6),
+    "공유, 강화 운 긴 이름과 그림 없음": lambda: _hardest_share(
+        _luck, luck.label(_won(100, 1)), luck.cell(_won(100, 20_000))
     ),
-    "공유 미리보기, 내가 6위": lambda: _share_preview(me=6),
-    "공유 미리보기, 세 자리 순위": lambda: render_preview(
+    "공유, 아이템 자랑": lambda: render_brag(
+        _named(_proud(2, _FLAT_HATS[2])), png=True
+    ),
+    "공유 미리보기, 모두 보임": lambda: render_preview(
+        [_walker(i, 1, 2, 3) for i in (2, 1, 3)]
+    ),
+    "공유 미리보기, 모두 가림": lambda: render_preview(
+        [_walker(i, 2) for i in (2, 1, 3)]
+    ),
+    "공유 미리보기, 내가 6위": lambda: render_preview(
+        [_walker(i, 1, 6) for i in (2, 1, 3, 6)]
+    ),
+    "공유 미리보기, 두 명": lambda: render_preview([_walker(i, 1, 2) for i in (2, 1)]),
+    "공유 미리보기, 두 명 가림": lambda: render_preview(
+        [_walker(i, 2) for i in (2, 1)]
+    ),
+    "공유 미리보기, 두 명 동률": lambda: render_preview(
+        [(1, _picture("warrior")), (1, _picture("archer"))]
+    ),
+    "공유 미리보기, 레벨": lambda: render_level_preview(
+        [(3, _picture("thief")), (2, _picture("warrior")), (1, None)]
+    ),
+    "공유 미리보기, 레벨 두 명": lambda: render_level_preview(
+        [(2, _picture("warrior")), (1, _picture("archer"))]
+    ),
+    "공유 미리보기, 세 자리 순위": lambda: render_level_preview(
         [(119, _picture("mage")), (118, None), (117, None)]
+    ),
+    "공유 미리보기, 네 번째가 세 자리": lambda: render_preview(
+        [(2, None), (1, None), (3, None), (117, _picture("mage"))]
     ),
     "공유 미리보기, 아이템 자랑": _brag_preview,
     "소식, 역전": _overtake,
