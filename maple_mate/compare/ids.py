@@ -14,7 +14,9 @@ from math import ceil
 from ..registration.realm import Realm
 
 _FIELDS = ("power", "level", "luck")
-_SCREENS = ("compare", "rank", "graph", "pair", "item", "info", "gear", "brag")
+_SCREENS = (
+    *("compare", "rank", "graph", "pair", "item", "info", "gear", "brag", "share"),
+)
 GRAPH_DAYS = (7, 30)  # 경험치 그래프의 기간
 _RETRY = "retry"
 _NEWS = "news"  # 그래프를 소식에서 열었다
@@ -91,6 +93,16 @@ def gear_key(ocid: str, name: str) -> str:
 def brag_id(world: Realm, slot: str) -> str:
     """`자랑하기`. 누구의 것인지 담지 않는다 — 언제나 누른 사람의 것이라 남의 장비를 올릴 길이 없다."""
     return f"mm:brag:{_WORLD_CODES[world]}:{slot}"
+
+
+def share_id(field: str, world: Realm | None) -> str:
+    """비교 카드의 `링크로 공유하기`. 자랑처럼 누구의 것인지 담지 않는다."""
+    return f"mm:share:c:{field}:{_WORLD_CODES[world]}"
+
+
+def share_brag_id(world: Realm, slot: str) -> str:
+    """아이템 `자세히` 와 자랑한 뒤의 `링크로 공유하기`."""
+    return f"mm:share:b:{_WORLD_CODES[world]}:{slot}"
 
 
 def retry_id(custom_id: str) -> str:

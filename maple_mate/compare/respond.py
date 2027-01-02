@@ -23,9 +23,10 @@ from ..bot.cooldowns import cooldown_embed
 from ..bot.embeds import Mate, append_source, format_footer
 from ..metrics import service as metrics
 from ..nexon.client import KST
+from ..share import button as share
 from . import data, graph, ids, item, limits, rank, solo
 from .context import Context, Notice, Screen
-from .fields import FIELDS
+from .fields import FIELDS, level
 
 log = logging.getLogger(__name__)
 
@@ -100,10 +101,15 @@ async def click(
 
 
 def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
-    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 경험치 그래프, 전체 순위, 월드, 친구 초대."""
+    """비교 카드의 버튼. 첫째 줄은 분야와 아이템, 둘째 줄은 경험치 그래프, 전체 순위, 월드, 친구 초대, 링크로 공유.
+
+    레벨 카드에는 `경험치 그래프` 가 있어, `링크로 공유하기` 가 서면 `전체 순위` 와 `친구 초대하기` 를 뺀다(#371).
+    """
 
     # 안내에서는 다음 행동(`다시 시도`, `내 설정`)만 파랑이다
     card = isinstance(screen, Screen)
+    link = _share(ctx, screen) if card else None
+    crowded = link is not None and ctx.field == level.KEY
 
     def made() -> Iterator[discord.ui.Button | None]:
         if len(ctx.players) + len(ctx.hidden) < 2:
@@ -121,14 +127,25 @@ def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:
             yield item.button(ctx, screen)
         if card:
             yield graph.button(ctx)
-            yield rank.button(ctx)
+            if not crowded:
+                yield rank.button(ctx)
         [other] = ctx.people.keys() - {ctx.world}
         if FIELDS[ctx.field].WORLDS and ctx.people[other]:
             yield _button(other.value, ids.compare_id(ctx.field, other), row=1)
-        if card:
+        if card and not crowded:
             yield solo.more_button(ctx)
+        yield link
 
     return [button for button in made() if button is not None]
+
+
+def _share(ctx: Context, screen: Screen) -> discord.ui.Button | None:
+    """지금 값으로 나와 친구가 함께 선 카드에만 있다."""
+    me = any(p.discord_user_id == ctx.me for p in screen.cast)
+    if screen.outage or not me or len(screen.cast) < 2:
+        return None
+    world = ctx.world if FIELDS[ctx.field].WORLDS else None
+    return share.button(ctx, ids.share_id(ctx.field, world))
 
 
 def _button(
@@ -194,7 +211,14 @@ def _message(
         taken = any(getattr(b, "style", None) is blue for b in result.buttons)
         view.add_item(_retry(interaction, primary=not taken))
     if isinstance(result, Notice):
-        return {"embed": result.embed, "attachments": [], "view": view}
+        message = {"embed": result.embed, "attachments": [], "view": view}
+        if result.content:
+            message["content"] = result.content
+        if result.picture:
+            file = discord.File(io.BytesIO(result.picture), "share.png")
+            result.embed.set_image(url=f"attachment://{file.filename}")
+            message["attachments"] = [file]
+        return message
     lines = [line for line in (note, result.outage) if line]
     lines += [*status.missing_lines(result.missing), *result.notes]
     embed = status.notice("\n".join(lines[:_LINES]))

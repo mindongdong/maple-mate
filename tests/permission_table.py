@@ -24,7 +24,7 @@ CHANNEL, NEW_CHANNEL, OTHER_CHANNEL = 500, 501, 900
 
 class Who(Enum):
     ANYONE = "누구나. 누른 사람의 것만 읽고 바꾼다"
-    MEMBER = "이 서버에 참여한 사람. 아무것도 바꾸지 않고, 참여자만 보여 준다"
+    MEMBER = "이 서버에 참여한 사람. 내 공유 링크 말고는 아무것도 바꾸지 않고, 참여자만 보여 준다"
     MANAGER = "서버 관리 권한자. 그 서버의 설정만 바꾼다"
 
 
@@ -107,7 +107,13 @@ BUTTONS = [
     Button("mm:me:home", ANYONE, BOTH),
     Button("mm:me:char", ANYONE, BOTH),
     Button("mm:me:char:rep", ANYONE, SERVER, (_PROFILE,), values=(f"b{ME}",)),
-    Button("mm:me:char:show", ANYONE, BOTH, (_CHARACTER,), values=(f"b{ME}",)),
+    Button(  # 캐릭터를 빼면 내 이름이 나온 링크를 닫는다(#367)
+        "mm:me:char:show",
+        ANYONE,
+        BOTH,
+        (_CHARACTER, "share_link"),
+        values=(f"b{ME}",),
+    ),
     Button("mm:me:char:level", ANYONE, SERVER, ("user_exp_snapshot",)),
     Button("mm:me:char:power", ANYONE, SERVER),
     Button("mm:me:alert", ANYONE, BOTH),
@@ -307,6 +313,19 @@ BUTTONS = [
         MEMBER,
         SERVER,
         public="친구를 부르는 글이라 채널에 올린다. 채널마다 하루 한 번(#113)",
+    ),
+    # 본인만 보는 답에 링크가 온다. 채널에는 올라가지 않고, 누른 사람의 이름으로만 만든다(#371)
+    Button(
+        "mm:share:",
+        MEMBER,
+        SERVER,
+        ("share_link",),
+        sample="c:power:main",
+        members=True,
+    ),
+    Button("mm:share:", MEMBER, SERVER, ("share_link",), sample="b:main:hat"),
+    Button(  # 그 답의 `링크 지우기`. 남의 코드면 지워지지 않는다
+        "mm:unshare:", ANYONE, SERVER, ("share_link",), sample=f"made-{ME}"
     ),
 ]
 

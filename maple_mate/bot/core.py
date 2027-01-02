@@ -114,6 +114,7 @@ class MapleMateBot(discord.Client):
             from ..scheduler.commands import handle_component as handle_scheduler
             from ..settings.me import handle_component as handle_me
             from ..settings.server import handle_component as handle_server
+            from ..share.commands import handle_component as handle_share
 
             pressed = interaction.data.get("custom_id")
             old_buttons.reroute(interaction)
@@ -123,6 +124,7 @@ class MapleMateBot(discord.Client):
             await handle_me(interaction)
             await handle_server(interaction)
             await handle_scheduler(interaction)
+            await handle_share(interaction)
             await metrics.pressed(self.deps, interaction, pressed)
         elif interaction.type is discord.InteractionType.modal_submit:
             from ..onboarding.start import handle_component as handle_start

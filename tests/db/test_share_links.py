@@ -405,6 +405,9 @@ def test_my_list_has_every_open_link_of_mine_and_nothing_else(db, run):
             row = {"code": code, "guild_id": GUILD, "discord_user_id": ME, **when}
             await world.execute(sa.insert(ShareLink), [row])
         listed = [link.code for link in await service.opened(world.sf, ME)]
+        assert await service.count_open(world.sf, ME) == 4  # 만드는 중인 것도 센다
+        alive = [await service.is_open(world.sf, c) for c in ("mine", "over", "no")]
+        assert alive == [True, False, False]
         none = await service.remove(world.sf, ME, ["seen", "other", "no-such"])
         every = await service.remove(world.sf, ME)
         return listed, none, every, await service.opened(world.sf, ME)

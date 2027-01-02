@@ -154,6 +154,22 @@ async def opened(session_factory: SessionFactory, user_id: int) -> list[ShareLin
         )
 
 
+async def count_open(session_factory: SessionFactory, user_id: int) -> int:
+    """이 사람이 열어 둔 링크 수. 만드는 중인 것도 센다."""
+    async with session_factory() as session:
+        return await session.scalar(
+            select(func.count()).select_from(ShareLink).where(made_by(user_id), *_OPEN)
+        )
+
+
+async def is_open(session_factory: SessionFactory, code: str) -> bool:
+    async with session_factory() as session:
+        found = await session.scalar(
+            select(ShareLink.code).where(ShareLink.code == code, *_OPEN)
+        )
+    return found is not None
+
+
 # ── 만들기 ──────────────────────────────────────────────────────────────────
 
 

@@ -51,7 +51,7 @@ class Item(StrEnum):
 _LEVELS = (Item.GUILDS, Item.REGISTERED)  # 더하면 뜻이 없는 값
 
 _COMPARE_SCREENS = (
-    *("compare", "rank", "graph", "pair", "item", "info", "gear", "invite"),
+    *("compare", "rank", "graph", "pair", "item", "info", "gear", "invite", "share"),
 )
 _NEWS_PREFIX = "mm:news:"  # `축하하기` 와 옛 소식의 버튼
 _GEAR_PREFIX = "mm:gear:"

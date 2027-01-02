@@ -26,6 +26,7 @@ from maple_mate.news import service as news
 from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me, notices
+from maple_mate.share import commands as share
 from maple_mate.share.service import KEEP
 
 from ..card_helpers import texts as drawn_texts
@@ -50,6 +51,7 @@ from ..permission_table import (
     Who,
     find,
 )
+from ..share_helpers import FakeBucket
 from .conftest import _database
 from .helpers import bot, insert, on_db
 from .test_accounts import CIPHER, add_characters, add_profile, join, seed_everything
@@ -145,7 +147,7 @@ def world(seeded, monkeypatch):
             )
     monkeypatch.setattr(ComponentCooldown, "retry_after", lambda *_: None)
     kept = data._values, data._failed, limits._busy, solo._invited, me._looks
-    kept += (notices._told,)
+    kept += (notices._told, share._count, share._recent)
     for memory in (*kept, brag._posted, scheduler._loaded, scheduler._today):
         memory.clear()
     Press.drawn = drawn_texts(monkeypatch)
@@ -391,6 +393,7 @@ def _act(url: str, press: Press, command=None) -> Press:
                 config=SimpleNamespace(
                     card_motion=True, game_achievements=True, share_links="1"
                 ),
+                share_storage=FakeBucket().storage,
             )
             get_channel = press.guild and press.guild.get_channel
             press.user.mutual_guilds = []  # 못 보낸 알림의 표시까지 실제로 읽는다

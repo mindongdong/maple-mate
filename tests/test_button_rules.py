@@ -26,6 +26,7 @@ from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.settings import me, server
+from maple_mate.share import commands as share
 
 from .button_rows import LIMIT, problems, row_width
 from .permission_table import BUTTONS, COMMANDS, SERVER, Who, find
@@ -114,7 +115,7 @@ def test_the_table_is_what_the_handlers_take():
     tabs = {f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS}
     simple = {*start._STEPS, me.HOME_ID, *me._STEPS}
     simple |= {server.HOME_ID, server.QUIET_ID, *server._COOLDOWNS, *server._GRAPH}
-    others = {i for i in _IDS if i.startswith("mm:sch:")}
+    others = {i for i in _IDS if i.startswith("mm:sch:")} | {share.REMOVE_ID}
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}
     compared = {b.id.rstrip(":") for b in BUTTONS if b.who is Who.MEMBER}
