@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from weakref import WeakValueDictionary
 
@@ -17,7 +19,7 @@ import discord
 from ..bot.names import with_subject
 from ..dependencies import Deps
 from ..news.broadcast import _members_ready
-from . import card, service
+from . import card, picture, service
 from .rules import What
 from .service import Made, Refused, Saved, Touched
 
@@ -38,13 +40,26 @@ TROUBLE = (
 
 # 일정마다 한 번에 하나씩 고친다. 쓰는 동안만 남는다. 봇은 한 대만 돈다
 _locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+_waiting: Counter[int] = Counter()  # 일정 → 차례를 기다리는 수
 # 카드를 고치지 못한 일정. 1분 잡이 다시 고친다
 stale: set[int] = set()
 
 
-def held(plan_id: int) -> asyncio.Lock:
+@asynccontextmanager
+async def held(plan_id: int) -> AsyncIterator[None]:
     """`async with held(id):` 안에서 저장하고 카드를 고친다."""
-    return _locks.setdefault(plan_id, asyncio.Lock())
+    lock = _locks.setdefault(plan_id, asyncio.Lock())
+    _waiting[plan_id] += 1
+    try:
+        await lock.acquire()
+    finally:
+        _waiting[plan_id] -= 1
+        if not _waiting[plan_id]:
+            del _waiting[plan_id]
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 async def _names(bot: discord.Client, saved: Saved) -> dict[int, str]:
@@ -63,6 +78,14 @@ def _edit_of(bot: discord.Client, saved: Saved) -> Edit:
 
 
 # ── 올리기와 고치기 ─────────────────────────────────────────────────────────
+
+
+async def _screen(bot: discord.Client, saved: Saved) -> dict:
+    """지금의 카드. 그림을 그리지 못하면 글로 된 카드다."""
+    names, now = await _names(bot, saved), datetime.now(UTC)
+    guild = bot.get_guild(saved.plan.guild_id)
+    drawn = await picture.draw(bot.deps, guild, saved, names, now)  # type: ignore[attr-defined]
+    return card.message(saved, names, now, picture=drawn)
 
 
 async def publish(
@@ -84,7 +107,7 @@ async def publish(
     plan = made.saved.plan
     async with held(plan.id):
         try:
-            screen = card.message(made.saved, await _names(bot, made.saved), now)
+            screen = await _screen(bot, made.saved)
             files = screen.pop("attachments")
             async with asyncio.timeout(LIMIT):
                 message = await channel.send(**screen, files=files)
@@ -113,14 +136,18 @@ async def redraw(bot: discord.Client, plan_id: int, edit: Edit | None = None) ->
     """카드를 지금 값으로 고친다. `held` 안에서 부른다. edit = 누른 메시지를 고치는 길.
 
     일정이나 카드가 없어졌으면 False. 잠깐 고치지 못했으면 `stale` 에 적고 오류를 그대로 낸다.
+    누른 뒤에 차례를 기다리는 것이 또 있으면 고치지 않고 맡긴다 — 몰릴 때 그림과 수정을 아낀다.
     """
     deps: Deps = bot.deps  # type: ignore[attr-defined]
+    if edit and _waiting[plan_id]:
+        stale.add(plan_id)  # 뒤의 것이 고치지 않고 끝나면 1분 잡이 고친다
+        return True
     stale.discard(plan_id)
     saved = await service.load(deps.session_factory, plan_id)
     if saved is None or saved.plan.message_id is None:
         return False
     try:
-        screen = card.message(saved, await _names(bot, saved), datetime.now(UTC))
+        screen = await _screen(bot, saved)
         return await _apply(deps, plan_id, edit or _edit_of(bot, saved), screen)
     except discord.Forbidden:  # 채널을 볼 수 없게 됐다. 다시 해도 같다
         raise

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum, auto
@@ -71,6 +71,16 @@ class Saved:
         creator = self.plan.creator_id
         return creator if creator in self.people else next(iter(self.people), None)
 
+    @property
+    def alone(self) -> bool:
+        """채널에 올리지 않고 나만 보는 일정인지(#414)."""
+        return self.plan.guild_id is None
+
+    @property
+    def moves_left(self) -> int | None:
+        """시각을 더 바꿀 수 있는 수. 나만 보는 일정은 부를 사람이 없어 세지 않는다(None)."""
+        return None if self.alone else max(MOVES - self.plan.moves, 0)
+
 
 @dataclass(frozen=True)
 class Made:
@@ -125,6 +135,19 @@ async def upcoming(
             .limit(limit)
         )
         return [Saved(plan, await _people(session, plan.id)) for plan in plans.all()]
+
+
+async def recent_places(
+    sf: SessionFactory, guild_ids: Sequence[int]
+) -> list[tuple[int, int, int | None]]:
+    """이 서버들에 올라간 일정의 (서버, 채널, 만든 사람). 최근 것부터이고, 지운 일정의 것은 모른다."""
+    async with sf() as session:
+        rows = await session.execute(
+            select(Plan.guild_id, Plan.channel_id, Plan.creator_id)
+            .where(Plan.guild_id.in_(guild_ids), Plan.message_id.is_not(None))
+            .order_by(Plan.created_at.desc(), Plan.id.desc())
+        )
+        return [tuple(row) for row in rows]
 
 
 # ── 만들기 ──────────────────────────────────────────────────────────────────
@@ -220,7 +243,7 @@ async def drop(sf: SessionFactory, plan_id: int) -> None:
 async def _held(
     session: AsyncSession,
     plan_id: int,
-    guild_id: int,
+    guild_id: int | None,
     now: datetime,
     message_id: int | None = None,
 ) -> tuple[State, Plan | None]:
@@ -301,7 +324,7 @@ async def move(
     user_id: int,
     now: datetime,
     *,
-    guild_id: int,
+    guild_id: int | None,
     manager: bool,
 ) -> tuple[State, Saved | None]:
     """시각을 바꾼다. manager = 누른 사람이 서버 관리 권한자인지."""
@@ -314,7 +337,7 @@ async def move(
             return State.DENIED, None
         if plan.start_at == start:
             return State.SAME, saved
-        if plan.moves >= MOVES:
+        if saved.moves_left == 0:
             return State.ENOUGH, saved
         plan.start_at, plan.moves = start, plan.moves + 1
         plan.reminded_at = _called(start, now)
@@ -328,7 +351,7 @@ async def cancel(
     user_id: int,
     now: datetime,
     *,
-    guild_id: int,
+    guild_id: int | None,
     manager: bool,
 ) -> tuple[State, Saved | None]:
     async with sf() as session:

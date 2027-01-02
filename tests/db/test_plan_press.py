@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from maple_mate.bot import texts
 from maple_mate.compare import limits
 from maple_mate.nexon.client import KST
-from maple_mate.plan import commands, post, rules, service
+from maple_mate.plan import commands, picture, post, rules, service
 from maple_mate.plan.rules import BOSSES, Draft, What
 
 from ..guild_helpers import refusal
@@ -72,9 +72,14 @@ def forget_presses() -> None:
     post.stale.clear()
 
 
+async def no_picture(*args) -> None:
+    """글로 된 카드를 본다. 그림은 `test_plan_picture.py` 가 본다."""
+
+
 @pytest.fixture(autouse=True)
-def fresh():
+def fresh(monkeypatch):
     forget_presses()
+    monkeypatch.setattr(picture, "draw", no_picture)
 
 
 @pytest.fixture

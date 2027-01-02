@@ -1,6 +1,7 @@
-"""`/일정` 과 일정의 버튼 `mm:plan:*` (#413, ADR-0039). 서버에서만 받는다. 봇 DM 은 #414 가 더한다.
+"""`/일정` 과 일정의 버튼 `mm:plan:*` (#413, #414, ADR-0039).
 
-만들기와 관리는 본인만 보는 메시지에서 바뀌고, `같이 가기`·`빠지기` 는 누가 누르든 채널의 카드를 고친다.
+서버에서는 만들기와 관리가 본인만 보는 메시지에서 바뀌고, `같이 가기`·`빠지기` 는 누가 누르든 채널의 카드를 고친다.
+봇 DM 에서는 스케줄러의 메시지가 만드는 화면으로 바뀌고, 올릴 곳을 고른다.
 custom_id 에는 유저가 적은 제목이 들어 있다. 로그에는 단계의 이름만 남긴다.
 """
 
@@ -9,19 +10,22 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import discord
 from discord import app_commands
 
 from ..bot import cooldowns, status, texts
-from ..bot.names import with_object
-from ..bot.scope import in_uninvited_guild
+from ..bot.names import safe_name, with_object
+from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import limits, people
 from ..dependencies import Deps
 from ..metrics import service as metrics
 from ..onboarding import start
-from . import builder, card, post, rules, service
+from ..registration.service import has_personal_key
+from ..scheduler import home
+from . import builder, card, places, post, rules, service
 from .rules import BOSSES, Draft, What
 from .service import Refused, Saved, State
 
@@ -36,7 +40,6 @@ _PRESSES = cooldowns.ComponentCooldown(
 )
 # 메이트를 시작하지 않은 사람에게 하루 한 번만 권한다
 _WELCOMES = cooldowns.ComponentCooldown(86400.0, 1, cooldowns.per_person)
-_MINE = 2  # 첫째 화면의 위에 적는 내 일정
 
 _SAYS = {
     State.FULL: texts.PLAN_FULL,
@@ -57,11 +60,28 @@ Step = Callable[[Deps, discord.Interaction, str], Awaitable[None]]
 # ── 답하기 ──────────────────────────────────────────────────────────────────
 
 
+def _in_dm(interaction: discord.Interaction) -> bool:
+    return interaction.guild_id is None
+
+
+def _own(interaction: discord.Interaction) -> bool:
+    """누른 메시지가 본인만 보는 것인지. 명령이면 누른 메시지가 없다."""
+    pressed = interaction.message
+    return bool(pressed) and (_in_dm(interaction) or pressed.flags.ephemeral)
+
+
+def _end(interaction: discord.Interaction) -> discord.ui.Button:
+    """화면 맨 끝의 버튼. 봇 DM 에서는 스케줄러 홈으로 돌아간다."""
+    if _in_dm(interaction):
+        return home.button(texts.SCHEDULER_BACK, home.HOME_ID)
+    return builder.close_button()
+
+
 async def _show(interaction: discord.Interaction, screen: dict) -> None:
     """본인만 보는 메시지에서 눌렀으면 그 메시지를 바꾸고, 아니면 본인에게 새로 보낸다."""
     if interaction.response.is_done():
         await interaction.edit_original_response(**screen)
-    elif interaction.message and interaction.message.flags.ephemeral:
+    elif _own(interaction):
         await interaction.response.edit_message(**screen)
     else:
         given = {k: v for k, v in screen.items() if v and k != "attachments"}
@@ -70,7 +90,7 @@ async def _show(interaction: discord.Interaction, screen: dict) -> None:
 
 async def _hold(interaction: discord.Interaction) -> None:
     """오래 걸리는 일 앞에서 먼저 답한다. 그 자리는 `_show` 가 채운다. 채널의 글은 바꾸지 않는다."""
-    if interaction.message.flags.ephemeral:
+    if _own(interaction):
         await interaction.response.defer()
     else:
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -123,16 +143,22 @@ def _picked(interaction: discord.Interaction) -> str:
 
 
 async def _first(deps: Deps, interaction: discord.Interaction, **how) -> None:
-    now = _now()
-    sf, me = deps.session_factory, interaction.user.id
-    mine = await service.upcoming(sf, me, now, _MINE)
-    await _show(interaction, builder.first(mine, now, **how))
+    now, me = _now(), interaction.user.id
+    mine = await service.upcoming(deps.session_factory, me, now)
+    hosted = [saved for saved in mine if saved.host == me]
+    end = _end(interaction)
+    await _show(interaction, builder.first(mine, now, hosted=hosted, end=end, **how))
 
 
 async def _open(deps: Deps, interaction: discord.Interaction, rest: str = "") -> None:
     if await _too_often(interaction, cooldowns.DRAWS):
         return
-    if not limits.can_write(interaction):
+    me = interaction.user.id
+    if _in_dm(interaction):  # 키를 지운 뒤에도 앞의 버튼이 남아 있다
+        if not await has_personal_key(deps.session_factory, me):
+            await _show(interaction, (await home.no_key(deps, me)).edit())
+            return
+    elif not limits.can_write(interaction):
         await _show(interaction, builder.notice(texts.PLAN_CANNOT_WRITE))
         return
     await _first(deps, interaction)
@@ -144,7 +170,7 @@ async def _what(deps: Deps, interaction: discord.Interaction, rest: str) -> None
     if value == builder.OTHER:  # 입력창은 첫 답으로만 열 수 있다
         await interaction.response.send_modal(builder.title_modal())
     elif what := What.read(f"b.{value}"):
-        await _second(interaction, Draft(what))
+        await _second(deps, interaction, Draft(what))
     else:
         await _first(deps, interaction, boss=BOSSES.get(value))
 
@@ -154,7 +180,7 @@ async def _level(deps: Deps, interaction: discord.Interaction, rest: str) -> Non
     if what is None:
         await _first(deps, interaction)
         return
-    await _second(interaction, Draft(what))
+    await _second(deps, interaction, Draft(what))
 
 
 async def _title(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
@@ -163,11 +189,30 @@ async def _title(deps: Deps, interaction: discord.Interaction, rest: str) -> Non
     if not title:
         await _first(deps, interaction, note=texts.PLAN_TITLE_AGAIN)
         return
-    await _second(interaction, Draft(What(title=title)))
+    await _second(deps, interaction, Draft(What(title=title)))
 
 
-async def _second(interaction: discord.Interaction, draft: Draft) -> None:
-    await _show(interaction, builder.second(draft, _now()))
+async def _second(deps: Deps, interaction: discord.Interaction, draft: Draft) -> None:
+    await _show(interaction, await _when_and_where(deps, interaction, draft))
+
+
+async def _when_and_where(
+    deps: Deps, interaction: discord.Interaction, draft: Draft, note: str | None = None
+) -> dict:
+    """둘째 화면. 봇 DM 에서는 올릴 곳도 고른다. 처음에는 내가 지난번에 올린 채널이 골라져 있다."""
+    if not _in_dm(interaction):
+        return builder.second(draft, _now(), note=note)
+    bot, me = interaction.client, interaction.user.id
+    channels, last = await places.choose(deps, bot, me)
+    if not channels:
+        draft = replace(draft, place=rules.ALONE)
+        return builder.second(draft, _now(), note=texts.PLAN_NO_PLACE)
+    if draft.place not in {rules.ALONE, *(channel.id for channel in channels)}:
+        draft = replace(draft, place=last)
+    if draft.place is None and draft.ready(_now()):
+        note = note or texts.PLAN_PICK_PLACE
+    menu = builder.places(draft, channels, last)
+    return builder.second(draft, _now(), note=note, places=menu)
 
 
 async def _pick_when(
@@ -178,7 +223,7 @@ async def _pick_when(
     if when is None:
         await _first(deps, interaction)
         return
-    await _second(interaction, Draft(draft.what, *when, draft.place))
+    await _second(deps, interaction, Draft(draft.what, *when, draft.place))
 
 
 def _replaced(
@@ -199,14 +244,22 @@ async def _time(deps: Deps, interaction: discord.Interaction, rest: str) -> None
     await _pick_when(deps, interaction, rest, day=False)
 
 
+async def _place(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
+    draft, picked = Draft.read(rest), builder.read_id(_picked(interaction))
+    if draft is None:
+        await _first(deps, interaction)
+        return
+    await _second(deps, interaction, replace(draft, place=picked))
+
+
 async def _make(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
-    """지금 채널에 올린다. 어느 채널인지는 버튼이 아니라 누른 곳에서 읽는다."""
+    """서버에서는 지금 채널에 올린다. 그 채널은 버튼이 아니라 누른 곳에서 읽는다."""
     draft = Draft.read(rest)
     if draft is None:
         await _first(deps, interaction)
         return
     if not draft.ready(_now()):  # 고르는 사이에 지났다
-        await _second(interaction, draft)
+        await _second(deps, interaction, draft)
         return
     with limits.alone(interaction, "plan") as first:
         if not first:
@@ -217,32 +270,69 @@ async def _make(deps: Deps, interaction: discord.Interaction, rest: str) -> None
 
 async def _post(deps: Deps, interaction: discord.Interaction, draft: Draft) -> dict:
     """올리고, 누른 사람에게 보여 줄 화면."""
-    again = builder.again_button()
-    if not limits.can_write(interaction):
+    again, channel = builder.again_button(), interaction.channel
+    if _in_dm(interaction):
+        if draft.place == rules.ALONE:
+            return await _keep(deps, interaction, draft)
+        # 고른 뒤에 권한이 바뀌었을 수 있다
+        me = interaction.user.id
+        channel = places.find(interaction.client, me, draft.place or 0)
+        if channel is None:
+            return await _pick_again(deps, interaction, draft)
+    elif not limits.can_write(interaction):
         return builder.notice(texts.PLAN_CANNOT_WRITE)
-    if not _mate_can_write(interaction):
+    elif not _mate_can_write(interaction):
         return builder.notice(texts.PLAN_CLOSED)
-    if (left := limits.post(interaction)) is not None:
-        wait = builder.second(draft, _now())
+    left = limits.post(interaction, channel if _in_dm(interaction) else None)
+    if left is not None:
+        wait = await _when_and_where(deps, interaction, draft)
         return wait | {"embed": cooldowns.cooldown_embed(left)}
     await _hold(interaction)
     try:
         made = await post.publish(
-            interaction.client,
-            interaction.channel,
-            draft.what,
-            draft.start,
-            interaction.user.id,
+            interaction.client, channel, draft.what, draft.start, interaction.user.id
         )
     except discord.Forbidden:
+        if _in_dm(interaction):
+            return await _pick_again(deps, interaction, draft)
         return builder.notice(texts.PLAN_CLOSED)
     if isinstance(made, Refused):
         return builder.notice(_REFUSED[made], again)
+    await _count(deps, made)
+    what = with_object(draft.what.label)
+    said, end = texts.PLAN_POSTED.format(what=what), again
+    if _in_dm(interaction):
+        where = f"{safe_name(channel.guild.name)} #{safe_name(channel.name)}"
+        said = texts.PLAN_POSTED_IN.format(what=what, where=where)
+        end = _end(interaction)
+    to_card = [card.link(made.saved)] if made.saved.plan.message_id else []
+    return builder.notice(said, *to_card, end)
+
+
+async def _keep(deps: Deps, interaction: discord.Interaction, draft: Draft) -> dict:
+    """채널에 올리지 않고 나만 보는 일정으로 넣는다. 볼 곳이 스케줄러뿐이라 키가 있어야 한다."""
+    sf, me = deps.session_factory, interaction.user.id
+    if not await has_personal_key(sf, me):
+        return (await home.no_key(deps, me)).edit()
+    made = await service.create(sf, draft.what, draft.start, me, _now())
+    if isinstance(made, Refused):
+        return builder.notice(_REFUSED[made], builder.again_button())
+    await _count(deps, made)
+    said = texts.PLAN_KEPT.format(what=with_object(draft.what.label))
+    return builder.notice(said, _end(interaction))
+
+
+async def _pick_again(
+    deps: Deps, interaction: discord.Interaction, draft: Draft
+) -> dict:
+    """고른 채널에 올릴 수 없었다. 날짜와 시각은 두고 올릴 곳만 다시 고른다."""
+    draft, note = replace(draft, place=None), texts.PLAN_PLACE_CLOSED
+    return await _when_and_where(deps, interaction, draft, note)
+
+
+async def _count(deps: Deps, made: service.Made) -> None:
     if made.new:
         await metrics.count(deps.session_factory, metrics.Item.PLAN_NEW)
-    said = texts.PLAN_POSTED.format(what=with_object(draft.what.label))
-    to_card = [card.link(made.saved)] if made.saved.plan.message_id else []
-    return builder.notice(said, *to_card, again)
 
 
 def _mate_can_write(interaction: discord.Interaction) -> bool:
@@ -338,30 +428,44 @@ async def _press(
 async def _mine(
     deps: Deps, interaction: discord.Interaction, plan_id: int | None
 ) -> Saved | None:
-    """바꿀 수 있는 일정. 아니면 까닭을 알리고 None. 바꿀 때 `service` 가 잠근 채로 다시 본다."""
+    """바꿀 수 있는 일정. 아니면 까닭을 알리고 None. 바꿀 때 `service` 가 잠근 채로 다시 본다.
+
+    내가 맡은 일정은 어디에서든 바꾼다. 남의 것은 그 서버의 것일 때만 있다는 것을 알린다.
+    """
     saved, state = None, State.GONE
     if plan_id is not None:
         saved = await service.load(deps.session_factory, plan_id)
-    if saved and saved.plan.guild_id == interaction.guild_id:
+    if saved and (_here(interaction, saved) or saved.host == interaction.user.id):
         if saved.plan.start_at <= _now():
             state = State.STARTED
-        elif _manager(interaction) or saved.host == interaction.user.id:
+        elif _manager(interaction, saved) or saved.host == interaction.user.id:
             return saved
         else:
             state = State.DENIED
-    await _show(interaction, builder.notice(_SAYS[state]))
+    end = [_end(interaction)] if _in_dm(interaction) else []
+    await _show(interaction, builder.notice(_SAYS[state], *end))
     return None
 
 
-def _manager(interaction: discord.Interaction) -> bool:
-    return interaction.permissions.manage_guild
+def _here(interaction: discord.Interaction, saved: Saved) -> bool:
+    """누른 서버에 올라간 일정인지. 나만 보는 일정은 어느 서버의 것도 아니다."""
+    return not saved.alone and saved.plan.guild_id == interaction.guild_id
+
+
+def _manager(interaction: discord.Interaction, saved: Saved) -> bool:
+    return _here(interaction, saved) and interaction.permissions.manage_guild
 
 
 async def _manage(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
     if await _too_often(interaction, cooldowns.DRAWS):
         return
     if saved := await _mine(deps, interaction, builder.read_id(rest)):
-        await _show(interaction, builder.panel(saved, _now()))
+        await _show(interaction, builder.panel(saved, _now(), end=_end(interaction)))
+
+
+async def _pick(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
+    """첫째 화면의 `고치거나 지울 일정 고르기`."""
+    await _manage(deps, interaction, _picked(interaction))
 
 
 async def _pick_move(
@@ -370,7 +474,8 @@ async def _pick_move(
     plan_id, *was = builder.read_move(rest) or (None, None, None)
     if saved := await _mine(deps, interaction, plan_id):
         picked = _replaced(*was, _picked(interaction), day=day)
-        await _show(interaction, builder.panel(saved, _now(), picked))
+        screen = builder.panel(saved, _now(), picked, end=_end(interaction))
+        await _show(interaction, screen)
 
 
 async def _move_day(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
@@ -388,7 +493,8 @@ async def _move(deps: Deps, interaction: discord.Interaction, rest: str) -> None
         return
     draft = Draft(saved.what, *picked)
     if not draft.ready(_now()):
-        await _show(interaction, builder.panel(saved, _now(), tuple(picked)))
+        screen = builder.panel(saved, _now(), tuple(picked), end=_end(interaction))
+        await _show(interaction, screen)
         return
     await _hold(interaction)
     bot, me = interaction.client, interaction.user.id
@@ -399,17 +505,17 @@ async def _move(deps: Deps, interaction: discord.Interaction, rest: str) -> None
             draft.start,
             me,
             _now(),
-            guild_id=interaction.guild_id,
-            manager=_manager(interaction),
+            guild_id=saved.plan.guild_id,
+            manager=_manager(interaction, saved),
         )
-        if state is State.DONE:
+        if state is State.DONE and not moved.alone:
             if not await post.redraw_calmly(bot, plan_id):
                 state = State.GONE  # 카드를 누가 지웠다. 취소한 것으로 본다
             else:
                 at = card.when(moved.plan.start_at, "F")
                 await post.call(bot, moved, texts.PLAN_MOVED, but=me, at=at)
     said = _SAYS.get(state, texts.PLAN_MOVE_DONE)
-    await _show(interaction, builder.notice(said, builder.close_button()))
+    await _show(interaction, builder.notice(said, _end(interaction)))
 
 
 async def _ask_cancel(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
@@ -418,26 +524,25 @@ async def _ask_cancel(deps: Deps, interaction: discord.Interaction, rest: str) -
 
 
 async def _cancel(deps: Deps, interaction: discord.Interaction, rest: str) -> None:
+    saved = await _mine(deps, interaction, builder.read_id(rest))
+    if saved is None:
+        return
     await _hold(interaction)
-    plan_id, state = builder.read_id(rest), State.GONE
-    bot, me = interaction.client, interaction.user.id
-    if plan_id is not None:
-        async with post.held(plan_id):
-            state, gone = await service.cancel(
-                deps.session_factory,
-                plan_id,
-                me,
-                _now(),
-                guild_id=interaction.guild_id,
-                manager=_manager(interaction),
-            )
-            if state is State.DONE:
-                await post.finish(bot, gone)
-                await post.call(
-                    bot, gone, texts.PLAN_CANCELLED_CALL, but=me, buttons=False
-                )
+    plan_id, bot, me = saved.plan.id, interaction.client, interaction.user.id
+    async with post.held(plan_id):
+        state, gone = await service.cancel(
+            deps.session_factory,
+            plan_id,
+            me,
+            _now(),
+            guild_id=saved.plan.guild_id,
+            manager=_manager(interaction, saved),
+        )
+        if state is State.DONE and not gone.alone:
+            await post.finish(bot, gone)
+            await post.call(bot, gone, texts.PLAN_CANCELLED_CALL, but=me, buttons=False)
     said = _SAYS.get(state, texts.PLAN_CANCEL_DONE)
-    await _show(interaction, builder.notice(said, builder.close_button()))
+    await _show(interaction, builder.notice(said, _end(interaction)))
 
 
 # ── 버튼 받기와 명령 ────────────────────────────────────────────────────────
@@ -449,17 +554,22 @@ _STEPS: dict[str, Step] = {
     builder.TITLE_ID: _title,
     builder.DAY_ID: _day,
     builder.TIME_ID: _time,
+    builder.PLACE_ID: _place,
     builder.MAKE_ID: _make,
     builder.CLOSE_ID: _close,
     card.JOIN_ID: _join,
     card.LEAVE_ID: _leave,
     card.MANAGE_ID: _manage,
+    builder.PICK_ID: _pick,
     builder.MOVE_DAY_ID: _move_day,
     builder.MOVE_TIME_ID: _move_time,
     builder.MOVE_ID: _move,
     builder.CANCEL_ID: _ask_cancel,
     builder.DROP_ID: _cancel,
 }
+# 채널의 카드와 본인만 보는 메시지에만 있는 것. 봇 DM 에서는 받지 않는다
+_ONLY_IN_SERVER = (card.JOIN_ID, card.LEAVE_ID, builder.CLOSE_ID)
+_ONLY_IN_DM = (builder.PLACE_ID,)
 
 
 async def handle_component(interaction: discord.Interaction) -> None:
@@ -467,10 +577,15 @@ async def handle_component(interaction: discord.Interaction) -> None:
     custom_id = (interaction.data or {}).get("custom_id") or ""
     if not custom_id.startswith(PREFIX):
         return
-    if interaction.guild_id is None or in_uninvited_guild(interaction):
+    if in_uninvited_guild(interaction):
         return
     name, colon, rest = custom_id.removeprefix(PREFIX).partition(":")
-    step = _STEPS.get(f"{PREFIX}{name}{colon}")
+    step_id, in_dm = f"{PREFIX}{name}{colon}", _in_dm(interaction)
+    if in_dm and not in_bot_dm(interaction):  # 그룹 DM 은 다른 사람도 본다
+        return
+    if step_id in (_ONLY_IN_SERVER if in_dm else _ONLY_IN_DM):
+        return
+    step = _STEPS.get(step_id)
     if step is not None:
         await _safely(interaction, name, step, rest)
 

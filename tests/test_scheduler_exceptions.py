@@ -24,6 +24,7 @@ from .card_helpers import tinted
 from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ALERT,
+    PLAN,
     REFRESH,
     RETRY,
     SETTINGS,
@@ -155,25 +156,28 @@ _SITUATIONS = {
     "키 무효": (_dead_key, ["mm:start:key", None]),
     "넥슨 장애·점검, 오늘 받은 값 있음": (
         _down_with_values,
-        ["mm:sch:refresh", "mm:me:home"],
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "넥슨 장애·점검, 오늘 받은 값 없음": (
         _down_without_values,
-        ["mm:sch:refresh", "mm:me:home"],
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "인게임 스케줄러에 등록한 것이 없음": (
         _nothing_registered,
-        ["mm:sch:refresh", "mm:me:home"],
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
-    "일부 캐릭터를 불러오지 못함": (_some_failed, ["mm:sch:refresh", "mm:me:home"]),
+    "일부 캐릭터를 불러오지 못함": (
+        _some_failed,
+        ["mm:sch:refresh", "mm:me:home", "mm:plan:new"],
+    ),
     "`DM에서 스케줄러 열기` 실패": (_dm_blocked, ["mm:sch:open"]),
     "DM 차단으로 알림을 못 보냄": (
         _alerts_stopped,
-        ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home"],
+        ["mm:me:alert:resume", "mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "정기 알림을 보내지 못했고 지금 함께 있는 서버가 없음": (
         _alerts_apart,
-        [None, "mm:sch:refresh", "mm:me:home"],
+        [None, "mm:sch:refresh", "mm:me:home", "mm:plan:new"],
     ),
     "너무 자주 누름": (_too_often, ["mm:sch:refresh"]),
     "봇 내부 오류": (_broken, ["mm:sch:home"]),
@@ -261,7 +265,7 @@ async def test_the_card_of_the_last_values(mine, press, clock):
     assert sum(tinted(color, ACCENT) for *_, color in mine.words) == 1
     assert screen["embed"].description == _MAINTENANCE
     assert screen["embed"].footer.text == "NEXON Open API"  # 시각은 알약에만
-    assert _items(screen) == (None, [RETRY, SETTINGS])
+    assert _items(screen) == (None, [RETRY, SETTINGS, PLAN])
 
 
 @pytest.mark.parametrize("left", [True, False])
@@ -280,7 +284,7 @@ async def test_the_last_values_look_the_same(mine, press, clock, left, count):
     screen = _changed(await press())
     assert sorted(_words(mine)) == sorted([*usual, _STALE])
     assert _picture(screen) == ("scheduler.webp", 1)
-    assert _items(screen) == (None, [RETRY, SETTINGS])
+    assert _items(screen) == (None, [RETRY, SETTINGS, PLAN])
 
 
 async def test_the_oldest_time_is_shown(mine, press, clock):
@@ -331,7 +335,7 @@ async def test_retry_returns_to_the_usual_home(mine, press, clock):
     mine.nexon.answers = answers
     screen = _changed(await press("mm:sch:refresh"))
     assert _STALE not in _words(mine)
-    assert _items(screen)[1] == [REFRESH, SETTINGS]
+    assert _items(screen)[1] == [REFRESH, SETTINGS, PLAN]
     assert (await press("mm:sch:refresh", at=3)).steps == ["send"]  # 10초 제한
 
 
@@ -375,7 +379,7 @@ async def test_the_reason_comes_first(mine, press, clock):
     assert "3개 남음" in _words(mine) and "별사탕" not in _words(mine)  # 09:40 의 값
     menu, buttons = _items(screen)
     assert [ocid for _, ocid in menu] == ["bean", "snail"]
-    assert buttons == [ALERT, REFRESH, SETTINGS]
+    assert buttons == [ALERT, REFRESH, SETTINGS, PLAN]
 
 
 async def test_many_reasons_are_one_line(mine, press, clock):

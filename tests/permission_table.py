@@ -290,31 +290,39 @@ BUTTONS = [
         SERVER,
         public="친구를 부르는 글이라 채널에 올린다. 채널마다 하루 한 번(#113)",
     ),
-    # 일정(#413). 키나 참여가 없어도 된다. `만들기` 까지는 본인만 보고 아무것도 저장하지 않는다
-    Button("mm:plan:new", ANYONE, SERVER),
-    Button("mm:plan:what", ANYONE, SERVER, values=("seren",)),
-    Button("mm:plan:level:", ANYONE, SERVER, sample="seren", values=("hard",)),
-    Button("mm:plan:title", ANYONE, SERVER, values=("길드",)),  # 입력창의 제출
+    # 일정(#413, #414). 서버에서는 키나 참여가 없어도 된다. `만들기` 까지는 본인만 보고 아무것도 저장하지 않는다.
+    # 봇 DM 에서는 스케줄러의 메시지가 바뀌고, 고른 채널에 올리거나 나만 본다
+    Button("mm:plan:new", ANYONE, BOTH),
+    Button("mm:plan:what", ANYONE, BOTH, values=("seren",)),
+    Button("mm:plan:level:", ANYONE, BOTH, sample="seren", values=("hard",)),
+    Button("mm:plan:title", ANYONE, BOTH, values=("길드",)),  # 입력창의 제출
     Button(
         "mm:plan:day:",
         ANYONE,
-        SERVER,
+        BOTH,
         sample=f"b.seren.hard:-:{PLAN_TIME}:-",
         values=(PLAN_DAY,),
     ),
     Button(
         "mm:plan:time:",
         ANYONE,
-        SERVER,
+        BOTH,
         sample=f"b.seren.hard:{PLAN_DAY}:-:-",
         values=(PLAN_TIME,),
     ),
     Button(
+        "mm:plan:place:",
+        ANYONE,
+        DM,
+        sample=f"b.seren.hard:{PLAN_DAY}:{PLAN_TIME}:-",
+        values=("0",),
+    ),
+    Button(
         "mm:plan:make:",
         ANYONE,
-        SERVER,
+        BOTH,
         _PLAN,
-        sample=f"b.seren.hard:{PLAN_DAY}:{PLAN_TIME}:-",
+        sample=f"b.seren.hard:{PLAN_DAY}:{PLAN_TIME}:{CHANNEL}",
         public="친구를 모으는 카드다. 채널에 글을 쓸 수 있는 사람만, 한 서버에 세 개까지",
         unjoined=_UNJOINED,
     ),
@@ -332,12 +340,13 @@ BUTTONS = [
         )
         for name, plan in (("join", FRIEND_PLAN), ("leave", MY_PLAN))
     ),
-    Button("mm:plan:manage:", HOST, SERVER, sample=f"{MY_PLAN}"),
+    Button("mm:plan:pick", HOST, BOTH, values=(f"{MY_PLAN}",)),
+    Button("mm:plan:manage:", HOST, BOTH, sample=f"{MY_PLAN}"),
     *(
         Button(
             f"mm:plan:{name}:",
             HOST,
-            SERVER,
+            BOTH,
             sample=f"{MY_PLAN}:{PLAN_DAY}:{PLAN_TIME}",
             values=(value,),
         )
@@ -346,16 +355,17 @@ BUTTONS = [
     Button(
         "mm:plan:move:",
         HOST,
-        SERVER,
+        BOTH,
         ("plan",),
         sample=f"{MY_PLAN}:{PLAN_DAY}:{PLAN_TIME}",
         public="시각이 바뀐 것을 들어온 사람만 불러 알린다. 세 번까지",
+        members=True,  # 채널의 카드를 다시 그린다
     ),
-    Button("mm:plan:cancel:", HOST, SERVER, sample=f"{MY_PLAN}"),
+    Button("mm:plan:cancel:", HOST, BOTH, sample=f"{MY_PLAN}"),
     Button(
         "mm:plan:drop:",
         HOST,
-        SERVER,
+        BOTH,
         _PLAN,
         sample=f"{MY_PLAN}",
         public="취소한 것을 들어온 사람만 불러 알린다",

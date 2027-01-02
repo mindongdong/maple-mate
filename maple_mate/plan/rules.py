@@ -16,6 +16,7 @@ from ..nexon.client import KST
 
 TITLE_MAX = 20
 DAYS = 14  # 오늘부터 며칠까지 잡을 수 있는지
+ALONE = 0  # `Draft.place` 의 값. 올리지 않고 나만 본다
 MOST = 25  # 정원이 없는 일정에 들어올 수 있는 사람
 _NIGHT = timedelta(hours=2)  # 밤 2시까지는 앞날의 밤이다
 _DAY = 24 * 60
@@ -155,7 +156,7 @@ def months_from(day: date, today: date) -> int:
 
 @dataclass(frozen=True)
 class Draft:
-    """만드는 중인 일정. place = 봇 DM 에서 고른 올릴 채널(#414). 서버에서는 누른 채널에 올려 비어 있다."""
+    """만드는 중인 일정. place = 봇 DM 에서 고른 올릴 채널이나 `ALONE`(#414). 서버에서는 누른 채널에 올려 비어 있다."""
 
     what: What
     day: date | None = None

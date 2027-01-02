@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +15,7 @@ from maple_mate.bot.canvas import ACCENT
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.nexon.client import KST
 from maple_mate.notification import service as notification
+from maple_mate.plan.rules import What
 from maple_mate.registration import key_state as registration
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.service import CharacterInfo
@@ -29,10 +30,12 @@ from maple_mate.scheduler.service import Subscription
 
 from . import card_helpers
 from .card_helpers import tinted
+from .test_plan_card import saved as plan
 from .test_scheduler_fetch import Nexon, error
 from .test_scheduler_open import APP_ID, ME, Press
 
 REFRESH, SETTINGS = ("새로고침", "mm:sch:refresh"), ("설정", "mm:me:home")
+PLAN = ("일정 추가", "mm:plan:new")
 ALERT = ("알림 켜기", "mm:sch:alert")
 RETRY = ("다시 시도", "mm:sch:refresh")
 INVITE = ("서버에 초대하기", None)  # 링크 버튼
@@ -98,6 +101,7 @@ def mine(monkeypatch):
         characters=[("snail", "초록달팽이"), ("star", "별사탕"), ("bean", "핑크빈")],
         hidden=set(),  # 스케줄러에서만 뺀 ocid
         subscription=Subscription(ME, 8),
+        plans=[],  # 다가오는 내 일정
         words=[],
     )
     nexon.answers = {
@@ -147,6 +151,10 @@ def mine(monkeypatch):
         state.marks_read += 1
         return state.apart
 
+    async def upcoming(session_factory, user_id, now):
+        return state.plans
+
+    monkeypatch.setattr(home.plan, "upcoming", upcoming)
     monkeypatch.setattr(notification, "was_apart", was_apart)
     monkeypatch.setattr(fetch, "datetime", Clock)
     monkeypatch.setattr(home, "datetime", Clock)
@@ -264,7 +272,7 @@ async def test_home_is_one_card_with_every_character(mine, press):
         ("별사탕 · 2개 남음", "star"),
         ("초록달팽이 · 다 끝냈어요", "snail"),
     ]
-    assert buttons == [REFRESH, SETTINGS]
+    assert buttons == [REFRESH, SETTINGS, PLAN]
 
 
 @pytest.mark.parametrize("count", [1, 3, 10, 25, 30])
@@ -295,7 +303,7 @@ async def test_all_done(mine, press):
         "다 끝냈어요"
     }
     assert _picture(screen) == ("scheduler.webp", 9)
-    assert _items(screen) == (None, [REFRESH, SETTINGS])  # 고를 것이 없다
+    assert _items(screen) == (None, [REFRESH, SETTINGS, PLAN])  # 고를 것이 없다
     [face] = [url for kind, url in mine.nexon.calls if kind == "image"]
     assert "action=A00" in face and "emotion=E09" in face
 
@@ -312,7 +320,7 @@ async def test_everyone_finished(mine, press):
     names = {name for _, name in mine.characters}
     assert {"다 끝냈어요", "12월 28일 월요일 · 완료 15개", *names} <= set(_words(mine))
     assert _picture(screen) == ("scheduler.webp", 13)
-    assert _items(screen) == (None, [REFRESH, SETTINGS])
+    assert _items(screen) == (None, [REFRESH, SETTINGS, PLAN])
 
 
 # ── 캐릭터가 하나일 때 ──────────────────────────────────────────────────────
@@ -328,7 +336,7 @@ async def test_one_character_opens_on_the_list(mine, press, others):
     words = _words(mine)
     assert {"몬스터파크", "에픽 던전", "스우", "완료 9개"} <= set(words)
     assert words.count("3개 남음") == 1  # 같은 수를 두 번 적지 않는다
-    assert _items(screen) == (None, [REFRESH, SETTINGS])
+    assert _items(screen) == (None, [REFRESH, SETTINGS, PLAN])
 
     again = _changed(await press("mm:sch:refresh", at=1))
     assert _words(mine) == words and _items(again) == _items(screen)
@@ -343,7 +351,7 @@ async def test_one_character_keeps_the_notes(mine, press):
     screen = _changed(await press())
     assert screen["embed"].description == "알림이 꺼져 있어요"
     assert screen["content"] is None
-    assert _items(screen) == (None, [ALERT, REFRESH, SETTINGS])
+    assert _items(screen) == (None, [ALERT, REFRESH, SETTINGS, PLAN])
 
 
 async def test_today_is_done_but_the_week_is_not(mine, press):
@@ -399,7 +407,7 @@ async def test_nothing_to_show(mine, press, answer):
     screen = _changed(await press())
     assert screen["embed"].description == texts.SCHEDULER_EMPTY
     assert screen["attachments"] == []
-    assert _items(screen) == (None, [REFRESH, SETTINGS])
+    assert _items(screen) == (None, [REFRESH, SETTINGS, PLAN])
 
 
 async def test_a_key_without_characters(mine, press):
@@ -475,11 +483,11 @@ async def test_turning_the_alert_on(mine, press, saved, hour, hidden):
     mine.subscription = saved
     screen = _changed(await press())
     assert screen["embed"].description.startswith("알림이 꺼져 있어요")
-    assert _items(screen)[1] == [ALERT, REFRESH, SETTINGS]
+    assert _items(screen)[1] == [ALERT, REFRESH, SETTINGS, PLAN]
     screen = _changed(await press("mm:sch:alert"))
     assert mine.subscription == Subscription(ME, hour, frozenset(hidden))
     assert screen["embed"] is None or "알림" not in screen["embed"].description
-    assert _items(screen)[1] == [REFRESH, SETTINGS]
+    assert _items(screen)[1] == [REFRESH, SETTINGS, PLAN]
     assert _states(mine) == 3  # 받아 둔 값으로 다시 그린다
 
 
@@ -558,7 +566,7 @@ async def test_when_nexon_is_down(mine, press, empty_one):
     screen = _changed(await press())
     assert screen["embed"].description == "지금은 넥슨에서 기록을 불러올 수 없어요"
     assert screen["attachments"] == []
-    assert _items(screen) == (None, [RETRY, SETTINGS])
+    assert _items(screen) == (None, [RETRY, SETTINGS, PLAN])
 
 
 async def test_without_a_key_nexon_is_not_asked(mine, press):
@@ -613,7 +621,7 @@ def apart(mine):
 async def test_an_alert_that_could_not_come_is_told_with_an_invite(apart, press):
     screen = _changed(await press())
     assert screen["embed"].description == texts.ALERT_APART
-    assert _items(screen)[1] == [INVITE, REFRESH, SETTINGS]
+    assert _items(screen)[1] == [INVITE, REFRESH, SETTINGS, PLAN]
     [url] = [
         url for item in screen["view"].children if (url := getattr(item, "url", None))
     ]
@@ -621,10 +629,10 @@ async def test_an_alert_that_could_not_come_is_told_with_an_invite(apart, press)
     for custom_id in ("mm:sch:refresh", "mm:sch:alert"):  # 다시 그려도 그대로 한 번
         again = _changed(await press(custom_id))
         assert again["embed"].description == texts.ALERT_APART
-        assert _items(again)[1] == [INVITE, REFRESH, SETTINGS]
+        assert _items(again)[1] == [INVITE, REFRESH, SETTINGS, PLAN]
     apart.guilds = ["서버"]  # 메이트가 있는 서버에 들어왔다
     screen = _changed(await press())
-    assert screen["embed"] is None and _items(screen)[1] == [REFRESH, SETTINGS]
+    assert screen["embed"] is None and _items(screen)[1] == [REFRESH, SETTINGS, PLAN]
 
 
 async def test_the_home_opened_by_the_command_tells_too(apart, press):
@@ -637,7 +645,7 @@ async def test_one_character_tells_it_as_well(apart, press):
     for custom_id, value in (("mm:sch:home", None), ("mm:sch:char", "bean")):
         screen = _changed(await press(custom_id, value=value))
         assert screen["embed"].description == texts.ALERT_APART
-        assert _items(screen) == (None, [INVITE, REFRESH, SETTINGS])
+        assert _items(screen) == (None, [INVITE, REFRESH, SETTINGS, PLAN])
 
 
 async def test_the_reason_has_its_own_line(apart, press):
@@ -650,14 +658,14 @@ async def test_the_reason_has_its_own_line(apart, press):
         "알림을 보내지 못했어요. 메이트가 있는 서버에 함께 있으면 받을 수 있어요\n"
         "알림이 꺼져 있어요 · 길드 숨김"
     )
-    assert _items(screen)[1] == [ALERT, INVITE, REFRESH, SETTINGS]
+    assert _items(screen)[1] == [ALERT, INVITE, REFRESH, SETTINGS, PLAN]
 
 
 async def test_without_a_failed_alert_nothing_is_said(apart, press):
     """서버가 없다는 것만으로는 말하지 않는다. 표시가 없거나 알림을 스스로 모두 끈 사람이다."""
     apart.apart = False
     screen = _changed(await press())
-    assert screen["embed"] is None and _items(screen)[1] == [REFRESH, SETTINGS]
+    assert screen["embed"] is None and _items(screen)[1] == [REFRESH, SETTINGS, PLAN]
 
 
 async def test_the_mark_is_read_only_for_people_without_a_server(mine, press):
@@ -672,7 +680,7 @@ async def test_a_stop_is_the_only_reason_told(apart, press):
     screen = _changed(await press())
     assert screen["embed"].description == texts.ALERT_STOPPED
     labels = [label for label, _ in _items(screen)[1]]
-    assert labels == ["알림 다시 켜기", "새로고침", "설정"]
+    assert labels == ["알림 다시 켜기", "새로고침", "설정", "일정 추가"]
 
 
 async def test_a_dead_key_is_told_first(apart, press):
@@ -682,3 +690,81 @@ async def test_a_dead_key_is_told_first(apart, press):
     assert screen["embed"].title == texts.KEY_DEAD_TITLE
     assert texts.ALERT_APART not in str(screen["embed"].to_dict())
     assert "서버에 초대하기" not in [label for label, _ in _items(screen)[1]]
+
+
+# ── 일정 (#414) ─────────────────────────────────────────────────────────────
+
+TONIGHT = plan(ME, 2, 3, day=MONDAY.date(), minute=1350)
+COINS = plan(
+    ME, what=What(title="이벤트 코인 쓰기"), day=date(2027, 1, 1), guild_id=None
+)
+RACE = plan(ME, what=What(title="길드 플래그 레이스"), day=date(2027, 1, 2))
+
+
+async def test_my_plans_are_on_the_card(mine, press):
+    """가까운 둘과 나머지의 수. `N개 남음` 에는 세지 않고 글은 늘지 않는다."""
+    mine.plans = [TONIGHT, COINS, RACE]
+    screen = _changed(await press())
+    words = _words(mine)
+    assert words[words.index("일정") :] == [
+        *("일정", "외 1개"),
+        *("오늘 오후 10:30", "3/6명", "하드 세렌"),
+        *("1/1 금 오후 9:30", "나만", "이벤트 코인 쓰기"),
+    ]
+    assert {"5개 남음", "주간·월간 9개"} <= set(words)
+    assert screen["content"] == "-# 2026-12-28 21:00 기준 · NEXON Open API"
+    [file] = screen["attachments"]
+    assert "일정 오늘 오후 10:30 하드 세렌 3/6명" in file.description
+
+
+_LINE = "오늘 오후 10:30에 하드 세렌 약속이 있어요 · 외 1개"
+
+
+@pytest.mark.parametrize(
+    "characters",
+    [[("bean", "핑크빈")], [("snail", "초록달팽이")], [("empty", "빈 것")]],
+    ids=["캐릭터 하나", "다 끝낸 날", "등록한 것이 없음"],
+)
+async def test_where_the_card_has_no_room_it_is_a_line(mine, press, characters):
+    mine.characters, mine.plans = characters, [TONIGHT, RACE]
+    mine.nexon.answers["empty"] = _state("빈 것")
+    screen = _changed(await press())
+    assert screen["content"].split("\n")[-1] == _LINE
+    assert "일정" not in _words(mine) and PLAN in _items(screen)[1]
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_when_nexon_is_down_my_plans_are_still_there(mine, press, known):
+    """일정은 메이트에 저장돼 있다."""
+    mine.plans = [TONIGHT, RACE]
+    if known:
+        await press()
+    fetch._loaded.clear()
+    mine.nexon.answers = dict.fromkeys(mine.nexon.answers, error("OPENAPI00011"))
+    screen = _changed(await press())
+    assert screen["content"] == (None if known else _LINE)
+    assert ("하드 세렌" in _words(mine)) is known
+    assert _items(screen)[1] == [RETRY, SETTINGS, PLAN]
+
+
+@pytest.mark.parametrize("alert", ["켬", "끔", "막힘", "서버 없음"])
+async def test_the_rows_stay_narrow(mine, press, alert):
+    """`알림 켜기` 가 함께 서면 263dp 다. 더 긴 것은 앞 줄에 선다(폭은 `conftest.py` 가 모든 화면에서 센다)."""
+    mine.subscription = None if alert == "끔" else mine.subscription
+    mine.dm_stopped, mine.apart = alert == "막힘", alert == "서버 없음"
+    mine.guilds = [] if mine.apart else mine.guilds
+    view = _changed(await press())["view"]
+    rows = [
+        [part["label"] for part in row["components"] if part["type"] == 2]
+        for row in view.to_components()
+    ]
+    last = ["새로고침", "설정", "일정 추가"]
+    assert (
+        rows
+        == {
+            "켬": [[], last],
+            "끔": [[], ["알림 켜기", *last]],
+            "막힘": [[], ["알림 다시 켜기"], last],
+            "서버 없음": [[], ["서버에 초대하기"], last],
+        }[alert]
+    )
