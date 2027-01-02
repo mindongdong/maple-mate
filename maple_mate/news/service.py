@@ -1082,7 +1082,9 @@ async def load_achievements(
             )
         )
         return {
-            row.discord_user_id: game_achievements.Saved(row.accounts, row.states)
+            row.discord_user_id: game_achievements.Saved(
+                row.accounts, row.states, row.checked_at
+            )
             for row in rows
         }
 

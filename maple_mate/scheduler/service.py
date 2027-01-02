@@ -301,6 +301,19 @@ def home_rows(
     return sorted(rows, key=lambda row: (-row.today, -row.later))
 
 
+def bosses_due(
+    characters: Iterable[Homework], excluded: frozenset[str], day: date
+) -> tuple[int, int]:
+    """모든 캐릭터의 남은 것 가운데 day 가 마지막 날인 (주간 보스, 월간 보스)의 수. 순수."""
+    cycles = [
+        boss.cycle
+        for hw in characters
+        for boss in by_bucket(hw, excluded).get(BUCKET_BOSS, [])
+        if not boss.done and due_today(BUCKET_BOSS, boss, day)
+    ]
+    return cycles.count(CYCLE_WEEKLY), cycles.count(CYCLE_MONTHLY)
+
+
 # ── 구독(DB) ─────────────────────────────────────────────────────────────────
 
 

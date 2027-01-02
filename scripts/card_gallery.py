@@ -24,10 +24,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageSequence
 
 from maple_mate.bot import status, texts
 from maple_mate.bot.achievement_card import (
+    Ahead,
+    Goal,
     Winner,
     render_achievement,
     render_achievement_day,
     render_achievement_together,
+    render_aims,
 )
 from maple_mate.bot.canvas import (
     ACCENT,
@@ -406,6 +409,30 @@ def _winner(place: int, **kwargs) -> Winner:
 
 def _hardest_winner() -> Winner:
     return Winner(LONG * 3, LONG, None, None)
+
+
+def _aims(*lines: tuple[int, ...], **kwargs) -> bytes:
+    """같이 노릴 업적(#312). lines = 줄마다 먼저 이룬 친구의 `_FRIENDS` 의 순서."""
+    feats = (
+        ("하드 검은 마법사", "첫 격파"),
+        ("노멀 세렌", "첫 격파"),
+        ("이지 칼로스", "첫 격파"),
+    )
+    goals = []
+    for feat, places in zip(feats, lines, strict=False):
+        friends = [_FRIENDS[place - 1] for place in places[:2]]
+        ahead = [
+            Ahead(who, name, _picture(look)) for name, who, _, _, look, _ in friends
+        ]
+        goals.append(Goal(*feat, ahead, len(places)))
+    return render_aims(goals, **{"alone": False} | kwargs)
+
+
+def _hardest_aims() -> bytes:
+    long, short = Ahead(LONG * 3, LONG, None), Ahead("서준", "핑크빈", None)
+    lines = ((long, long), 1000), ((short, long), 2), ((long,), 1)
+    goals = [Goal(*_SLIME[:1], "첫 격파", *line) for line in lines]
+    return render_aims(goals, alone=False)
 
 
 def _characters(count: int) -> bytes:
@@ -1482,6 +1509,10 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         badge=CHALLENGERS,
         motion=True,
     ),
+    "같이 노릴 업적": lambda: _aims((), (1, 2, 3), (1,)),
+    "같이 노릴 업적, 나뿐": lambda: _aims((), (), (), alone=True),
+    "같이 노릴 업적, 한 줄": lambda: _aims((1, 2)),
+    "같이 노릴 업적, 긴 이름과 그림 없음": _hardest_aims,
     "일일 소식, 한 명 업적": lambda: render_achievement_day(
         _winner(4), [("하드 스우 1인 격파", "어케했스우?")], motion=True
     ),

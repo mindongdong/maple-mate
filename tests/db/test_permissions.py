@@ -23,6 +23,7 @@ from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM
 from maple_mate.compare import brag, data, ids, limits, solo
 from maple_mate.news import service as news
+from maple_mate.news.game_achievements import ACHIEVEMENTS
 from maple_mate.scheduler import fetch as scheduler
 from maple_mate.settings import me, notices
 
@@ -569,6 +570,26 @@ def test_only_members_of_this_server_are_compared(world, stranger, screen):
     assert press.changed == {} and press.seen
     _private(press)
     assert not press.says(stranger)
+
+
+@pytest.mark.parametrize("user", [ME, OUTSIDER, ELSEWHERE])
+def test_goals_show_only_friends_of_this_server(world, user):
+    """`같이 노릴 업적`(#312). 표를 누를 때는 모두 업적 소식이 꺼져 있어, 켠 서버에서 한 번 더 본다."""
+    _run(world, "UPDATE news_member SET achievement_news = true")
+    _run(world, "DELETE FROM news_game_achievement")
+    for who in (FRIEND, ME, ELSEWHERE):
+        states = {item.id: who != ME for item in ACHIEVEMENTS}
+        _run(
+            world,
+            "INSERT INTO news_game_achievement VALUES (:who, 1, CAST(:s AS jsonb), now())",
+            who=who,
+            s=json.dumps(states),
+        )
+    press = _act(world, Press("mm:news:aim", user))
+    assert press.changed == {} and press.seen
+    _private(press)
+    assert press.says(FRIEND) is (user == ME)
+    assert not any(press.says(who) for who in (ELSEWHERE, *_CROWD))
 
 
 @pytest.mark.parametrize("place", [SERVER, DM])

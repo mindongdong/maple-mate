@@ -725,7 +725,11 @@ def payload(messages: Sequence[Message]) -> dict[str, Any]:
     return shape | {
         "files": [file for message in messages for file in message.to_files()],
         "view": message_view(
-            top.compare, top.item, top.graph, cheer=alone and top.cheer
+            top.compare,
+            top.item,
+            top.graph,
+            aim=any(message.aim for message in messages),
+            cheer=alone and top.cheer,
         ),
         "allowed_mentions": discord.AllowedMentions.none(),
         "silent": all(message.silent for message in messages),
