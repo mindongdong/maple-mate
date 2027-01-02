@@ -35,7 +35,7 @@ from .rank_card import RankCell, cell_row, draw_rank_cells
 
 # ── 치수(논리 픽셀) ──────────────────────────────────────────────────────────
 _FLOOR = 462  # 세 명부터의 바닥선
-_TOPS = {1: 254, 2: 298, 3: 322, 4: 334, 5: 344}  # 순위 → 단상의 위
+_TOPS = {1: 254, 2: 298, 3: 322, 4: 334, 5: 344}  # 순위 → 단상의 위. 그 뒤는 4위와 같다
 _DIGITS = {1: SIZE_HERO, 2: SIZE_MOMENT, 3: SIZE_MOMENT}  # 그 밖은 SIZE_BIG
 _SHINE = {1: 0.62, 2: 0.42, 3: 0.55}  # 금속빛의 세기. 그 밖은 0.2
 _PLAIN = (NAME, *NEUTRAL[1:])  # 4위부터의 숫자
@@ -45,6 +45,7 @@ _HALF = 46  # 캐릭터를 남길 좌우 폭(원본 px)
 # 두 명
 _PAIR_FLOOR, _PAIR_HEIGHT = 412, 508
 _PAIR_X, _PAIR_WIDTH = (168, 612), 252
+_CLOSE_X = (252, 528)  # 가운데를 비우지 않을 때
 _AHEAD, _BEHIND, _EVEN = (262, 3.1), (340, 2.3), (300, 2.7)  # (단상의 위, 배율)
 _CENTER_ROOM = 240  # 가운데 차이의 폭
 _PAIR_ROOM = 272  # 이름의 폭
@@ -79,17 +80,20 @@ def render_podium(
     cells: Sequence[RankCell] = (),
     gap: str = "",
     gap_note: tuple[str, str] = ("", ""),
+    close: bool = False,
     frame_ms: int,
     motion: bool = True,
+    png: bool = False,
     **marks,
 ) -> bytes:
     """1~5명과 얼굴 칸들 → 계속 걷는 그림. 그림이 하나도 없으면 실루엣만 있는 멈춘 그림이다.
 
-    motion 은 `Config.card_motion` 이고, 끄면 걷기의 둘째 장(`A02.1`)만 보낸다.
-    gap 은 두 명일 때 가운데에 놓는 차이, gap_note 는 그 밑의 (앞선 사람, 이어 적을 말), marks 는 `title_row` 에 넘기는 표시다.
+    motion 은 `Config.card_motion` 이고, 끄면 걷기의 둘째 장(`A02.1`)만 보낸다. png 는 그 한 장을 PNG 로 준다.
+    gap 은 두 명일 때 가운데에 놓는 차이, gap_note 는 그 밑의 (앞선 사람, 이어 적을 말)이다. close 는 차이가
+    없는 두 사람을 붙여 세운다(공유 링크). marks 는 `title_row` 에 넘기는 표시다.
     """
     if len(stands) == 2:
-        base, spots = _pair(stands, gap, gap_note)
+        base, spots = _pair(stands, gap, gap_note, _CLOSE_X if close else _PAIR_X)
     else:
         base, spots = _podium(stands, cells)
     walks = []  # 사람마다 (걷는 장들, 머리 끝과 발)
@@ -118,21 +122,21 @@ def render_podium(
         title_row(c, title, **marks)  # 높은 장식이 글을 가리지 않게 맨 나중에
         frames.append(c)
     if len(frames) == 1:
-        return frames[0].still()
+        return frames[0].still(png=png)
     return moving([frame.image for frame in frames], [frame_ms] * len(frames))
 
 
 def _podium(
     stands: Sequence[Stand], cells: Sequence[RankCell]
 ) -> tuple[Canvas, list[_Spot]]:
-    """한 명이나 세 명부터. 네다섯 명은 `내 캐릭터 전투력` 만 쓴다."""
+    """한 명이나 세 명부터. 네 명부터는 `내 캐릭터 전투력` 과 공유 링크만 쓴다."""
     many = max(3, len(stands))
     column = (WIDTH - PAD * 2 - _GAP * (many - 1)) / many
     middle = (len(stands) - 1) / 2
     spots = [
         _Spot(
             WIDTH / 2 + (i - middle) * (column + _GAP),
-            _TOPS[stand.rank],
+            _TOPS.get(stand.rank, _TOPS[4]),
             2.75 if many == 3 else 2.3,
         )
         for i, stand in enumerate(stands)
@@ -153,6 +157,8 @@ def _podium(
         digit = _DIGITS.get(stand.rank, SIZE_BIG)
         shine = (NAME, *METAL[stand.rank][:2]) if stand.rank in METAL else _PLAIN
         at = spot.x, spot.top + 20 + digit * 0.73
+        if not stand.value:  # 숫자만 있으면 단상의 가운데
+            at = spot.x, (spot.top + _FLOOR) / 2 + digit * 0.36
         c.text(*at, str(stand.rank), digit, shine, bold=True, anchor="ms")
         y = _FLOOR - (40 if stand.sub else 34)
         c.number(spot.x, y, stand.value, size, NAME, unit=TEXT, anchor="ms")
@@ -173,7 +179,7 @@ def _podium(
 
 
 def _pair(
-    stands: Sequence[Stand], gap: str, note: tuple[str, str]
+    stands: Sequence[Stand], gap: str, note: tuple[str, str], xs: tuple[float, float]
 ) -> tuple[Canvas, list[_Spot]]:
     """둘. 앞선 사람만 높고 크고 주황이다. 공동 순위면 둘이 같다."""
     best = min(stand.rank for stand in stands)
@@ -181,9 +187,9 @@ def _pair(
     ahead = [not even and stand.rank == best for stand in stands]
     spots = [
         _Spot(x, *(_EVEN if even else _AHEAD if first else _BEHIND))
-        for x, first in zip(_PAIR_X, ahead, strict=True)
+        for x, first in zip(xs, ahead, strict=True)
     ]
-    light = _PAIR_X[ahead.index(True)] if any(ahead) else WIDTH / 2
+    light = xs[ahead.index(True)] if any(ahead) else WIDTH / 2
     c = Canvas(WIDTH, _PAIR_HEIGHT, ((light, 120, 300, 0.24),))
     if any(ahead):
         c.glow(light, 200, 260, ACCENT[1], 0.1)

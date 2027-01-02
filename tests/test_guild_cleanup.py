@@ -148,4 +148,4 @@ async def test_a_broken_db_stops_nothing(caplog):
     await cleanup.joined(bot, bot.deps, HERE)
     await bot.gateway_delete(GONE)
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert len(warnings) == 4 and all("TypeError" in w for w in warnings)
+    assert len(warnings) == 5 and all("TypeError" in w for w in warnings)

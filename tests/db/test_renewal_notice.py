@@ -57,7 +57,9 @@ class Server:
 
 
 def _deps(sf, on=True):
-    config = SimpleNamespace(renewal_notice=on, game_achievements=True)
+    config = SimpleNamespace(
+        renewal_notice=on, game_achievements=True, share_notice=False
+    )
     return SimpleNamespace(session_factory=sf, config=config)
 
 

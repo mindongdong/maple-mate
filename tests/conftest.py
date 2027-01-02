@@ -16,6 +16,7 @@ from maple_mate.onboarding import renewal_notice, start
 from maple_mate.registration import realm
 from maple_mate.scheduler import commands as scheduler
 
+from .button_rows import problems
 from .compare_helpers import server  # noqa: F401  /비교 테스트의 가짜 서버
 from .permission_table import find
 
@@ -51,6 +52,28 @@ _SELECTS = [
     *(discord.ui.Select, discord.ui.ChannelSelect, discord.ui.UserSelect),
     *(discord.ui.RoleSelect, discord.ui.MentionableSelect),
 ]
+
+
+@pytest.fixture(autouse=True)
+def short_rows(monkeypatch) -> Iterator[list[tuple[str, discord.ui.View]]]:
+    """봇이 만드는 화면의 버튼 줄이 모두 휴대폰에서 잘리지 않는 폭이고 두 줄 이하다(#404).
+
+    버튼은 만든 뒤에 붙으므로 테스트가 끝날 때 센다. 목록은 (만든 곳, 화면)이다.
+    """
+    made: list[tuple[str, discord.ui.View]] = []
+    init = discord.ui.View.__init__
+
+    def __init__(self, *args, **kwargs) -> None:
+        init(self, *args, **kwargs)
+        maker = sys._getframe(1)
+        module = maker.f_globals["__name__"]
+        if module.startswith("maple_mate."):
+            made.append((f"{module}.{maker.f_code.co_name}", self))
+
+    monkeypatch.setattr(discord.ui.View, "__init__", __init__)
+    yield made
+    wide = {f"{where}: {what}" for where, view in made for what in problems(view)}
+    assert wide == set(), "줄을 나누거나 버튼을 뺀다(tests/button_rows.py)"
 
 
 @pytest.fixture(autouse=True)

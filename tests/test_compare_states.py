@@ -48,7 +48,7 @@ def luck(server, monkeypatch):
     async def summarize(deps, target, now):
         if target.ocid in server.nexon.fail:
             raise RuntimeError("x")
-        return Summary(target.discord_user_id * 5, 7, 3)
+        return Summary(target.discord_user_id * 5, 37, 18)
 
     monkeypatch.setattr(data, "summarize", summarize)
 
@@ -241,10 +241,10 @@ async def test_an_outage_shows_the_last_values(server, words, custom_id, code, l
     want = texts.COMPARE_UNAVAILABLE if "luck" in custom_id else line
     assert click.result["embed"].description == want
     assert click.result["embed"].thumbnail.url is None  # 카드가 이미 크다
-    # 평소 버튼은 그대로 두고 둘째 줄에 더한다.
+    # 평소 버튼은 그대로 두고 마지막 줄에 혼자 더한다.
     usual, now = custom_ids(before.result), custom_ids(click.result)
     assert now == usual | {texts.RETRY: ids.retry_id(custom_id)}
-    assert _button(click.result, texts.RETRY).row == 1
+    assert _button(click.result, texts.RETRY).row == 2
     assert max(Counter(now.values()).values()) == 1
     assert len(_blue(click.result)) == 1
 
@@ -436,7 +436,7 @@ async def test_without_my_value_the_friends_are_not_shown(server, words, custom_
         start = "mm:pair" if "pair" in custom_id else "mm:compare"
         assert list(now) == FIELDS[:3]
         assert all(to.startswith(start) for to in now.values())
-        assert _button(click.result, texts.RETRY).row == 1
+        assert _button(click.result, texts.RETRY).row == 2
 
 
 async def test_without_my_value_the_command_posts_nothing(server):

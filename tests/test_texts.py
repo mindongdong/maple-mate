@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from maple_mate.bot import texts
-from maple_mate.history.luck import MIN_TRIES
+from maple_mate.history.starforce_data import MIN_TRIES
 
 _PACKAGE = Path(__file__).resolve().parents[1] / "maple_mate"
 _TEXTS = "bot/texts.py"

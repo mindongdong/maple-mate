@@ -15,16 +15,23 @@ import discord
 import pytest
 
 import maple_mate
+from maple_mate.bot import texts
 from maple_mate.bot.core import MapleMateBot
 from maple_mate.bot.old_buttons import NEW_IDS, NEW_IDS_IN_DM, NEW_IDS_UNINVITED
 from maple_mate.compare import commands as compare
+from maple_mate.compare import item
 from maple_mate.cs import intake
 from maple_mate.news import commands as news
 from maple_mate.onboarding import start
+from maple_mate.plan import builder
+from maple_mate.plan import commands as plan
+from maple_mate.registration.realm import Realm
 from maple_mate.scheduler import commands as scheduler
 from maple_mate.scheduler import home
 from maple_mate.settings import me, server
+from maple_mate.share import commands as share
 
+from .button_rows import LIMIT, problems, row_width
 from .permission_table import BUTTONS, COMMANDS, SERVER, Who, find
 from .test_texts import _strings
 
@@ -111,11 +118,12 @@ def test_the_table_is_what_the_handlers_take():
     tabs = {f"{scheduler.OPEN_ID}:{tab}" for tab in scheduler.TABS}
     simple = {*start._STEPS, me.HOME_ID, *me._STEPS, intake.OPEN_ID, intake.SUBMIT_ID}
     simple |= {server.HOME_ID, server.QUIET_ID, *server._COOLDOWNS, *server._GRAPH}
-    others = {i for i in _IDS if i.startswith("mm:sch:")}
+    others = {i for i in _IDS if i.startswith("mm:sch:")} | {share.REMOVE_ID}
+    simple |= plan._STEPS.keys()
     assert tabs <= others
     screens = {f"mm:{screen}" for screen in compare._ROUTES}
     compared = {b.id.rstrip(":") for b in BUTTONS if b.who is Who.MEMBER}
-    assert screens | {news.CHEER_ID} == compared
+    assert screens | {news.CHEER_ID, news.AIM_ID} == compared
     assert simple | others == {b.id for b in BUTTONS if b.who is not Who.MEMBER}
 
 
@@ -141,7 +149,7 @@ def test_commands_are_in_the_table():
     assert {c.name for c in bot.tree.get_commands()} == {b.id for b in COMMANDS}
 
 
-def test_the_dialogs_are_the_key_and_the_inquiry():
+def test_the_only_dialogs_are_the_key_the_title_and_the_inquiry():
     """입력창을 더하면 제출을 `on_interaction` 이 받게 하고 표에 `submit` 줄을 넣는다."""
     for module in pkgutil.walk_packages(maple_mate.__path__, "maple_mate."):
         if not module.name.startswith(("maple_mate.alembic", "maple_mate.__main__")):
@@ -151,9 +159,14 @@ def test_the_dialogs_are_the_key_and_the_inquiry():
         for dialog in discord.ui.Modal.__subclasses__()
         if dialog.__module__.startswith("maple_mate.")
     }
-    assert ours == {start.KeyModal, intake.InquiryModal}
-    assert {dialog.on_submit for dialog in ours} == {discord.ui.Modal.on_submit}
-    assert find(start.SUBMIT_ID) and find(intake.SUBMIT_ID)
+    assert ours == {start.KeyModal, builder.TitleModal, intake.InquiryModal}
+    for dialog, submit in (
+        (start.KeyModal, start.SUBMIT_ID),
+        (builder.TitleModal, builder.TITLE_ID),
+        (intake.InquiryModal, intake.SUBMIT_ID),
+    ):
+        assert dialog.on_submit is discord.ui.Modal.on_submit
+        assert find(submit) is not None
 
 
 # ── 한 길로만 들어오는지 ────────────────────────────────────────────────────
@@ -188,6 +201,22 @@ def _side_doors(source: str) -> Iterator[str]:
 def test_every_button_goes_through_on_interaction():
     found = {n: d for n, text in _sources().items() if (d := list(_side_doors(text)))}
     assert found == {}
+
+
+# ── 한 줄의 폭 (#404) ───────────────────────────────────────────────────────
+
+
+def test_changing_words_fit_at_their_longest():
+    """부위 이름, 월드, 켜짐과 꺼짐. 화면을 만들어 보는 것은 `conftest.py` 가 모든 테스트에서 한다."""
+    brags = [texts.BRAG_BUTTON.format(part=item.part(s)) for s in item.SLOTS.values()]
+    rows = [[texts.COMPARE_FRIEND_NEXT, brag] for brag in brags]
+    rows += [[texts.COMPARE_ITEM_DETAIL, texts.NEWS_COMPARE, brag] for brag in brags]
+    rows += [[texts.GRAPH_TITLE, world.value, texts.INVITE_BUTTON] for world in Realm]
+    rows += [
+        [f"{name} {on}" for name in texts.ME_ALERTS.values()]
+        for on in (texts.ME_ON, texts.ME_OFF)
+    ]
+    assert [row for row in rows if row_width(row) > LIMIT] == []
 
 
 # ── 검사 자신 ───────────────────────────────────────────────────────────────
@@ -242,3 +271,68 @@ def test_a_button_made_outside_the_table_is_caught(made, listed_buttons):
     home.button("선물", "".join(made))
     assert listed_buttons == ["".join(made)]
     listed_buttons.clear()
+
+
+@pytest.mark.parametrize(
+    ("labels", "width"),
+    [
+        (["캐릭터", "알림", "참여", "API 키"], 218),
+        (["강화 운 켜짐", "강화 소식 꺼짐", "파괴 소식 꺼짐", "업적 소식 꺼짐"], 375.5),
+        (["참여 취소", "돌아가기"], 137),
+    ],
+)
+def test_the_width_is_what_was_measured(labels, width):
+    """그림에서 잰 `내 설정` 의 줄들이다."""
+    assert row_width(labels) == width
+
+
+def _made(*rows: list[str]) -> discord.ui.View:
+    """봇의 부품으로 만든 화면. 맨 위에는 메뉴 줄이 있다."""
+    menu = discord.ui.Select(options=[discord.SelectOption(label="가" * 50)], row=0)
+    buttons = [home.button(label, home.HOME_ID) for row in rows for label in row]
+    places = [n for n, row in enumerate(rows, 1) for _ in row]
+    for button, place in zip(buttons, places, strict=True):
+        button.row = place
+    return home._view([menu, *buttons])
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["가" * 24]],
+        [["돌아가기"], ["경험치 그래프", "챌린저스", "친구 초대하기", texts.RETRY]],
+        [["이전"], ["다음"], ["돌아가기"]],
+        [["이전"], ["다음"], ["돌아가기", texts.RETRY]],
+    ],
+)
+def test_a_wide_row_or_a_third_row_is_caught(rows, short_rows):
+    view = _made(*rows)
+    assert short_rows == [("maple_mate.scheduler.home._view", view)]
+    assert problems(view) != []
+    short_rows.clear()
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["가" * 23]],
+        [["경험치 그래프", "챌린저스", "친구 초대하기"]],
+        [["이전"], ["다음"], [texts.RETRY]],  # `다시 시도` 는 셋째 줄에 혼자 온다
+    ],
+)
+def test_rows_that_fit_pass(rows):
+    assert problems(_made(*rows)) == []
+
+
+def test_a_link_takes_more_room_than_its_words():
+    """디스코드가 링크 버튼의 끝에 화살표를 붙인다."""
+    words, link = "가" * 23, "https://maplemate.site"
+    view = discord.ui.View()
+    view.add_item(discord.ui.Button(label=words, url=link))
+    assert problems(view) != []
+
+
+def test_the_join_menu_may_be_emptied():
+    """디스코드는 꼭 골라야 하는 메뉴의 0개 고르기를 받지 않는다."""
+    menu = me._join_menu({"luck": True, "enhance": False}).to_component_dict()
+    assert (menu["min_values"], menu["required"]) == (0, False)

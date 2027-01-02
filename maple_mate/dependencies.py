@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .config import Config
 from .nexon.client import NexonClient
 from .security.crypto import KeyCipher
+from .share.storage import Storage
 
 
 @dataclass(frozen=True)
@@ -27,3 +28,5 @@ class Deps:
     combat_power_cache: dict[tuple[str, str], int] = field(default_factory=dict)
     # 썬데이를 보냈지만 DB 에 그 표시를 적지 못한 주(#380). 다시 보내지 않고 표시만 다시 적는다.
     unmarked_sundays: set[str] = field(default_factory=set)
+    # 공유 링크의 저장소(#367). 변수가 없으면 None 이고 링크를 만들지 못한다.
+    share_storage: Storage | None = None

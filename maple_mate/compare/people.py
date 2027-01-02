@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from enum import Enum, auto
 
@@ -16,6 +17,7 @@ from ..leaderboard.models import UserExpSnapshot
 from ..leaderboard.service import progress
 from ..news.models import NewsMember
 from ..news.service import is_member
+from ..registration.models import UserProfile
 from ..registration.realm import Realm
 from ..registration.service import (
     Target,
@@ -53,6 +55,42 @@ async def luck_off(session_factory: SessionFactory, guild_id: int) -> set[int]:
                 )
             )
         )
+
+
+async def luck_on(
+    session_factory: SessionFactory, user_id: int, api_key_encrypted: str
+) -> bool:
+    """강화 운을 켜고 참여한 서버가 하나라도 있고, 개인 키가 그대로인지(#400)."""
+    async with session_factory() as session:
+        found = await session.scalar(
+            select(NewsMember.discord_user_id)
+            .join(
+                UserProfile, UserProfile.discord_user_id == NewsMember.discord_user_id
+            )
+            .where(
+                NewsMember.discord_user_id == user_id,
+                NewsMember.luck_shown,
+                UserProfile.api_key_encrypted == api_key_encrypted,
+                UserProfile.key_invalid_at.is_(None),
+            )
+            .limit(1)
+        )
+    return found is not None
+
+
+async def ready_keys(
+    session_factory: SessionFactory, user_ids: Iterable[int]
+) -> dict[int, str]:
+    """유저 → 쓸 수 있는 개인 키의 암호문. 키가 없거나 무효면 빠진다."""
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(UserProfile.discord_user_id, UserProfile.api_key_encrypted).where(
+                UserProfile.discord_user_id.in_(list(user_ids)),
+                UserProfile.api_key_encrypted.is_not(None),
+                UserProfile.key_invalid_at.is_(None),
+            )
+        )
+        return {uid: key for uid, key in rows}
 
 
 async def standing(

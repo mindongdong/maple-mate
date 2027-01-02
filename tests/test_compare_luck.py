@@ -1,4 +1,4 @@
-"""강화 운 분야 (#117) — 최근 7일 스타포스 운의 시상대."""
+"""강화 운 분야 (#117) — 최근 1년 스타포스 운의 시상대."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def cards(monkeypatch):
 
 async def test_three_on_the_podium(server, lucky, cards):
     server.fill(4)
-    lucky |= {1: (34, 12), 2: (8, 5), 3: (21, 1000)}
+    lucky |= {1: (34, 42), 2: (8, 35), 3: (21, 1204)}
     click = await _press(server, 1)
     assert click.steps == ["defer", "edit"]
     [(stands, cells, rest)] = cards
@@ -92,27 +92,27 @@ async def test_three_on_the_podium(server, lucky, cards):
     assert [s.owner for s in stands] == ["별명3", "별명2", "별명1"]
     # 차이 대신 시도와 성공을 적는다. 순위는 쓴 메소로 매긴 그대로다
     assert [s.sub for s in stands] == [
-        "999+번 중 500번 성공",
-        "5번 중 2번 성공",
-        "12번 중 6번 성공",
+        "1,204번 중 602번 성공",
+        "35번 중 17번 성공",
+        "42번 중 21번 성공",
     ]
     assert all(len(s.frames) == 4 for s in stands)
     assert (cells, rest["gap"]) == ([], "")
-    assert (rest["title"], rest["note"]) == ("강화 운", "최근 7일 · 재미로 봐요")
+    assert (rest["title"], rest["note"]) == ("강화 운", "최근 1년 · 재미로 봐요")
 
 
 async def test_seven_people_are_all_on_the_card(server, lucky, cards):
     """두 월드를 합친 참여 인원이 9명까지면 4위부터 모두가 칸으로 나온다(#277)."""
     server.fill(6)
     server.join(7, 1, world=CHAL)
-    lucky |= {uid: (uid * 10, uid + 4) for uid in range(1, 8)}
+    lucky |= {uid: (uid * 10, uid + 34) for uid in range(1, 8)}
     click = await _press(server, 5)
     [(_, cells, _)] = cards
     assert [(c.rank, c.name, c.owner, c.value, c.sub) for c in cells] == [
-        (4, "캐릭4", "별명4", "상위 40%", "8번 중 4번"),
-        (5, "캐릭5", "별명5", "상위 50%", "9번 중 4번"),
-        (6, "캐릭6", "별명6", "상위 60%", "10번 중 5번"),
-        (7, "캐릭7", "별명7", "상위 70%", "11번 중 5번"),
+        (4, "캐릭4", "별명4", "상위 40%", "38번 중 19번"),
+        (5, "캐릭5", "별명5", "상위 50%", "39번 중 19번"),
+        (6, "캐릭6", "별명6", "상위 60%", "40번 중 20번"),
+        (7, "캐릭7", "별명7", "상위 70%", "41번 중 20번"),
     ]
     assert all(c.image for c in cells)
     # 아이템은 시상대의 셋과 나를 비교한다.
@@ -121,7 +121,7 @@ async def test_seven_people_are_all_on_the_card(server, lucky, cards):
 
 async def test_same_percent_shares_the_rank(server, lucky, cards):
     server.fill(4)
-    lucky |= {1: (0, 5), 2: (0, 9), 3: (99, 5), 4: (100, 999)}
+    lucky |= {1: (0, 35), 2: (0, 39), 3: (99, 35), 4: (100, 999)}
     await _press(server, 4)
     [(stands, [cell], _)] = cards
     assert [(s.value, s.rank) for s in stands] == [
@@ -135,13 +135,13 @@ async def test_same_percent_shares_the_rank(server, lucky, cards):
 async def test_drawn_words(server, lucky, monkeypatch):
     """재미용임이 카드에 있고 금액은 없다."""
     server.fill(3)
-    lucky |= {1: (8, 5), 2: (21, 30), 3: (91, 128)}
+    lucky |= {1: (8, 35), 2: (21, 30), 3: (91, 128)}
     seen = drawn_texts(monkeypatch)
     await _press(server, 3)
     words = {value for value, *_ in seen}
-    assert {"상위 91%", "별명3", "강화 운", "최근 7일 · 재미로 봐요"} <= words
+    assert {"상위 91%", "별명3", "강화 운", "최근 1년 · 재미로 봐요"} <= words
     assert {
-        "5번 중 2번 성공",
+        "35번 중 17번 성공",
         "30번 중 15번 성공",
         "128번 중 64번 성공",
     } <= words
@@ -152,7 +152,7 @@ async def test_drawn_words(server, lucky, monkeypatch):
 
 async def test_one_with_a_record_stands_alone(server, lucky, monkeypatch):
     server.fill(3)
-    lucky[2] = (34, 12)
+    lucky[2] = (34, 42)
     seen = drawn_texts(monkeypatch)
     click = await _press(server, 2)
     assert click.steps == ["defer", "edit"]
@@ -161,8 +161,8 @@ async def test_one_with_a_record_stands_alone(server, lucky, monkeypatch):
         "별명2",
         "강화 운",
         "상위 34%",
-        "12번 중 6번 성공 · 캐릭2",
-        "최근 7일 · 재미로 봐요",
+        "42번 중 21번 성공 · 캐릭2",
+        "최근 1년 · 재미로 봐요",
     }
     assert not any(tinted(color, ACCENT) for *_, color in seen)
     assert (
@@ -178,7 +178,7 @@ async def test_worlds_are_counted_together(server, lucky, cards):
     server.fill(2)
     server.join(2, 1, world=CHAL)
     server.join(3, 1, world=CHAL)
-    lucky |= {1: (30, 5), 2: (20, 5), 3: (10, 5)}
+    lucky |= {1: (30, 35), 2: (20, 35), 3: (10, 35)}
     for user_id in (1, 3):  # 어느 월드에서 눌러도 같다
         click = await _press(server, user_id, at=user_id * 60)
         assert labels(click.result) == ["전투력", "레벨", "강화 운", "아이템"]
@@ -197,7 +197,7 @@ async def test_alone_in_my_world_but_not_in_luck(server, lucky, cards):
     server.join(1, 1)
     server.join(2, 1, world=CHAL)
     server.join(3, 1, world=CHAL)
-    lucky |= {1: (30, 5), 2: (20, 5)}
+    lucky |= {1: (30, 35), 2: (20, 35)}
     await _press(server, 1)
     [(stands, _, _)] = cards
     assert [s.name for s in stands] == ["캐릭1", "캐릭2"]
@@ -208,14 +208,14 @@ async def test_alone_in_my_world_but_not_in_luck(server, lucky, cards):
 
 async def test_pair_keeps_the_rank_of_the_server(server, lucky, cards):
     server.fill(4)
-    lucky |= {1: (8, 5), 2: (21, 5), 3: (34, 6), 4: (50, 7)}
+    lucky |= {1: (8, 35), 2: (21, 35), 3: (34, 36), 4: (50, 37)}
     click = await _press(server, 4, "mm:pair:luck:-:4.3")
     [(stands, cells, rest)] = cards
     assert [(s.name, s.rank, s.owner) for s in stands] == [
         ("캐릭4", 4, "별명4"),
         ("캐릭3", 3, "별명3"),
     ]
-    assert [s.sub for s in stands] == ["7번 중 3번 성공", "6번 중 3번 성공"]
+    assert [s.sub for s in stands] == ["37번 중 18번 성공", "36번 중 18번 성공"]
     assert (cells, rest["gap"]) == ([], "16%p")
     assert custom_ids(click.result) == {
         "전투력": "mm:pair:power:main:4.3",
@@ -227,7 +227,7 @@ async def test_pair_keeps_the_rank_of_the_server(server, lucky, cards):
 
 async def test_a_tie_is_written_between_two(server, lucky, cards):
     server.fill(3)
-    lucky |= {1: (8, 5), 2: (21, 5), 3: (21, 9)}
+    lucky |= {1: (8, 35), 2: (21, 35), 3: (21, 39)}
     await _press(server, 3, "mm:pair:luck:-:3.2")
     [(_, _, rest)] = cards
     assert rest["gap"] == "동률"
@@ -236,7 +236,7 @@ async def test_a_tie_is_written_between_two(server, lucky, cards):
 async def test_pair_without_records(server, lucky, cards):
     """둘 다 기록이 없으면 다른 친구에게 기록이 있어도 카드가 없다."""
     server.fill(3)
-    lucky[1] = (8, 5)
+    lucky[1] = (8, 35)
     click = await _press(server, 3, "mm:pair:luck:-:3.2")
     assert cards == [] and click.steps == ["defer", "followup"]
     assert click.result["ephemeral"] is True
@@ -251,7 +251,7 @@ async def test_ranking(server, lucky, cards):
     server.fill(8)
     for uid in range(9, 13):
         server.join(uid, 1, world=CHAL)
-    lucky |= {uid: (uid * 5, uid + 4) for uid in range(1, 12)}
+    lucky |= {uid: (uid * 5, uid + 34) for uid in range(1, 12)}
     card = await _press(server, 11)
     assert custom_ids(card.result)[texts.COMPARE_RANK] == "mm:rank:luck:-:0"
     assert labels(card.result, 1) == [texts.COMPARE_RANK]
@@ -262,7 +262,7 @@ async def test_ranking(server, lucky, cards):
     assert (title, count) == ("강화 운 전체 순위", 11)
     assert marks == {"challengers": False, "note": texts.LUCK_NOTE, "stale": False}
     assert cell.name == "캐릭11"
-    assert (cell.value, cell.sub) == ("상위 55%", "15번 중 7번 성공")
+    assert (cell.value, cell.sub) == ("상위 55%", "45번 중 22번 성공")
     assert cell.image
     assert "별명12 님은 이 기간에" in second.result["embed"].description
     assert custom_ids(second.result) == {
@@ -279,12 +279,12 @@ async def test_ranking(server, lucky, cards):
         ("캐릭3", "별명3", "상위 15%"),
     ]
     assert [s.sub for s in stands] == [
-        "6번 중 3번 성공",
-        "5번 중 2번 성공",
-        "7번 중 3번 성공",
+        "36번 중 18번 성공",
+        "35번 중 17번 성공",
+        "37번 중 18번 성공",
     ]
     assert [c.rank for c in cells] == [*range(4, 11)]
-    assert (cells[0].value, cells[0].sub) == ("상위 20%", "8번 중 4번")
+    assert (cells[0].value, cells[0].sub) == ("상위 20%", "38번 중 19번")
     assert (rest["title"], rest["note"]) == ("강화 운 전체 순위", texts.LUCK_NOTE)
     assert custom_ids(first.result)[texts.COMPARE_RANK_NEXT] == "mm:rank:luck:-:2"
 
@@ -311,7 +311,7 @@ async def test_ranking_without_any_record(server, lucky, cards):
 async def test_i_have_no_record(server, lucky, cards):
     """나에게는 이유만 알리고, 기록이 있는 친구가 부르면 시상대가 나온다(#119)."""
     server.fill(6)
-    lucky |= {4: (10, 5), 5: (20, 5), 6: RuntimeError("x")}
+    lucky |= {4: (10, 35), 5: (20, 35), 6: RuntimeError("x")}
     click = await _press(server, 1)
     assert click.steps == ["defer", "followup"] and cards == []
     assert click.result["ephemeral"] is True
@@ -332,7 +332,7 @@ async def test_nobody_has_a_record(server, lucky, cards):
     # 채널의 카드는 그대로 두고 본인에게만 알린다.
     assert click.steps == ["defer", "followup"]
     assert click.result["ephemeral"] is True and files(click.result) == []
-    assert click.result["embed"].description == "최근 7일 동안 강화 기록이 없어요"
+    assert click.result["embed"].description == "최근 1년 동안 강화 기록이 없어요"
     assert custom_ids(click.result) == {
         "전투력": "mm:compare:power:main",
         "레벨": "mm:compare:level:main",
@@ -354,13 +354,77 @@ async def test_some_failed_and_the_rest_have_no_record(server, lucky, cards):
     ]
 
 
-FEW = "최근 7일 동안 10성 이상 강화를 5번 이상 한 친구가 없어요"
+LOADING = "지난 1년의 강화 기록을 받는 중이에요. 다 받으면 순위가 나와요"
 
 
-async def test_four_tries_are_left_out_and_five_stand(server, lucky, cards):
+async def test_everyone_is_still_being_filled(server, cards):
+    """배포한 직후다. 화면은 넥슨을 부르지 않고, 이름을 늘어놓지 않는다."""
+    server.deps.config.luck_backfill = False
+    server.fill(3)
+    server.unfilled = {1, 2, 3}
+    click = await _press(server, 2)
+    assert cards == [] and click.steps == ["defer", "followup"]
+    assert click.result["ephemeral"] is True and files(click.result) == []
+    assert click.result["embed"].description == LOADING
+    assert labels(click.result) == [
+        "전투력",
+        "레벨",
+        "강화 운",
+        "아이템",
+        texts.RETRY,
+    ]
+    assert server.nexon.history == []
+    pair = await _press(server, 2, "mm:pair:luck:-:2.3", at=60)
+    assert (
+        pair.result["embed"].description
+        == "별명2 님 외 1명은 지난 강화를 받는 중이에요"
+    )
+
+
+async def test_some_are_still_being_filled(server, cards):
+    """다 받은 사람만 카드에 서고, 아직인 사람은 카드 밑에 이유가 나온다. 본인에게는 이유만 나온다."""
+    server.deps.config.luck_backfill = False
+    server.fill(4)
+    server.unfilled = {4}
+    for uid in (1, 2, 3):
+        server.strengthen(uid, *LUCKY)
+    click = await _press(server, 1)
+    [(stands, cells, _)] = cards
+    assert {s.name for s in stands} == {"캐릭1", "캐릭2", "캐릭3"} and cells == []
+    assert click.result["embed"].description == "별명4 님은 지난 강화를 받는 중이에요"
+    click = await _press(server, 4)
+    assert len(cards) == 1 and click.result["ephemeral"] is True
+    assert click.result["embed"].description == "별명4 님은 지난 강화를 받는 중이에요"
+
+
+@pytest.mark.parametrize(
+    ("tries", "sub", "listed", "cell"),
+    [
+        (999, "999번 중 499번 성공", "999번 중 499번 성공", "999번 중 499번"),
+        (1204, "1,204번 중 602번 성공", "999+번 중 602번 성공", "999+번 중 602번"),
+        (9999, "9,999번 중 4,999번 성공", "999+번 중 999+번 성공", "999+번 중 999+번"),
+        (
+            10000,
+            "9,999+번 중 5,000번 성공",
+            "999+번 중 999+번 성공",
+            "999+번 중 999+번",
+        ),
+    ],
+)
+def test_the_tries_are_written_with_commas(tries, sub, listed, cell):
+    """목록과 시상대 밑의 좁은 칸은 세 자리까지 적는다."""
+    value = data.Luck(50, tries, tries // 2)
+    assert luck.sub(value) == sub
+    assert (luck.listed(value), luck.cell(value)) == (listed, cell)
+
+
+FEW = "최근 1년 동안 10성 이상 강화를 30번 이상 한 친구가 없어요"
+
+
+async def test_29_tries_are_left_out_and_30_stand(server, lucky, cards):
     """빠진 사람은 순위와 칸에 들지 않고 이유가 나온다."""
     server.fill(6)
-    lucky |= {1: (1, 4), 2: (20, 5), 3: (30, 6), 4: (40, 7), 5: (50, 8), 6: (2, 1)}
+    lucky |= {1: (1, 29), 2: (20, 30), 3: (30, 36), 4: (40, 37), 5: (50, 38), 6: (2, 1)}
     click = await _press(server, 2)
     [(stands, cells, _)] = cards
     assert [(s.name, s.rank) for s in stands] == [
@@ -371,35 +435,35 @@ async def test_four_tries_are_left_out_and_five_stand(server, lucky, cards):
     assert [(c.name, c.rank) for c in cells] == [("캐릭5", 4)]
     assert (
         click.result["embed"].description
-        == "별명1 님 외 1명은 10성 이상 강화가 5번보다 적어 빠졌어요"
+        == "별명1 님 외 1명은 10성 이상 강화가 30번보다 적어 빠졌어요"
     )
 
 
 async def test_i_have_too_few_tries(server, lucky, cards):
     server.fill(3)
-    lucky |= {1: (8, 4), 2: (20, 5), 3: (30, 5)}
+    lucky |= {1: (8, 29), 2: (20, 35), 3: (30, 35)}
     click = await _press(server, 1)
     assert click.steps == ["defer", "followup"] and cards == []
     assert click.result["ephemeral"] is True
     assert (
         click.result["embed"].description
-        == "별명1 님은 10성 이상 강화가 5번보다 적어 빠졌어요"
+        == "별명1 님은 10성 이상 강화가 30번보다 적어 빠졌어요"
     )
     assert labels(click.result)[-1] == texts.RETRY
 
 
 async def test_only_the_friend_has_too_few_tries(server, lucky, monkeypatch):
     server.fill(3)
-    lucky |= {1: (8, 5), 2: (20, 4), 3: (30, 5)}
+    lucky |= {1: (8, 35), 2: (20, 29), 3: (30, 35)}
     seen = drawn_texts(monkeypatch)
     click = await _press(server, 1, "mm:pair:luck:-:1.2")
     words = {value for value, *_ in seen}
-    assert {"별명1", "5번 중 2번 성공 · 캐릭1"} <= words and "별명2" not in words
+    assert {"별명1", "35번 중 17번 성공 · 캐릭1"} <= words and "별명2" not in words
     assert "별명2 님은 10성" in click.result["embed"].description
 
 
-@pytest.mark.parametrize("found", [{1: (8, 4), 2: (20, 4)}, {1: (8, 4)}])
-async def test_nobody_has_five_tries(server, lucky, cards, found):
+@pytest.mark.parametrize("found", [{1: (8, 29), 2: (20, 29)}, {1: (8, 29)}])
+async def test_nobody_has_thirty_tries(server, lucky, cards, found):
     """기록이 없는 사람과 섞여 있어도 이름을 늘어놓지 않는다."""
     server.fill(2)
     lucky |= found
@@ -413,19 +477,19 @@ async def test_nobody_has_five_tries(server, lucky, cards, found):
 async def test_a_pair_with_too_few_tries(server, lucky, cards):
     """다른 친구는 순위에 있을 수 있어 그런 친구가 없다고 하지 않는다."""
     server.fill(3)
-    lucky |= {1: (8, 5), 2: (20, 4), 3: (30, 4)}
+    lucky |= {1: (8, 35), 2: (20, 29), 3: (30, 29)}
     click = await _press(server, 3, "mm:pair:luck:-:3.2")
     assert cards == []
     assert (
         click.result["embed"].description
-        == "별명2 님 외 1명은 10성 이상 강화가 5번보다 적어 빠졌어요"
+        == "별명2 님 외 1명은 10성 이상 강화가 30번보다 적어 빠졌어요"
     )
 
 
 async def test_people_with_few_tries_still_count_for_the_ranking(server, lucky, cards):
     """`전체 순위` 버튼은 값이 있는 사람이 아니라 참여 인원으로 센다."""
     server.fill(10)
-    lucky |= {uid: (uid * 5, 9 if uid < 4 else 1) for uid in range(1, 11)}
+    lucky |= {uid: (uid * 5, 30 if uid < 4 else 29) for uid in range(1, 11)}
     click = await _press(server, 1)
     assert labels(click.result, 1) == [texts.COMPARE_RANK]
 
@@ -440,7 +504,7 @@ async def test_everyone_failed(server, lucky, cards):
 
 async def test_interval_is_thirty_seconds_and_only_for_lookups(server, lucky, cards):
     server.fill(3)
-    lucky |= {1: (8, 5), 2: (9, 5), 3: RuntimeError("x")}
+    lucky |= {1: (8, 35), 2: (9, 35), 3: RuntimeError("x")}
     for at in (0, 1, 2):  # 받아 둔 값과 방금 실패한 사람은 다시 묻지 않는다
         await _press(server, 1, at=at)
     assert len(cards) == 3
@@ -454,7 +518,7 @@ async def test_interval_is_thirty_seconds_and_only_for_lookups(server, lucky, ca
 async def test_a_slow_picture_does_not_hold_the_card(server, lucky, cards, monkeypatch):
     monkeypatch.setattr(data, "PICTURE_LIMIT", 0.05)
     server.fill(2)
-    lucky |= {1: (8, 5), 2: (9, 5)}
+    lucky |= {1: (8, 35), 2: (9, 35)}
     server.nexon.latency = 0.5
     started = time.monotonic()
     await _press(server, 1)
@@ -474,7 +538,7 @@ async def test_the_same_character_shows_each_ones_own_luck(server, cards):
     main[3] = replace(main[3], ocid="o1")  # 기록이 없다
     failed = attempt(15, 15, result="실패(유지)")
     server.strengthen(1, *LUCKY)
-    server.strengthen(3, *[failed] * 9, attempt(15, 16))
+    server.strengthen(3, *[failed] * 29, attempt(15, 16))
     for at in (0, 60):  # 처음과, 받아 둔 값으로 다시
         click = await _press(server, 1, at=at)
         stands, _, _ = cards[-1]
@@ -494,7 +558,7 @@ async def test_the_last_values_in_an_outage_are_each_ones_own(server, lucky, car
     server.fill(3)
     main = server.targets[Realm.MAIN]
     main[2] = replace(main[2], ocid="o1")
-    lucky |= {1: (5, 6), 2: (20, 5), 3: (40, 7)}
+    lucky |= {1: (5, 36), 2: (20, 35), 3: (40, 37)}
     await _press(server, 1)
     for key, got in data._values.items():
         data._values[key] = data.Got(got.value, got.at - timedelta(hours=3))
@@ -577,7 +641,7 @@ def _words(cards) -> str:
 async def test_who_turned_it_off_is_nowhere_on_the_card(server, lucky, cards):
     """시상대, 아래 칸, 빠진 이유 어디에도 없고 남은 사람끼리 순위를 매긴다."""
     server.fill(6)
-    lucky |= {uid: (uid * 10, 5) for uid in range(1, 6)}
+    lucky |= {uid: (uid * 10, 35) for uid in range(1, 6)}
     server.luck_off = {1, 5}
     click = await _press(server, 4)
     [(stands, cells, _)] = cards
@@ -595,7 +659,7 @@ async def test_who_turned_it_off_is_nowhere_on_the_card(server, lucky, cards):
 async def test_the_ranking_counts_only_who_left_it_on(server, lucky, cards):
     """`전체 순위` 버튼과 시상대 밑의 규칙이 켠 사람의 수를 따른다."""
     server.fill(12)
-    lucky |= {uid: (uid * 5, 5) for uid in range(1, 13)}
+    lucky |= {uid: (uid * 5, 35) for uid in range(1, 13)}
     server.luck_off = {1, 2}
     ten = await _press(server, 12)
     assert texts.COMPARE_RANK in labels(ten.result)
@@ -628,7 +692,7 @@ async def test_a_friend_who_turned_it_off_gets_a_reason_only_in_a_pair(
 ):
     """둘이 선 카드에는 내 한 명 카드와 이유 한 줄. 월드에 켠 사람이 나뿐이어도 분야 버튼이 있다."""
     server.fill(2)
-    lucky |= {1: (34, 12), 2: (8, 5)}
+    lucky |= {1: (34, 42), 2: (8, 35)}
     server.luck_off = {2}
     seen = drawn_texts(monkeypatch)
     pair = await _press(server, 1, "mm:pair:luck:-:1.2")
@@ -639,7 +703,7 @@ async def test_a_friend_who_turned_it_off_gets_a_reason_only_in_a_pair(
     assert files(alone.result) and not alone.result["embed"].description
     assert labels(alone.result) == ["전투력", "레벨", "강화 운", "아이템"]
     words = {value for value, *_ in seen}
-    assert {"12번 중 6번 성공 · 캐릭1", "별명1", "상위 34%"} <= words
+    assert {"42번 중 21번 성공 · 캐릭1", "별명1", "상위 34%"} <= words
     assert "별명2" not in words
     assert not {"캐릭2", texts.SOLO_CAPTION} & words
 
@@ -647,7 +711,7 @@ async def test_a_friend_who_turned_it_off_gets_a_reason_only_in_a_pair(
 async def test_a_pair_that_both_turned_it_off(server, lucky, cards):
     """버튼에는 두 사람만 담겨 있어 다른 친구도 누를 수 있다."""
     server.fill(4)
-    lucky |= {uid: (uid * 5, 5) for uid in range(1, 5)}
+    lucky |= {uid: (uid * 5, 35) for uid in range(1, 5)}
     server.luck_off = {2, 3}
     click = await _press(server, 1, "mm:pair:luck:-:2.3", opened_by=2)
     assert cards == [] and click.steps == ["send", "edit"]
@@ -686,7 +750,7 @@ async def test_first_look_within_the_budget(server, count):
     for uid in range(1, count + 1):
         server.strengthen(
             uid,
-            *(attempt(12 + uid % 5, 13 + uid % 5) for _ in range(4)),
+            *(attempt(12 + uid % 5, 13 + uid % 5) for _ in range(30)),
             attempt(17, 18, item="아케인셰이드 메이지로브"),
         )
     started = time.monotonic()
@@ -696,7 +760,7 @@ async def test_first_look_within_the_budget(server, count):
     assert not click.result["embed"].description
     assert took < 10
     calls = len(server.nexon.history)
-    assert calls == 7 * count
+    assert calls == count  # 지난 기록은 미리 받아 두었다
 
     started = time.monotonic()
     again = await _press(server, 1, at=60)
@@ -713,7 +777,7 @@ async def test_the_card_is_drawn_from_the_real_history(server):
     """가짜 넥슨의 기록부터 그림까지 한 번에."""
     server.fill(3)
     for uid in (1, 2, 3):
-        server.strengthen(uid, *[attempt(12 + uid, 13 + uid)] * 5)
+        server.strengthen(uid, *[attempt(12 + uid, 13 + uid)] * 30)
     click = await _press(server, 1)
     [file] = files(click.result)
     assert Image.open(io.BytesIO(file.fp.read())).format == "WEBP"

@@ -34,6 +34,7 @@ from .test_accounts import (
     T0,
     add_characters,
     add_profile,
+    add_year,
     join,
 )
 from .test_auto_sync import Nexon, account
@@ -138,6 +139,7 @@ def test_a_blocked_dm_is_not_tried_again(world):
 def test_two_histories_at_once_tell_once(world):
     """강화 운을 여는 사이 소식이 잠재 기록을 받는다."""
     add_profile(world.url, ME)
+    add_year(world.url, _NOW.date(), f"key-{ME}")
     add_characters(world.url, ME, "a")
     join(world.url, (GUILD, ME))
     world.nexon.accounts = {ME: "OPENAPI00005"}
@@ -236,7 +238,7 @@ _KEPT = {
     "user_profile": "discord_user_id, representative_ocid",
     # `missed_on` 에는 같은 계정인지 새 목록으로 볼 때까지 표시가 남는다 (test_auto_sync.py)
     "user_character": "discord_user_id, ocid, maple_nickname, level, world, pinned,"
-    " excluded, created_at",
+    " excluded, scheduler_hidden, created_at",
     "user_scheduler_subscription": "*",
     "user_notification": "*",
     "news_member": "*",
@@ -255,7 +257,7 @@ def _kept(url: str) -> dict[str, list]:
 def test_a_new_key_brings_everything_back(world):
     add_profile(world.url, ME, representative_ocid="pin")
     add_characters(world.url, ME, "auto", "rep")
-    add_characters(world.url, ME, "pin", pinned=True)
+    add_characters(world.url, ME, "pin", pinned=True, scheduler_hidden=True)
     add_characters(world.url, ME, "out", excluded=True)
     me = {"discord_user_id": ME}
     insert(

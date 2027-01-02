@@ -16,6 +16,7 @@ import discord
 from ..bot import drawing, status, texts
 from ..bot.cooldowns import SPEC_PER
 from ..bot.item_brag_card import render_brag
+from ..bot.item_compare_card import Wearer
 from ..bot.names import with_object
 from ..character.motion import pose_image
 from ..metrics import service as metrics
@@ -23,12 +24,19 @@ from ..news.messages import Message
 from ..news.rules import news_day
 from ..nexon.client import KST
 from ..registration.realm import Realm, realm_of
+from ..share import button as share
 from . import data, ids, item, limits
 from .context import Context, Notice, Player
 
 DAILY = 3  # 한 사람이 한 채널에 하루에 올리는 자랑. 임시값이다(`texts.BRAG_ENOUGH` 에도 있다)
 # (날, 채널, 유저) → 올린 수. 재시작으로 사라지면 그날 더 올릴 수 있다.
 _posted: Counter[tuple[date, int, int]] = Counter()
+
+
+def has(slot: str, mine: Sequence[Player], loaded: data.Loaded) -> bool:
+    """지금 값으로 내가 그 부위를 꼈는지. mine = 나."""
+    worn = loaded.values.get(mine[0]) if mine else None
+    return bool(worn and not loaded.outage and item.SLOTS[slot] in worn.slots)
 
 
 def button(
@@ -43,13 +51,7 @@ def button(
 
     이 버튼을 놓는 화면은 카드 밑에 `texts.BRAG_BEFORE` 를 함께 적는다. 누르면 바로 올라가기 때문이다.
     """
-    worn = loaded.values.get(mine[0]) if mine else None
-    if (
-        worn is None
-        or loaded.outage
-        or item.SLOTS[slot] not in worn.slots
-        or not limits.can_write(ctx.interaction)
-    ):
+    if not has(slot, mine, loaded) or not limits.can_write(ctx.interaction):
         return None
     style = discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary
     return discord.ui.Button(
@@ -93,18 +95,20 @@ async def show(ctx: Context, values: list[str]) -> Notice | None:
     except Exception:
         _posted[key] -= 1
         raise
-    return Notice(status.empty(texts.BRAG_POSTED), counted=metrics.Item.BRAG)
+    link = share.button(ctx, ids.share_brag_id(world, slot))
+    return Notice(
+        status.empty(texts.BRAG_POSTED),
+        [link] if link else [],
+        counted=metrics.Item.BRAG,
+    )
 
 
 async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> None:
     """소식과 같은 모양의 글. 디스코드의 답이라 봇 권한이 더 필요하지 않다."""
     worn, name = loaded.values[me], item.SLOTS[slot]
-    face, person = await asyncio.gather(
-        _cheering(ctx, me), item.wearer(ctx, me, worn, slot)
-    )
     picture = await drawing.draw(
         render_brag,
-        replace(person, image=face),
+        await cheering(ctx, me, slot, worn),
         challengers=ctx.world is Realm.CHALLENGERS,
     )
     title = texts.BRAG.format(
@@ -132,6 +136,12 @@ async def _post(ctx: Context, me: Player, slot: str, loaded: data.Loaded) -> Non
     )
 
 
-async def _cheering(ctx: Context, me: Player) -> bytes | None:
-    url = await data.image_url(ctx.deps, me)
-    return await data.picture(pose_image(ctx.deps.nexon, url, "A00", "E09"), None)
+async def cheering(ctx: Context, me: Player, slot: str, worn: data.Worn) -> Wearer:
+    """환호하는 나와 그 부위의 장비."""
+
+    async def face() -> bytes | None:
+        url = await data.image_url(ctx.deps, me)
+        return await data.picture(pose_image(ctx.deps.nexon, url, "A00", "E09"), None)
+
+    image, person = await asyncio.gather(face(), item.wearer(ctx, me, worn, slot))
+    return replace(person, image=image)

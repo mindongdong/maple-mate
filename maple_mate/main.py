@@ -18,20 +18,24 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from . import switches
 from .api.core import create_app
 from .bot.core import MapleMateBot
-from .config import Config, ConfigError, load_config
+from .compare import luck_fill, luck_wait
+from .config import Config, load_or_exit
 from .database.core import make_engine, make_session_factory
 from .dependencies import Deps
 from .error_log import watch
 from .nexon.client import NexonClient
 from .notification.scheduler import finish_jobs
 from .security.crypto import KeyCipher
+from .share.storage import Storage
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-# 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자가 들어 있다.
+# 요청마다 찍는 줄에 주소가 통째로 남는다. 캐릭터 이름과 식별자, 공유 링크의 코드가 들어 있다.
 logging.getLogger("httpx").setLevel(logging.WARNING)
+# 잡이 돌 때마다 두 줄을 찍는다. 일정의 잡은 매분 돈다(#413). 실패는 그대로 남는다
+logging.getLogger("apscheduler.executors").setLevel(logging.WARNING)
 log = logging.getLogger("maple_mate")
 
 HTTP_HOST = "0.0.0.0"
@@ -52,7 +56,11 @@ def build_deps(config: Config) -> tuple[Deps, object]:
     nexon = NexonClient(config.nexon_app_key, throttle=config.nexon_throttle)
     cipher = KeyCipher(config.fernet_master_key)
     deps = Deps(
-        config=config, session_factory=session_factory, nexon=nexon, cipher=cipher
+        config=config,
+        session_factory=session_factory,
+        nexon=nexon,
+        cipher=cipher,
+        share_storage=Storage(config.share_bucket) if config.share_bucket else None,
     )
     return deps, engine
 
@@ -135,12 +143,17 @@ async def serve(config: Config) -> None:
     logging.getLogger().addHandler(health.errors)
     server = make_server(app, HTTP_PORT)
 
+    def stop(*_) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # 또 와도 정리를 끊지 않는다
+        server.should_exit = True
+
+    # 배포가 바뀌면 SIGTERM 이 온다(#365). uvicorn 은 도는 동안 신호를 대신 받아 제 할 일을 끝내고 다시
+    # 보내므로, 그대로 두면 아래 finally 가 돌기 전에 죽는다.
+    signal.signal(signal.SIGTERM, stop)
+
     log.info(
         "maple-mate 기동: discord 봇 + uvicorn(%s:%d) 동시 시작", HTTP_HOST, HTTP_PORT
     )
-    # 배포는 이전 봇에 SIGTERM 을 보낸다(#365). uvicorn 이 받아 제 연결을 닫고 같은 신호를 다시 내는데, 그때
-    # 프로세스가 바로 끝나지 않게 한다. uvicorn 이 끝난 것을 보고 아래에서 나머지를 정리한다.
-    signal.signal(signal.SIGTERM, lambda *_: None)
     server_task = asyncio.create_task(server.serve(), name="uvicorn")
     bot_task = asyncio.create_task(
         bot.start(config.discord_bot_token), name="discord-bot"
@@ -160,9 +173,13 @@ async def serve(config: Config) -> None:
         for task in (*tasks, watch_task, switch_task):
             task.cancel()
         await asyncio.gather(*tasks, watch_task, switch_task, return_exceptions=True)
-        await deps.nexon.aclose()
         if not bot.is_closed():
-            await bot.close()
+            await bot.close()  # 잡을 먼저 멈춘다. 늦으면 강화 기록 받기를 다시 시작한다
+        await luck_wait.stop()
+        await luck_fill.stop()
+        await deps.nexon.aclose()
+        if deps.share_storage is not None:
+            await deps.share_storage.aclose()
         await engine.dispose()
 
     for task in done:
@@ -174,16 +191,9 @@ async def serve(config: Config) -> None:
 
 
 def main() -> None:
-    try:
-        config = load_config()  # fail-fast: 필수 키 누락 시 ConfigError
-    except ConfigError as exc:
-        print(f"[기동 거부] {exc}", file=sys.stderr)
-        print(
-            "→ .env 의 필수 항목을 채운 뒤 다시 실행하세요 (.env.example 참고).",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    config = load_or_exit()
     try:
         asyncio.run(serve(config))
     except KeyboardInterrupt:
-        log.info("종료")
+        pass
+    log.info("종료")

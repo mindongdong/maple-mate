@@ -108,6 +108,7 @@ async def test_the_pressed_message_is_changed(mine, custom_id):
         "mm:me:join",
         "mm:me:join:leave",
         "mm:me:join:enhance:off",
+        "mm:me:join:pick",
         "mm:me:char:rep",
         "mm:me:char:level",
         "mm:me:char:power",
@@ -159,6 +160,7 @@ async def test_alerts_have_everything_but_the_way_to_the_dm(mine):
     }
     assert _menu(clicked, me.HOUR_ID)[1] == ["21"]
     assert len(_menu(clicked, me.BUCKET_ID)[1]) == 4
+    assert _menu(clicked, me.SCHEDULER_SHOW_ID)[1] == ["o1", "o2", "o3"]
 
 
 @pytest.mark.parametrize(
@@ -195,6 +197,14 @@ async def test_without_a_key_only_the_scheduler_alert_waits(mine):
     assert clicked.buttons == {**KEY_BUTTON, "돌아가기": me.ALERT_ID}
     await press(mine, "mm:me:alert:notice:on")
     assert mine.calls == [("subscribe_dm", "notice")]
+
+
+async def test_one_character_has_nothing_to_choose(mine):
+    mine.characters = mine.characters[:1]
+    clicked = await press(mine, me.ALERT_ID)
+    assert texts.ME_ALERT_CHARACTERS not in clicked.text
+    assert me.SCHEDULER_SHOW_ID not in clicked.buttons.values()
+    assert [i.type.name for i in clicked.items if i.row in (1, 2, 3)] == ["select"] * 2
 
 
 @pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])
@@ -239,6 +249,18 @@ async def test_a_stop_is_the_only_reason_told(mine, custom_id):
     assert texts.ALERT_INVITE not in clicked.buttons
 
 
+async def test_stopped_alerts_in_a_server_do_not_lead_to_the_dm(mine):
+    """DM 을 보낼 수 없는 동안에는 `DM에서 스케줄러 열기` 가 없다. 다시 켜면 돌아온다 (#404)."""
+    mine.dm_stopped = True
+    clicked = await press(mine, me.ALERT_ID, guild_id=1)
+    links = [b.label for b in clicked.items if b.row == 4]
+    assert links == [texts.ALERT_RESUME, texts.BACK]
+    mine.dm_stopped = False
+    clicked = await press(mine, me.ALERT_ID, guild_id=1)
+    links = [b.label for b in clicked.items if b.row == 4]
+    assert links == [texts.SCHEDULER_OPEN_IN_DM, texts.BACK]
+
+
 @pytest.mark.parametrize("custom_id", [me.HOME_ID, me.ALERT_ID])
 async def test_my_settings_in_a_server_never_ask_to_invite(mine, custom_id):
     """그 서버를 함께 쓴다. 캐시가 비어 있어도 묻지 않는다."""
@@ -273,7 +295,8 @@ async def test_characters_tell_that_the_server_is_affected_too(mine):
     mine.characters[2] = CharacterInfo("o3", "달팽이", 265, False, None, True)
     clicked = await press(mine, me.CHARACTER_ID)
     assert clicked.text == (
-        "뺀 캐릭터는 스케줄러와 알림에서 빠지고, 서버의 비교와 소식에서도 빠져요"
+        "뺀 캐릭터는 스케줄러와 알림에서 빠지고, 서버의 비교와 소식에서도 빠져요. "
+        "스케줄러에서만 빼려면 알림에서 골라요"
     )
     menu, back = clicked.items
     assert (menu.custom_id, back.custom_id) == (me.SHOW_ID, me.HOME_ID)
@@ -320,6 +343,11 @@ async def test_without_characters_i_am_told_what_to_do(mine, key, text, buttons)
     ("custom_id", "values", "call"),
     [
         (me.SHOW_ID, ("o1",), ("show_characters", {"o1", "o2", "o3"}, ["o1"])),
+        (
+            me.SCHEDULER_SHOW_ID,
+            ("o1",),
+            ("show_in_scheduler", {"o1", "o2", "o3"}, ["o1"]),
+        ),
         (me.DELETE_YES_ID, (), ("delete_user", "키")),
     ],
 )

@@ -131,7 +131,7 @@ async def test_the_detail_ends_with_it_and_says_what_will_be_seen(town):
     click = await _press(town, 2, _info(1, 2, 3))
     assert labels(click.result) == ["다음 친구", "내 모자 자랑하기"]
     button = _button(click)
-    assert (button.custom_id, button.row) == (BRAG, 1)
+    assert (button.custom_id, button.row) == (BRAG, 0)
     assert button.style is discord.ButtonStyle.primary
     assert _said(click) == texts.BRAG_BEFORE
     for word in ("이 채널의 모두", "별명", "캐릭터", "장비"):
@@ -204,14 +204,16 @@ def _news(user=2, feat="s22", name=HAT) -> str:
 
 
 async def test_the_hero_finds_it_at_the_end_of_the_news(town):
+    """한 줄에 다 들어가지 않아 `이전` `다음` 이 없다. 부위는 메뉴로 바꾼다(#404)."""
     for user in (1, 2):
         _wear(
             town, user, _worn("모자", HAT, 22), _worn("무기", "검"), _worn("벨트", "끈")
         )
     news = {"ephemeral": False}
     click = await _press(town, 2, _news(), **news)
-    row = ["이전", "다음", "자세히", "비교하기", "내 모자 자랑하기"]
-    assert labels(click.result, 1) == row
+    assert labels(click.result, 1) == ["자세히", "비교하기", "내 모자 자랑하기"]
+    [menu, *_] = click.result["view"].children
+    assert [option.value for option in menu.options if option.default] == ["hat"]
     assert _button(click).style is discord.ButtonStyle.secondary
     assert _said(click).split("\n")[1:] == [texts.BRAG_BEFORE]
     friend = await _press(town, 1, _news(), **news)
@@ -231,6 +233,17 @@ async def test_the_hero_is_told_when_two_reasons_take_the_lines(town, monkeypatc
     click = await _press(town, 2, _news(), ephemeral=False)
     lines = _said(click).split("\n")
     assert _button(click) and len(lines) == 3 and lines[-1] == texts.BRAG_BEFORE
+
+
+async def test_the_longest_slot_name_fits_in_both_places(town):
+    """폭은 `conftest.py` 가 센다. 부위 이름은 `포켓 아이템` 이 가장 길다(#404)."""
+    for user in (1, 2, 3):
+        _wear(town, user, _worn("포켓 아이템", HAT, 0, "레전드리"), _worn("무기", "검"))
+    brag_it = "내 포켓 아이템 자랑하기"
+    news = await _press(town, 2, _news(feat="p"), ephemeral=False)
+    assert labels(news.result, 1) == ["자세히", "비교하기", brag_it]
+    detail = await _press(town, 2, _info(1, 2, 3, slot="pocket"))
+    assert labels(detail.result) == ["다음 친구", brag_it]
 
 
 @pytest.mark.parametrize("why", ["반영 전", "다른 세팅", "다시 시도", "권한 없음"])

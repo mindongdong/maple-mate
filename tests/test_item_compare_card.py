@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from maple_mate.bot.canvas import (
@@ -15,6 +17,7 @@ from maple_mate.bot.canvas import (
     SIZE_VALUE,
     WIDTH,
 )
+from maple_mate.bot.item_brag_card import render_brag
 from maple_mate.bot.item_compare_card import Gear, Wearer, render_items
 
 from .card_helpers import PICTURE, colors, opened, text_boxes, texts
@@ -129,6 +132,58 @@ def test_what_does_not_fit_is_cut_from_the_back(monkeypatch):
     [owner] = [value for value in written if value.startswith("주말에는")]
     assert owner.endswith("…") and written[owner] == SIZE_NAME
     assert all(box[2] <= (WIDTH - PAD) * 2 for _, box, _ in boxes)
+
+
+HAT = replace(BEST, total=("쿨감 3초", "올스탯 23%"), flat=("9레벨당 STR 1",))
+WIDE = ("보뎀58%", "공36%", "올스탯 6%")
+
+
+def _small(drawn) -> list[str]:
+    """잠재 합의 줄에 작게 적은 글."""
+    [y] = {y for _, _, y, size, _ in drawn if size == SIZE_VALUE}
+    return [value for value, _, at, size, _ in drawn if at == y and size == SIZE_NOTE]
+
+
+@pytest.mark.parametrize("card", ["row", "brag"])
+def test_flat_values_are_small_behind_the_sum(monkeypatch, card):
+    drawn = texts(monkeypatch)
+    person = _wearer(HAT)
+    _ = render_brag(person) if card == "brag" else render_items("모자", [person])
+    x = {value: x for value, x, *_ in drawn}
+    assert x["쿨감 3초"] < x["올스탯 23%"] < x["+9레벨당 STR 1"]
+    assert _small(drawn) == ["+9레벨당 STR 1"]
+
+
+@pytest.mark.parametrize(
+    ("total", "flat", "groups", "small"),
+    [
+        # 뒤의 값부터 빼고 더 있다고 적는다
+        (HAT.total, ("공 12", "9레벨당 STR 1"), 2, "+공 12 …"),
+        (("보뎀58%", "공36%", "STR 6%"), ("9레벨당 STR 1",), 3, "+고정값"),
+        (WIDE, ("공 12", "9레벨당 STR 1"), 3, "+…"),
+        # 묶음이 칸을 채우면 마지막 묶음이 비켜 준다
+        (
+            ("쿨감 14초", "보뎀100%", "크뎀 100%"),
+            ("공 12", "STR 9"),
+            2,
+            "+공 12 · STR 9",
+        ),
+    ],
+)
+def test_flat_values_always_leave_a_mark(monkeypatch, total, flat, groups, small):
+    boxes = text_boxes(monkeypatch)
+    drawn = _words(monkeypatch, _wearer(replace(BEST, total=total, flat=flat)))
+    shown = [value for value, _, _, size, _ in drawn if size == SIZE_VALUE]
+    assert (shown, _small(drawn)) == (list(total[:groups]), [small])
+    assert all(box[2] <= (WIDTH - PAD) * 2 for _, box, _ in boxes)
+
+
+def test_flat_values_alone_have_their_line(monkeypatch):
+    alone = replace(BEST, total=(), flat=("STR 12",))
+    at = {value: (x, y) for value, x, y, *_ in _words(monkeypatch, _wearer(alone))}
+    line = at["+STR 12"]
+    assert line[0] == at["★ 22"][0]
+    assert at["★ 22"][1] < line[1] < at["1추 보뎀20% · 주흔15%"][1]
 
 
 def test_a_nickname_that_can_not_be_drawn_gives_the_character(monkeypatch):

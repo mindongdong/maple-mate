@@ -28,7 +28,8 @@ def _message(names: list[str]) -> dict:
         if name in table.LINKS:
             title, page, anchor = table.LINKS[name]
             url = f"{intake.SITE}/{page}#{anchor}"
-            view.add_item(discord.ui.Button(label=title, url=url))
+            row = len(view.children) // 2  # 셋이 한 줄이면 휴대폰에서 잘린다
+            view.add_item(discord.ui.Button(label=title, url=url, row=row))
         elif name == "more":
             view.add_item(intake.open_button())
     lines = "\n".join(texts.CS_ANSWERS[name] for name in names)

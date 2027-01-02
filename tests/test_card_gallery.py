@@ -42,18 +42,25 @@ def drawn(request):
 
 
 def test_sample_fits_the_budget(drawn):
-    _, sample, *_ = drawn
+    name, sample, *_ = drawn
     if isinstance(sample, discord.Embed):
         assert len(sample.description.split("\n")) <= 2
         return
     image = Image.open(io.BytesIO(sample))
-    assert image.width == 1560 and image.format == "WEBP"
+    if name.startswith("공유"):  # 카카오톡이 받는 것은 JPG 와 PNG 다(#366)
+        assert image.format == "PNG"
+        assert image.size == (800, 400) if "미리보기" in name else image.width == 1560
+    else:
+        assert image.width == 1560 and image.format == "WEBP"
     assert len(sample) <= (1_000_000 if image.is_animated else 300_000)
 
 
 def test_text_uses_only_token_sizes_and_colors(drawn):
-    _, sample, written, _ = drawn
-    assert bool(written) is isinstance(sample, bytes)
+    name, sample, written, _ = drawn
+    # 순위를 메달로만 적는 그림(#366)
+    medals = ("두 명", "두 명 가림", "두 명 동률", "레벨", "레벨 두 명", "아이템 자랑")
+    silent = name in {f"공유 미리보기, {kind}" for kind in medals}
+    assert bool(written) is (isinstance(sample, bytes) and not silent)
     sizes = {v for k, v in tokens.PX.items() if k.startswith("size-")}
     assert {size for *_, size, _ in written} <= sizes
     shown = set().union(*(colors(fill) for *_, fill in written))

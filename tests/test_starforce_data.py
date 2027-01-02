@@ -11,6 +11,7 @@ import pytest
 from maple_mate.history.starforce_data import (
     MAX_STAR,
     STARFORCE_PROB,
+    apply_catch,
     apply_destroy_reduction,
     cost,
     discounted_cost,
@@ -119,6 +120,25 @@ def test_apply_destroy_reduction_preserves_total_and_success(star: int) -> None:
 def test_apply_destroy_reduction_no_op_when_no_destroy() -> None:
     # 파괴 없는 성수(d=0)는 그대로.
     assert apply_destroy_reduction((0.5, 0.5, 0.0)) == (0.5, 0.5, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("star", "row"),
+    [
+        (10, (0.525, 0.475, 0)),
+        (15, (0.315, 0.66445, 0.02055)),
+        (17, (0.1575, 0.7751, 0.0674)),
+        (19, (0.1575, 0.75825, 0.08425)),
+    ],
+)
+def test_the_catch_bonus_matches_the_published_table(star, row) -> None:
+    """넥슨 업데이트 813의 펄스 인핸서 표와 같은 값이다."""
+    assert apply_catch(STARFORCE_PROB[star]) == pytest.approx(row, abs=5e-5)
+
+
+@pytest.mark.parametrize("star", range(MAX_STAR))
+def test_the_catch_bonus_keeps_the_total(star: int) -> None:
+    assert sum(apply_catch(STARFORCE_PROB[star])) == pytest.approx(1)
 
 
 def test_discounted_cost_is_30_percent_off() -> None:

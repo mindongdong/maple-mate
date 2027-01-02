@@ -272,7 +272,7 @@ async def test_ids_never_repeat_in_one_message(server, count):
     for page in range(4):
         click = await _press(server, 1, f"mm:graph:main:30:{page}")
         found = [b.custom_id for b in click.result["view"].children]
-        assert len(found) == len({*found}) and texts.RETRY in labels(click.result, 1)
+        assert len(found) == len({*found}) and texts.RETRY in labels(click.result, 2)
         assert max(map(len, _rows(click))) <= 5
 
 

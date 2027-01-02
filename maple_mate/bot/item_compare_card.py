@@ -39,6 +39,7 @@ _NAME_X, _NAME_WIDTH = 112, 168
 _ICON_X, ICON = 326, 34  # 그림의 가운데 x, 절반 크기
 _TEXT_X = 392
 _TEXT_WIDTH = WIDTH - PAD - _TEXT_X
+_MORE = "+…"  # 고정값이 더 있다는 가장 짧은 표시
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class Gear:
     total: Sequence[str] = ()  # 잠재 합의 묶음. 앞에 있을수록 중요하다
     notes: Sequence[str] = ()  # 추옵, 작
     ring_level: int = 0  # 특수 반지의 레벨. 있으면 이것만 적는다
+    flat: Sequence[str] = ()  # 잠재의 고정값. 잠재 합의 뒤에 작게 적는다
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,7 @@ def has_words(gear: Gear) -> bool:
         or gear.potential
         or gear.additional
         or gear.total
+        or gear.flat
         or gear.notes
     )
 
@@ -150,22 +153,27 @@ def draw_words(c: Canvas, gear: Gear, x: float, middle: float, room: float) -> N
         c.text(x, middle + 8, text, SIZE_NAME, NAME, bold=True)
         return
     head = bool(gear.star or gear.potential or gear.additional)
-    lines = [bool(part) for part in (head, gear.total, gear.notes)]
+    total = gear.total or gear.flat
+    lines = [bool(part) for part in (head, total, gear.notes)]
     above = {"head": 22, "total": 34, "notes": 28}  # 앞줄의 밑선에서 이 줄의 밑선까지
     tall = sum(high for high, shown in zip(above.values(), lines, strict=True) if shown)
     y = middle - tall / 2 - 3
     if head:
         y += above["head"]
         draw_grades(c, gear, x, y)
-    if gear.total:
+    if total:
         y += above["total"]
         parts = list(gear.total)
-        while len(parts) > 1 and _total_width(c, parts) > room:
+        # 고정값은 다 못 적어도 있다는 표시를 남긴다
+        mark = c.width(_MORE, SIZE_NOTE, False) + 14 if gear.flat else 0
+        while len(parts) > 1 and _total_width(c, parts) + mark > room:
             parts.pop()  # 칸을 넘으면 뒤 묶음부터 통째로 뺀다
         at = x
         for part in parts:
             c.number(at, y, part, SIZE_VALUE, NAME, unit=TEXT)
             at += c.number_width(part, SIZE_VALUE) + 14
+        if gear.flat:
+            c.text(at, y, _flat(c, gear.flat, x + room - at), SIZE_NOTE, TEXT)
     if gear.notes:
         y += above["notes"]
         notes = list(gear.notes)
@@ -177,6 +185,16 @@ def draw_words(c: Canvas, gear: Gear, x: float, middle: float, room: float) -> N
 
 def _total_width(c: Canvas, parts: Sequence[str]) -> float:
     return sum(c.number_width(part, SIZE_VALUE) + 14 for part in parts) - 14
+
+
+def _flat(c: Canvas, values: Sequence[str], room: float) -> str:
+    """`+공 12 · 9레벨당 STR 1`. 넘치면 뒤의 값부터 통째로 빼고, 하나도 못 적으면 있다고만 적는다."""
+    shown = [f"+{' · '.join(values)}"]
+    for count in range(len(values) - 1, 0, -1):
+        shown.append(f"+{' · '.join(values[:count])} …")
+    shown.append(f"+{texts.CARD_FLAT}")
+    fits = (text for text in shown if c.width(text, SIZE_NOTE, False) <= room)
+    return next(fits, _MORE)
 
 
 def draw_grades(c: Canvas, gear: Gear, x: float, y: float) -> None:

@@ -23,8 +23,10 @@ from ..character.item import Worn, choose_worn
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
 from ..error_log import service as error_log
-from ..history.luck import MIN_TRIES, summarize
+from ..history import luck
+from ..history.luck import StillFilling, summarize
 from ..history.service import get_history_targets
+from ..history.starforce_data import MIN_TRIES
 from ..news.rules import Entry
 from ..news.service import to_entry
 from ..nexon.client import KST, NexonClient
@@ -44,9 +46,9 @@ _WAIT_FOR = dict.fromkeys(
     (Missing.NOT_UPDATED, Missing.NEW_CHARACTER), timedelta(minutes=30)
 )
 PERSON_LIMIT = 20.0  # 한 사람의 조회를 기다리는 시간(초)
-# 강화 운은 개인 키로 하루에 부를 수 있는 수(1,000회)를 아낀다.
 LIMITS = {"luck": 8.0}
-_FRESH = {"luck": timedelta(minutes=15)}
+# 뒤에서 미리 계산할 때. 봇이 막 떠 표본이 없으면 한 사람의 1년 치에 10초 넘게 걸리기도 한다(#400).
+BACKGROUND_LIMITS = {"luck": 60.0}
 # 앱 키로 더 불러도 소용없는 상태(`NexonClient.app_key_result`)
 BLOCKED = {"maintenance", "rejected", "limited"}
 _UNKNOWN_OCID = (ErrorClass.INVALID_PARAM, ErrorClass.INVALID_ID)
@@ -66,10 +68,16 @@ class Unavailable(Exception):
 class Nothing(Exception):
     """카드에 설 사람이 아무도 값이 없거나, 누른 사람만 값이 없다. 카드 대신 본인에게만 알린다."""
 
-    def __init__(self, ctx: Context, missing: Sequence[tuple[str, Missing]]) -> None:
+    def __init__(
+        self,
+        ctx: Context,
+        missing: Sequence[tuple[str, Missing]],
+        filling: Sequence[Player] = (),
+    ) -> None:
         super().__init__()
         self.ctx = ctx
         self.missing = missing
+        self.filling = filling  # missing 가운데 지난 강화를 받는 중인 사람
         self.text = "\n".join(status.missing_lines(missing))
 
     @property
@@ -121,6 +129,8 @@ class Loaded:
     missing: Sequence[tuple[str, Missing]]  # (서버 별명, 이유)
     as_of: datetime  # 가장 오래된 값의 시각
     outage: str | None = None  # 마지막 값을 썼으면 넥슨 장애 안내
+    filling: Sequence[Player] = ()  # missing 가운데 지난 강화를 받는 중인 사람
+    percent: int | None = None  # 그런 사람이 하나일 때 받은 만큼
 
     @property
     def stale(self) -> datetime | None:
@@ -207,18 +217,23 @@ async def load(
         reasons = [(p.owner, known[p].value) for p in blocking]
         if outage and all(why is Missing.UNAVAILABLE for _, why in reasons):
             raise Unavailable(outage)
-        raise Nothing(ctx, reasons)
+        raise Nothing(ctx, reasons, _filling(blocking, known))
     return Loaded(
         values={p: g.value for p, g in got.items()},
         missing=[(p.owner, known[p].value) for p in left_out],
         as_of=min(g.at for g in got.values()),
         outage=outage if last else None,
+        filling=_filling(left_out, known),
     )
+
+
+def _filling(players: Sequence[Player], known: Mapping[Player, Got]) -> list[Player]:
+    return [p for p in players if known[p].value is Missing.LOADING]
 
 
 def age_since(kind: str, at: datetime) -> timedelta:
     """at 뒤에 받은 값만 남는 나이. 1초보다 작으면 방금 받은 값도 못 쓴다."""
-    age = min(_FRESH.get(kind, FRESH), datetime.now(KST) - at)
+    age = min(FRESH, datetime.now(KST) - at)
     return max(age, timedelta(seconds=1))
 
 
@@ -254,6 +269,12 @@ def left_out(ctx: Context, kind: str) -> dict[Player, Missing]:
         if isinstance(got.value, Missing)
         and not (outage and got.value is Missing.UNAVAILABLE and remembered(kind, p))
     }
+
+
+def knows(kind: str, player: Player) -> bool:
+    """이 사람의 값이나 값이 없는 이유를 이미 아는지. 받는 중인 것은 아직 모르는 것이다. 넥슨에 묻지 않는다."""
+    got = _known(kind, player)
+    return got is not None and got.value is not Missing.LOADING
 
 
 def remembered(kind: str, player: Player) -> Got | None:
@@ -296,15 +317,28 @@ async def refresh(
 ) -> Got:
     """한 사람의 값을 받는다. 기다리는 사이 다른 조회가 받아 두었으면 그 값을 쓴다.
 
-    background = 아무도 부르지 않은 미리 받기. 방금 실패한 사람도 다시 받고, 저장된 캐릭터는 고치지 않는다.
+    background = 아무도 부르지 않은 미리 받기. 방금 실패했거나 받는 중이던 사람도 다시 받고, 저장된 캐릭터는
+    고치지 않는다.
     """
     whose = _whose(kind, player)
     lock = _locks.setdefault(whose, asyncio.Lock())
-    async with lock:
+    limit = None if background else LIMITS.get(kind, PERSON_LIMIT)
+    try:
+        async with asyncio.timeout(limit):
+            await lock.acquire()
+    except TimeoutError:  # 뒤에서 오래 계산하는 중이다. 화면은 기다리지 않는다
+        if kind != "luck":
+            return Got(Missing.UNAVAILABLE, datetime.now(KST))
+        return _late(deps, player)
+    try:
         known = _known(kind, player, max_age)
-        if known and not (background and _is_failure(known)):
+        again = known and (_is_failure(known) or known.value is Missing.LOADING)
+        if known and not (background and again):
             return known
-        value = await _fetch(deps, player, kind, background)
+        try:
+            value = await _fetch(deps, player, kind, background)
+        except TimeoutError:
+            return _late(deps, player)
         got = Got(value, datetime.now(KST))
         if _locks.get(whose) is not lock:  # 받는 동안 `forget` 했다
             return got
@@ -320,6 +354,22 @@ async def refresh(
             if value.worn:
                 _keep("item", player.ocid, Got(value.worn, got.at))
         return got
+    finally:
+        lock.release()
+
+
+def _late(deps: Deps, player: Player) -> Got:
+    """강화 운을 기다리는 시간이 지났다.
+
+    넥슨이 답하지 않으면 장애다. 막 뜬 봇은 견줄 표본부터 만드느라 계산이 길다. 그것은 불러올 수 없는 것이 아니라
+    조금 뒤면 나온다. 그래도 마지막 값이 있으면 그것을 보인다.
+    """
+    user_id = player.discord_user_id
+    counting = user_id not in luck.asking and remembered("luck", player) is None
+    soon = counting and deps.config.luck_backfill
+    why = Missing.LOADING if soon else Missing.UNAVAILABLE
+    got = _failed["luck", user_id] = Got(why, datetime.now(KST))
+    return got
 
 
 def _keep(kind: str, whose: str | int, got: Got) -> None:
@@ -344,8 +394,8 @@ def forget_old() -> None:
 
 
 def _is_failure(got: Got) -> bool:
-    """강화 기록이 없거나 적은 것은 실패가 아니라 답이다."""
-    answers = (Missing.NO_HISTORY, Missing.FEW_TRIES)
+    """강화 기록이 없거나 적은 것, 지난 기록을 받는 중인 것은 실패가 아니라 답이다."""
+    answers = (Missing.LOADING, Missing.NO_HISTORY, Missing.FEW_TRIES)
     return isinstance(got.value, Missing) and got.value not in answers
 
 
@@ -365,7 +415,7 @@ async def picture[T](waiting: Awaitable[T], instead: T) -> T:
 def _known(kind: str, player: Player, max_age: timedelta | None = None) -> Got | None:
     now, key = datetime.now(KST), (kind, _whose(kind, player))
     got, failure = _values.get(key), _failed.get(key)
-    if got and now - got.at < (max_age or _FRESH.get(kind, FRESH)):
+    if got and now - got.at < (max_age or FRESH):
         return got
     if failure and now - failure.at < _again(failure):
         return failure
@@ -386,8 +436,9 @@ async def _fetch(
                 return Missing.UNAVAILABLE
             raise
 
+    seconds = BACKGROUND_LIMITS if background else LIMITS
     try:
-        async with asyncio.timeout(LIMITS.get(kind, PERSON_LIMIT)):
+        async with asyncio.timeout(seconds.get(kind, PERSON_LIMIT)):
             if kind == "luck":
                 return await _luck(deps, player)
             [outcome] = await fetch_each(
@@ -400,6 +451,8 @@ async def _fetch(
             )
     except TimeoutError:
         log.warning("비교 값 조회 시간 초과 (%s, %s)", kind, player.ocid)
+        if kind == "luck" and not background:
+            raise
         return Missing.UNAVAILABLE
     except Exception:  # 한 사람의 이상한 응답이 모두의 카드를 막지 않는다
         log.warning("비교 값을 읽지 못함 (%s, %s)", kind, player.ocid, exc_info=True)
@@ -468,6 +521,8 @@ async def _luck(deps: Deps, player: Player) -> Luck | Missing:
             return Missing.UNAVAILABLE
         target = replace(targets[0], ocid=player.ocid)
         summary = await summarize(deps, target, datetime.now(KST))
+    except StillFilling:
+        return Missing.LOADING
     except NexonAPIError as exc:
         if error_type := to_error_log_type(exc.error_class):
             await error_log.record(

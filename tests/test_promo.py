@@ -63,9 +63,19 @@ def test_lengths():
     assert len(_pasted("태그").split(", ")) == 5
 
 
-def test_only_the_two_commands_are_named():
-    named = r"(?<![\w가-힣)])/([가-힣]+?)(?:를|가)?(?![가-힣])"  # 조사는 뗀다
-    assert set(re.findall(named, COPY)) == {"비교", "스케줄러"}
+def test_only_the_three_commands_are_named():
+    named = r"(?<![\w가-힣)])/([가-힣]+?)(?:를|가|와|으로)?(?![가-힣])"  # 조사는 뗀다
+    assert set(re.findall(named, COPY)) == {"비교", "일정", "스케줄러"}
+
+
+def test_nothing_says_there_is_one_server_command():
+    """서버의 명령은 `/비교` 와 `/일정` 둘이다(ADR-0039)."""
+    landing = (ROOT / "site/components/Landing.tsx").read_text(encoding="utf-8")
+    titles = "\n".join(" ".join(promo.title) for promo in PROMOS.values())
+    landing = re.sub(r"</?Name>", "", landing)
+    for words in (COPY, landing, titles):
+        assert "명령은 /비교 하나" not in words
+    assert "/일정" in landing
 
 
 @pytest.mark.parametrize("word", UNWANTED)

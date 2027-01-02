@@ -24,9 +24,12 @@ from .test_key_notice import Bot
 from .test_scheduler_fetch import error
 from .test_scheduler_home import (  # noqa: F401
     ME,
+    PLAN,
+    RACE,
     REFRESH,
     RETRY,
     SETTINGS,
+    TONIGHT,
     WEDNESDAY,
     _changed,
     _items,
@@ -121,7 +124,7 @@ async def test_one_dm_that_looks_like_the_home(mine, job, press):
     words = _words(mine)
     assert {"5개 남음", "주간·월간 9개"} <= set(words)
     menu, buttons = _items(sent)
-    assert buttons == [REFRESH, SETTINGS]  # 켠 사람이라 `알림 켜기` 는 없다
+    assert buttons == [REFRESH, SETTINGS, PLAN]  # 켠 사람이라 `알림 켜기` 는 없다
 
     opened = _changed(await press())
     assert _items(opened) == (menu, buttons) and _words(mine) == words
@@ -143,7 +146,7 @@ async def test_all_done_is_one_dm(mine, job):
     assert _said(sent) == ["오늘 스케줄러를 다 끝냈어요"]
     assert "다 끝냈어요" in _words(mine)
     assert _picture(sent) == ("scheduler.webp", 13)
-    assert _items(sent) == (None, [REFRESH, SETTINGS])
+    assert _items(sent) == (None, [REFRESH, SETTINGS, PLAN])
 
 
 async def test_only_the_week_left_is_one_dm_too(mine, job):
@@ -159,7 +162,65 @@ async def test_only_the_week_left_is_one_dm_too(mine, job):
 async def test_a_wednesday_counts_the_weekly_bosses(mine, job):
     mine.at = WEDNESDAY
     [(_, sent)] = await job()
-    assert _said(sent, 30) == _left(11)
+    left, reset = _left(11)
+    due = "주간 보스 6개는 오늘 자정에 초기화돼요"
+    assert _said(sent, 30) == [left, due, reset]
+
+
+@pytest.mark.parametrize(
+    ("day", "due"),
+    [
+        ("2026-12-29", None),
+        ("2026-12-30", "주간 보스 3개는 오늘 자정에 초기화돼요"),
+        ("2026-12-31", "월간 보스 1개는 오늘 자정에 초기화돼요"),
+        ("2027-03-31", "주간 보스 3개와 월간 보스 1개는 오늘 자정에 초기화돼요"),
+    ],
+    ids=["다른 요일", "수요일", "말일", "말일인 수요일"],
+)
+async def test_bosses_that_reset_tonight_are_one_more_line(mine, job, day, due):
+    """모든 캐릭터의 합이다. 카드는 홈과 같고 글만 한 줄 는다 (#189)."""
+    mine.at = datetime.fromisoformat(f"{day}T21:00+09:00").astimezone(KST)
+    mine.nexon.answers = {
+        "bean": _state("핑크빈", daily=1, boss=2),
+        "star": _state("별사탕", boss=1),
+        "snail": _state("초록달팽이", boss=1, cycle="bossMonthly"),
+    }
+    [(_, sent)] = await job()
+    *said, as_of = sent["content"].split("\n")
+    assert as_of == f"-# {day} 21:00 기준 · NEXON Open API"
+    assert said[1:-1] == ([due] if due else [])
+    assert len(said) <= 3 and _items(sent)[1] == [REFRESH, SETTINGS, PLAN]
+
+
+@pytest.mark.parametrize("count", [1, 25])
+async def test_the_boss_line_is_one_for_any_number_of_characters(mine, job, count):
+    mine.at = WEDNESDAY
+    mine.characters = [(f"o{i}", f"이름{i}") for i in range(count)]
+    for ocid, name in mine.characters:
+        mine.nexon.answers[ocid] = _state(name, boss=1)
+    [(_, sent)] = await job()
+    left, reset = _left(count)
+    due = f"주간 보스 {count}개는 오늘 자정에 초기화돼요"
+    assert _said(sent, 30) == [left, due, reset]
+
+
+@pytest.mark.parametrize("hide", [True, False], ids=["보스를 숨김", "보스가 없음"])
+async def test_without_bosses_to_show_there_is_no_boss_line(mine, job, hide):
+    mine.at = WEDNESDAY
+    left = _state("핑크빈", daily=2, boss=3 if hide else 0)
+    mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), left)
+    if hide:
+        mine.subscription = Subscription(ME, 21, frozenset({BUCKET_BOSS}))
+    [(_, sent)] = await job()
+    assert "자정" not in sent["content"] and sent["content"].startswith(_left(6)[0])
+
+
+async def test_the_boss_line_goes_away_when_the_message_changes(mine, job, press):
+    """홈에는 적지 않는다. 카드의 `오늘까지` 에 이미 들어 있다."""
+    mine.at = WEDNESDAY
+    await job()
+    changed = _changed(await press("mm:sch:refresh"))
+    assert changed["content"] == AS_OF.replace("28", "30")
 
 
 async def test_the_line_above_goes_away_when_the_message_changes(mine, job, press):
@@ -214,7 +275,8 @@ async def test_nothing_to_show_sends_nothing(mine, job, answer):
 
 @pytest.mark.parametrize("known", [True, False])
 async def test_an_outage_is_told_once_instead(mine, job, known):
-    """오늘 받은 값이 있으면 그 카드, 없으면 오류 (#186). 글은 붙이지 않는다."""
+    """오늘 받은 값이 있으면 그 카드, 없으면 오류 (#186). 글은 붙이지 않는다. 보스 마감인 날도 같다."""
+    mine.at = WEDNESDAY
     if known:
         await fetch.load(job.deps, ME)
     mine.nexon.answers = dict.fromkeys(("bean", "star", "snail"), error("OPENAPI00011"))
@@ -223,7 +285,7 @@ async def test_an_outage_is_told_once_instead(mine, job, known):
     assert sent["embed"].description == (
         texts.SCHEDULER_MAINTENANCE if known else texts.SCHEDULER_UNAVAILABLE
     )
-    assert _items(sent) == (None, [RETRY, SETTINGS])
+    assert _items(sent) == (None, [RETRY, SETTINGS, PLAN])
     assert job.alerted == [ME]
 
 
@@ -266,7 +328,7 @@ async def test_the_alert_never_says_it_could_not_come(mine, job):
     mine.apart, mine.guilds = True, []
     job.bot.guilds = []
     [(_, sent)] = await job()
-    assert "embed" not in sent and _items(sent)[1] == [REFRESH, SETTINGS]
+    assert "embed" not in sent and _items(sent)[1] == [REFRESH, SETTINGS, PLAN]
 
 
 async def test_trouble_with_one_does_not_stop_the_next(mine, job, monkeypatch, caplog):
@@ -297,3 +359,43 @@ async def test_homework_is_not_said(mine, job):
     said = [sent["content"], *_words(mine)]
     said += [str(item.to_component_dict()) for item in sent["view"].children]
     assert not any("숙제" in text for text in said)
+
+
+# ── 오늘 일정 (#414) ────────────────────────────────────────────────────────
+
+_TODAY = "오후 10:30에 하드 세렌 약속이 있어요"
+
+
+@pytest.mark.parametrize(
+    ("plans", "line"),
+    [
+        ([TONIGHT], _TODAY),
+        ([TONIGHT, TONIGHT, RACE], f"{_TODAY} · 외 1개"),  # 오늘 것만 센다
+        ([RACE], None),
+    ],
+)
+async def test_todays_plan_is_one_more_line(mine, job, plans, line):
+    mine.plans = plans
+    [(_, sent)] = await job()
+    left, reset = _left(5)
+    assert _said(sent) == [left, *([line] if line else []), reset]
+    assert "일정" in _words(mine)
+
+
+async def test_the_line_is_not_said_twice(mine, job):
+    """카드에 일정 자리가 없는 날은 홈에 같은 줄이 있다. 오늘 것이 없으면 홈의 줄이 남는다."""
+    mine.characters = [("snail", "초록달팽이")]
+    mine.plans, done = [TONIGHT, RACE], "오늘 스케줄러를 다 끝냈어요"
+    [(_, sent)] = await job()
+    assert sent["content"].split("\n") == [done, _TODAY, AS_OF]
+    mine.plans = [RACE]
+    _, (_, sent) = await job()
+    line = "1/2 토 오후 9:30에 길드 플래그 레이스가 있어요"
+    assert sent["content"].split("\n") == [done, AS_OF, line]
+
+
+async def test_a_plan_alone_does_not_send_an_empty_scheduler(mine, job):
+    """인게임 스케줄러에 등록한 것이 없으면 전처럼 보내지 않는다."""
+    mine.characters, mine.plans = [("empty", "빈 것")], [TONIGHT]
+    mine.nexon.answers["empty"] = _state("빈 것")
+    assert await job() == []

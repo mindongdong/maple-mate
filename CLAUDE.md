@@ -82,7 +82,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | 할 일 | 명령 | 참고 |
 | --- | --- | --- |
 | 패키지 설치 | `uv sync --frozen` | |
-| 테스트 | `uv run pytest` | 넥슨을 실제로 부르는 `live` 테스트는 빠진다. 리눅스에는 `fonts-nanum` 글꼴이 필요하다 |
+| 테스트 | `uv run pytest` | 넥슨을 실제로 부르는 `live` 테스트는 빠진다. 리눅스에는 `fonts-nanum` 글꼴이 필요하다. 사이트의 결과 페이지는 Node로 만들어 본다(패키지는 필요 없다) |
 | DB 테스트 | `TEST_DATABASE_URL=<Postgres 주소> uv run pytest -m db` | 기본 실행에서 빠진다. 테스트마다 새 DB를 만들고 지우며, 주소가 가리키는 DB에는 쓰지 않는다. DB를 껐다 켜는 테스트는 서버를 따로 띄우므로 이 컴퓨터에 `pg_ctl`이 있어야 한다 |
 | 린트 | `uv run ruff check .`, `uv run ruff format --check .` | |
 | 마이그레이션 확인 | `uv run alembic upgrade head`, `uv run alembic check` | `DATABASE_URL`이 가리키는 DB에 적용된다. 로컬 DB는 `docker compose up -d db`(호스트 포트 5433) |

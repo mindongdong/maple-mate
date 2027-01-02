@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as clock
 from types import SimpleNamespace
 
 import discord
@@ -13,11 +14,20 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from maple_mate.compare import brag, commands, data, gate, limits, people, solo
+from maple_mate.compare import (
+    brag,
+    commands,
+    data,
+    gate,
+    limits,
+    luck_fill,
+    luck_wait,
+    people,
+    solo,
+)
 from maple_mate.error_log import service as error_log
 from maple_mate.history import luck
 from maple_mate.history import service as history_service
-from maple_mate.history.cache import is_cache_fresh
 from maple_mate.history.service import HistoryTarget
 from maple_mate.leaderboard import service as exp
 from maple_mate.metrics import service as metrics
@@ -199,8 +209,14 @@ class Server:
             combat_power_cache={},
             cipher=self.cipher,
             config=SimpleNamespace(
-                compare_warm=True, game_achievements=True, card_motion=True
+                compare_warm=True,
+                luck_backfill=True,
+                cs=None,
+                game_achievements=True,
+                card_motion=True,
+                share_links="0",
             ),
+            share_storage=None,
         )
         self.asked: list[int] = []  # 개인 키를 읽은 유저
         self.errors: list[dict] = []  # error_log 에 남은 줄
@@ -212,6 +228,10 @@ class Server:
         self.has_key: set[int] = set()
         self.dead_key: set[int] = set()  # 넥슨이 키를 거절한 유저. has_key 에는 없다
         self.luck_off: set[int] = set()  # 강화 운을 끈 유저
+        self.unfilled: set[int] = set()  # 지난 강화 기록을 아직 받지 않은 유저
+        # (계정, 날짜) → (받은 시각, 기록). 이 테스트에서 받은 것
+        self.stored: dict[tuple[str, date], tuple[datetime, list[dict]]] = {}
+        self.reads = 0  # 강화 기록을 DB 에서 읽은 수
         self.outsiders: dict[int, tuple[Realm, Target]] = {}  # 참여 전 유저의 대표
         self.merge_notices: list[list[str]] = []  # 키 통합 안내를 부른 때까지의 답
         self.counted: Counter[str] = Counter()  # 사용 지표(#133)
@@ -271,8 +291,8 @@ def attempt(
     }
 
 
-# 운이 좋은 사람의 강화 다섯 번. 순위에 서는 가장 적은 횟수다.
-LUCKY = [attempt(star, star + 1) for star in range(15, 20)]
+# 운이 좋은 사람의 강화 서른 번. 순위에 서는 가장 적은 횟수다. 장비 여섯 개를 한 번에 올렸다.
+LUCKY = [attempt(star, star + 1) for _ in range(6) for star in range(15, 20)]
 
 
 def remember_powers(server: Server) -> None:
@@ -285,8 +305,11 @@ def remember_powers(server: Server) -> None:
 
 
 def _fake_history(server: Server, monkeypatch) -> None:
-    """이력이 쓰는 DB. 날짜마다 받아 둔 기록은 메모리에 둔다."""
-    stored: dict[tuple, tuple[list[dict], datetime]] = {}
+    """이력이 쓰는 DB. 날짜마다 받아 둔 기록은 메모리에 둔다.
+
+    지난 날짜는 미리 받아 두었다. `server.unfilled` 에 있는 유저는 아직이다.
+    """
+    stored = server.stored
 
     async def get_history_targets(session_factory, guild_id, user_ids=None):
         server.asked += user_ids
@@ -303,18 +326,42 @@ def _fake_history(server: Server, monkeypatch) -> None:
             if uid in joined & server.has_key
         ]
 
-    async def read(session_factory, account, kind, day, now):
-        records, at = stored.get((account, kind, day), (None, now))
-        return records if records is not None and is_cache_fresh(day, at, now) else None
+    async def rows(session_factory, account, dates, *columns):
+        server.reads += 1
+        keys = {server.cipher.account_key(personal_key(u)): u for u in server.members}
+        user = keys.get(account)
+        filled = {}
+        if user is not None and user not in server.unfilled:
+            records = server.nexon.records.get((personal_key(user), "starforce"), [])
+            for day in dates:
+                if day < datetime.now(KST).date():  # 그 다음 날 낮에 받았다
+                    at = datetime.combine(day + timedelta(days=1), clock(12), KST)
+                    that = [r for r in records if day.isoformat() in r["date_create"]]
+                    filled[day] = at, that
+        found = filled | {d: one for (who, d), one in stored.items() if who == account}
+        return [
+            (day, at, {"starforce": page})[: 2 + len(columns)]
+            for day, (at, page) in found.items()
+            if min(dates) <= day <= max(dates)
+        ]
 
-    async def write(session_factory, account, kind, day, records, now):
-        stored[account, kind, day] = records, now
+    async def calls_since(deps, target, dates, since):
+        account = history_service.account_of(deps, target)
+        found = await rows(None, account, dates)
+        return sum(at >= since for day, at in found)
 
-    async def read_stars(session_factory, account, day, now):
-        return await read(session_factory, account, "starforce", day, now)
+    async def write(session_factory, account, day, records, now, target):
+        stored[account, day] = now, records
+        return True
 
-    async def write_stars(session_factory, account, day, records, now, target):
-        await write(session_factory, account, "starforce", day, records, now)
+    async def users_targets(session_factory, user_ids):
+        asked = len(server.asked)
+        found = await get_history_targets(session_factory, None, user_ids)
+        del server.asked[asked:]
+        return found
+
+    async def luck_on(session_factory, user_id, api_key_encrypted):
+        return user_id in server.has_key - server.luck_off
 
     async def learned(session_factory):
         return {}
@@ -326,8 +373,37 @@ def _fake_history(server: Server, monkeypatch) -> None:
         server.errors.append(row)
 
     monkeypatch.setattr(data, "get_history_targets", get_history_targets)
-    monkeypatch.setattr(history_service, "_cached_records", read_stars)
-    monkeypatch.setattr(history_service, "_store_records", write_stars)
+    monkeypatch.setattr(history_service, "_rows", rows)
+    monkeypatch.setattr(history_service, "_store_records", write)
+    monkeypatch.setattr(luck, "calls_since", calls_since)
+
+    async def ready_keys(session_factory, user_ids):
+        return {
+            uid: server.cipher.encrypt(personal_key(uid))
+            for uid in user_ids
+            if uid in server.has_key
+        }
+
+    async def count_stored_days(session_factory, accounts, dates):
+        found = {account: await rows(None, account, dates) for account in accounts}
+        return {account: len(days) for account, days in found.items()}
+
+    # `progress` 가 읽는 두 조회. 진짜 조회는 `tests/db/test_history_store.py` 가 본다
+    monkeypatch.setattr(people, "ready_keys", ready_keys)
+    monkeypatch.setattr(luck_fill, "count_stored_days", count_stored_days)
+    monkeypatch.setattr(luck_fill, "get_users_history_targets", users_targets)
+    monkeypatch.setattr(luck_fill, "_turn", asyncio.Semaphore(5))
+    monkeypatch.setattr(luck_fill, "_AGAIN", ())
+    for kept in (
+        luck_fill._tasks,
+        luck_fill._paused,
+        luck_fill._short,
+        luck._failures,
+        luck.asking,
+    ):
+        kept.clear()
+    monkeypatch.setattr(people, "luck_on", luck_on)
+    monkeypatch.setattr(luck, "_turn", asyncio.Semaphore(2))  # 이벤트 루프에 묶인다
     monkeypatch.setattr(luck, "load_learned_levels", learned)
     monkeypatch.setattr(luck, "learn_equipment_levels", learn)
     monkeypatch.setattr(error_log, "record", record)
@@ -423,6 +499,9 @@ async def server(monkeypatch):
     monkeypatch.setattr(people, "progress_on", progress_on)
     _fake_history(server, monkeypatch)
     yield server
+    await luck_wait.stop()
+    for task in luck_fill._tasks.values():  # 화면이 뒤에서 시작한 것
+        task.cancel()
     await server.client.aclose()
 
 
@@ -448,8 +527,9 @@ class Click:
         manager: bool = False,
         posted: float = 1.0,
         writes: bool = True,
+        waited: float = 0.0,
     ) -> None:
-        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지."""
+        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지, waited = 누른 지 몇 초 지났는지."""
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
@@ -464,6 +544,7 @@ class Click:
         )
         self.client = SimpleNamespace(deps=server.deps)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
+        self.expires_at = datetime.now(timezone.utc) + timedelta(seconds=900 - waited)
         self.data = {"custom_id": custom_id} if custom_id else {"name": "비교"}
         self.type = (
             discord.InteractionType.component
@@ -482,14 +563,19 @@ class Click:
         self.response = SimpleNamespace(
             send_message=self._record("send"), defer=self._record("defer")
         )
+        # 보내거나 고친 메시지. 뒤에 `edit` 로 고치면 log 에 `again` 으로 남는다
+        self.sent = SimpleNamespace(
+            id=message_id if ephemeral else id(self), edit=self._record("again")
+        )
         self.followup = SimpleNamespace(send=self._record("followup"))
         self.edit_original_response = self._record("edit")
         self.delete_original_response = self._record("delete")
 
     def _record(self, name: str):
-        async def call(**kwargs) -> None:
+        async def call(**kwargs) -> SimpleNamespace:
             self.log.append((name, kwargs))
             self.times.append(time.monotonic())
+            return self.sent
 
         return call
 

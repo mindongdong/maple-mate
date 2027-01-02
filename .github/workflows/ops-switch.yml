@@ -9,7 +9,7 @@ on:
         description: 스위치. bot은 봇 전체가 멈췄을 때이고 공지만 한다
         type: choice
         required: true
-        options: [compare, scheduler, start, news, notice, sunday, reminder, cs, bot]
+        options: [compare, scheduler, plan, start, news, notice, sunday, reminder, cs, bot]
       turn:
         description: 끄기나 켜기
         type: choice

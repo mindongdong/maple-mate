@@ -238,17 +238,18 @@ async def test_stars_that_are_not_there_yet(town, cards, posted, star, note):
 
 @pytest.mark.parametrize(("feat", "at"), [("p", 0), ("a", 1)])
 async def test_a_grade_that_is_not_there_yet(town, cards, feat, at):
-    _wear(town, 2, _worn("모자", HAT, 17, "유니크"))
+    _wear(town, 2, _worn("모자", HAT, 17, "유니크", potential_option_2="STR +12"))
     click = await _press(town, 3, _id(feat=feat))
     seen = cards[0][1][0].gear
     grades = [seen.potential, seen.additional]
     assert grades == (["레전드리", None] if feat == "p" else ["유니크", "레전드리"])
     # 새 옵션은 모른다. 내 줄의 합은 그대로다
-    assert seen.total == () and cards[0][1][1].gear.total
+    assert seen.total == seen.flat == () and cards[0][1][1].gear.total
     assert _said(click)[1] == texts.GEAR_SOON
     later = await _press(town, 3, _id(feat=feat), posted=90, at=60)
     seen = cards[1][1][0].gear
-    assert (seen.potential, seen.additional) == ("유니크", None) and seen.total
+    assert (seen.potential, seen.additional) == ("유니크", None)
+    assert (seen.total, seen.flat) == (("STR 12%",), ("STR 12",))
     assert _said(later)[1] == texts.GEAR_NOW
 
 

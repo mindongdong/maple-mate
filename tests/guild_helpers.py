@@ -72,7 +72,7 @@ class Bot(MapleMateBot):
 
 
 def make_bot(session_factory, bot_id: int = BOT) -> Bot:
-    config = SimpleNamespace(cs=None)
+    config = SimpleNamespace(cs=None, luck_backfill=False)
     deps = SimpleNamespace(session_factory=session_factory, config=config)
     bot = Bot(deps=deps, dev_guild_id=None)
     bot._connection.user = SimpleNamespace(id=bot_id)

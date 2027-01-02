@@ -42,7 +42,9 @@ def test_switch_survives_a_restart(user_db):
     assert switches.state() == {}
     _restart(user_db)
     assert switches.state() == {}
-    assert rows(user_db, "SELECT count(*) FROM notice_state") == [(0,)]
+    # 스위치의 행은 없고, 함께 꺼졌던 잡에 켠 시각만 남는다
+    left = rows(user_db, "SELECT category FROM notice_state")
+    assert left == [("job:luck_backfill",)]
 
 
 def test_new_note_keeps_the_time_it_was_turned_off(user_db):

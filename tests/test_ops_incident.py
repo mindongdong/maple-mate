@@ -595,7 +595,7 @@ def test_every_endpoint_the_bot_calls_has_its_switches():
     assert len(called) > 20
     assert set(incident.ENDPOINTS) == called | {"캐릭터 그림", "장비 아이콘"}
     used = {feature for each in incident.ENDPOINTS.values() for feature in each}
-    assert used == set(incident.FEATURES) - {"cs"}
+    assert used == set(incident.FEATURES) - {"cs", "plan"}  # 넥슨을 부르지 않는다
 
 
 @pytest.mark.parametrize(

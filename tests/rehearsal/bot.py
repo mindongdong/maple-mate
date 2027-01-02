@@ -69,7 +69,7 @@ def main() -> None:
     DiscordWebSocket.DEFAULT_GATEWAY = yarl.URL(discord_url).with_path("/gateway")
     nexon.BASE_URL = nexon_url
     entry.HTTP_HOST = "127.0.0.1"
-    entry.load_config = lambda: Config.from_env(os.environ)
+    entry.load_or_exit = lambda: Config.from_env(os.environ)
 
     # 경험치 기록의 예정을 5분 전으로 옮긴다. 언제 돌려도 "꺼진 동안 놓친 잡"이 하나 있다
     due = datetime.now(nexon.KST) - timedelta(minutes=5)

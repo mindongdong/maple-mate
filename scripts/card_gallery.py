@@ -15,7 +15,7 @@ import io
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
@@ -24,10 +24,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageSequence
 
 from maple_mate.bot import status, texts
 from maple_mate.bot.achievement_card import (
+    Ahead,
+    Goal,
     Winner,
     render_achievement,
     render_achievement_day,
     render_achievement_together,
+    render_aims,
 )
 from maple_mate.bot.canvas import (
     ACCENT,
@@ -45,7 +48,7 @@ from maple_mate.bot.character_card import (
     render_character_list,
 )
 from maple_mate.bot.daily_card import FRIEND, MAX_STARS, Deed, Star, render_daily
-from maple_mate.bot.embeds import Mate
+from maple_mate.bot.embeds import KST, Mate
 from maple_mate.bot.enhance_card import (
     EnhanceStar,
     render_destroy,
@@ -59,20 +62,29 @@ from maple_mate.bot.leaderboard_image import ExpEntry, Graph, render_progress_gr
 from maple_mate.bot.level_card import Racer, render_level
 from maple_mate.bot.newcomer_card import render_newcomer
 from maple_mate.bot.news_card import Passing, render_gap, render_overtake
+from maple_mate.bot.plan_card import Member, render_plan
 from maple_mate.bot.podium_card import Stand, render_podium
+from maple_mate.bot.preview_card import (
+    render_brag_preview,
+    render_level_preview,
+    render_preview,
+)
 from maple_mate.bot.rank_card import RankCell, render_rank_page
 from maple_mate.bot.scheduler_detail_card import Item, render_scheduler_detail
 from maple_mate.bot.scheduler_done_card import render_scheduler_done
-from maple_mate.bot.scheduler_home_card import render_scheduler_home
+from maple_mate.bot.scheduler_home_card import HomePlan, render_scheduler_home
+from maple_mate.bot.scheduler_week_card import Line, render_scheduler_week
 from maple_mate.bot.solo_card import render_solo
 from maple_mate.bot.spec_card import Climber, render_spec_card
 from maple_mate.bot.status import Missing, missing_lines
+from maple_mate.bot.waiting_card import render_waiting
 from maple_mate.character.item_summary import Detail, Note
 from maple_mate.character.motion import FRAME_COUNT, FRAME_MS
 from maple_mate.compare import data
-from maple_mate.compare.fields import level, luck
+from maple_mate.compare.fields import level, luck, power
 from maple_mate.onboarding.key_notice import dead_key
 from maple_mate.scheduler.service import HomeRow
+from maple_mate.share.picture import rough_power
 
 _ROOT = Path(__file__).resolve().parents[1]
 OUT = _ROOT / ".cards"
@@ -187,8 +199,8 @@ def _hardest_spec(count: int) -> bytes:
 def _racer(place: int, value: float = 0, **kwargs) -> Racer:
     name, owner, *_, look, _ = _FRIENDS[place - 1]
     value = value or 288.89 - place * 0.35
-    given = {"rank": place} | kwargs
-    return Racer(name, owner, int(value), value % 1, image=_picture(look), **given)
+    given = {"name": name, "owner": owner, "rank": place} | kwargs
+    return Racer(level=int(value), ratio=value % 1, image=_picture(look), **given)
 
 
 def _level(*racers: Racer, me: int = -1, **kwargs) -> bytes:
@@ -360,11 +372,11 @@ def _masked_luck() -> bytes:
     image = masked(_picture("arc"))
     return _luck(
         _lucky(2, 21, 34),
-        _lucky(1, 8, 12, frames=frames),
+        _lucky(1, 8, 42, frames=frames),
         _lucky(3, 34, 128),
         cells=[
-            replace(_cell(4, **_luck_cell(42, 26)), image=image),
-            _cell(5, **_luck_cell(55, 7)),
+            replace(_cell(4, **_luck_cell(42, 56)), image=image),
+            _cell(5, **_luck_cell(55, 37)),
         ],
     )
 
@@ -404,6 +416,30 @@ def _winner(place: int, **kwargs) -> Winner:
 
 def _hardest_winner() -> Winner:
     return Winner(LONG * 3, LONG, None, None)
+
+
+def _aims(*lines: tuple[int, ...], **kwargs) -> bytes:
+    """같이 노릴 업적(#312). lines = 줄마다 먼저 이룬 친구의 `_FRIENDS` 의 순서."""
+    feats = (
+        ("하드 검은 마법사", "첫 격파"),
+        ("노멀 세렌", "첫 격파"),
+        ("이지 칼로스", "첫 격파"),
+    )
+    goals = []
+    for feat, places in zip(feats, lines, strict=False):
+        friends = [_FRIENDS[place - 1] for place in places[:2]]
+        ahead = [
+            Ahead(who, name, _picture(look)) for name, who, _, _, look, _ in friends
+        ]
+        goals.append(Goal(*feat, ahead, len(places)))
+    return render_aims(goals, **{"alone": False} | kwargs)
+
+
+def _hardest_aims() -> bytes:
+    long, short = Ahead(LONG * 3, LONG, None), Ahead("서준", "핑크빈", None)
+    lines = ((long, long), 1000), ((short, long), 2), ((long,), 1)
+    goals = [Goal(*_SLIME[:1], "첫 격파", *line) for line in lines]
+    return render_aims(goals, alone=False)
 
 
 def _characters(count: int) -> bytes:
@@ -477,9 +513,15 @@ def _won(top: int, tries: int) -> data.Luck:
 
 
 def _tried(top: int, tries: int) -> dict:
-    """`상위 N%` 와 성공 횟수. 단상, 한 명 카드, 전체 순위 목록의 두 줄이다."""
+    """`상위 N%` 와 성공 횟수. 단상과 한 명 카드의 두 줄이다."""
     got = _won(top, tries)
     return {"value": luck.label(got), "sub": luck.sub(got)}
+
+
+def _listed(top: int, tries: int) -> dict:
+    """전체 순위 목록의 두 줄."""
+    got = _won(top, tries)
+    return {"value": luck.label(got), "sub": luck.listed(got)}
 
 
 def _luck_cell(top: int, tries: int) -> dict:
@@ -496,15 +538,20 @@ def _lucky(place: int, top: int, tries: int, **kwargs) -> Stand:
     return _stand(place, **_tried(top, tries), **kwargs)
 
 
+def _waiting(frames: Sequence[bytes], name="주황버섯", owner="하늘") -> bytes:
+    given = {"title": luck.LABEL, "note": texts.LUCK_NOTE, "frame_ms": FRAME_MS}
+    return render_waiting(name, owner, frames, **given)
+
+
 def _hardest_luck() -> bytes:
     """양 끝의 값."""
     stands = [
-        Stand(LONG, LONG, rank=rank, **_tried(top, 1000))
+        Stand(LONG, LONG, rank=rank, **_tried(top, 20_000))
         for rank, top in ((2, 99), (1, 0), (3, 100))
     ]
     cells = [
         _long_cell(rank, **_luck_cell(top, tries))
-        for rank, top, tries in ((98, 42, 1000), (99, 100, 7), (100, 100, 1000))
+        for rank, top, tries in ((98, 42, 20_000), (99, 100, 37), (100, 100, 20_000))
     ]
     return _luck(*stands, cells=cells, stale=True)
 
@@ -609,6 +656,39 @@ def _medals() -> bytes:
     }
     people = [_wearer(n, _gear(x, "medal")) for n, x in worn.items()]
     return render_items("훈장", people)
+
+
+_FLAT_HATS = {
+    2: _gear(
+        "에테르넬 나이트헬름",
+        "hat_warrior",
+        22,
+        _L,
+        _L,
+        ("쿨감 3초", "올스탯 23%"),
+        ("154급", "주흔15%"),
+        flat=("9레벨당 STR 1",),
+    ),
+    1: _gear(
+        "앱솔랩스 아처후드",
+        "hat_archer",
+        18,
+        _U,
+        _E,
+        ("DEX 9%",),
+        ("92급", "주흔30%"),
+        flat=("공 12", "DEX 18", "9레벨당 DEX 1"),
+    ),
+    6: _gear("앱솔랩스 메이지크라운", "helm", 12, _R, None, flat=("INT 12",)),
+}
+
+
+def _flat_hats() -> bytes:
+    """잠재의 고정값. 다 드는 줄, 넘쳐서 뒤를 뺀 줄, 고정값뿐인 줄."""
+    wide = ("쿨감 3초", "보뎀100%", "올스탯 23%")
+    widest = replace(_FLAT_HATS[2], total=wide, flat=("공 12", "9레벨당 STR 1"))
+    people = [_wearer(place, gear) for place, gear in _FLAT_HATS.items()]
+    return render_items("모자", [*people, _wearer(4, widest)])
 
 
 def _hardest_items(**marks) -> bytes:
@@ -762,11 +842,15 @@ def _hardest_open(**marks) -> bytes:
     return render_item_detail("포켓 아이템", people, **marks)
 
 
-def _brag(place: int, gear: Gear, **kwargs) -> bytes:
+def _proud(place: int, gear: Gear) -> Wearer:
     """축하하는 표정으로 선다."""
     *_, look, _ = _FRIENDS[place - 1]
     image = (_CHARACTERS / f"{look}_A00_E09.png").read_bytes()
-    return render_brag(replace(_wearer(place, gear), image=image), **kwargs)
+    return replace(_wearer(place, gear), image=image)
+
+
+def _brag(place: int, gear: Gear, **kwargs) -> bytes:
+    return render_brag(_proud(place, gear), **kwargs)
 
 
 def _hardest_brag() -> bytes:
@@ -774,6 +858,87 @@ def _hardest_brag() -> bytes:
     wide = ("보뎀120%", "공120%", "올스탯60%"), ("제논 9,999급", "공99.9 STR99.9작")
     gear = _gear(_LONG_ITEM, None, 30, _L, _L, *wide)
     return render_brag(Wearer(LONG, LONG * 3, None, gear), challengers=True)
+
+
+# 공유용 그림 (#366). 돌의정령이 만든 링크다. 이름은 모두 캐릭터 이름이고, 가린 친구는 두건 캐릭터와 `친구` 다
+
+
+def _named(person: Stand | Racer | Wearer) -> Stand | Racer | Wearer:
+    return replace(person, owner=person.name)
+
+
+def _hooded(stand: Stand, value: str) -> Stand:
+    """가린 친구에게서 지우는 것."""
+    friend = texts.SHARE_FRIEND
+    return replace(stand, name="", owner=friend, value=value, sub="", frames=())
+
+
+def _share(*seen: int, me: int = 2) -> bytes:
+    """seen = 이름이 나오는 친구의 순위. 4위 아래의 나는 네 번째 단상에 선다."""
+    shown, stands = {me, *seen}, []
+    score = {place: round(_FRIENDS[place - 1][3] * 10**8) for place in range(1, 11)}
+    for place in (2, 1, 3, *([me] if me > 3 else [])):
+        stand = _named(_stand(place, sub=""))
+        if place not in shown:
+            stand = _hooded(stand, rough_power(score[place]))
+        elif place > 1 and 1 in shown:
+            stand = replace(stand, sub=power.behind(score[1], score[place]))
+        stands.append(stand)
+    return _podium(*stands, motion=False, png=True)
+
+
+def _share_pair(*, hidden: bool = False) -> bytes:
+    me, friend = (
+        replace(_named(_stand(i)), sub="", place=texts.SHARE_PLACE.format(rank=i))
+        for i in (2, 1)
+    )
+    if hidden:
+        friend = _hooded(friend, rough_power(482_100_000))
+        return _podium(me, friend, close=True, motion=False, png=True)
+    return _pair(me, friend, "+7160만", motion=False, png=True)
+
+
+def _share_luck(*seen: int, me: int = 2) -> bytes:
+    """가린 친구의 단상에는 순위뿐이다."""
+    stands = []
+    for place in (2, 1, 3, *([me] if me > 3 else [])):
+        got = _won({1: 8, 2: 21, 3: 34}.get(place, 57), 42 + place)
+        sub = (luck.cell if me > 3 else luck.sub)(got)
+        stand = _named(_stand(place, value=luck.label(got), sub=sub))
+        stands.append(stand if place in (me, *seen) else _hooded(stand, ""))
+    return _luck(*stands, motion=False, png=True)
+
+
+def _hardest_share(draw: Callable[..., bytes], value: str, sub: str) -> bytes:
+    """네 단상에 가장 긴 이름과 값. 그림이 없는 사람도 두건 캐릭터다."""
+    stands = [Stand(LONG, LONG, value, rank=rank, sub=sub) for rank in (2, 1, 3, 117)]
+    return draw(*stands, motion=False, png=True, **MARKS)
+
+
+def _share_level(*others: int, seen: Sequence[int] = ()) -> bytes:
+    """나는 2위다. others = 함께 선 친구의 순위. 이름이 나오는 이웃 사이에만 차이가 있다."""
+    racers = [_named(_racer(i)) for i in sorted((2, *others), reverse=True)]
+    for i, racer in enumerate(racers):
+        if racer.rank not in (2, *seen):
+            friend = texts.SHARE_FRIEND
+            racers[i] = replace(racer, name="", owner=friend, ratio=None, image=None)
+    gaps = [
+        (level.gap(a.level + a.ratio, b.level + b.ratio), b.rank == 2)
+        if a.name and b.name
+        else ("", False)
+        for b, a in pairwise(racers)
+    ]
+    return render_level(racers, gaps, week=("돌의정령", "0.4레벨"), png=True)
+
+
+def _walker(place: int, *seen: int) -> tuple[int, bytes | None]:
+    """미리보기에 서는 한 사람. 가린 친구는 그림이 없다."""
+    return place, _stand(place).frames[1] if place in seen else None
+
+
+def _brag_preview() -> bytes:
+    image = (_CHARACTERS / "warrior_A00_E09.png").read_bytes()
+    return render_brag_preview(image, _FLAT_HATS[2])
 
 
 def _row(name: str, today: int = 0, later: int = 0, *, done: int = 0) -> HomeRow:
@@ -790,8 +955,8 @@ def _faces(rows: Sequence[HomeRow]) -> dict[str, bytes | None]:
     return faces
 
 
-def _home(*rows: HomeRow, badge: str | None = None) -> bytes:
-    return render_scheduler_home(rows, _faces(rows), date(2026, 12, 28), badge=badge)
+def _home(*rows: HomeRow, **kwargs) -> bytes:
+    return render_scheduler_home(rows, _faces(rows), date(2026, 12, 28), **kwargs)
 
 
 _THREE_LEFT = (
@@ -811,6 +976,43 @@ def _home_of(count: int) -> bytes:
     return _home(*rows)
 
 
+_PLANS = (
+    HomePlan("하드 세렌", datetime(2026, 12, 28, 21, 30, tzinfo=KST), 3, 6),
+    HomePlan("이벤트 코인 쓰기", datetime(2026, 12, 30, 18, 0, tzinfo=KST), alone=True),
+    HomePlan("길드 플래그 레이스", datetime(2027, 1, 2, 20, 0, tzinfo=KST), 12),
+)
+
+
+def _hardest_plans() -> list[HomePlan]:
+    """20자 제목, 가장 긴 시각, `외 100개`."""
+    late = datetime(2026, 12, 30, 22, 30, tzinfo=KST)
+    return [HomePlan(LONG * 2, late, 25), HomePlan("가" * 20, late, 6, 6)] * 51
+
+
+def _members(count: int) -> list[Member]:
+    """들어온 순서. 여섯째는 키가 없는 친구고, 걷는 그림이 없는 사람은 서 있는다."""
+    members = []
+    for name, owner, *_, look, emotion in _FRIENDS * 3:
+        walk = [_CHARACTERS / f"{look}_A02.{i}_{emotion}.png" for i in range(4)]
+        walk = [frame.read_bytes() for frame in walk if frame.exists()]
+        members.append(Member(owner or name, name, _picture(look), walk))
+    members.insert(5, Member("수아"))
+    return members[:count]
+
+
+def _plan(count: int, capacity: int = 6, title="하드 세렌 약속", **kwargs) -> bytes:
+    at = datetime(2027, 1, 5, 21, 30, tzinfo=KST)
+    given = {"capacity": capacity, "frame_ms": FRAME_MS} | kwargs
+    return render_plan(title, at, _members(count), **given)
+
+
+def _hardest_plan(count: int, **kwargs) -> bytes:
+    """20자 제목, 긴 이름, 가장 긴 시각."""
+    at = datetime(2027, 12, 29, 22, 30, tzinfo=KST)
+    people = [Member(LONG * 2, LONG)] * count
+    return render_plan("가" * 20, at, people, frame_ms=FRAME_MS, **kwargs)
+
+
 def _done_day(count: int, **kwargs) -> bytes:
     rows = [
         _row(f"{_FRIENDS[i % 10][0]}{i // 10 or ''}", done=3 + i * 5 % 9)
@@ -828,13 +1030,14 @@ def _hardest_done() -> bytes:
     return render_scheduler_done(rows, faces, day, badge=_STALE, motion=False)
 
 
-def _hardest_home(*more: HomeRow) -> bytes:
+def _hardest_home(*more: HomeRow, **kwargs) -> bytes:
     """가장 긴 이름, 두 자리 수, 하나도 안 끝낸 캐릭터와 주간 하나만 남은 캐릭터."""
     return _home(
         _row(LONG, 14, 27, done=8),
         _row("가나다라마바", 10, 25),
         _row("별사탕", 0, 1, done=40),
         *more,
+        **kwargs,
     )
 
 
@@ -873,6 +1076,55 @@ def _hardest_detail(count: int, name="선택받은 세렌", **kwargs):
     ]
     row = _row(LONG, len(today), len(later), done=3)
     return _detail(row, "Lv.300 · 챌린저스4", today, later, **kwargs)
+
+
+def _last_week(
+    blocks: Sequence[Line],
+    days: Sequence[Line],
+    *,
+    who=("돌의정령", "Lv.288 · 스카니아"),
+    look: str | None = "warrior_A00_E02",
+) -> bytes:
+    picture = (_CHARACTERS / f"{look}.png").read_bytes() if look else None
+    span = texts.SCHEDULER_LAST_WEEK, "12월 24일 목 ~ 12월 30일 수"
+    missed = texts.SCHEDULER_MISSED
+    return render_scheduler_week(*who, *span, missed, blocks, days, picture)
+
+
+def _this_week() -> bytes:
+    """말일이 든 주. 지난 말일에 못 한 것만 놓친 것이라고 적는다."""
+    return render_scheduler_week(
+        "돌의정령",
+        "Lv.288 · 스카니아",
+        texts.SCHEDULER_THIS_WEEK,
+        "12월 31일 목 ~ 어제",
+        texts.SCHEDULER_LEFT_TODO,
+        [
+            Line("주간 보스", 11, 12, ("하드 세렌",)),
+            Line("주간", 4, 6, ("몬스터파크", "지하 수로")),
+            Line("12월 월간", 0, 1, ("놓친 것 하드 검은 마법사",)),
+        ],
+        [Line("1/1 금", 17, 17), Line("12/31 목", 16, 17, ("스타포스 필드",))],
+        (_CHARACTERS / "warrior_A00_E02.png").read_bytes(),
+    )
+
+
+_WEEK_DAYS = [f"12/{30 - i} {'수화월일토금목'[i]}" for i in range(7)]
+_AWAY = texts.SCHEDULER_NO_RECORD
+_FIVE_MISSED = ("유령선 EX", "경험치 획득", "스타포스 필드", "몬스터파크", "세르니움")
+
+
+def _hardest_week() -> bytes:
+    """긴 이름과 가장 긴 레벨, 두 자리 수, 하나도 안 들어가는 이름, 못 받은 날, 그림 없음."""
+    boss = "익스트림 최초의 대적자와 함께 오는 아주 긴 이름의 보스"
+    days = [Line(day, 0, 40, (f"{LONG} 퀘스트",) * 40) for day in _WEEK_DAYS]
+    days[3] = Line(_WEEK_DAYS[3], said=texts.SCHEDULER_NOT_FETCHED)
+    blocks = [
+        Line("주간 보스", 12, 14, (boss, boss)),
+        Line("주간", 0, 23, ("무릉",) * 23),
+    ]
+    who = LONG * 2, "Lv.300 · 챌린저스4"
+    return _last_week(blocks, days, who=who, look=None)
 
 
 _TODAY = date(2026, 12, 28)
@@ -1043,52 +1295,57 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         2, 1, 3, cells=[_long_cell(rank) for rank in (99, 100, 101)]
     ),
     "강화 운, 세 명": lambda: _luck(
-        _lucky(2, 21, 34), _lucky(1, 8, 12), _lucky(3, 91, 128)
+        _lucky(2, 21, 34), _lucky(1, 8, 42), _lucky(3, 91, 1204)
     ),
     "강화 운, 두 명": lambda: _luck(
-        _lucky(2, 42, 7),
-        _lucky(1, 8, 12),
+        _lucky(2, 42, 37),
+        _lucky(1, 8, 42),
         gap="34%p",
         gap_note=("서준", texts.PAIR_LUCK),
     ),
     "강화 운, 두 명 동률": lambda: _luck(
-        _lucky(2, 21, 5, rank=1), _lucky(1, 21, 207), gap=texts.COMPARE_TIED
+        _lucky(2, 21, 35, rank=1), _lucky(1, 21, 207), gap=texts.COMPARE_TIED
     ),
     "강화 운, 내가 6위": lambda: _luck(
-        _lucky(2, 8, 5, rank=1),
+        _lucky(2, 8, 35, rank=1),
         _lucky(1, 8, 61),
-        _lucky(3, 34, 12),
+        _lucky(3, 34, 42),
         cells=[
             _cell(i, **_luck_cell(top, tries))
-            for i, top, tries in ((5, 52, 7), (6, 61, 23), (7, 78, 128))
+            for i, top, tries in ((5, 52, 37), (6, 61, 53), (7, 78, 128))
         ],
     ),
     "강화 운, 아홉 명": lambda: _luck(
-        _lucky(2, 3, 9),
+        _lucky(2, 3, 39),
         _lucky(1, 0, 40),
-        _lucky(3, 8, 5),
+        _lucky(3, 8, 35),
         cells=[
             _cell(i, **_luck_cell(top, tries))
             for i, top, tries in (
-                (4, 9, 6),
-                (5, 42, 7),
+                (4, 9, 36),
+                (5, 42, 37),
                 (6, 55, 31),
                 (7, 78, 128),
-                (8, 99, 5),
+                (8, 99, 35),
                 (9, 100, 230),
             )
         ],
     ),
     "강화 운, 큰 머리 장식": _masked_luck,
     "강화 운, 긴 이름과 그림 없음": _hardest_luck,
+    "강화 운, 받는 중": lambda: _waiting(_stand(3).frames),
+    "강화 운, 받기가 멈춤": lambda: _waiting([_picture("thief")]),
+    "강화 운, 받는 중 긴 이름과 그림 없음": lambda: _waiting(
+        [], name=LONG, owner=LONG * 2
+    ),
     "강화 운, 한 명": lambda: _solo(
-        **_tried(34, 12), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
+        **_tried(34, 42), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
     ),
     "강화 운, 한 명 긴 이름과 그림 없음": lambda: _solo(
         LONG,
         LONG * 2,
         look=None,
-        **_tried(100, 1000),
+        **_tried(100, 20_000),
         title=luck.LABEL,
         detail="",
         note=texts.LUCK_NOTE,
@@ -1138,8 +1395,8 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "강화 운 전체 순위",
         120,
         [
-            _long_cell(99, **_tried(42, 1000)),
-            _long_cell(100, **_tried(100, 1000)),
+            _long_cell(99, **_listed(42, 20_000)),
+            _long_cell(100, **_listed(100, 20_000)),
         ],
         note=texts.LUCK_NOTE,
         stale=True,
@@ -1150,19 +1407,19 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         [
             _cell(
                 i,
-                **_tried(top, tries),
+                **_listed(top, tries),
                 rank=i + 10,
             )
             for i, top, tries in (
-                (1, 8, 7),
-                (2, 34, 5),
-                (3, 42, 12),
-                (4, 48, 23),
+                (1, 8, 37),
+                (2, 34, 35),
+                (3, 42, 42),
+                (4, 48, 53),
                 (5, 55, 128),
                 (6, 61, 999),
                 (7, 78, 31),
                 (8, 91, 1200),
-                (9, 99, 16),
+                (9, 99, 46),
                 (10, 100, 64),
             )
         ],
@@ -1207,6 +1464,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템, 특수 반지와 빈 칸": _rings,
     "아이템, 한벌옷": _bottoms,
     "아이템, 이름뿐인 부위": _medals,
+    "아이템, 고정값": _flat_hats,
     "아이템, 챌린저스": lambda: _weapons(6, 1, challengers=True),
     "아이템, 마지막 값": lambda: _weapons(2, 1, 3, 6, stale=True),
     "아이템, 긴 이름과 그림 없음": _hardest_items,
@@ -1222,6 +1480,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템 자세히, 챌린저스": lambda: _open_hats(challengers=True),
     "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
     "아이템 자랑": lambda: _brag(2, _WEAPONS[2]),
+    "아이템 자랑, 고정값": lambda: _brag(2, _FLAT_HATS[2]),
     "아이템 자랑, 특수 반지": lambda: _brag(
         1, _gear("리스트레인트 링", "ring_seed", ring_level=4)
     ),
@@ -1232,6 +1491,58 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         5, _gear("칠요의 몬스터파커", "medal")
     ),
     "아이템 자랑, 긴 이름과 그림 없음": _hardest_brag,
+    "공유, 모두 보임": lambda: _share(1, 3),
+    "공유, 한 명만 가림": lambda: _share(1),
+    "공유, 1위를 가림": lambda: _share(3),
+    "공유, 모두 가림": _share,
+    "공유, 내가 6위": lambda: _share(1, 2, 3, me=6),
+    "공유, 내가 6위 모두 가림": lambda: _share(me=6),
+    "공유, 긴 이름과 그림 없음": lambda: _hardest_share(_podium, BIG, "−1234.5억"),
+    "공유, 두 명": _share_pair,
+    "공유, 두 명 가림": lambda: _share_pair(hidden=True),
+    "공유, 레벨": lambda: _share_level(1, 3, seen=(1, 3)),
+    "공유, 레벨 1위를 가림": lambda: _share_level(1, 3, seen=(3,)),
+    "공유, 레벨 모두 가림": lambda: _share_level(1, 3),
+    "공유, 레벨 두 명": lambda: _share_level(1, seen=(1,)),
+    "공유, 레벨 두 명 가림": lambda: _share_level(1),
+    "공유, 강화 운": lambda: _share_luck(1, 3),
+    "공유, 강화 운 한 명만 가림": lambda: _share_luck(3),
+    "공유, 강화 운 내가 6위": lambda: _share_luck(1, me=6),
+    "공유, 강화 운 긴 이름과 그림 없음": lambda: _hardest_share(
+        _luck, luck.label(_won(100, 1)), luck.cell(_won(100, 20_000))
+    ),
+    "공유, 아이템 자랑": lambda: render_brag(
+        _named(_proud(2, _FLAT_HATS[2])), png=True
+    ),
+    "공유 미리보기, 모두 보임": lambda: render_preview(
+        [_walker(i, 1, 2, 3) for i in (2, 1, 3)]
+    ),
+    "공유 미리보기, 모두 가림": lambda: render_preview(
+        [_walker(i, 2) for i in (2, 1, 3)]
+    ),
+    "공유 미리보기, 내가 6위": lambda: render_preview(
+        [_walker(i, 1, 6) for i in (2, 1, 3, 6)]
+    ),
+    "공유 미리보기, 두 명": lambda: render_preview([_walker(i, 1, 2) for i in (2, 1)]),
+    "공유 미리보기, 두 명 가림": lambda: render_preview(
+        [_walker(i, 2) for i in (2, 1)]
+    ),
+    "공유 미리보기, 두 명 동률": lambda: render_preview(
+        [(1, _picture("warrior")), (1, _picture("archer"))]
+    ),
+    "공유 미리보기, 레벨": lambda: render_level_preview(
+        [(3, _picture("thief")), (2, _picture("warrior")), (1, None)]
+    ),
+    "공유 미리보기, 레벨 두 명": lambda: render_level_preview(
+        [(2, _picture("warrior")), (1, _picture("archer"))]
+    ),
+    "공유 미리보기, 세 자리 순위": lambda: render_level_preview(
+        [(119, _picture("mage")), (118, None), (117, None)]
+    ),
+    "공유 미리보기, 네 번째가 세 자리": lambda: render_preview(
+        [(2, None), (1, None), (3, None), (117, _picture("mage"))]
+    ),
+    "공유 미리보기, 아이템 자랑": _brag_preview,
     "소식, 역전": _overtake,
     "소식, 역전 걷는 그림 없음": lambda: _overtake(motion=False),
     "소식, 다시 역전": lambda: _overtake("사흘 만에", again=True),
@@ -1350,6 +1661,10 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         badge=CHALLENGERS,
         motion=True,
     ),
+    "같이 노릴 업적": lambda: _aims((), (1, 2, 3), (1,)),
+    "같이 노릴 업적, 나뿐": lambda: _aims((), (), (), alone=True),
+    "같이 노릴 업적, 한 줄": lambda: _aims((1, 2)),
+    "같이 노릴 업적, 긴 이름과 그림 없음": _hardest_aims,
     "일일 소식, 한 명 업적": lambda: render_achievement_day(
         _winner(4), [("하드 스우 1인 격파", "어케했스우?")], motion=True
     ),
@@ -1413,6 +1728,45 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "스케줄러 상세, 긴 이름과 그림 없음": lambda: _hardest_detail(
         7, "최초의 대적자와 함께 오는 아주 긴 이름의 보스", look=None
     ),
+    "스케줄러 지난 기록, 지난주": lambda: _last_week(
+        [
+            Line("주간 보스", 10, 12, ("하드 스우", "카오스 벨룸")),
+            Line("주간", 5, 6, ("지하 수로",)),
+        ],
+        [
+            Line(_WEEK_DAYS[0], 15, 17, ("유령선 EX", "스타포스 필드")),
+            Line(_WEEK_DAYS[1], 17, 17),
+            Line(_WEEK_DAYS[2], said=_AWAY),
+            Line(_WEEK_DAYS[3], 17, 17),
+            Line(_WEEK_DAYS[4], 12, 17, _FIVE_MISSED),
+            Line(_WEEK_DAYS[5], 17, 17),
+            Line(_WEEK_DAYS[6], 16, 17, ("스타포스 필드",)),
+        ],
+    ),
+    "스케줄러 지난 기록, 이번 주": _this_week,
+    "스케줄러 지난 기록, 접속하지 않은 주": lambda: _last_week(
+        [Line("주간 보스", said=_AWAY), Line("주간", said=_AWAY)],
+        [Line(day, said=_AWAY) for day in _WEEK_DAYS],
+    ),
+    "스케줄러 지난 기록, 일일 숨김": lambda: _last_week([Line("주간", 6, 6)], []),
+    "스케줄러 지난 기록, 긴 이름과 그림 없음": _hardest_week,
+    "스케줄러 홈, 일정": lambda: _home(*_THREE_LEFT[:2], plans=_PLANS),
+    "스케줄러 홈, 일정 하나와 다 끝낸 캐릭터": lambda: _home(
+        *_THREE_LEFT, plans=_PLANS[:1]
+    ),
+    "스케줄러 홈, 긴 일정": lambda: _hardest_home(
+        _row("핑크빈", 1), _row("슬라임", 2), plans=_hardest_plans()
+    ),
+    "일정, 한 명": lambda: _plan(1),
+    "일정, 세 명": lambda: _plan(3),
+    "일정, 가득": lambda: _plan(6),
+    "일정, 정원 셋": lambda: _plan(2, 3),
+    "일정, 정원 없이 네 명": lambda: _plan(4, 0, "길드 플래그 레이스"),
+    "일정, 열두 명": lambda: _plan(12, 0, "길드 플래그 레이스"),
+    "일정, 25명": lambda: _plan(25, 0, "길드 플래그 레이스"),
+    "일정, 시작함": lambda: _plan(6, started=True),
+    "일정, 긴 이름과 그림 없음": lambda: _hardest_plan(5, capacity=6),
+    "일정, 얼굴 줄 긴 이름과 그림 없음": lambda: _hardest_plan(7),
     "빈 상태": lambda: status.empty(texts.COMPARE_NO_KEY, mate=Mate.HELLO),
     "불러오는 중": lambda: status.loading("친구들의 기록을 불러오고 있어요"),
     "오류": lambda: status.error(texts.COMPARE_MAINTENANCE, mate=Mate.SLEEP),
@@ -1572,7 +1926,8 @@ def main(argv: list[str] | None = None) -> None:
         if isinstance(sample, discord.Embed):
             _embed(sample).save(out / f"{name}.png")
         else:
-            (out / f"{name}.webp").write_bytes(sample)
+            suffix = "png" if sample.startswith(b"\x89PNG") else "webp"
+            (out / f"{name}.{suffix}").write_bytes(sample)
     sheet(drawn).save(out / "gallery.png")
     print(f"{len(drawn)}장과 gallery.png: {out}")
     if update:

@@ -354,6 +354,7 @@ async def _gear(nexon: NexonClient, item: ItemSlotView | None) -> Gear | None:
         summary.potential,
         tuple(filter(None, (summary.flame, summary.scroll))),
         summary.ring_level,
+        summary.flat,
     )
 
 

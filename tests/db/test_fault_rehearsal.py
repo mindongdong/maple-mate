@@ -477,6 +477,23 @@ def test_told_to_stop_during_a_job(stage):
     assert stage.world.closed == [1000, 1000]
 
 
+def test_told_to_stop_while_filling_luck(stage):
+    """강화 기록을 받는 몇 분을 기다리지 않고 끝나고, 다음 봇이 뜨자마자 이어 받는다 (#400)."""
+
+    def days() -> int:
+        [(count,)] = fetch(stage.url, "SELECT count(*) FROM history_cache")
+        return count
+
+    stage.up()
+    stage.until(lambda: days() > 5, "강화 기록을 받는 중")
+    stage.stop()
+    assert stage.exit_code() == 143
+    before = days()
+    stage.up()
+    stage.until(lambda: days() > before, "이어서 받는 중")
+    assert stage.watch() == "" and stage.alerts(OPS_CHANNEL) == []
+
+
 def run_sql(url: str, sql: str) -> None:
     on_db(url, lambda conn: conn.execute(sa.text(sql)))
 

@@ -181,7 +181,7 @@ async def test_the_leader_is_called_by_a_name_that_can_be_drawn(
     server.fill(2)
     server.members[1] = owner
     server.strengthen(1, *LUCKY)
-    server.strengthen(2, *[attempt(star, star, result="실패") for star in (15,) * 9])
+    server.strengthen(2, *[attempt(15, 15, result="실패(유지)")] * 30)
     await _press(server, 2, f"mm:pair:{field}:1.2")
     [line] = {word for word in drawn.words if " 님" in word}
     assert line.startswith("캐릭1 님")
@@ -201,7 +201,9 @@ async def test_versus_shows_the_same_two_to_everyone(server, drawn):
 
 
 async def test_versus_has_no_ranking_button(server, monkeypatch):
-    button = discord.ui.Button(label="전체 순위", custom_id="mm:rank:power:main:-")
+    button = discord.ui.Button(
+        label="전체 순위", custom_id="mm:rank:power:main:-", row=1
+    )
     monkeypatch.setattr("maple_mate.compare.rank.button", lambda ctx: button)
     server.fill(12)
     assert "전체 순위" in labels((await _compare(server, 1)).result)

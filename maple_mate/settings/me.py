@@ -23,10 +23,13 @@ from ..bot.embeds import Mate, make_embed
 from ..bot.names import safe_name
 from ..bot.scope import in_bot_dm, in_uninvited_guild
 from ..compare import data as compare_data
-from ..compare import limits
+from ..compare import item, limits, luck_fill
+from ..compare.fields import FIELDS
 from ..dependencies import Deps
+from ..metrics import service as metrics
 from ..mychar.commands import handle_my_exp, handle_my_spec
 from ..news import service as news
+from ..news.models import NewsMember
 from ..nexon.client import KST
 from ..notification import service as notification
 from ..notification.dm import (
@@ -63,6 +66,7 @@ from ..onboarding.welcome import TUTORIAL_URL
 from ..registration import service
 from ..registration.commands import render_list
 from ..registration.key_state import KeyState, key_info, key_state
+from ..registration.realm import Realm
 from ..scheduler import fetch
 from ..scheduler import service as scheduler
 from ..scheduler.category_filter import (
@@ -75,6 +79,8 @@ from ..scheduler.category_filter import (
 from ..scheduler.commands import open_button
 from ..scheduler.home import HOME_ID as SCHEDULER_ID
 from ..scheduler.home import Screen, no_key
+from ..share import service as share
+from ..share.models import ShareLink
 from .server import HOME_ID as SERVER_ID
 from .server import PREFIX as SERVER_PREFIX
 
@@ -83,12 +89,15 @@ HOME_ID = SETTINGS_ID
 CHARACTER_ID, ALERT_ID = "mm:me:char", "mm:me:alert"
 JOIN_ID, API_KEY_ID = "mm:me:join", "mm:me:key"
 HOUR_ID, BUCKET_ID = "mm:me:alert:hour", "mm:me:alert:show"
+SCHEDULER_SHOW_ID = "mm:me:alert:chars"
 REPRESENTATIVE_ID, SHOW_ID = "mm:me:char:rep", "mm:me:char:show"
 LEVEL_ID, POWER_ID = "mm:me:char:level", "mm:me:char:power"
-LEAVE_ID = "mm:me:join:leave"
+LEAVE_ID, PICK_ID = "mm:me:join:leave", "mm:me:join:pick"
+SHARE_ID, SHARE_PICK_ID = "mm:me:share", "mm:me:share:pick"
+SHARE_CLEAR_ID, SHARE_CLEAR_YES_ID = "mm:me:share:clear", "mm:me:share:clear:yes"
 DELETE_ID, DELETE_YES_ID = "mm:me:key:delete", "mm:me:key:delete:yes"
 # 봇 DM 에 없는 것의 앞부분
-_NOT_IN_DM = (JOIN_ID, REPRESENTATIVE_ID, LEVEL_ID, POWER_ID)
+_NOT_IN_DM = (JOIN_ID, SHARE_ID, REPRESENTATIVE_ID, LEVEL_ID, POWER_ID)
 
 _AUTO = "auto"  # `대표 캐릭터 바꾸기` 의 자동. 넥슨의 ocid 와 겹치지 않는다
 _MENU_LIMIT = 25  # 디스코드 선택 메뉴의 항목 상한
@@ -99,6 +108,12 @@ _BUCKETS = {  # 메뉴의 값 → 묶음
     "weekly": BUCKET_WEEKLY,
     "boss": BUCKET_BOSS,
     "guild": BUCKET_GUILD,
+}
+_COLUMNS = {  # 참여 칸의 메뉴의 값 → `news_member` 의 칼럼
+    "luck": "luck_shown",
+    "enhance": "enhance_news",
+    "destroy": "destroy_news",
+    "achievement": "achievement_news",
 }
 
 _PICTURE_COOLDOWN = cooldowns.ComponentCooldown(cooldowns.SETTINGS_PER)
@@ -178,18 +193,25 @@ async def home(deps: Deps, interaction: discord.Interaction) -> dict:
         ready = state is KeyState.READY
         joined = texts.ME_JOIN_SUMMARY if ready else texts.ME_JOIN_SUMMARY_PAUSED
     alerts_on = [label for kind, label in texts.ME_ALERTS.items() if on[kind]]
-    rows = _rows(  # 아래 버튼과 같은 차례
+    rows = [  # 아래 버튼과 같은 차례
         (texts.ME_ALERT, ", ".join(alerts_on) or texts.ME_OFF),
         (texts.ME_JOIN, joined),
         (texts.ME_KEY, _KEY_STATES[state]),
-    )
-    text = f"{character}\n\n{rows}"
+    ]
     buttons = [
         _grey(texts.ME_CHARACTER, CHARACTER_ID),
         _grey(texts.ME_ALERT, ALERT_ID),
         _grey(texts.ME_JOIN, JOIN_ID),
         _grey(texts.ME_KEY, API_KEY_ID),
     ]
+    if (shared := await _shared(deps, guild_id, me)) is not None:
+        count = len(shared[1])
+        opened = texts.ME_SHARE_SUMMARY.format(count=count)
+        rows.append((texts.ME_SHARE, opened if count else texts.ME_SHARE_SUMMARY_NONE))
+        links = _grey(texts.ME_SHARE, SHARE_ID)
+        links.row = 1
+        buttons.append(links)
+    text = f"{character}\n\n{_rows(*rows)}"
     if await notification.dm_stopped(sf, me):
         text = f"{text}\n\n{texts.ALERT_STOPPED}"
         again = resume_button()
@@ -309,12 +331,14 @@ async def characters(deps: Deps, user_id: int, *, in_dm: bool = False) -> dict:
     mine = [c for c in everyone if not c.excluded]
     items: list[discord.ui.Item] = [_show_menu(everyone), _back()]
     if mine and not in_dm:
+        back = _back()
+        back.row = 3  # 메뉴 둘과 앞의 두 버튼 다음 줄
         items = [
             _representative_menu(mine),
             _show_menu(everyone),
             _grey(texts.ME_LEVEL, LEVEL_ID),
             _grey(texts.ME_POWER, POWER_ID),
-            _back(),
+            back,
         ]
     note = texts.ME_CHARACTER_NOTE_DM if in_dm else texts.ME_CHARACTER_NOTE
     return _screen(
@@ -363,22 +387,27 @@ async def _pick_representative(deps: Deps, interaction: discord.Interaction) -> 
     await _show_characters(deps, interaction)
 
 
+def _offered(interaction: discord.Interaction, custom_id: str) -> set[str]:
+    """누른 메시지의 메뉴에 있던 값들."""
+    return {
+        option.value
+        for row in interaction.message.components
+        for item in row.children
+        if item.custom_id == custom_id
+        for option in item.options
+    }
+
+
 async def _pick_shown(deps: Deps, interaction: discord.Interaction) -> None:
     """누른 메뉴에 있던 캐릭터만 바꾼다. 메뉴를 띄운 뒤 매일 갱신이 넣은 캐릭터를 빼지 않기 위해서다."""
     if await _picked_too_often(interaction):
         return
     me = interaction.user.id
-    offered = {
-        option.value
-        for row in interaction.message.components
-        for item in row.children
-        if item.custom_id == SHOW_ID
-        for option in item.options
-    }
+    offered = _offered(interaction, SHOW_ID)
     chosen = interaction.data.get("values") or []
     await _loading(interaction)
     await service.show_characters(deps.session_factory, me, offered, chosen)
-    fetch.forget(me)
+    fetch.forget(me, same_key=True)
     await _show_characters(deps, interaction)
 
 
@@ -447,6 +476,21 @@ def _bucket_menu(excluded: frozenset[str]) -> discord.ui.Select:
     )
 
 
+def _scheduler_menu(
+    top: Sequence[service.CharacterInfo], shown: Sequence[service.CharacterInfo]
+) -> discord.ui.Select:
+    """스케줄러에서만 빼는 메뉴. 비교에서도 뺀 캐릭터는 없다."""
+    options = [_option(c, default=c in shown) for c in top]
+    return discord.ui.Select(
+        custom_id=SCHEDULER_SHOW_ID,
+        placeholder=texts.ME_ALERT_CHARACTERS,
+        min_values=1,
+        max_values=len(options),
+        options=options,
+        row=3,
+    )
+
+
 def _clock(hour: int) -> str:
     return f"{hour:02}:00"
 
@@ -467,17 +511,28 @@ async def alerts(
     links.append(_back())
     guide = texts.ME_ALERT_GUIDE
     if await notification.dm_stopped(deps.session_factory, user_id):
-        links.insert(0, resume_button())
+        # DM 을 받지 못하는 동안에는 `DM에서 스케줄러 열기` 를 뺀다. 한 줄에 다 들어가지도 않는다
+        links = [resume_button(), _back()]
         guide = f"{texts.ALERT_STOPPED}\n\n{guide}"
     elif in_dm and await is_apart(bot, deps.session_factory, user_id):
         links.insert(0, invite_button(bot))
         guide = f"{texts.ALERT_APART}\n\n{guide}"
     for link in links:
-        link.row = 3
+        link.row = 4
     # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
     shown = ", ".join(name for name in _BUCKETS.values() if name not in excluded)
-    picked = _rows((texts.ME_ALERT_HOUR, _clock(hour)), (texts.ME_ALERT_SHOW, shown))
-    text = f"{guide}\n\n{picked}\n{texts.ME_ALERT_SHOW_NOTE}"
+    picked = [(texts.ME_ALERT_HOUR, _clock(hour)), (texts.ME_ALERT_SHOW, shown)]
+    note = texts.ME_ALERT_SHOW_NOTE
+    top, kept = scheduler.in_scheduler(
+        await service.get_characters(deps.session_factory, user_id)
+    )
+    has_key = await key_state(deps.session_factory, user_id) is not KeyState.NONE
+    if has_key and len(top) > 1:
+        menus.append(_scheduler_menu(top, kept))
+        count = texts.ME_ALERT_CHARACTERS_COUNT.format(total=len(top), count=len(kept))
+        picked.append((texts.ME_ALERT_CHARACTERS, count))
+        note = texts.ME_ALERT_CHARACTERS_NOTE
+    text = f"{guide}\n\n{_rows(*picked)}\n{note}"
     embed = make_embed(texts.ME_ALERT_TITLE, text)
     return _screen(embed, [*switches, *menus, *links])
 
@@ -526,6 +581,16 @@ async def _pick_buckets(deps: Deps, interaction: discord.Interaction) -> None:
     await _open_alerts(deps, interaction)
 
 
+async def _pick_in_scheduler(deps: Deps, interaction: discord.Interaction) -> None:
+    """누른 메뉴에 있던 캐릭터만 바꾼다. 스케줄러에서만 빠지고 비교와 소식은 그대로다."""
+    me = interaction.user.id
+    offered = _offered(interaction, SCHEDULER_SHOW_ID)
+    chosen = interaction.data.get("values") or []
+    await service.show_in_scheduler(deps.session_factory, me, offered, chosen)
+    fetch.forget(me, same_key=True)
+    await _open_alerts(deps, interaction)
+
+
 async def _set_alert(
     kind: str, on: bool, deps: Deps, interaction: discord.Interaction
 ) -> None:
@@ -550,6 +615,33 @@ async def _resume(deps: Deps, interaction: discord.Interaction) -> None:
 # ── 참여 ────────────────────────────────────────────────────────────────────
 
 
+def _columns(deps: Deps) -> dict[str, str]:
+    """참여 칸에서 켜고 끄는 것. 업적 소식을 닫으면(`GAME_ACHIEVEMENTS=0`) 그것만 없다."""
+    closed = set() if deps.config.game_achievements else {"achievement"}
+    return {kind: column for kind, column in _COLUMNS.items() if kind not in closed}
+
+
+def _join_menu(on: dict[str, bool]) -> discord.ui.Select:
+    """버튼 넷으로 두면 휴대폰에서 글자가 잘린다(#404)."""
+    options = [
+        discord.SelectOption(
+            label=texts.ME_JOIN_SWITCHES[kind],
+            value=kind,
+            description=texts.ME_JOIN_NOTES[kind],
+            default=value,
+        )
+        for kind, value in on.items()
+    ]
+    return discord.ui.Select(
+        custom_id=PICK_ID,
+        placeholder=texts.ME_JOIN_PICK,
+        required=False,
+        min_values=0,
+        max_values=len(options),
+        options=options,
+    )
+
+
 async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
     """참여는 시작하기의 동의 화면에서만 한다. 여기서는 그 화면을 열거나 취소한다."""
     sf = deps.session_factory
@@ -557,17 +649,7 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
     if member is None:
         embed = make_embed(description=texts.ME_NOT_JOINED)
         return _screen(embed, [start_button(texts.START_JOIN), _back()])
-    on = {
-        "luck": member.luck_shown,
-        "enhance": member.enhance_news,
-        "destroy": member.destroy_news,
-    }
-    if deps.config.game_achievements:
-        on["achievement"] = member.achievement_news
-    switches = [
-        _switch(texts.ME_JOIN_SWITCHES[kind], f"{JOIN_ID}:{kind}", value)
-        for kind, value in on.items()
-    ]
+    on = {kind: getattr(member, column) for kind, column in _columns(deps).items()}
     items = [_grey(texts.ME_LEAVE, LEAVE_ID), _back()]
     text = texts.ME_JOINED
     state = await key_state(sf, user_id)
@@ -577,14 +659,38 @@ async def joining(deps: Deps, guild_id: int, user_id: int) -> dict:
         items.insert(0, again_button() if dead else start_button())
     if deps.config.game_achievements:
         text = f"{text}\n{texts.ME_JOIN_ACHIEVEMENT}"
-    for item in items:
-        item.row = 1
-    return _screen(make_embed(description=text), [*switches, *items])
+    # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
+    now = _rows(
+        *(
+            (texts.ME_JOIN_SWITCHES[kind], texts.ME_ON if value else texts.ME_OFF)
+            for kind, value in on.items()
+        )
+    )
+    embed = make_embed(description=f"{text}\n\n{now}")
+    return _screen(embed, [_join_menu(on), *items])
 
 
 async def _open_joining(deps: Deps, interaction: discord.Interaction) -> None:
     screen = await joining(deps, interaction.guild_id, interaction.user.id)
     await _show(interaction, screen)
+
+
+async def _pick_joining(deps: Deps, interaction: discord.Interaction) -> None:
+    """고른 것은 켜고, 그 메뉴에 있었는데 고르지 않은 것은 끈다. 모르는 값이 섞였으면 바꾸지 않는다."""
+    chosen = set(interaction.data.get("values") or [])
+    offered = _offered(interaction, PICK_ID)
+    values = {
+        column: kind in chosen
+        for kind, column in _columns(deps).items()
+        if kind in offered
+    }
+    if values and chosen <= _COLUMNS.keys():
+        await news.set_history_news(
+            deps.session_factory, interaction.guild_id, interaction.user.id, **values
+        )
+        if values.get("luck_shown"):
+            luck_fill.start(deps, interaction.user.id)
+    await _open_joining(deps, interaction)
 
 
 async def _set_news(
@@ -596,6 +702,8 @@ async def _set_news(
         interaction.user.id,
         **{column: on},
     )
+    if on and column == "luck_shown":
+        luck_fill.start(deps, interaction.user.id)
     await _open_joining(deps, interaction)
 
 
@@ -612,6 +720,135 @@ async def _set_achievement_news(
 async def _leave(deps: Deps, interaction: discord.Interaction) -> None:
     await news.leave(deps.session_factory, interaction.guild_id, interaction.user.id)
     await _open_joining(deps, interaction)
+
+
+# ── 공유 링크 (#370) ────────────────────────────────────────────────────────
+
+
+async def _shared(
+    deps: Deps, guild_id: int, user_id: int
+) -> tuple[NewsMember | None, list[ShareLink]] | None:
+    """(이 서버의 참여, 내가 만든 열린 링크). 공유 링크가 꺼져 있거나 보여 줄 것이 없으면 None 이고 칸이 없다."""
+    if not share.is_on(deps):
+        return None
+    member = await news.get_member(deps.session_factory, guild_id, user_id)
+    links = await share.opened(deps.session_factory, user_id)
+    return (member, links) if member or links else None
+
+
+def _about(link: ShareLink) -> str:
+    """`전투력`, `챌린저스 레벨`, `모자 자랑`"""
+    if link.field == share.BRAG:
+        name = texts.ME_SHARE_BRAG.format(part=item.part(item.SLOTS[link.slot]))
+    else:
+        name = FIELDS[link.field].LABEL
+    other = link.realm == Realm.CHALLENGERS.value and link.field != share.LUCK
+    return f"{link.realm} {name}" if other else name
+
+
+def _link_menu(links: Sequence[ShareLink], ends: Sequence[str]) -> discord.ui.Select:
+    """ends = 링크마다 사라지는 날과 `다른 서버`."""
+    options = [
+        discord.SelectOption(
+            label=f"{_about(link)} · {_day(made)} {made:%H:%M}",
+            value=link.code,
+            description=end,
+        )
+        for link, end in zip(links, ends, strict=True)
+        for made in [link.created_at.astimezone(KST)]
+    ]
+    return discord.ui.Select(
+        custom_id=SHARE_PICK_ID,
+        placeholder=texts.ME_SHARE_PICK,
+        options=options[:_MENU_LIMIT],
+    )
+
+
+async def sharing(
+    deps: Deps, guild_id: int, user_id: int, *, note: str = ""
+) -> dict | None:
+    """내가 만든 링크와, 친구의 링크에 나올지. 칸이 없으면 None. note = 방금 한 일."""
+    shared = await _shared(deps, guild_id, user_id)
+    if shared is None:
+        return None
+    member, links = shared
+    ends = []
+    for link in links:
+        end = texts.ME_SHARE_UNTIL.format(until=_day(link.expires_at))
+        away = [] if link.guild_id == guild_id else [texts.ME_SHARE_ELSEWHERE]
+        ends.append(" · ".join([end, *away]))
+    count = texts.ME_SHARE_COUNT.format(count=len(links))
+    lines = [note, count if links else texts.ME_SHARE_NONE]
+    lines += [
+        f"{_about(link)} · {_day(link.created_at)} · {end}"
+        for link, end in zip(links, ends, strict=True)
+    ]
+    text = "\n".join(filter(None, lines))
+    items: list[discord.ui.Item] = [_link_menu(links, ends)] if links else []
+    if member is not None:
+        on = member.share_shown
+        text = f"{text}\n\n{texts.ME_SHARE_GUIDE}"
+        items.append(_switch(texts.ME_SHARE_SWITCH, SHARE_ID, bool(on)))
+        if on is None:  # 안내 전. 그냥 두면 안내가 올라갈 때 켜진다
+            text = f"{text}\n{texts.ME_SHARE_UNTOLD}"
+            items.append(_grey(texts.ME_SHARE_KEEP_OFF, f"{SHARE_ID}:off"))
+    last = [_red(texts.ME_SHARE_CLEAR, SHARE_CLEAR_ID)] if links else []
+    last.append(_back())
+    for button in last:
+        button.row = 2  # 메뉴와 스위치 다음 줄
+    return _screen(make_embed(texts.ME_SHARE, text), [*items, *last])
+
+
+async def _open_sharing(
+    deps: Deps, interaction: discord.Interaction, *, note: str = ""
+) -> None:
+    me = interaction.user.id
+    screen = await sharing(deps, interaction.guild_id, me, note=note)
+    if screen is None:
+        screen = await home(deps, interaction)
+    await _show(interaction, screen)
+
+
+async def _remove_links(
+    deps: Deps, interaction: discord.Interaction, codes: list[str] | None
+) -> None:
+    """codes 가 없으면 모두. 링크를 꺼 둔 동안에도 지울 수 있다."""
+    removed = await share.remove(deps.session_factory, interaction.user.id, codes)
+    await _open_sharing(deps, interaction)
+    if removed:
+        await metrics.count(deps.session_factory, metrics.Item.SHARE_CLOSED, removed)
+
+
+async def _pick_link(deps: Deps, interaction: discord.Interaction) -> None:
+    """남의 코드나 이미 끝난 코드면 지워지는 것 없이 목록만 다시 보인다."""
+    codes = interaction.data.get("values") or []
+    await _remove_links(deps, interaction, codes)
+
+
+async def _ask_clear(deps: Deps, interaction: discord.Interaction) -> None:
+    embed = status.error(texts.ME_SHARE_CLEAR_GUIDE)
+    embed.title = texts.ME_SHARE_CLEAR_TITLE
+    items = [
+        _red(texts.ME_SHARE_CLEAR, SHARE_CLEAR_YES_ID),
+        _grey(texts.ME_DELETE_NO, SHARE_ID),
+    ]
+    await _show(interaction, _screen(embed, items))
+
+
+async def _clear_links(deps: Deps, interaction: discord.Interaction) -> None:
+    await _remove_links(deps, interaction, None)
+
+
+async def _set_sharing(on: bool, deps: Deps, interaction: discord.Interaction) -> None:
+    """확인 없이 저장한다. 무엇이 나오는지는 스위치 위에 적혀 있다. 링크를 꺼 둔 동안에는 끄기만 된다."""
+    sf, guild_id, me = deps.session_factory, interaction.guild_id, interaction.user.id
+    note = ""
+    if not on or share.is_on(deps):
+        member = await news.get_member(sf, guild_id, me)
+        await news.set_history_news(sf, guild_id, me, share_shown=on)
+        if member and member.share_shown and not on:
+            note = texts.ME_SHARE_CLOSED
+    await _open_sharing(deps, interaction, note=note)
 
 
 # ── API 키 ──────────────────────────────────────────────────────────────────
@@ -692,13 +929,22 @@ _STEPS: dict[str, Step] = {
     ALERT_ID: _open_alerts,
     HOUR_ID: _pick_hour,
     BUCKET_ID: _pick_buckets,
+    SCHEDULER_SHOW_ID: _pick_in_scheduler,
     RESUME_ID: _resume,
     JOIN_ID: _open_joining,
+    PICK_ID: _pick_joining,
     LEAVE_ID: _leave,
+    SHARE_ID: _open_sharing,
+    SHARE_PICK_ID: _pick_link,
+    SHARE_CLEAR_ID: _ask_clear,
+    SHARE_CLEAR_YES_ID: _clear_links,
+    f"{SHARE_ID}:on": partial(_set_sharing, True),
+    f"{SHARE_ID}:off": partial(_set_sharing, False),
     API_KEY_ID: _open_key,
     DELETE_ID: _ask_delete,
     DELETE_YES_ID: _delete,
 }
+# `join` 은 0.2.1 까지의 스위치다. 이미 열어 둔 화면에서 누를 수 있다
 for _value, _on in (("on", True), ("off", False)):
     _STEPS |= {
         f"{ALERT_ID}:sch:{_value}": partial(_set_scheduler, _on),
