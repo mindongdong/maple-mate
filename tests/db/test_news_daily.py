@@ -247,10 +247,12 @@ class Discord:
         return SimpleNamespace(id=channel_id, send=send)
 
 
-def test_daily_news_reaches_every_server_once(user_db, monkeypatch):
+@pytest.mark.parametrize("hidden", [False, True], ids=["모두", "스케줄러에서만 뺌"])
+def test_daily_news_reaches_every_server_once(user_db, monkeypatch, hidden):
+    """스케줄러에서만 뺀 캐릭터의 소식도 그대로 올라온다 (#190)."""
     for user, ocid in ((ME, "me"), (FRIEND, "friend")):
         add_profile(user_db, user)
-        add_characters(user_db, user, ocid, world="스카니아")
+        add_characters(user_db, user, ocid, world="스카니아", scheduler_hidden=hidden)
     join(user_db, (GUILD, ME), (GUILD, FRIEND), (OTHER_GUILD, ME))
     insert(
         user_db,

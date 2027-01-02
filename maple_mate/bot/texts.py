@@ -181,11 +181,15 @@ ME_OFF = "꺼짐"
 ME_CHARACTER = "캐릭터"
 ME_CHARACTER_SUMMARY = "**{name}**\n대표 캐릭터 · 모두 {count}개"
 ME_CHARACTER_NONE = "없음"
-ME_CHARACTER_NOTE = "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요"
+ME_CHARACTER_NOTE = (
+    "뺀 캐릭터는 비교와 소식, 스케줄러에서 빠져요. "
+    "스케줄러에서만 빼려면 알림에서 골라요"
+)
 # 봇 DM 의 설정에서 (#184)
 ME_CHARACTER_COUNT = "{count}개"
 ME_CHARACTER_NOTE_DM = (
-    "뺀 캐릭터는 스케줄러와 알림에서 빠지고, 서버의 비교와 소식에서도 빠져요"
+    "뺀 캐릭터는 스케줄러와 알림에서 빠지고, 서버의 비교와 소식에서도 빠져요. "
+    "스케줄러에서만 빼려면 알림에서 골라요"
 )
 ME_CHARACTER_NO_KEY = "API 키를 한 번 등록하면 캐릭터를 자동으로 가져와요"
 ME_CHARACTER_EMPTY = "아직 불러온 캐릭터가 없어요"
@@ -221,6 +225,12 @@ ME_ALERT_HOUR = "스케줄러 시각"
 ME_ALERT_SHOW = "스케줄러에 보여 줄 내용"
 ME_ALERT_SHOW_NOTE = (
     "고른 내용은 알림과 스케줄러 화면에 함께 적용돼요. 하나는 남겨야 해요"
+)
+# 스케줄러에서만 캐릭터 빼기 (#190)
+ME_ALERT_CHARACTERS = "스케줄러에 보여 줄 캐릭터"
+ME_ALERT_CHARACTERS_COUNT = "{total}개 중 {count}개"
+ME_ALERT_CHARACTERS_NOTE = (
+    "고른 내용과 캐릭터만 스케줄러와 알림에 나와요. 비교와 소식은 그대로예요"
 )
 ME_ALERT_NEEDS_KEY = "스케줄러 알림은 API 키가 있어야 받을 수 있어요"
 
@@ -377,6 +387,7 @@ SCHEDULER_DONE = "다 끝냈어요"
 SCHEDULER_COMPLETED = "완료 {count}개"
 SCHEDULER_DONE_CHARACTERS = "다 끝냄"
 SCHEDULER_HIDDEN = "{buckets} 숨김"
+SCHEDULER_HIDDEN_CHARACTERS = "캐릭터 {count}개 숨김"
 SCHEDULER_ALERT_OFF = "알림이 꺼져 있어요"
 SCHEDULER_TURN_ON_ALERT = "알림 켜기"
 SCHEDULER_ALERT_LEFT = "오늘 스케줄러가 {count}개 남았어요"

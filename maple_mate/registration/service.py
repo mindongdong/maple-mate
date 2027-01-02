@@ -104,6 +104,7 @@ class CharacterInfo:
         None  # realm 신호(ADR-0009). NULL=본서버. 목록에 챌린저스만 표기.
     )
     excluded: bool = False  # 본인이 뺀 캐릭터. `with_excluded` 로 읽을 때만 나온다
+    scheduler_hidden: bool = False  # 스케줄러에서만 뺀 캐릭터
 
 
 # ── ocid / 키 검증 (재사용) ──────────────────────────────────────────────────
@@ -333,6 +334,7 @@ async def get_characters(
             is_representative=c.ocid == rep_id,
             world=c.world,
             excluded=c.excluded,
+            scheduler_hidden=c.scheduler_hidden,
         )
         for c in sorted(chars, key=_auto_key)
     ]
@@ -454,6 +456,38 @@ async def show_characters(
             character.excluded = ocid not in chosen
         if profile is not None and profile.representative_ocid in menu.keys() - chosen:
             profile.representative_ocid = None
+        await session.commit()
+    return True
+
+
+async def show_in_scheduler(
+    session_factory: async_sessionmaker[AsyncSession],
+    discord_user_id: int,
+    offered: Collection[str],
+    chosen: Collection[str],
+) -> bool:
+    """메뉴에 있던 캐릭터(offered) 중 고른 것만 스케줄러에 남긴다. 비교와 소식은 그대로다.
+
+    하나도 안 골랐거나 메뉴나 본인 캐릭터에 없는 값, 비교에서도 뺀 캐릭터가 섞였으면 아무것도 바꾸지 않고 False.
+    """
+    chosen = set(chosen)
+    async with session_factory() as session:
+        # 매일 갱신(`sync_characters`)과 같은 차례로 잠근다
+        await session.get(UserProfile, discord_user_id, with_for_update=True)
+        mine = await session.scalars(
+            select(UserCharacter)
+            .where(
+                UserCharacter.discord_user_id == discord_user_id,
+                UserCharacter.excluded.is_(False),
+                NOT_LEFT,
+            )
+            .with_for_update()
+        )
+        menu = {c.ocid: c for c in mine if c.ocid in offered}
+        if not chosen or not chosen <= menu.keys():
+            return False
+        for ocid, character in menu.items():
+            character.scheduler_hidden = ocid not in chosen
         await session.commit()
     return True
 

@@ -14,6 +14,7 @@ import pytest
 from maple_mate.compare import warm
 from maple_mate.nexon.errors import ErrorClass, NexonAPIError
 from maple_mate.registration import key_state
+from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import fetch
 
 ME = 10
@@ -60,19 +61,27 @@ def nexon() -> Nexon:
 
 @pytest.fixture
 def load(monkeypatch, nexon):
-    """load(fresh=…). load.saved 가 저장된 (키, 캐릭터들) 이다."""
+    """load(fresh=…). load.saved 가 저장된 (키, 캐릭터들), load.hidden 이 스케줄러에서만 뺀 ocid 들이다."""
 
-    async def resolve(session_factory, user_id):
+    async def target(session_factory, user_id):
         key, characters = call.saved
-        return key, characters, None if characters else "캐릭터 없음"
+        return SimpleNamespace(api_key_encrypted=key) if characters else None
+
+    async def get_characters(session_factory, user_id):
+        return [
+            CharacterInfo(ocid, name, 200, False, scheduler_hidden=ocid in call.hidden)
+            for ocid, name in call.saved[1]
+        ]
 
     async def call(user_id=ME, **kwargs):
         return await fetch.load(call.deps, user_id, **kwargs)
 
     call.saved = "암호문", [("a", "가"), ("b", "나"), ("c", "다")]
+    call.hidden = set()
     cipher = SimpleNamespace(decrypt=lambda encrypted: "개인 키")
     call.deps = SimpleNamespace(session_factory=None, nexon=nexon, cipher=cipher)
-    monkeypatch.setattr(fetch.service, "resolve_self_characters", resolve)
+    monkeypatch.setattr(fetch.service, "get_my_history_target", target)
+    monkeypatch.setattr(fetch.service, "get_characters", get_characters)
     monkeypatch.setattr(fetch, "_loaded", {})
     monkeypatch.setattr(fetch, "_today", {})
     return call
@@ -85,6 +94,43 @@ async def test_only_the_top_twenty_five_are_asked(load, nexon):
     asked = [ocid for kind, ocid in nexon.calls if kind == "state"]
     assert sorted(asked) == sorted(f"o{i}" for i in range(25))
     assert [c.ocid for c in got.characters] == [f"o{i}" for i in range(25)]
+
+
+# ── 스케줄러에서만 뺀 캐릭터 (#190) ─────────────────────────────────────────
+
+
+async def test_hidden_characters_are_not_asked(load, nexon):
+    load.hidden = {"b"}
+    got = await load()
+    assert [ocid for kind, ocid in nexon.calls if kind == "state"] == ["a", "c"]
+    assert [c.ocid for c in got.characters] == ["a", "c"]
+    assert got.hidden == 1 and got.failed == ()
+
+
+async def test_hiding_does_not_bring_up_the_twenty_sixth(load, nexon):
+    """메뉴에 나오는 25개 안에서만 뺀다. 그 밖의 캐릭터는 빼 두었어도 세지 않는다."""
+    load.saved = "암호문", [(f"o{i}", f"이름{i}") for i in range(28)]
+    load.hidden = {"o0", "o1", "o27"}
+    got = await load()
+    assert [c.ocid for c in got.characters] == [f"o{i}" for i in range(2, 25)]
+    assert nexon.count("state") == 23 and got.hidden == 2
+
+
+async def test_when_only_hidden_ones_are_left_they_come_back(load):
+    """남긴 하나를 비교에서도 빼거나 그 캐릭터가 지워졌다. 빈 화면 대신 남은 것이 모두 나온다."""
+    load.hidden = {"b", "c"}
+    load.saved = "암호문", [("b", "나"), ("c", "다")]
+    got = await load()
+    assert [c.ocid for c in got.characters] == ["b", "c"] and got.hidden == 0
+
+
+async def test_hiding_or_bringing_back_is_asked_again(load, nexon):
+    await load()
+    load.hidden = {"a"}
+    assert [c.ocid for c in (await load()).characters] == ["b", "c"]
+    load.hidden = set()
+    assert [c.ocid for c in (await load()).characters] == ["a", "b", "c"]
+    assert nexon.count("state") == 3 + 2 + 3
 
 
 @pytest.mark.parametrize("code", ["OPENAPI00003", "OPENAPI00004"])
@@ -313,14 +359,15 @@ async def test_the_half_hourly_job_forgets_old_values(monkeypatch):
 def test_every_change_of_key_or_characters_forgets_the_values():
     """키나 캐릭터를 바꾸는 저장 함수를 부르는 곳마다 `fetch.forget` 이 있다."""
     changes = re.compile(
-        r"await service\.(register_key|delete_user|exclude_characters|show_characters)\("
+        r"await service\.(register_key|delete_user|exclude_characters|show_characters"
+        r"|show_in_scheduler)\("
     )
     found = {}
     for path in Path(fetch.__file__).parents[1].rglob("*.py"):
         source = path.read_text(encoding="utf-8")
         if count := len(changes.findall(source)):
             found[path.name] = (count, source.count("fetch.forget("))
-    assert found == {"start.py": (1, 1), "me.py": (2, 2)}
+    assert found == {"start.py": (1, 1), "me.py": (3, 3)}
 
 
 def test_every_change_of_the_key_forgets_the_luck():

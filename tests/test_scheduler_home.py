@@ -17,6 +17,7 @@ from maple_mate.nexon.client import KST
 from maple_mate.notification import service as notification
 from maple_mate.registration import key_state as registration
 from maple_mate.registration.key_state import KeyState
+from maple_mate.registration.service import CharacterInfo
 from maple_mate.scheduler import commands, detail, fetch, home
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
@@ -95,6 +96,7 @@ def mine(monkeypatch):
         motion=True,  # 한 번 움직이는 카드를 GIF 로 보내는지
         merge_notices=0,
         characters=[("snail", "초록달팽이"), ("star", "별사탕"), ("bean", "핑크빈")],
+        hidden=set(),  # 스케줄러에서만 뺀 ocid
         subscription=Subscription(ME, 8),
         words=[],
     )
@@ -122,8 +124,14 @@ def mine(monkeypatch):
         assert interaction.steps[-1] == "edit"  # 화면을 다 보여 준 뒤
         state.merge_notices += 1
 
-    async def resolve(session_factory, user_id):
-        return "암호문", state.characters, None
+    async def target(session_factory, user_id):
+        return SimpleNamespace(api_key_encrypted="암호문") if state.characters else None
+
+    async def get_characters(session_factory, user_id):
+        return [
+            CharacterInfo(ocid, name, 200, False, scheduler_hidden=ocid in state.hidden)
+            for ocid, name in state.characters
+        ]
 
     async def get_subscription(session_factory, user_id):
         return state.subscription
@@ -148,7 +156,8 @@ def mine(monkeypatch):
     monkeypatch.setattr(registration, "mark_invalid", mark_invalid)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(detail, "has_personal_key", has_personal_key)
-    monkeypatch.setattr(home.service, "resolve_self_characters", resolve)
+    monkeypatch.setattr(home.service, "get_my_history_target", target)
+    monkeypatch.setattr(home.service, "get_characters", get_characters)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
     monkeypatch.setattr(home.service, "set_subscription", set_subscription)
     monkeypatch.setattr(fetch, "_loaded", {})
@@ -417,6 +426,21 @@ async def test_hidden_buckets_are_not_counted(mine, press):
     assert "별사탕" not in words
     assert not any("주간·월간" in word for word in words)
     assert screen["embed"].description == "길드 숨김"
+
+
+async def test_hidden_characters_are_counted_under_the_card(mine, press):
+    """스케줄러에서만 뺀 캐릭터는 부르지 않고 수만 적는다. 끈 묶음의 옆이다 (#190)."""
+    mine.characters += [("cat", "고양이"), ("dog", "강아지")]
+    mine.hidden = {"cat", "dog"}
+    screen = _changed(await press())
+    assert screen["embed"].description == "캐릭터 2개 숨김"
+    assert _states(mine) == 3 and not {"고양이", "강아지"} & set(_words(mine))
+    assert [value for _, value in _items(screen)[0]] == ["bean", "star", "snail"]
+    mine.subscription = Subscription(ME, 21, frozenset({BUCKET_GUILD}), enabled=False)
+    screen = _changed(await press())
+    assert screen["embed"].description == (
+        "알림이 꺼져 있어요 · 길드 숨김 · 캐릭터 2개 숨김"
+    )
 
 
 async def test_only_hidden_ones_left_is_done(mine, press):

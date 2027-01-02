@@ -25,7 +25,6 @@ from .service import Homework
 
 log = logging.getLogger(__name__)
 
-MAX_CHARACTERS = 25  # 디스코드 선택 메뉴의 상한
 FRESH = timedelta(seconds=SPEC_PER)  # 이 안에 받은 값은 다시 묻지 않는다
 CHARACTER_LIMIT = 20.0  # 한 캐릭터의 답을 기다리는 시간(초)
 PICTURE_LIMIT = 4.0  # 그림 주소를 기다리는 시간(초). 넘으면 실루엣
@@ -50,6 +49,7 @@ class Loaded:
     # (ocid, 표정) → 서 있는 그림. 받지 못했으면 None
     pictures: dict[tuple[str, str], bytes | None] = field(default_factory=dict)
     last: tuple[Fetched, ...] = ()  # 못 받은 캐릭터 가운데 오늘 받아 둔 값이 있는 것
+    hidden: int = 0  # 스케줄러에서만 빼서 묻지 않은 캐릭터의 수
 
 
 _loaded: dict[int, Loaded] = {}  # 유저마다 마지막으로 받은 것
@@ -58,20 +58,20 @@ _locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
 
 async def load(deps: Deps, user_id: int, *, fresh: bool = False) -> Loaded:
-    """뺀 것을 제외하고 레벨이 높은 25개의 값. fresh = 방금 받은 값이 있어도 다시 받는다."""
+    """레벨이 높은 25개에서 스케줄러에서만 뺀 것을 제외한 값. fresh = 방금 받은 값이 있어도 다시 받는다."""
     lock = _locks.setdefault(user_id, asyncio.Lock())
     async with lock:  # 연달아 눌러도 한 번만 부른다
-        key, characters, _ = await service.resolve_self_characters(
+        key, characters, _, hidden = await service.resolve_self_characters(
             deps.session_factory, user_id
         )
-        source = key, characters[:MAX_CHARACTERS]
+        source = key, characters
         now = datetime.now(KST)
         for user, got in list(_loaded.items()):
             if now - got.at >= FRESH or got.at.date() != now.date():
                 del _loaded[user]
         known = _loaded.get(user_id)
         if known is None or known.source != source or fresh:
-            known = await _fetch(deps, user_id, source)
+            known = replace(await _fetch(deps, user_id, source), hidden=hidden)
             if _locks.get(user_id) is lock:  # 받는 동안 `forget` 하지 않았다
                 _loaded[user_id] = known
                 values = _today.setdefault(user_id, {})

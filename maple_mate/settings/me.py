@@ -83,6 +83,7 @@ HOME_ID = SETTINGS_ID
 CHARACTER_ID, ALERT_ID = "mm:me:char", "mm:me:alert"
 JOIN_ID, API_KEY_ID = "mm:me:join", "mm:me:key"
 HOUR_ID, BUCKET_ID = "mm:me:alert:hour", "mm:me:alert:show"
+SCHEDULER_SHOW_ID = "mm:me:alert:chars"
 REPRESENTATIVE_ID, SHOW_ID = "mm:me:char:rep", "mm:me:char:show"
 LEVEL_ID, POWER_ID = "mm:me:char:level", "mm:me:char:power"
 LEAVE_ID, PICK_ID = "mm:me:join:leave", "mm:me:join:pick"
@@ -460,6 +461,21 @@ def _bucket_menu(excluded: frozenset[str]) -> discord.ui.Select:
     )
 
 
+def _scheduler_menu(
+    top: Sequence[service.CharacterInfo], shown: Sequence[service.CharacterInfo]
+) -> discord.ui.Select:
+    """스케줄러에서만 빼는 메뉴. 비교에서도 뺀 캐릭터는 없다."""
+    options = [_option(c, default=c in shown) for c in top]
+    return discord.ui.Select(
+        custom_id=SCHEDULER_SHOW_ID,
+        placeholder=texts.ME_ALERT_CHARACTERS,
+        min_values=1,
+        max_values=len(options),
+        options=options,
+        row=3,
+    )
+
+
 def _clock(hour: int) -> str:
     return f"{hour:02}:00"
 
@@ -487,11 +503,21 @@ async def alerts(
         links.insert(0, invite_button(bot))
         guide = f"{texts.ALERT_APART}\n\n{guide}"
     for link in links:
-        link.row = 3
+        link.row = 4
     # 메뉴에는 제목 자리가 없어 지금 값을 이름과 함께 글로도 적는다
     shown = ", ".join(name for name in _BUCKETS.values() if name not in excluded)
-    picked = _rows((texts.ME_ALERT_HOUR, _clock(hour)), (texts.ME_ALERT_SHOW, shown))
-    text = f"{guide}\n\n{picked}\n{texts.ME_ALERT_SHOW_NOTE}"
+    picked = [(texts.ME_ALERT_HOUR, _clock(hour)), (texts.ME_ALERT_SHOW, shown)]
+    note = texts.ME_ALERT_SHOW_NOTE
+    top, kept = scheduler.in_scheduler(
+        await service.get_characters(deps.session_factory, user_id)
+    )
+    has_key = await key_state(deps.session_factory, user_id) is not KeyState.NONE
+    if has_key and len(top) > 1:
+        menus.append(_scheduler_menu(top, kept))
+        count = texts.ME_ALERT_CHARACTERS_COUNT.format(total=len(top), count=len(kept))
+        picked.append((texts.ME_ALERT_CHARACTERS, count))
+        note = texts.ME_ALERT_CHARACTERS_NOTE
+    text = f"{guide}\n\n{_rows(*picked)}\n{note}"
     embed = make_embed(texts.ME_ALERT_TITLE, text)
     return _screen(embed, [*switches, *menus, *links])
 
@@ -537,6 +563,16 @@ async def _pick_buckets(deps: Deps, interaction: discord.Interaction) -> None:
     if known and not is_all_excluded(excluded):
         me = interaction.user.id
         await scheduler.set_excluded(deps.session_factory, me, excluded)
+    await _open_alerts(deps, interaction)
+
+
+async def _pick_in_scheduler(deps: Deps, interaction: discord.Interaction) -> None:
+    """누른 메뉴에 있던 캐릭터만 바꾼다. 스케줄러에서만 빠지고 비교와 소식은 그대로다."""
+    me = interaction.user.id
+    offered = _offered(interaction, SCHEDULER_SHOW_ID)
+    chosen = interaction.data.get("values") or []
+    await service.show_in_scheduler(deps.session_factory, me, offered, chosen)
+    fetch.forget(me)
     await _open_alerts(deps, interaction)
 
 
@@ -745,6 +781,7 @@ _STEPS: dict[str, Step] = {
     ALERT_ID: _open_alerts,
     HOUR_ID: _pick_hour,
     BUCKET_ID: _pick_buckets,
+    SCHEDULER_SHOW_ID: _pick_in_scheduler,
     RESUME_ID: _resume,
     JOIN_ID: _open_joining,
     PICK_ID: _pick_joining,
