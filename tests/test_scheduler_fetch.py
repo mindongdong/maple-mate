@@ -26,13 +26,20 @@ class Nexon:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.answers: dict[str, object] = {}
+        self.past: dict[str, object] = {}  # 지난 날짜(`2026-12-30`)의 답
         self.no_picture: set[str] = set()
 
-    async def scheduler_character_state(self, api_key: str, ocid: str) -> dict:
+    async def scheduler_character_state(
+        self, api_key: str, ocid: str, date_iso: str | None = None
+    ) -> dict:
         assert api_key == "개인 키"
-        self.calls.append(("state", ocid))
+        self.calls.append(
+            ("past", f"{ocid} {date_iso}") if date_iso else ("state", ocid)
+        )
         await asyncio.sleep(0)
         answer = self.answers.get(ocid, {"character_name": ocid.upper()})
+        if date_iso:
+            answer = self.past.get(date_iso, answer)
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -84,6 +91,8 @@ def load(monkeypatch, nexon):
     monkeypatch.setattr(fetch.service, "get_characters", get_characters)
     monkeypatch.setattr(fetch, "_loaded", {})
     monkeypatch.setattr(fetch, "_today", {})
+    monkeypatch.setattr(fetch, "_past", {})
+    monkeypatch.setattr(fetch, "_asked", {})
     return call
 
 

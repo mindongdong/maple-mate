@@ -417,6 +417,24 @@ SCHEDULER_DUE_TODAY = "오늘까지"
 SCHEDULER_DUE_WEDNESDAY = "수요일까지"
 SCHEDULER_DUE_MONTH = "이달 말까지"
 SCHEDULER_REFRESH = "새로고침"
+# 캐릭터의 지난 기록 (#191)
+SCHEDULER_LAST_WEEK = "지난주"
+SCHEDULER_THIS_WEEK = "이번 주"
+SCHEDULER_YESTERDAY = "어제"
+SCHEDULER_WEEK_LOADING = "{week} 기록을 불러오고 있어요"
+SCHEDULER_WEEK_BLOCKS = "보스와 주간"
+SCHEDULER_WEEK_DAILY = "일일"
+SCHEDULER_WEEKLY_BOSS = "주간 보스"
+SCHEDULER_MONTHLY = "{month}월 월간"
+SCHEDULER_MISSED = "놓친 것"
+SCHEDULER_MISSED_MORE = "외 {count}개"
+SCHEDULER_LEFT_TODO = "수요일까지 남은 것"
+SCHEDULER_NO_RECORD = "기록 없음"  # 접속하지 않은 날이나 주. 안 한 것이 아니다
+SCHEDULER_NOT_FETCHED = "받지 못함"
+SCHEDULER_WEEK_UNTIL = "보스와 주간은 {day}까지의 기록이에요"
+SCHEDULER_WEEK_LIMIT = (
+    "지난 기록은 하루에 캐릭터 10개까지 볼 수 있어요\n내일 다시 열어 주세요"
+)
 SCHEDULER_UNAVAILABLE = COMPARE_UNAVAILABLE
 SCHEDULER_MAINTENANCE = COMPARE_MAINTENANCE
 SCHEDULER_STALE = "{time} 기준 · 지금 값이 아니에요"

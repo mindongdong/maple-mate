@@ -9,12 +9,14 @@ import discord
 from ..bot import drawing, texts
 from ..bot.scheduler_detail_card import Item, render_scheduler_detail
 from ..dependencies import Deps
+from ..plan.card import button as plan_button
 from ..plan.card import new_button
 from ..registration.service import has_personal_key
 from . import fetch, home, service
 from .category_filter import BUCKET_BOSS, BUCKET_GUILD, BUCKET_WEEKLY
 from .home import Screen, button
 from .service import BossItem, ContentItem, Homework
+from .week import LAST_ID
 
 _WHEN = {
     BUCKET_WEEKLY: texts.SCHEDULER_WEEKLY,
@@ -120,6 +122,7 @@ async def detail(
         home.menu(rows, picked=ocid),
         button(texts.SCHEDULER_ALL, home.HOME_ID),
         button(texts.SCHEDULER_REFRESH, f"{home.CHARACTER_ID}:{ocid}"),
+        plan_button(texts.SCHEDULER_LAST_WEEK, f"{LAST_ID}{ocid}", row=2),
         new_button(row=2),
     ]
     said = home.under(home.hidden(excluded), got.at)

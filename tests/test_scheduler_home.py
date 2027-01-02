@@ -19,7 +19,7 @@ from maple_mate.plan.rules import What
 from maple_mate.registration import key_state as registration
 from maple_mate.registration.key_state import KeyState
 from maple_mate.registration.service import CharacterInfo
-from maple_mate.scheduler import commands, detail, fetch, home
+from maple_mate.scheduler import commands, detail, fetch, home, week
 from maple_mate.scheduler.category_filter import (
     BUCKET_BOSS,
     BUCKET_DAILY,
@@ -158,18 +158,22 @@ def mine(monkeypatch):
     monkeypatch.setattr(notification, "was_apart", was_apart)
     monkeypatch.setattr(fetch, "datetime", Clock)
     monkeypatch.setattr(home, "datetime", Clock)
+    monkeypatch.setattr(week, "datetime", Clock)
     monkeypatch.setattr(home, "dm_stopped", dm_stopped)
     monkeypatch.setattr(home, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home, "key_state", key_state)
     monkeypatch.setattr(registration, "mark_invalid", mark_invalid)
     monkeypatch.setattr(commands, "show_merge_notice", show_merge_notice)
     monkeypatch.setattr(detail, "has_personal_key", has_personal_key)
+    monkeypatch.setattr(week, "has_personal_key", has_personal_key)
     monkeypatch.setattr(home.service, "get_my_history_target", target)
     monkeypatch.setattr(home.service, "get_characters", get_characters)
     monkeypatch.setattr(home.service, "get_subscription", get_subscription)
     monkeypatch.setattr(home.service, "set_subscription", set_subscription)
     monkeypatch.setattr(fetch, "_loaded", {})
     monkeypatch.setattr(fetch, "_today", {})
+    monkeypatch.setattr(fetch, "_past", {})
+    monkeypatch.setattr(fetch, "_asked", {})
     commands._REFRESH_COOLDOWN._buckets.clear()
     state.words = card_helpers.texts(monkeypatch)
     return state
