@@ -11,6 +11,9 @@
 성수별 마스크(destroy_stars·discount_stars)를 주입받아 조정 확률 `(p',m',d')`·조정 비용 `cost'`를 쓴다.
 마스크가 빈 frozenset 이면 정가·무이벤트와 **동일**(회귀 가드).
 
+그때의 규칙(#400): catch_stars 는 성공 확률 1.05배, guard_stars 는 파괴 방지를 쓴 성수, keep 은 파괴된 뒤
+12성이 아니라 그 별로 복구하는지다. 복구와 파괴 방지에 더 든 메소는 기록에 없어 실지불과 표본 양쪽에서 뺀다.
+
 검증: expected_meso(level, 0, N) 가 기댓값 이미지 "누적기댓값" 재현(test_expected_cost.py).
 """
 
@@ -18,14 +21,17 @@ from __future__ import annotations
 
 import math
 import random
+from array import array
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
 from typing import NamedTuple
 
 from .starforce_data import (
     DESTROY_STAR,
+    KEEP_STAR,
     MAX_STAR,
     STARFORCE_PROB,
+    apply_catch,
     apply_destroy_reduction,
     cost,
     discounted_cost,
@@ -47,12 +53,33 @@ class ClimbItem(NamedTuple):
     destroy_stars: frozenset[int] = frozenset()
     discount_stars: frozenset[int] = frozenset()
     unfinished_meso: float = 0.0
+    catch_stars: frozenset[int] = frozenset()
+    guard_stars: frozenset[int] = frozenset()
+    keep: bool = False
 
 
-def _prob_row(star: int, destroy_stars: frozenset[int]) -> tuple[float, float, float]:
-    """성수의 1행 전이확률 — destroy_stars 에 들면 파괴감소 적용, 아니면 정가표."""
+def _prob_row(
+    star: int,
+    destroy_stars: frozenset[int],
+    catch_stars: frozenset[int],
+    guard_stars: frozenset[int],
+    keep: bool,
+) -> tuple[float, float, float]:
+    """성수의 1행 전이확률 (성공, 유지, `_fallen(keep)` 성으로 내려감)."""
     row = STARFORCE_PROB[star]
-    return apply_destroy_reduction(row) if star in destroy_stars else row
+    if star in catch_stars:
+        row = apply_catch(row)
+    if star in destroy_stars:
+        row = apply_destroy_reduction(row)
+    if star in guard_stars or (keep and star <= KEEP_STAR):  # 그 별에 머문다
+        p, m, d = row
+        row = (p, m + d, 0.0)
+    return row
+
+
+def _fallen(keep: bool) -> int:
+    """파괴되어 내려가는 별."""
+    return KEEP_STAR if keep else DESTROY_STAR
 
 
 def _item_cost(level: int, star: int, discount_stars: frozenset[int]) -> float:
@@ -79,12 +106,15 @@ def expected_meso(
     end_star: int,
     destroy_stars: frozenset[int] = frozenset(),
     discount_stars: frozenset[int] = frozenset(),
+    catch_stars: frozenset[int] = frozenset(),
+    guard_stars: frozenset[int] = frozenset(),
+    keep: bool = False,
 ) -> float:
     """start_star → end_star 도달까지의 기대 소모 메소. 마스크 빈 경우 = 정가·무이벤트(현행).
 
-    상태=성수. 전이: 성공→s+1 / 유지→s / 파괴→DESTROY_STAR(12). 비용=조정비용 매 시도.
-    흡수 상태 C[end]=0, C[s]=(cost+p·C[s+1]+d·C[12])/(1−m). 파괴가 12로 되돌리므로
-    C[12]=X 를 미지수로 두고 C[s]=a[s]+b[s]·X 하향 전개 → C[12]=X 고정점으로 X 해 → 역대입.
+    상태=성수. 전이: 성공→s+1 / 유지→s / 파괴→F(12, 별을 유지하면 22). 비용=조정비용 매 시도.
+    흡수 상태 C[end]=0, C[s]=(cost+p·C[s+1]+d·C[F])/(1−m). 파괴가 F로 되돌리므로
+    C[F]=X 를 미지수로 두고 C[s]=a[s]+b[s]·X 하향 전개 → C[F]=X 고정점으로 X 해 → 역대입.
 
     이벤트 보정(ADR-0016): destroy_stars 성수는 `(p,m',d')` 조정(파괴↓), discount_stars 성수는
     비용 30% 할인. 둘 다 그 성수의 a/b 계수에만 들어가 기대값을 강화 당시 조건으로 맞춘다.
@@ -94,20 +124,23 @@ def expected_meso(
     if not 0 <= start_star or end_star > MAX_STAR:
         raise ValueError(f"성수 범위 오류: start={start_star}, end={end_star}")
 
-    # C[s] = a[s] + b[s]·X (X = C[DESTROY_STAR]). a[end]=b[end]=0 (흡수).
+    fallen = _fallen(keep)
+    rows = [
+        _prob_row(s, destroy_stars, catch_stars, guard_stars, keep)
+        for s in range(end_star)
+    ]
+    # C[s] = a[s] + b[s]·X (X = C[fallen]). a[end]=b[end]=0 (흡수).
     a = [0.0] * (end_star + 1)
     b = [0.0] * (end_star + 1)
     for s in range(end_star - 1, -1, -1):
-        p, m, d = _prob_row(s, destroy_stars)
+        p, m, d = rows[s]
         denom = 1.0 - m
         a[s] = (_item_cost(level, s, discount_stars) + p * a[s + 1]) / denom
         b[s] = (p * b[s + 1] + d) / denom
 
-    has_destroy = any(
-        _prob_row(s, destroy_stars)[2] > 0 for s in range(start_star, end_star)
-    )
-    if has_destroy and DESTROY_STAR <= end_star:
-        x = a[DESTROY_STAR] / (1.0 - b[DESTROY_STAR])
+    has_destroy = any(d > 0 for _, _, d in rows[start_star:])
+    if has_destroy and fallen <= end_star:
+        x = a[fallen] / (1.0 - b[fallen])
     else:
         x = 0.0  # 파괴 구간 미포함 → b[s] 전부 0, X 무관(곱해서 사라짐)
     return a[start_star] + b[start_star] * x
@@ -130,21 +163,31 @@ def net_meso(actual: float, expected: float) -> int:
     return round(actual - expected)
 
 
-@lru_cache(maxsize=4096)
+# 1년 치면 서로 다른 구간과 조건이 20명에 600개쯤이다. 두 캐시를 합쳐 200MB 를 넘지 않게 둔다(#400).
+@lru_cache(maxsize=512)
 def _climb_attempt_samples(
-    start: int, end: int, destroy_stars: frozenset[int], n_sims: int
-) -> tuple[tuple[int, ...], ...]:
-    """start★→end★ climb 을 n_sims 회 시뮬 → 각 표본의 '성수별 시도횟수' 벡터.
+    start: int,
+    end: int,
+    destroy_stars: frozenset[int],
+    catch_stars: frozenset[int],
+    guard_stars: frozenset[int],
+    keep: bool,
+    n_sims: int,
+) -> array[int]:
+    """start★→end★ climb 을 n_sims 회 시뮬 → 각 표본의 '성수별 시도횟수' 벡터를 이어 붙인 것.
 
-    레벨 무관(확률표만 결정) → (start,end,파괴마스크)별 1회 계산 후 캐시. 결정적 시드라 재현 가능.
-    전이: 성공→s+1 / 유지→s / 파괴→DESTROY_STAR. destroy_stars 성수는 파괴감소 확률 사용.
+    벡터 하나는 `_lowest(start, keep)` 부터 end−1 성까지다. 레벨 무관(확률표만 결정) → 구간과 조건별
+    1회 계산 후 캐시. 결정적 시드라 재현 가능. 전이: 성공→s+1 / 유지→s / 파괴→`_fallen(keep)`.
     가드 초과(극단 파괴 꼬리)는 절단. 할인은 비용에만 영향이라 이 단계 키에 불포함.
     """
     rng = random.Random(start * 100 + end)
-    probs = [_prob_row(s, destroy_stars) for s in range(MAX_STAR)]
-    samples: list[tuple[int, ...]] = []
+    probs = [
+        _prob_row(s, destroy_stars, catch_stars, guard_stars, keep) for s in range(end)
+    ]
+    fallen, lowest = _fallen(keep), _lowest(start, keep)
+    samples = array("H")
     for _ in range(n_sims):
-        counts = [0] * MAX_STAR
+        counts = [0] * end
         star = start
         guard = 0
         while star < end and guard < _SIM_GUARD:
@@ -157,25 +200,41 @@ def _climb_attempt_samples(
             elif r < p + m:
                 pass  # 유지
             else:
-                star = DESTROY_STAR  # 파괴 → 12성 하락
-        samples.append(tuple(counts))
-    return tuple(samples)
+                star = fallen
+        samples.extend(counts[lowest:])
+    return samples
 
 
-@lru_cache(maxsize=4096)
+def _lowest(start: int, keep: bool) -> int:
+    return min(start, _fallen(keep))
+
+
+@lru_cache(maxsize=2048)
 def _item_meso_samples(
     level: int,
     start: int,
     end: int,
     destroy_stars: frozenset[int],
     discount_stars: frozenset[int],
+    catch_stars: frozenset[int],
+    guard_stars: frozenset[int],
+    keep: bool,
     n_sims: int,
-) -> tuple[float, ...]:
-    """(level,start,end,마스크) climb 의 총 메소 표본 분포. 시도횟수 벡터 × 조정 비용 합산."""
-    costs = [_item_cost(level, s, discount_stars) for s in range(MAX_STAR)]
-    return tuple(
-        sum(n * costs[s] for s, n in enumerate(vec))
-        for vec in _climb_attempt_samples(start, end, destroy_stars, n_sims)
+) -> array[float]:
+    """(level,start,end,조건) climb 의 총 메소 표본 분포. 시도횟수 벡터 × 조정 비용 합산."""
+    costs = [
+        _item_cost(level, s, discount_stars) for s in range(_lowest(start, keep), end)
+    ]
+    tries = _climb_attempt_samples(
+        start, end, destroy_stars, catch_stars, guard_stars, keep, n_sims
+    )
+    width = len(costs)
+    return array(
+        "d",
+        (
+            sum(n * c for n, c in zip(tries[at : at + width], costs))
+            for at in range(0, len(tries), width)
+        ),
     )
 
 
@@ -187,7 +246,11 @@ def _unfinished_samples(item: ClimbItem, lead: float, n_sims: int) -> list[float
     """
     start, goal, meso = item.end_star, item.end_star + 1, item.unfinished_meso
     rng = random.Random(start * 100 + goal)
-    rows = [_prob_row(s, item.destroy_stars) for s in range(goal)]
+    rows = [
+        _prob_row(s, item.destroy_stars, item.catch_stars, item.guard_stars, item.keep)
+        for s in range(goal)
+    ]
+    fallen = _fallen(item.keep)
     costs = [_item_cost(item.level, s, item.discount_stars) for s in range(goal)]
     log_stay = [math.log(stay) for _, stay, _ in rows]
     success = [up / (up + destroy) for up, _, destroy in rows]  # 유지가 아닐 때
@@ -201,7 +264,7 @@ def _unfinished_samples(item: ClimbItem, lead: float, n_sims: int) -> list[float
             if left < -0.5:  # 다 썼다. 0.5는 할인 금액의 소수 오차
                 samples.append(meso)
                 break
-            star = star + 1 if rng.random() < success[star] else DESTROY_STAR
+            star = star + 1 if rng.random() < success[star] else fallen
         else:
             samples.append(meso - left - lead)
     return samples
@@ -244,6 +307,9 @@ def meso_luck_percentile(
                 it.end_star,
                 it.destroy_stars,
                 it.discount_stars,
+                it.catch_stars,
+                it.guard_stars,
+                it.keep,
                 n_sims,
             )
             parts.append((it.actual_meso, samples))
@@ -254,6 +320,9 @@ def meso_luck_percentile(
                 it.end_star + 1,
                 it.destroy_stars,
                 it.discount_stars,
+                it.catch_stars,
+                it.guard_stars,
+                it.keep,
             )
             lead = 0.5 + ahead * (1 - 1 / len(climbs))
             parts.append((it.unfinished_meso, _unfinished_samples(it, lead, n_sims)))

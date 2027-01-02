@@ -45,7 +45,11 @@ class _Recorder:
                 return 10  # 키가 그대로다
 
             async def execute(self, stmt):
-                recorder.upserts.append(stmt.compile().params)
+                params = stmt.compile().params
+                if stmt.is_select:  # 스타포스는 날짜를 한 번에 읽는다
+                    recorder.gets.append((params["account_key_1"], params["type_1"]))
+                    return SimpleNamespace(all=list)
+                recorder.upserts.append(params)
 
             async def commit(self):
                 return None
@@ -90,7 +94,7 @@ async def test_starforce_cache_uses_account_key_not_anchor():
         now=_NOW,
     )
     expected = cipher.account_key("key-a")
-    assert recorder.gets == [(expected, "starforce", _DAY)]
+    assert recorder.gets == [(expected, "starforce")]
     assert recorder.upserts[0]["account_key"] == expected
     assert "anchor-ocid" not in str(recorder.gets)
 

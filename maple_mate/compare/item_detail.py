@@ -53,17 +53,19 @@ async def show(ctx: Context, values: list[str]) -> Screen | Notice | None:
         as_of=loaded.as_of,
         outage=loaded.outage,
         notes=[*([texts.BRAG_BEFORE] if offer else []), *item.not_best(shown, worn)],
-        buttons=[*_turns(asked, around[1:]), *([offer] if offer else [])],
+        buttons=[*_next(asked, around[1:]), *([offer] if offer else [])],
     )
 
 
-def _turns(asked: item.Asked, others: Sequence[int]) -> list[discord.ui.Button]:
-    """`이전 친구` 와 `다음 친구`. 둘이 같은 친구를 가리키면 `다음 친구` 만 둔다."""
-    turns = [(texts.COMPARE_FRIEND_PREVIOUS, others[-1])] if len(others) > 1 else []
-    turns += [(texts.COMPARE_FRIEND_NEXT, others[0])] if others else []
+def _next(asked: item.Asked, others: Sequence[int]) -> list[discord.ui.Button]:
+    """`다음 친구`. 누를 때마다 한 명씩 넘어가 한 바퀴 돈다. 넘길 친구가 없으면 없다."""
     return [
-        discord.ui.Button(label=label, custom_id=ids.info_id(*asked, turn), row=1)
-        for label, turn in turns
+        discord.ui.Button(
+            label=texts.COMPARE_FRIEND_NEXT,
+            custom_id=ids.info_id(*asked, turn),
+            row=1,
+        )
+        for turn in others[:1]
     ]
 
 

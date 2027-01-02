@@ -176,7 +176,7 @@ class Press:
             get_user=lambda user_id: SimpleNamespace(mutual_guilds=["서버"]),
         )
         menu = SimpleNamespace(
-            custom_id=me.SHOW_ID, options=[SimpleNamespace(value=v) for v in offered]
+            custom_id=custom_id, options=[SimpleNamespace(value=v) for v in offered]
         )
         link = SimpleNamespace(custom_id=None)
         self.message = custom_id and SimpleNamespace(
@@ -745,21 +745,66 @@ TOLD = (
 )
 
 
-async def test_enhancement_and_destruction_news_are_separate(mine):
+# 메뉴에는 제목 자리가 없어 지금 값을 글로도 적는다
+NOW = "**강화 운**　켜짐\n**강화 소식**　켜짐\n**파괴 소식**　꺼짐\n**업적 소식**　켜짐"
+KINDS = ("luck", "enhance", "destroy", "achievement")
+
+
+async def test_what_is_on_here_is_one_menu(mine):
+    """넷을 버튼으로 두면 휴대폰에서 글자가 잘린다 (#404)."""
     clicked = await press(mine, me.JOIN_ID)
-    assert clicked.text == (
-        "이 서버의 비교와 소식에 참여하고 있어요\n"
-        "강화 운을 끄면 이 서버의 강화 운 순위에서 빠져요\n"
-        f"{TOLD}"
+    assert clicked.text == (f"이 서버의 비교와 소식에 참여하고 있어요\n{TOLD}\n\n{NOW}")
+    assert clicked.buttons == {"참여 취소": me.LEAVE_ID, "돌아가기": me.HOME_ID}
+    menu, picked = _menu(clicked, me.PICK_ID)
+    assert menu.placeholder == "이 서버에서 켤 것"
+    assert (menu.min_values, menu.max_values) == (0, 4)
+    assert [option.value for option in menu.options] == list(KINDS)
+    assert picked == ["luck", "enhance", "achievement"]
+    assert menu.options[0].description == "끄면 이 서버의 강화 운 순위에서 빠져요"
+
+
+def _set(**columns: bool) -> tuple:
+    return ("set_history_news", GUILD_ID, *columns.items())
+
+
+async def test_picking_turns_on_what_i_chose_and_off_the_rest(mine):
+    clicked = await press(mine, me.PICK_ID, "destroy", "luck", offered=KINDS)
+    await press(mine, me.PICK_ID, offered=KINDS)  # 하나도 고르지 않아도 된다
+    on = {"luck_shown": True, "enhance_news": False, "destroy_news": True}
+    assert mine.calls == [
+        _set(**on, achievement_news=False),
+        _set(**dict.fromkeys(on, False), achievement_news=False),
+    ]
+    assert "참여 취소" in clicked.buttons
+
+
+async def test_only_what_was_in_the_menu_is_changed(mine):
+    """메뉴를 띄운 뒤 항목이 늘었으면 그것은 고르지 않은 것으로 보지 않는다."""
+    await press(mine, me.PICK_ID, "luck", offered=("luck", "enhance"))
+    assert mine.calls == [_set(luck_shown=True, enhance_news=False)]
+
+
+@pytest.mark.parametrize("values", [("levels",), ("luck", "levels"), ("luck_shown",)])
+async def test_an_unknown_kind_changes_nothing(mine, values):
+    clicked = await press(mine, me.PICK_ID, *values, offered=KINDS)
+    assert mine.calls == [] and "참여 취소" in clicked.buttons
+
+
+async def test_closed_achievement_news_are_not_in_the_menu(mine):
+    """`GAME_ACHIEVEMENTS=0`. 앞서 띄운 메뉴에서 골라도 업적 소식만 그대로다."""
+    clicked = await press(
+        mine, me.PICK_ID, "luck", "achievement", offered=KINDS, achievements=False
     )
-    assert clicked.buttons == {
-        "강화 운 켜짐": "mm:me:join:luck:off",
-        "강화 소식 켜짐": "mm:me:join:enhance:off",
-        "파괴 소식 꺼짐": "mm:me:join:destroy:on",
-        "업적 소식 켜짐": "mm:me:join:achievement:off",
-        "참여 취소": me.LEAVE_ID,
-        "돌아가기": me.HOME_ID,
-    }
+    assert mine.calls == [_set(luck_shown=True, enhance_news=False, destroy_news=False)]
+    menu, _ = _menu(clicked, me.PICK_ID)
+    assert [option.value for option in menu.options] == list(KINDS[:3])
+    assert menu.max_values == 3 and "업적" not in clicked.text
+
+
+# 0.2.1 까지의 스위치. 이미 열어 둔 화면에서 누를 수 있다
+
+
+async def test_enhancement_and_destruction_news_are_separate(mine):
     await press(mine, "mm:me:join:enhance:off")
     await press(mine, "mm:me:join:destroy:on")
     assert mine.calls == [
@@ -776,7 +821,8 @@ async def test_luck_is_turned_on_and_off_alone(mine):
         ("set_history_news", GUILD_ID, ("luck_shown", False)),
         ("set_history_news", GUILD_ID, ("luck_shown", True)),
     ]
-    assert clicked.buttons["강화 운 꺼짐"] == "mm:me:join:luck:on"
+    assert "**강화 운**　꺼짐" in clicked.text
+    assert "luck" not in _menu(clicked, me.PICK_ID)[1]
 
 
 async def test_achievement_news_are_turned_on_and_off(mine):
@@ -797,20 +843,12 @@ async def test_closed_achievement_news_have_no_switch(mine, value):
 
 
 @pytest.mark.parametrize("key", [KeyInfo(KeyState.READY), NO_KEY, DEAD_KEY])
-async def test_the_switches_and_the_rest_are_two_rows(mine, key):
+async def test_the_menu_is_above_the_buttons(mine, key):
     mine.key = key
-    rows: dict[int, list[str]] = {}
-    for item in (await press(mine, me.JOIN_ID)).items:
-        rows.setdefault(item.row or 0, []).append(item.label)
-    assert [label.rsplit(" ", 1)[0] for label in rows[0]] == [
-        "강화 운",
-        "강화 소식",
-        "파괴 소식",
-        "업적 소식",
-    ]
-    assert rows[1][-2:] == ["참여 취소", "돌아가기"]
-    assert len(rows[1]) == (2 if key.state is KeyState.READY else 3)
-    assert rows.keys() == {0, 1} and max(map(len, rows.values())) <= 5
+    menu, *rest = (await press(mine, me.JOIN_ID)).items
+    assert menu.custom_id == me.PICK_ID
+    assert [button.label for button in rest][-2:] == ["참여 취소", "돌아가기"]
+    assert len(rest) == (2 if key.state is KeyState.READY else 3)
 
 
 async def test_leaving_and_joining_again(mine):
@@ -824,7 +862,7 @@ async def test_leaving_and_joining_again(mine):
 async def test_a_participant_without_a_key_is_told_why_they_are_missing(mine):
     mine.key = NO_KEY
     clicked = await press(mine, me.JOIN_ID)
-    assert clicked.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}"
+    assert clicked.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}\n\n{NOW}"
     assert "시작하기" in clicked.buttons and "참여 취소" in clicked.buttons
 
 
@@ -832,7 +870,7 @@ async def test_a_dead_key_leads_to_registering_it_again(mine):
     """키가 무효면 어느 칸이든 같은 글과 버튼이 나온다(#109)."""
     mine.key = DEAD_KEY
     joined = await press(mine, me.JOIN_ID)
-    assert joined.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}"
+    assert joined.text == f"{texts.ME_JOIN_PAUSED}\n{TOLD}\n\n{NOW}"
     assert joined.buttons["키 다시 등록"] == "mm:start:key"
     alert = await press(mine, "mm:me:alert:sch:on")
     mine.characters = []

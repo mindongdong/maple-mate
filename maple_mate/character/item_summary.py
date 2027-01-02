@@ -102,6 +102,7 @@ class ItemSummary:
 
     knows_job: bool
     potential: tuple[str, ...] = ()  # 중요한 순서로 나눈 묶음
+    flat: tuple[str, ...] = ()  # % 로 바꾸지 않은 잠재의 고정값과 레벨당 값 (#403)
     flame: str = ""
     scroll: str = ""
     ring_level: int = 0  # 특수 반지의 레벨. 0 이면 특수 반지가 아니다
@@ -127,9 +128,11 @@ def summarize(
     additional = _lines(raw, "additional_potential_option")
     flame, flame_note = _flame(raw, slot, job, main, sub)
     scroll, scroll_note = _scroll(raw, slot, job, main)
+    groups, flat = _potential((*potential, *additional), main) if main else ((), ())
     return ItemSummary(
         knows_job=bool(main),
-        potential=_potential((*potential, *additional), main) if main else (),
+        potential=groups,
+        flat=flat,
         flame=flame,
         scroll=scroll,
         detail=Detail(
@@ -148,7 +151,7 @@ def _attack(main: tuple[str, ...]) -> str:
 def _decimal(value: Fraction | int) -> str:
     """소수 첫째 자리까지. 0.5 는 올린다(`round` 는 짝수로 보낸다)."""
     whole, tenth = divmod(math.floor(value * 10 + Fraction(1, 2)), 10)
-    return f"{whole}.{tenth}" if tenth else str(whole)
+    return f"{whole:,}.{tenth}" if tenth else f"{whole:,}"
 
 
 def _stats(option: Mapping) -> dict[str, int]:
@@ -432,8 +435,10 @@ def _short(text: str) -> str:
     return f"{option.kind} {option.number}{option.unit}"
 
 
-def _potential(lines: Iterable[str], main: tuple[str, ...]) -> tuple[str, ...]:
-    """같은 것끼리 더한 묶음. 고정값은 %로 바꿔 더하지 않고, 부스탯과 방무는 세지 않는다."""
+def _potential(
+    lines: Iterable[str], main: tuple[str, ...]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(같은 것끼리 더한 묶음, 고정값). 고정값은 %로 바꿔 더하지 않고, 부스탯과 방무는 세지 않는다."""
     total: Counter = Counter()
     for text in lines:
         if "확률" not in text and (option := _read(text)) and option.known:
@@ -446,7 +451,9 @@ def _potential(lines: Iterable[str], main: tuple[str, ...]) -> tuple[str, ...]:
         stat = "올"
         value = total["올스탯%"] + Fraction(sum(total[f"{s}%"] for s in main), 3)
     else:
-        stat, value = f"{main[0]} ", total[f"{main[0]}%"] + total["올스탯%"]
+        own = total[f"{main[0]}%"]
+        stat, value = f"{main[0]} " if own else "올스탯 ", own + total["올스탯%"]
+    flat = _flat(total, main, {word: attack})
     for groups in (
         (
             ("보뎀", total["보공%"] + total["데미지%"], "%"),
@@ -456,10 +463,27 @@ def _potential(lines: Iterable[str], main: tuple[str, ...]) -> tuple[str, ...]:
             (stat, value, "%"),
         ),
         (("아획 ", total["아획%"], "%"), ("메획 ", total["메획%"], "%")),
-        ((f"{attack}+", total[word], ""),),
     ):
         if found := tuple(
             f"{name}{_decimal(value)}{unit}" for name, value, unit in groups if value
         ):
-            return found
-    return ()
+            return found, flat
+    if total[word]:  # 다른 묶음이 없으면 고정 공격력이 그 자리에 온다
+        return (f"{attack}+{_decimal(total[word])}",), flat[1:]
+    return (), flat
+
+
+def _flat(
+    total: Counter, main: tuple[str, ...], attack: dict[str, str]
+) -> tuple[str, ...]:
+    """`공 12`, `STR 18`, `올스탯 5`, `9레벨당 STR 1` 의 차례."""
+    if main == AVENGER:
+        names = attack | {"최대 HP": "HP"}
+    else:
+        names = attack | {stat: stat for stat in main} | {"올스탯": "올스탯"}
+    found = [(name, total[word]) for word, name in names.items()]
+    for kind, value in total.items():
+        levels, _, word = kind.partition("레벨당 ")
+        if word in names:
+            found.append((f"{levels}레벨당 {names[word]}", value))
+    return tuple(f"{name} {_decimal(value)}" for name, value in found if value)

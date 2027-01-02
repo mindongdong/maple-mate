@@ -65,7 +65,7 @@ def history(monkeypatch):
     """강화 운의 이력은 가짜다."""
 
     async def summarize(deps, target, now):
-        return Summary(target.discord_user_id * 5, 7, 3)
+        return Summary(target.discord_user_id * 5, 37, 18)
 
     monkeypatch.setattr(data, "summarize", summarize)
 
