@@ -614,6 +614,14 @@ async def test_filling_stops_before_the_connection_closes(empty, monkeypatch):
     async def dispose():
         order.append(("db", *running()))
 
+    stop = luck_fill.stop
+
+    async def stop_filling():
+        # 기다리는 화면이 먼저 끝나야 받는 일을 다시 시작하지 않는다
+        order.append(("fill", *running()))
+        await stop()
+
+    monkeypatch.setattr(luck_fill, "stop", stop_filling)
     server = SimpleNamespace(serve=asyncio.Event().wait, should_exit=False)
     app = SimpleNamespace(state=SimpleNamespace())
     monkeypatch.setattr(empty.deps.nexon, "aclose", aclose)
@@ -627,4 +635,9 @@ async def test_filling_stops_before_the_connection_closes(empty, monkeypatch):
     )
     with pytest.raises(RuntimeError, match="끊김"):
         await main.serve(config)
-    assert order == [("bot", True, 1), ("nexon", False, 0), ("db", False, 0)]
+    assert order == [
+        ("bot", True, 1),
+        ("fill", True, 0),
+        ("nexon", False, 0),
+        ("db", False, 0),
+    ]

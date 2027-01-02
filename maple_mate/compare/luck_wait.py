@@ -11,6 +11,7 @@ import io
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import NamedTuple
 
 import discord
@@ -19,13 +20,15 @@ from ..bot import drawing, emojis, status, texts
 from ..bot.waiting_card import render_waiting
 from ..character.motion import FRAME_MS, pose_image, walk_frames
 from ..history.luck import State
+from ..nexon.client import KST
 from . import data, luck_fill, people
 from .context import Context, Notice, Player
 
 log = logging.getLogger(__name__)
 
 EVERY = 5.0  # 다시 보기까지(초)
-LIMIT = 14 * 60.0  # 디스코드는 누른 지 15분이 지난 답을 고치지 못하게 한다
+# 디스코드는 누른 지 15분이 지난 답을 고치지 못하게 한다. 그보다 이만큼(초) 앞서 멈춘다
+SPARE = 60.0
 
 # 상태 → 첫 줄과 셋째 줄
 _LINES = {
@@ -125,10 +128,9 @@ async def _look(ctx: Context, me: Player, friends: Sequence[int]) -> View | None
     if user_id not in got:
         return None
     mine = got.pop(user_id)
-    if mine.state is State.FILLING:
-        luck_fill.start(
-            ctx.deps, user_id
-        )  # 받다 만 채로 남지 않게. 받는 중이면 그대로다
+    if mine.state not in (State.DONE, State.LIMITED):
+        # 받다 만 채로 남지 않게. 받는 중이면 그대로이고, 멈췄으면 1분이 지나야 다시 시작한다
+        luck_fill.start(ctx.deps, user_id)
     ended = State.DONE, State.LIMITED
     together = len(got) == len(friends) and all(
         one.state not in ended for one in got.values()
@@ -152,13 +154,20 @@ _watches: dict[int, _Watch] = {}  # 유저 → 지금 고치는 메시지
 
 
 def follow(
-    user_id: int, message: discord.PartialMessage, wait: Wait, card: Card
+    user_id: int,
+    message: discord.PartialMessage,
+    wait: Wait,
+    card: Card,
+    expires_at: datetime,
 ) -> None:
-    """본인만 보는 이 메시지를 다 받을 때까지 고친다. 이 사람이 앞서 열어 둔 것은 그만 고친다."""
+    """본인만 보는 이 메시지를 다 받을 때까지 고친다. 이 사람이 앞서 열어 둔 것은 그만 고친다.
+
+    expires_at = 디스코드가 이 답을 더 고치지 못하게 하는 때. 누른 지 15분이다.
+    """
     if before := _watches.get(user_id):
         before.task.cancel()
     done = asyncio.Event()
-    task = asyncio.create_task(_run(message, wait, card, done))
+    task = asyncio.create_task(_run(message, wait, card, done, expires_at))
     watch = _watches[user_id] = _Watch(message.id, done, task)
 
     def ended(task: asyncio.Task[None]) -> None:
@@ -174,11 +183,16 @@ async def wake(user_id: int) -> None:
         watch.done.set()
 
 
+def follows(user_id: int, message_id: int) -> bool:
+    """이 메시지를 지금 고치고 있는지."""
+    watch = _watches.get(user_id)
+    return watch is not None and watch.message_id == message_id
+
+
 async def leave(user_id: int, message_id: int) -> None:
     """이 사람이 이 메시지의 버튼을 눌렀다. 새 화면을 덮지 않게 그만 고친다."""
-    watch = _watches.get(user_id)
-    if watch and watch.message_id == message_id:
-        await _end(watch)
+    if follows(user_id, message_id):
+        await _end(_watches[user_id])
 
 
 async def stop() -> None:
@@ -192,10 +206,15 @@ async def _end(watch: _Watch) -> None:
 
 
 async def _run(
-    message: discord.PartialMessage, wait: Wait, card: Card, done: asyncio.Event
+    message: discord.PartialMessage,
+    wait: Wait,
+    card: Card,
+    done: asyncio.Event,
+    expires_at: datetime,
 ) -> None:
     clock = asyncio.get_running_loop().time
-    until, shown = clock() + LIMIT, wait.view
+    left = (expires_at - datetime.now(KST)).total_seconds() - SPARE
+    until, shown = clock() + left, wait.view
     if shown.state is State.DONE:
         done.set()
     while True:

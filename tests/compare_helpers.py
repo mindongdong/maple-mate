@@ -393,7 +393,13 @@ def _fake_history(server: Server, monkeypatch) -> None:
     monkeypatch.setattr(luck_fill, "get_users_history_targets", users_targets)
     monkeypatch.setattr(luck_fill, "_turn", asyncio.Semaphore(5))
     monkeypatch.setattr(luck_fill, "_AGAIN", ())
-    for kept in (luck_fill._tasks, luck_fill._paused, luck_fill._short, luck._failures):
+    for kept in (
+        luck_fill._tasks,
+        luck_fill._paused,
+        luck_fill._short,
+        luck._failures,
+        luck.asking,
+    ):
         kept.clear()
     monkeypatch.setattr(people, "luck_on", luck_on)
     monkeypatch.setattr(luck, "_turn", asyncio.Semaphore(2))  # 이벤트 루프에 묶인다
@@ -520,8 +526,9 @@ class Click:
         manager: bool = False,
         posted: float = 1.0,
         writes: bool = True,
+        waited: float = 0.0,
     ) -> None:
-        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지."""
+        """posted = 누른 메시지가 올라온 지 몇 분 지났는지, writes = 이 채널에 글을 쓸 수 있는지, waited = 누른 지 몇 초 지났는지."""
         self.log: list[tuple[str, dict]] = []
         self.times: list[float] = []
         self.guild, self.guild_id = server.guild, GUILD_ID
@@ -536,6 +543,7 @@ class Click:
         )
         self.client = SimpleNamespace(deps=server.deps)
         self.created_at = datetime.fromtimestamp(_CLOCK + at, tz=timezone.utc)
+        self.expires_at = datetime.now(timezone.utc) + timedelta(seconds=900 - waited)
         self.data = {"custom_id": custom_id} if custom_id else {"name": "비교"}
         self.type = (
             discord.InteractionType.component

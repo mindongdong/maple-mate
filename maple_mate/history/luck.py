@@ -9,7 +9,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, time
 from enum import Enum, auto
 from typing import NamedTuple
@@ -56,6 +57,10 @@ _failures: dict[date, Counter[tuple[str, date]]] = {}  # 오늘 → (계정, 날
 # 1년 치를 읽고 계산하는 것은 한 번에 두 사람까지. 스무 명을 한꺼번에 읽으면 메모리가 200MB 쯤 튄다.
 _turn = asyncio.Semaphore(2)
 
+# 값을 내려고 넥슨의 답을 기다리는 유저. 기다리던 쪽이 그만두어도 남아, 늦은 것이 넥슨인지 계산인지 화면이 안다.
+# 다음에 값을 낼 때 다시 정해진다.
+asking: set[int] = set()
+
 
 class StillFilling(Exception):
     """지난 1년의 기록을 아직 다 받지 못했다."""
@@ -77,6 +82,17 @@ class Summary(NamedTuple):
     wins: int  # 그 가운데 별이 오른 수
 
 
+@contextmanager
+def _asking(target: HistoryTarget) -> Iterator[None]:
+    asking.add(target.discord_user_id)
+    try:
+        yield
+    except Exception:  # 기다리다 끊긴 것(CancelledError)은 지우지 않는다
+        asking.discard(target.discord_user_id)
+        raise
+    asking.discard(target.discord_user_id)
+
+
 async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary | None:
     """계정 전체를 합친다. 10성 이상 강화가 없으면 None. target.ocid 는 장비를 볼 캐릭터.
 
@@ -88,8 +104,9 @@ async def summarize(deps: Deps, target: HistoryTarget, now: datetime) -> Summary
     if len(gaps) > GAPS_AT_ONCE:
         raise StillFilling
     recent = [day for day in gaps if day not in past]
-    await fetch_starforce_records(deps, target, recent, now=now)
-    await _fetch_past(deps, target, [day for day in gaps if day in past], now)
+    with _asking(target):
+        await fetch_starforce_records(deps, target, recent, now=now)
+        await _fetch_past(deps, target, [day for day in gaps if day in past], now)
     async with _turn:
         records = await stored_attempts(deps, target, dates, now)
         attempts = [a for a in records if a.before_star >= MIN_AGGREGATE_STAR]
@@ -259,7 +276,8 @@ async def _levels(deps: Deps, target: HistoryTarget, items: set[str]) -> dict[st
     if all(match_level(item, learned) is not None for item in items):
         return learned
     try:
-        equipped = await fetch_equipped_levels(deps.nexon, target.ocid)
+        with _asking(target):
+            equipped = await fetch_equipped_levels(deps.nexon, target.ocid)
     except NexonAPIError as exc:
         log.debug("장착 레벨 조회 실패: %s", exc)
         return learned

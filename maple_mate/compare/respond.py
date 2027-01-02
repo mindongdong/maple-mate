@@ -94,8 +94,15 @@ async def click(
             await interaction.response.defer()
         else:
             await _loading(interaction)
-        await luck_wait.leave(interaction.user.id, interaction.message.id)
-        result = await _drawn(interaction, draw)
+        pressed = interaction.user.id, interaction.message.id
+
+        async def leave_and_draw() -> Screen | Notice:
+            await luck_wait.leave(*pressed)
+            return await draw()
+
+        result = await _drawn(interaction, leave_and_draw)
+        if luck_wait.follows(*pressed):
+            return  # 너무 자주 눌러 그리지 않았다. 강화 운을 기다리는 화면은 그대로 저절로 바뀐다
         wait = result.wait if isinstance(result, Notice) else None
         if wait and after:
             interaction.extras["retry"], draw = after
@@ -128,7 +135,8 @@ def _follow(
         return _message(interaction, result)
 
     interaction.extras[limits.AUTO] = True
-    luck_wait.follow(interaction.user.id, message, wait, card)
+    until = interaction.expires_at
+    luck_wait.follow(interaction.user.id, message, wait, card, until)
 
 
 def buttons(ctx: Context, screen: Screen | Notice) -> list[discord.ui.Button]:

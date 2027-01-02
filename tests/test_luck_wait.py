@@ -27,6 +27,7 @@ from .compare_helpers import LUCKY, Click, custom_ids, files, labels, personal_k
 LUCK = "mm:compare:luck:-"
 REFRESH = "mm:retry:compare:luck:-"
 GET = "지난 1년의 강화 기록을 받고 있어요"
+START = luck_fill.start
 ONCE = "처음 한 번만 받아요. 보통 2분쯤 걸리고, 다 받으면 이 자리에 순위가 나와요"
 
 
@@ -309,6 +310,90 @@ async def test_a_refresh_right_after_it_is_filled_does_not_have_to_wait(waiting)
     assert files(again(click)[-1])[0].filename == "compare.webp"
 
 
+async def test_the_card_is_not_counted_as_a_press(waiting):
+    """앞서 쉬지 않고 눌러 간격이 다 찼고 친구의 값도 다시 받아야 한다. 그래도 안내가 아니라 순위가 나온다."""
+    click = await press(waiting)
+    for _ in range(12):
+        await press(waiting, 1, "mm:compare:level:main", message_id=5)
+    data.forget(2)
+    received(waiting, 1, 363)
+    await until(lambda: 1 not in luck_wait._watches)
+    assert files(again(click)[-1])[0].filename == "compare.webp"
+
+
+async def test_a_friends_value_does_not_make_the_card_wait(waiting):
+    """처음 누른 지 30초 안에 친구의 값까지 다시 받는다."""
+    click = await press(waiting)
+    data.forget(2)
+    received(waiting, 1, 363)
+    await until(lambda: 1 not in luck_wait._watches)
+    assert files(again(click)[-1])[0].filename == "compare.webp"
+
+
+async def test_being_woken_early_looks_only_once(waiting, monkeypatch):
+    """알림을 받고도 아직 낼 것이 없으면 다음 차례까지 기다린다. 쉬지 않고 DB 를 보지 않는다."""
+    monkeypatch.setattr(luck_wait, "EVERY", 60.0)
+    await press(waiting)
+    looks, look = [], luck_wait.Wait.look
+
+    async def counted(self):
+        looks.append(1)
+        await asyncio.sleep(0)  # 쉬지 않고 돌아도 테스트가 멈추지 않게
+        return await look(self)
+
+    monkeypatch.setattr(luck_wait.Wait, "look", counted)
+    await luck_wait.wake(1)
+    await asyncio.sleep(0.05)
+    assert len(looks) == 1
+
+
+async def test_a_year_left_half_done_is_taken_up_again(waiting):
+    """받던 일이 끊겨도 화면이 떠 있으면 다시 시작한다."""
+    await press(waiting)
+    waiting.started.clear()
+    await until(lambda: waiting.started)
+    assert set(waiting.started) == {1}
+
+
+async def test_a_key_changed_at_the_last_moment_goes_on_waiting(waiting, monkeypatch):
+    """내 값을 낸 바로 뒤에 기록이 다시 비었다. 기다리는 화면을 한 번 더 그려 놓고 멈추지 않는다."""
+    click = await press(waiting)
+    refresh, counted = data.refresh, []
+
+    async def emptied(deps, player, kind, **kwargs):
+        got = await refresh(deps, player, kind, **kwargs)
+        if kind == "luck" and kwargs.get("background") and not counted:
+            counted.append(1)
+            waiting.stored.clear()
+            data.forget(1)
+        return got
+
+    monkeypatch.setattr(data, "refresh", emptied)
+    received(waiting, 1, 363)
+    await until(lambda: counted and read(again(click)[-1])[0] == GET)
+    assert all(not has_picture(message) for message in again(click))
+    received(waiting, 1, 363)
+    await until(lambda: 1 not in luck_wait._watches)
+    assert files(again(click)[-1])[0].filename == "compare.webp"
+
+
+async def test_my_value_that_is_still_coming_draws_nothing(waiting, monkeypatch):
+    """다 받은 것으로 보이는데 내 값은 아직이다. 순위 카드도 기다리는 그림도 그리지 않고 다시 본다."""
+    click, counted = await press(waiting), []
+
+    async def filling(deps, target, now):
+        counted.append(1)
+        raise luck.StillFilling
+
+    with monkeypatch.context() as patched:
+        patched.setattr(data, "summarize", filling)
+        received(waiting, 1, 363)
+        await until(lambda: len(counted) > 3)
+        assert len(waiting.drawn) == 1 and 1 in luck_wait._watches
+    await until(lambda: 1 not in luck_wait._watches)
+    assert files(again(click)[-1])[0].filename == "compare.webp"
+
+
 async def test_the_daily_limit_stands_still(waiting):
     received(waiting, 1, 270)
     click = await press(waiting)
@@ -338,11 +423,46 @@ async def test_it_stops_and_walks_again(waiting):
     assert [count for count, _ in waiting.drawn] == [4, 1, 4]
 
 
-async def test_it_stops_after_fourteen_minutes(waiting, monkeypatch):
-    assert luck_wait.LIMIT == 14 * 60
-    monkeypatch.setattr(luck_wait, "LIMIT", 0.05)
-    received(waiting, 1, 320)
+@pytest.mark.parametrize("code", ["OPENAPI00001", "OPENAPI00011"])
+async def test_it_takes_up_by_itself_when_nexon_is_back(waiting, monkeypatch, code):
+    """회차를 기다리지 않는다. 그동안은 1분에 한 번만, 한 사람에 하나만 다시 받아 본다."""
+    monkeypatch.setattr(luck_fill, "start", START)
+    runs, attempt = [], luck_fill._try
+
+    async def counted(deps, user_id):
+        runs.append(user_id)
+        return await attempt(deps, user_id)
+
+    monkeypatch.setattr(luck_fill, "_try", counted)
+    received(waiting, 1, 340)
+    waiting.nexon.fail[personal_key(1)] = code
     click = await press(waiting)
+    for count in (1, 2, 3):
+        await until(lambda: len(runs) == count and not luck_fill._tasks)
+        await asyncio.sleep(0.05)  # 화면은 그사이 여러 번 본다
+        assert runs == [1] * count
+        if count == 3:
+            waiting.nexon.fail.clear()
+        state, at = luck_fill._paused[1]
+        luck_fill._paused[1] = state, at - timedelta(minutes=1)
+    stopped = click.log[-1][1]
+    assert read(stopped)[0] in (texts.LUCK_STOPPED, texts.LUCK_MAINTENANCE)
+    await until(lambda: 1 not in luck_wait._watches)
+    assert runs == [1] * 4
+    assert files(again(click)[-1])[0].filename == "compare.webp"
+
+
+async def test_it_goes_on_until_fourteen_minutes(waiting):
+    click = await press(waiting, waited=13.5 * 60)
+    received(waiting, 1, 44)
+    await until(lambda: again(click))
+    assert read(again(click)[0])[2] == ONCE and 1 in luck_wait._watches
+
+
+async def test_it_stops_after_fourteen_minutes(waiting):
+    """값을 모으고 그리느라 답이 늦었어도 누른 때부터 센다. 디스코드도 그때부터 15분을 센다."""
+    received(waiting, 1, 320)
+    click = await press(waiting, waited=14 * 60)
     await until(lambda: 1 not in luck_wait._watches)
     [last] = again(click)
     assert read(last) == (GET, "★★★★★★★★☆☆ **88%**", texts.LUCK_STILL)
@@ -352,13 +472,10 @@ async def test_it_stops_after_fourteen_minutes(waiting, monkeypatch):
     assert len(again(click)) == 1
 
 
-async def test_nothing_is_said_when_time_runs_out_while_it_is_stopped(
-    waiting, monkeypatch
-):
+async def test_nothing_is_said_when_time_runs_out_while_it_is_stopped(waiting):
     """`곧 이어서 받아요` 가 그대로 맞다."""
-    monkeypatch.setattr(luck_wait, "LIMIT", 0.03)
     paused(1, State.RETRYING)
-    click = await press(waiting)
+    click = await press(waiting, waited=14 * 60)
     await until(lambda: 1 not in luck_wait._watches)
     assert again(click) == []
 
@@ -396,6 +513,30 @@ async def test_a_refresh_takes_over_the_same_message(waiting):
     received(waiting, 1, 227)
     await until(lambda: again(second))
     assert len(again(first)) == count
+
+
+async def test_refreshing_too_often_leaves_the_screen_as_it_is(waiting):
+    """`잠시 뒤에 다시 눌러 주세요` 로 바뀌지 않고, 저절로 고치기도 끊기지 않는다."""
+    first = await press(waiting)
+    clicks = [await press_refresh(waiting, first, at=3.0 + i / 10) for i in range(15)]
+    for click in clicks:
+        assert all(has_picture(kwargs) for name, kwargs in click.log if kwargs)
+    assert clicks[0].steps[:2] == ["defer", "edit"]
+    assert clicks[-1].steps == ["defer"]
+    assert len(luck_wait._watches) == 1
+    received(waiting, 1, 363)
+    await until(lambda: 1 not in luck_wait._watches)
+    last = [again(click)[-1] for click in clicks if again(click)][-1]
+    assert files(last)[0].filename == "compare.webp"
+
+
+async def test_a_refresh_with_a_friend_to_ask_still_waits(waiting):
+    """30초 안에 친구의 값을 다시 받아야 해도 내 화면은 기다리는 화면이다."""
+    first = await press(waiting)
+    data.forget(2)
+    click = await press_refresh(waiting, first, at=3.0)
+    assert read(click.result) == (GET, "☆☆☆☆☆☆☆☆☆☆ **0%**", ONCE)
+    assert 1 in luck_wait._watches
 
 
 async def test_a_message_that_becomes_another_screen_is_left_alone(waiting):
@@ -628,6 +769,14 @@ async def test_a_friends_long_calculation_is_not_an_outage(slow):
     assert files(click.result)
 
 
+async def test_without_filling_nobody_is_being_filled(slow):
+    """`LUCK_BACKFILL=0` 이면 뒤에서 받지 않으므로 `받는 중` 이라고 적지 않는다."""
+    slow.deps.config.luck_backfill = False
+    click = await press(slow, 2)
+    assert files(click.result)
+    assert "받는 중" not in click.result["embed"].description
+
+
 async def test_a_result_that_cannot_be_read_ends_the_wait(waiting, monkeypatch):
     """다 받았는데 오늘 기록을 부르지 못했다. 끝없이 `거의 다 됐어요` 로 두지 않는다."""
     click = await press(waiting)
@@ -641,6 +790,91 @@ async def test_a_result_that_cannot_be_read_ends_the_wait(waiting, monkeypatch):
     last = again(click)[-1]
     assert "지금 불러올 수 없어요" in last["embed"].description
     assert custom_ids(last)[texts.RETRY] == REFRESH
+
+
+# ── 넥슨이 끊겼을 때 ────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def outage(waiting, monkeypatch):
+    """세 명 모두 지난 1년을 다 받았다. `remember` 뒤로 넥슨이 답하지 않는다."""
+    waiting.targets[Realm.MAIN].pop()
+    waiting.unfilled = set()
+
+    async def remember(hours: float = 1.0) -> None:
+        """모두의 값을 hours 시간 전에 받아 두었다."""
+        await press(waiting, 2)
+        for key, got in data._values.items():
+            data._values[key] = got._replace(at=got.at - timedelta(hours=hours))
+        waiting.stored.clear()  # 오늘 받은 기록은 5분이면 낡는다
+        cut()
+
+    def cut() -> None:
+        monkeypatch.setitem(data.LIMITS, "luck", 0.1)
+        waiting.nexon.latency = 5.0
+
+    waiting.remember, waiting.cut = remember, cut
+    return waiting
+
+
+PRESSES = {
+    "내가 연 카드": (1, LUCK, {"opened_by": 1}),
+    "친구가 누른 채널의 카드": (3, LUCK, {"opened_by": 1}),
+    "새로고침": (1, REFRESH, {"opened_by": 1, "ephemeral": True}),
+}
+
+
+@pytest.mark.parametrize("who", PRESSES)
+async def test_an_outage_shows_the_last_values(outage, who):
+    """불러온 값이 있는데 `거의 다 됐어요` 로 가리지 않는다."""
+    user_id, custom_id, options = PRESSES[who]
+    await outage.remember()
+    for at in (60.0, 65.0):  # 30초 안에 또 눌러도 같다
+        click = await press(outage, user_id, custom_id, at=at, **options)
+        assert files(click.result)[0].filename == "compare.webp"
+        assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
+        assert texts.RETRY in labels(click.result)
+    assert luck_wait._watches == {}
+
+
+@pytest.mark.parametrize("who", PRESSES)
+async def test_an_outage_without_last_values_is_said(outage, who):
+    user_id, custom_id, options = PRESSES[who]
+    await outage.remember(hours=25)
+    click = await press(outage, user_id, custom_id, at=60.0, **options)
+    assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
+    assert files(click.result) == [] and luck_wait._watches == {}
+
+
+async def test_an_outage_behind_a_lookup_in_the_background(outage):
+    """회차가 그 사람의 값을 받으며 넥슨을 기다리고 있다."""
+    await outage.remember()
+    worlds = await data.participants(outage.deps, outage.guild)
+    behind = [
+        asyncio.create_task(data.refresh(outage.deps, p, "luck", background=True))
+        for p in worlds[Realm.MAIN]
+    ]
+    await asyncio.sleep(0.02)
+    click = await press(outage, 1, at=60.0)
+    assert files(click.result)[0].filename == "compare.webp"
+    assert click.result["embed"].description == texts.COMPARE_UNAVAILABLE
+    for task in behind:
+        task.cancel()
+    await asyncio.wait(behind)
+
+
+async def test_a_long_calculation_with_a_last_value_keeps_it(outage, monkeypatch):
+    """넥슨은 답하는데 모두의 계산이 길다. 24시간 안의 값이 있으면 그것으로 카드를 낸다."""
+    await outage.remember()
+    outage.nexon.latency = 0.0
+
+    async def slow(*args):
+        await asyncio.sleep(1.0)
+
+    monkeypatch.setattr(data, "summarize", slow)
+    click = await press(outage, 1, at=60.0)
+    assert files(click.result)[0].filename == "compare.webp"
+    assert luck_wait._watches == {}
 
 
 # ── 켜지고 꺼질 때 ──────────────────────────────────────────────────────────

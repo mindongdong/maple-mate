@@ -23,6 +23,7 @@ from ..character.item import Worn, choose_worn
 from ..character.service import fetch_best_power
 from ..dependencies import Deps
 from ..error_log import service as error_log
+from ..history import luck
 from ..history.luck import StillFilling, summarize
 from ..history.service import get_history_targets
 from ..history.starforce_data import MIN_TRIES
@@ -271,8 +272,9 @@ def left_out(ctx: Context, kind: str) -> dict[Player, Missing]:
 
 
 def knows(kind: str, player: Player) -> bool:
-    """이 사람의 값이나 값이 없는 이유를 이미 물었는지. 넥슨에 묻지 않는다."""
-    return _known(kind, player) is not None
+    """이 사람의 값이나 값이 없는 이유를 이미 아는지. 받는 중인 것은 아직 모르는 것이다. 넥슨에 묻지 않는다."""
+    got = _known(kind, player)
+    return got is not None and got.value is not Missing.LOADING
 
 
 def remembered(kind: str, player: Player) -> Got | None:
@@ -327,7 +329,7 @@ async def refresh(
     except TimeoutError:  # 뒤에서 오래 계산하는 중이다. 화면은 기다리지 않는다
         if kind != "luck":
             return Got(Missing.UNAVAILABLE, datetime.now(KST))
-        return _late(whose)
+        return _late(deps, player)
     try:
         known = _known(kind, player, max_age)
         again = known and (_is_failure(known) or known.value is Missing.LOADING)
@@ -336,7 +338,7 @@ async def refresh(
         try:
             value = await _fetch(deps, player, kind, background)
         except TimeoutError:
-            return _late(whose)
+            return _late(deps, player)
         got = Got(value, datetime.now(KST))
         if _locks.get(whose) is not lock:  # 받는 동안 `forget` 했다
             return got
@@ -356,9 +358,17 @@ async def refresh(
         lock.release()
 
 
-def _late(whose: str | int) -> Got:
-    """강화 운의 계산이 길다. 막 뜬 봇은 견줄 표본부터 만든다. 불러올 수 없는 것이 아니라 조금 뒤면 나온다."""
-    got = _failed["luck", whose] = Got(Missing.LOADING, datetime.now(KST))
+def _late(deps: Deps, player: Player) -> Got:
+    """강화 운을 기다리는 시간이 지났다.
+
+    넥슨이 답하지 않으면 장애다. 막 뜬 봇은 견줄 표본부터 만드느라 계산이 길다. 그것은 불러올 수 없는 것이 아니라
+    조금 뒤면 나온다. 그래도 마지막 값이 있으면 그것을 보인다.
+    """
+    user_id = player.discord_user_id
+    counting = user_id not in luck.asking and remembered("luck", player) is None
+    soon = counting and deps.config.luck_backfill
+    why = Missing.LOADING if soon else Missing.UNAVAILABLE
+    got = _failed["luck", user_id] = Got(why, datetime.now(KST))
     return got
 
 
