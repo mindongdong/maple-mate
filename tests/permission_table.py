@@ -133,6 +133,10 @@ BUTTONS = [
     ),
     Button("mm:me:join", ANYONE, SERVER),
     Button("mm:me:join:leave", ANYONE, SERVER, (_JOIN, "news_pending")),
+    Button(  # 네 가지를 한 번에 켜고 끈다(#404)
+        "mm:me:join:pick", ANYONE, SERVER, (_JOIN,), values=("enhance", "achievement")
+    ),
+    # 0.2.1 까지의 스위치. 이미 열어 둔 화면에만 있다
     Button("mm:me:join:luck:off", ANYONE, SERVER, (_JOIN,)),
     Button(
         "mm:me:join:luck:on",

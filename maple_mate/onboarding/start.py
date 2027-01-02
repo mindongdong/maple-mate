@@ -91,9 +91,11 @@ def start_button(label: str = texts.START) -> discord.ui.Button:
     return _button(label, OPEN_ID)
 
 
-def settings_button() -> discord.ui.Button:
+def settings_button(row: int | None = None) -> discord.ui.Button:
     """내 설정을 여는 버튼. 어느 메시지에 붙여도 되고, 누른 사람의 설정이 본인에게만 열린다."""
-    return _button(texts.ME, SETTINGS_ID, primary=False)
+    button = _button(texts.ME, SETTINGS_ID, primary=False)
+    button.row = row
+    return button
 
 
 def _screen(
@@ -165,8 +167,8 @@ async def consent(deps: Deps, characters: list[service.CharacterInfo]) -> dict:
         [
             _button(texts.START_JOIN, JOIN_ID),
             _button(texts.START_LATER, LATER_ID, primary=False),
-            discord.ui.Button(label=texts.START_CONSENT_MORE, url=_PUBLIC_URL),
-            settings_button(),
+            discord.ui.Button(label=texts.START_CONSENT_MORE, url=_PUBLIC_URL, row=1),
+            settings_button(row=1),
         ],
         await render_list(deps, characters, {}),
     )

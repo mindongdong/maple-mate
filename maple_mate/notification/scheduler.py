@@ -75,6 +75,9 @@ SCHEDULER_REMINDER_MINUTE = 0
 # 서버 소식: 08:00~00:45 매 15분(넥슨 캐릭터 데이터 평균 반영 15분). 새벽은 쉰다(ADR-0031).
 NEWS_HOUR, NEWS_MINUTE = f"0,{DAY_START_HOUR}-23", "*/15"
 
+# 강화 기록 미리 받기: 다른 잡의 분을 피해 매시 5분과 35분(#400). 백업이 도는 04시대는 쉰다.
+LUCK_HOUR, LUCK_MINUTE = "0-3,5-23", "5,35"
+
 # 잡의 마지막 실행 시각은 notice_state 에 `job:<id>` 행의 updated_at 으로 둔다(#154).
 JOB_KEY = "job:"
 # 예정 시각에서 이만큼 지나도 실행 기록이 없으면 늦은 잡으로 본다.
@@ -713,6 +716,16 @@ def start_scheduler(bot: discord.Client, deps: Deps) -> AsyncIOScheduler:
         id="compare_warm",
         name="비교 미리 받기",
         next_run_time=datetime.now(KST) + warm.FIRST,
+        coalesce=True,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _run_once,
+        trigger=CronTrigger(hour=LUCK_HOUR, minute=LUCK_MINUTE, timezone=KST_ZONE),
+        args=["luck_backfill", warm.run_luck_job, bot, deps],
+        id="luck_backfill",
+        name="강화 기록 미리 받기",
+        next_run_time=datetime.now(KST) + warm.LUCK_FIRST,
         coalesce=True,
         max_instances=1,
     )

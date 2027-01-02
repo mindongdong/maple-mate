@@ -8,7 +8,7 @@
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 봇 배포 | Railway, 싱가포르 지역. main에 병합하면 바로 운영에 배포된다. `Wait for CI`가 켜져 있어 main의 CI가 끝난 뒤에 나간다([설정 3번](release-1.0.0.md#베타-전에-꼭), 2027-01-01 소유자가 켬). 지금 떠 있는 커밋은 0.2.1의 `f1debc5`(#402)이고, 그 앞은 0.2.0 베타의 `d147ef7`(#392)이다 | #178, #136, #137 (2027-01-02 총괄이 Railway에서 확인) |
+| 봇 배포 | Railway, 싱가포르 지역. main에 병합하면 바로 운영에 배포된다. `Wait for CI`가 켜져 있어 main의 CI가 끝난 뒤에 나간다([설정 3번](release-1.0.0.md#베타-전에-꼭), 2027-01-01 소유자가 켬). 지금 떠 있는 커밋은 0.2.2의 `f73fc1f`(#407)이고, 그 앞은 0.2.1의 `f1debc5`(#402)이다 | #178, #136, #137 (2027-01-02 총괄이 Railway에서 확인) |
 | 빌드 | `Dockerfile`(2027-01-01 소유자가 배포 화면에서 확인). `railway.json`의 기한이 이날이라 [배포마다 다시 본다](release-1.0.0.md#6-확인). 봇은 root가 아닌 `mate` 사용자로 돌고 `/app`은 읽기만 한다 | [railway.json](../railway.json), [Dockerfile](../Dockerfile) |
 | 실행 | 인스턴스 1개. 디스코드 봇, FastAPI, 스케줄러가 한 프로세스에서 돈다. 늘리지 않는다. 봇이 둘이면 디스코드 버튼과 명령을 둘 다 받아 두 번 처리하고, 넥슨 호출 간격도 따로 센다. 스케줄러 잡은 DB 잠금이 동시에 도는 것을 막지만, 한쪽이 끝난 뒤 다른 쪽이 시작하면 또 돈다. 정시 스케줄러 알림만은 사람마다 그날 보냈다는 표시를 남겨 다시 돌아도 한 번만 간다 | [railway.json](../railway.json), [main.py](../maple_mate/main.py), [bot/core.py](../maple_mate/bot/core.py), [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
 | 마이그레이션 | 컨테이너가 뜰 때 DB에 붙은 뒤 `alembic upgrade head`가 자동으로 돈다. SQL 시간 상한(10초)은 봇의 연결에만 있어 긴 마이그레이션을 끊지 않는다. 레포에서 운영 DB에 적용하는 곳은 여기뿐이다. 그래서 마이그레이션이 든 main 병합은 [소유자의 직접 동의](../CLAUDE.md#소유자의-직접-동의)를 받은 뒤에만 한다. 마이그레이션이 든 PR은 CI의 `migration-gate`가 늘 빨갛고, 실행 요약에 목록이 있다. 에픽 브랜치에는 그 하나만 빨간 채로 머지할 수 있다 | [Dockerfile](../Dockerfile), [migration_gate.sh](../ops/migration_gate.sh) |
@@ -22,6 +22,7 @@
 | 봇 권한 | 채널 보기, 메시지 보내기, 링크 첨부, 파일 첨부. 초대 링크에 `permissions=52224`로 적는다. 바꾸는 PR은 승인 없이 에픽 브랜치에 머지하고 `나중에 검토할 것`에 적는다 | [site.ts](../site/lib/site.ts), [test_bot_permissions.py](../tests/test_bot_permissions.py) |
 | 인텐트 | `guilds`와 `members` 2개. `members`는 특권이라 개발자 포털의 Server Members Intent를 켜 둔다. 끄면 봇이 뜨지 않는다 | [bot/core.py](../maple_mate/bot/core.py) |
 | 캐릭터 갱신 | 매일 08:20(KST)에 키가 있는 사람마다 넥슨을 한 번 부른다. 이 갱신에서 서로 다른 날 두 번 이어서 저장할 순위에서 빠진 자동 저장 캐릭터는 행을 지운다. 키를 등록할 때의 갱신은 세지 않는다. 직접 등록한 것, 직접 고른 대표, 뺀 것은 지우지 않는다. 0.2.0부터 돌고, 처음 지우는 것은 빨라도 배포 뒤 두 번째 08:20 갱신이다 | #108 (2026-12-29 소유자 결정), [ADR-0035](adr/0035-user-level-account-model.md) 결정 4 |
+| 강화 기록 미리 받기 | 잡 `luck_backfill`이 봇이 뜨고 2분 뒤와 매시 5분, 35분(KST, 04시대는 쉰다)에 돈다. 강화 운을 켠 참여자마다 개인 키로 지난 1년의 스타포스 기록을 최근부터 하루 200일 치까지 받고, 값을 계산해 메모리에 둔다. 저장한 날짜가 곧 진행 상태라 봇이 다시 떠도 이어서 받는다. `LUCK_BACKFILL=0`이면 돌지 않고, 이미 다 받은 사람만 강화 운에 나온다 | #400, [compare/warm.py](../maple_mate/compare/warm.py) |
 | 썬데이 알림 | 매일 10:10~21:10(KST)에 매시 넥슨의 이벤트 목록을 보고, 이번 주에 시작하는 썬데이가 있으면 한 주에 한 번 보낸다. 휴일 주간에도 직접 보내지 않는다. 금요일 21:10까지 못 보낸 주는 토요일 09:00 운영 요약에 `sunday_missing`으로 나온다. 직접 보내기(`scripts/trigger_sunday.py`)는 제목이 바뀌었거나 넥슨이 하루 종일 안 될 때만 쓴다 | #380, [notification/scheduler.py](../maple_mate/notification/scheduler.py) |
 | 사용 지표 | 날짜, 항목, 횟수만 센다. 유저와 서버의 ID는 저장하지 않고 밖으로 보내지 않는다. 운영자 토큰으로 `GET /usage?days=30`(1~365)을 부르면 날짜별 횟수, 기간의 합, 판단 지표 `follow_ratio`(남이 한 번이라도 이어 누른 비교 카드 ÷ 채널에 올라간 비교 카드)가 나온다 | #133 (2026-12-29 소유자 결정), [metrics/service.py](../maple_mate/metrics/service.py) |
 | 문의 글 | 디스코드로 받는다. 저장할 때는 비공개 레포에만 둔다. 공개 레포에는 [규칙](cs-privacy.md)대로 가린 버그와 제안의 내용만 옮긴다 | #148 (2026-12-29 소유자 결정), #135 (2026-12-31 소유자 결정) |

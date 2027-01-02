@@ -52,7 +52,7 @@ def quiet(monkeypatch):
 def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False):
     """버튼이나 메뉴를 누르고 마지막 화면의 (글, 버튼과 메뉴)를 돌려준다.
 
-    menu = 누른 메뉴에 있던 캐릭터. guild 가 None 이면 봇 DM 이다.
+    menu = 누른 메뉴에 있던 값. guild 가 None 이면 봇 DM 이다.
     """
     shown: list[dict] = []
 
@@ -70,7 +70,7 @@ def press(url, custom_id, *values, user=ME, guild=GUILD, menu=(), manager=False)
         return channel
 
     select = SimpleNamespace(
-        custom_id=me.SHOW_ID, options=[SimpleNamespace(value=v) for v in menu]
+        custom_id=custom_id, options=[SimpleNamespace(value=v) for v in menu]
     )
     click = SimpleNamespace(
         data={"custom_id": custom_id, "values": list(values)},
@@ -351,6 +351,44 @@ def test_enhancement_news_is_set_per_server(user_db):
     }
 
 
+_JOINED = (
+    "SELECT guild_id, discord_user_id, luck_shown, enhance_news, destroy_news,"
+    " achievement_news FROM news_member"
+)
+_KINDS = ("luck", "enhance", "destroy", "achievement")
+
+
+def test_the_join_menu_changes_only_my_row_of_this_server(user_db):
+    """친구의 것도, 다른 서버에서 고른 내 것도 그대로다(#404)."""
+    for user in (ME, FRIEND):
+        add_profile(user_db, user)
+    join(user_db, (GUILD, ME), (OTHER_GUILD, ME), (GUILD, FRIEND))
+    others = {row for row in fetch(user_db, _JOINED) if row[:2] != (GUILD, ME)}
+
+    def pick(*values, **kwargs):
+        return press(user_db, "mm:me:join:pick", *values, menu=_KINDS, **kwargs)
+
+    text, items = pick("destroy", "achievement")
+    mine = (GUILD, ME, False, False, True, True)
+    assert set(fetch(user_db, _JOINED)) == others | {mine}
+    assert [o.value for o in items[0].options if o.default] == [
+        "destroy",
+        "achievement",
+    ]
+    assert "**강화 운**　꺼짐" in text and "**파괴 소식**　켜짐" in text
+
+    pick("luck", guild=3)  # 참여하지 않은 서버
+    pick("luck", guild=None)  # 봇 DM
+    pick("luck", "levels")  # 모르는 값
+    assert set(fetch(user_db, _JOINED)) == others | {mine}
+
+    pick()
+    nothing = (GUILD, ME, False, False, False, False)
+    assert set(fetch(user_db, _JOINED)) == others | {nothing}
+    press(user_db, "mm:me:join:luck:on")  # 이미 열어 둔 화면의 옛 스위치
+    assert set(fetch(user_db, _JOINED)) == others | {(GUILD, ME, True, *nothing[3:])}
+
+
 # ── 봇 DM 의 설정 (#184) ────────────────────────────────────────────────────
 
 
@@ -392,6 +430,7 @@ def test_the_bot_dm_and_the_server_share_the_same_values(user_db):
     [
         ("mm:me:join:leave", ()),
         ("mm:me:join:enhance:off", ()),
+        ("mm:me:join:pick", ()),
         ("mm:me:char:rep", ("a",)),
         ("mm:server:notice", ("100",)),
         ("mm:me:char:show", ("a", "x")),
@@ -402,7 +441,7 @@ def test_the_bot_dm_leaves_the_server_and_others_alone(user_db, custom_id, value
     add_characters(user_db, ME, "a", "b")
     add_characters(user_db, FRIEND, "x")
     join(user_db, (GUILD, ME))
-    menu = ("a", "b", "x")
+    menu = ("a", "b", "x", "enhance")
     press(user_db, custom_id, *values, menu=menu, guild=None, manager=True)
     assert representative(user_db) is None
     assert hidden(user_db) == hidden(user_db, FRIEND) == set()

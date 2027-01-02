@@ -360,11 +360,11 @@ def _masked_luck() -> bytes:
     image = masked(_picture("arc"))
     return _luck(
         _lucky(2, 21, 34),
-        _lucky(1, 8, 12, frames=frames),
+        _lucky(1, 8, 42, frames=frames),
         _lucky(3, 34, 128),
         cells=[
-            replace(_cell(4, **_luck_cell(42, 26)), image=image),
-            _cell(5, **_luck_cell(55, 7)),
+            replace(_cell(4, **_luck_cell(42, 56)), image=image),
+            _cell(5, **_luck_cell(55, 37)),
         ],
     )
 
@@ -477,9 +477,15 @@ def _won(top: int, tries: int) -> data.Luck:
 
 
 def _tried(top: int, tries: int) -> dict:
-    """`상위 N%` 와 성공 횟수. 단상, 한 명 카드, 전체 순위 목록의 두 줄이다."""
+    """`상위 N%` 와 성공 횟수. 단상과 한 명 카드의 두 줄이다."""
     got = _won(top, tries)
     return {"value": luck.label(got), "sub": luck.sub(got)}
+
+
+def _listed(top: int, tries: int) -> dict:
+    """전체 순위 목록의 두 줄."""
+    got = _won(top, tries)
+    return {"value": luck.label(got), "sub": luck.listed(got)}
 
 
 def _luck_cell(top: int, tries: int) -> dict:
@@ -499,12 +505,12 @@ def _lucky(place: int, top: int, tries: int, **kwargs) -> Stand:
 def _hardest_luck() -> bytes:
     """양 끝의 값."""
     stands = [
-        Stand(LONG, LONG, rank=rank, **_tried(top, 1000))
+        Stand(LONG, LONG, rank=rank, **_tried(top, 20_000))
         for rank, top in ((2, 99), (1, 0), (3, 100))
     ]
     cells = [
         _long_cell(rank, **_luck_cell(top, tries))
-        for rank, top, tries in ((98, 42, 1000), (99, 100, 7), (100, 100, 1000))
+        for rank, top, tries in ((98, 42, 20_000), (99, 100, 37), (100, 100, 20_000))
     ]
     return _luck(*stands, cells=cells, stale=True)
 
@@ -609,6 +615,39 @@ def _medals() -> bytes:
     }
     people = [_wearer(n, _gear(x, "medal")) for n, x in worn.items()]
     return render_items("훈장", people)
+
+
+_FLAT_HATS = {
+    2: _gear(
+        "에테르넬 나이트헬름",
+        "hat_warrior",
+        22,
+        _L,
+        _L,
+        ("쿨감 3초", "올스탯 23%"),
+        ("154급", "주흔15%"),
+        flat=("9레벨당 STR 1",),
+    ),
+    1: _gear(
+        "앱솔랩스 아처후드",
+        "hat_archer",
+        18,
+        _U,
+        _E,
+        ("DEX 9%",),
+        ("92급", "주흔30%"),
+        flat=("공 12", "DEX 18", "9레벨당 DEX 1"),
+    ),
+    6: _gear("앱솔랩스 메이지크라운", "helm", 12, _R, None, flat=("INT 12",)),
+}
+
+
+def _flat_hats() -> bytes:
+    """잠재의 고정값. 다 드는 줄, 넘쳐서 뒤를 뺀 줄, 고정값뿐인 줄."""
+    wide = ("쿨감 3초", "보뎀100%", "올스탯 23%")
+    widest = replace(_FLAT_HATS[2], total=wide, flat=("공 12", "9레벨당 STR 1"))
+    people = [_wearer(place, gear) for place, gear in _FLAT_HATS.items()]
+    return render_items("모자", [*people, _wearer(4, widest)])
 
 
 def _hardest_items(**marks) -> bytes:
@@ -1043,38 +1082,38 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         2, 1, 3, cells=[_long_cell(rank) for rank in (99, 100, 101)]
     ),
     "강화 운, 세 명": lambda: _luck(
-        _lucky(2, 21, 34), _lucky(1, 8, 12), _lucky(3, 91, 128)
+        _lucky(2, 21, 34), _lucky(1, 8, 42), _lucky(3, 91, 1204)
     ),
     "강화 운, 두 명": lambda: _luck(
-        _lucky(2, 42, 7),
-        _lucky(1, 8, 12),
+        _lucky(2, 42, 37),
+        _lucky(1, 8, 42),
         gap="34%p",
         gap_note=("서준", texts.PAIR_LUCK),
     ),
     "강화 운, 두 명 동률": lambda: _luck(
-        _lucky(2, 21, 5, rank=1), _lucky(1, 21, 207), gap=texts.COMPARE_TIED
+        _lucky(2, 21, 35, rank=1), _lucky(1, 21, 207), gap=texts.COMPARE_TIED
     ),
     "강화 운, 내가 6위": lambda: _luck(
-        _lucky(2, 8, 5, rank=1),
+        _lucky(2, 8, 35, rank=1),
         _lucky(1, 8, 61),
-        _lucky(3, 34, 12),
+        _lucky(3, 34, 42),
         cells=[
             _cell(i, **_luck_cell(top, tries))
-            for i, top, tries in ((5, 52, 7), (6, 61, 23), (7, 78, 128))
+            for i, top, tries in ((5, 52, 37), (6, 61, 53), (7, 78, 128))
         ],
     ),
     "강화 운, 아홉 명": lambda: _luck(
-        _lucky(2, 3, 9),
+        _lucky(2, 3, 39),
         _lucky(1, 0, 40),
-        _lucky(3, 8, 5),
+        _lucky(3, 8, 35),
         cells=[
             _cell(i, **_luck_cell(top, tries))
             for i, top, tries in (
-                (4, 9, 6),
-                (5, 42, 7),
+                (4, 9, 36),
+                (5, 42, 37),
                 (6, 55, 31),
                 (7, 78, 128),
-                (8, 99, 5),
+                (8, 99, 35),
                 (9, 100, 230),
             )
         ],
@@ -1082,13 +1121,13 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "강화 운, 큰 머리 장식": _masked_luck,
     "강화 운, 긴 이름과 그림 없음": _hardest_luck,
     "강화 운, 한 명": lambda: _solo(
-        **_tried(34, 12), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
+        **_tried(34, 42), title=luck.LABEL, detail="", note=texts.LUCK_NOTE
     ),
     "강화 운, 한 명 긴 이름과 그림 없음": lambda: _solo(
         LONG,
         LONG * 2,
         look=None,
-        **_tried(100, 1000),
+        **_tried(100, 20_000),
         title=luck.LABEL,
         detail="",
         note=texts.LUCK_NOTE,
@@ -1138,8 +1177,8 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         "강화 운 전체 순위",
         120,
         [
-            _long_cell(99, **_tried(42, 1000)),
-            _long_cell(100, **_tried(100, 1000)),
+            _long_cell(99, **_listed(42, 20_000)),
+            _long_cell(100, **_listed(100, 20_000)),
         ],
         note=texts.LUCK_NOTE,
         stale=True,
@@ -1150,19 +1189,19 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
         [
             _cell(
                 i,
-                **_tried(top, tries),
+                **_listed(top, tries),
                 rank=i + 10,
             )
             for i, top, tries in (
-                (1, 8, 7),
-                (2, 34, 5),
-                (3, 42, 12),
-                (4, 48, 23),
+                (1, 8, 37),
+                (2, 34, 35),
+                (3, 42, 42),
+                (4, 48, 53),
                 (5, 55, 128),
                 (6, 61, 999),
                 (7, 78, 31),
                 (8, 91, 1200),
-                (9, 99, 16),
+                (9, 99, 46),
                 (10, 100, 64),
             )
         ],
@@ -1207,6 +1246,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템, 특수 반지와 빈 칸": _rings,
     "아이템, 한벌옷": _bottoms,
     "아이템, 이름뿐인 부위": _medals,
+    "아이템, 고정값": _flat_hats,
     "아이템, 챌린저스": lambda: _weapons(6, 1, challengers=True),
     "아이템, 마지막 값": lambda: _weapons(2, 1, 3, 6, stale=True),
     "아이템, 긴 이름과 그림 없음": _hardest_items,
@@ -1222,6 +1262,7 @@ SAMPLES: dict[str, Callable[[], bytes | discord.Embed]] = {
     "아이템 자세히, 챌린저스": lambda: _open_hats(challengers=True),
     "아이템 자세히, 긴 이름과 표시 둘": lambda: _hardest_open(**MARKS),
     "아이템 자랑": lambda: _brag(2, _WEAPONS[2]),
+    "아이템 자랑, 고정값": lambda: _brag(2, _FLAT_HATS[2]),
     "아이템 자랑, 특수 반지": lambda: _brag(
         1, _gear("리스트레인트 링", "ring_seed", ring_level=4)
     ),

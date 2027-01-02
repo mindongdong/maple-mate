@@ -170,6 +170,24 @@ def add_history(url: str, *keys: str) -> None:
     )
 
 
+def add_year(url: str, today: date, *keys: str) -> None:
+    """지난 1년의 스타포스 기록을 미리 받아 두었다. 모두 강화하지 않은 날이다 (#400)."""
+    insert(
+        url,
+        "history_cache",
+        [
+            {
+                "account_key": CIPHER.account_key(key),
+                "type": "starforce",
+                "date": today - timedelta(days=ago),
+                "payload": '{"starforce": []}',
+            }
+            for key in keys
+            for ago in range(1, 365)
+        ],
+    )
+
+
 def cached(url: str, *keys: str) -> set[str]:
     """`keys` 중 이력 캐시가 남아 있는 키."""
     stored = {name for (name,) in fetch(url, "SELECT account_key FROM history_cache")}

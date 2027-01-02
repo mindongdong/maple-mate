@@ -173,7 +173,7 @@ async def test_with_friends_the_button_is_grey_below(server):
 @pytest.mark.parametrize("count", [2, 3, 5, 9, 10, 20])
 @pytest.mark.parametrize("outage", [False, True], ids=["", "넥슨 장애"])
 async def test_the_second_row_in_every_field(server, monkeypatch, spot, count, outage):
-    """둘째 줄의 차례는 `경험치 그래프`, `전체 순위`, 월드, `친구 초대하기`, `다시 시도`. 한 메시지에 같은 id 가 둘이 아니다."""
+    """둘째 줄의 차례는 `경험치 그래프`, `전체 순위`, 월드, `친구 초대하기`. `다시 시도` 는 그 아래에 혼자다. 한 메시지에 같은 id 가 둘이 아니다."""
     server.fill(count)
     for uid in (1, 2):
         server.join(uid, 5_000 * uid, 281.0, CHAL)
@@ -203,9 +203,9 @@ async def test_the_second_row_in_every_field(server, monkeypatch, spot, count, o
         ("전체 순위", count >= 10 and world != "chal"),
         ("본서버" if world == "chal" else "챌린저스", field != "luck"),
         (INVITE, count < 10),
-        (texts.RETRY, outage),
     ]
     assert labels(click.result, 1) == [label for label, shown in expected if shown]
+    assert labels(click.result, 2) == ([texts.RETRY] if outage else [])
     ids = [b.custom_id for b in click.result["view"].children]
     assert len(ids) == len(set(ids))
 
