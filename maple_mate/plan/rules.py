@@ -156,12 +156,16 @@ def months_from(day: date, today: date) -> int:
 
 @dataclass(frozen=True)
 class Draft:
-    """만드는 중인 일정. place = 봇 DM 에서 고른 올릴 채널이나 `ALONE`(#414). 서버에서는 누른 채널에 올려 비어 있다."""
+    """만드는 중인 일정. place = 봇 DM 에서 고른 올릴 채널이나 `ALONE`(#414). 서버에서는 누른 채널에 올려 비어 있다.
+
+    weekly = `매주 같은 때`(#415). 월간 보스에는 없다.
+    """
 
     what: What
     day: date | None = None
     minute: int | None = None
     place: int | None = None
+    weekly: bool = False
 
     @property
     def start(self) -> datetime | None:
@@ -183,17 +187,19 @@ class Draft:
     @property
     def code(self) -> str:
         place = "-" if self.place is None else self.place
-        return f"{self.what.code}:{write_when(self.day, self.minute)}:{place}"
+        code = f"{self.what.code}:{write_when(self.day, self.minute)}:{place}"
+        return f"{code}:w" if self.weekly else code
 
     @staticmethod
     def read(code: str) -> Draft | None:
         """버튼에 담긴 값. 하나라도 읽을 수 없으면 None."""
-        found = re.fullmatch(r"([^:]+):([^:]+:[^:]+):(-|[0-9]{1,19})", code)
+        found = re.fullmatch(r"([^:]+):([^:]+:[^:]+):(-|[0-9]{1,19})(:w)?", code)
         what = found and What.read(found[1])
         when = found and read_when(found[2])
         if not what or not when:
             return None
-        return Draft(what, *when, None if found[3] == "-" else int(found[3]))
+        place = None if found[3] == "-" else int(found[3])
+        return Draft(what, *when, place, bool(found[4]) and not what.monthly)
 
 
 def write_when(day: date | None, minute: int | None) -> str:

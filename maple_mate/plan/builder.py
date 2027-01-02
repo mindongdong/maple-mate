@@ -24,6 +24,7 @@ LEVEL_ID = "mm:plan:level:"
 TITLE_ID = "mm:plan:title"  # 입력창 제출
 DAY_ID = "mm:plan:day:"
 TIME_ID = "mm:plan:time:"
+WEEKLY_ID = "mm:plan:weekly:"
 PLACE_ID = "mm:plan:place:"  # 봇 DM 에만 있다
 MAKE_ID = "mm:plan:make:"
 CLOSE_ID = "mm:plan:close"
@@ -207,12 +208,19 @@ def second(
         _days(f"{DAY_ID}{draft.code}", draft, now),
         _times(f"{TIME_ID}{draft.code}", draft, now),
         *([places] if places else []),
+        *([] if draft.what.monthly else [_weekly(draft)]),
         make,
         again_button(),
     ]
     said = _when(draft.start, draft.past(now))
     lines = [f"**{safe_name(draft.what.label)}**", said, note]
     return _screen("\n".join(filter(None, lines)), items)
+
+
+def _weekly(draft: Draft) -> discord.ui.Button:
+    """`매주 같은 때` 를 켜고 끄는 버튼. 지금 값을 담고 누르면 뒤집는다."""
+    label = texts.PLAN_WEEKLY_ON if draft.weekly else texts.PLAN_WEEKLY
+    return button(label, f"{WEEKLY_ID}{draft.code}")
 
 
 def places(
@@ -330,6 +338,9 @@ def panel(
         change,
     ]
     lines = [f"**{safe_name(saved.what.label)}**", _when(draft.start, draft.past(now))]
+    if weekly := card.weekly_text(saved):
+        moves = [] if left == 0 else [texts.PLAN_WEEKLY_MOVES]
+        lines.append(f"-# {' · '.join([weekly, *moves])}")
     if left is not None:
         lines.append(f"-# {texts.PLAN_MOVES_LEFT.format(count=left)}")
     if left == 0:
@@ -342,9 +353,13 @@ def ask_cancel(saved: Saved) -> dict:
     plan_id = saved.plan.id
     yes = button(texts.PLAN_CANCEL, f"{DROP_ID}{plan_id}")
     yes.style = discord.ButtonStyle.danger
-    ask = texts.PLAN_CANCEL_ASK.format(what=with_object(saved.what.label))
+    lines = [texts.PLAN_CANCEL_ASK.format(what=with_object(saved.what.label))]
+    if saved.plan.weekly:
+        lines.append(texts.PLAN_WEEKLY_STOPS)
+    if not saved.alone:
+        lines.append(texts.PLAN_CANCEL_GUIDE)
     return notice(
-        ask if saved.alone else f"{ask}\n{texts.PLAN_CANCEL_GUIDE}",
+        "\n".join(lines),
         yes,
         button(texts.BACK, f"{card.MANAGE_ID}{plan_id}"),
     )

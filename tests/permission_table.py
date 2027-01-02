@@ -311,6 +311,12 @@ BUTTONS = [
         values=(PLAN_TIME,),
     ),
     Button(
+        "mm:plan:weekly:",
+        ANYONE,
+        BOTH,
+        sample=f"b.seren.hard:{PLAN_DAY}:{PLAN_TIME}:-",
+    ),
+    Button(
         "mm:plan:place:",
         ANYONE,
         DM,

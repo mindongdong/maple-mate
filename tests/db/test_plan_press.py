@@ -108,7 +108,7 @@ def test_from_the_command_to_the_card(run, user_db):
         assert seen.items["make"].disabled
         seen = await world.press(ME, seen.items["time"].custom_id, "1290")
         assert not seen.items["make"].disabled
-        assert seen.buttons == ["만들기", "처음으로"]
+        assert seen.buttons == ["매주 같은 때", "만들기", "처음으로"]
         make = seen.items["make"].custom_id
         done = await world.press(ME, make)
         assert done.said == "하드 세렌 약속을 이 채널에 올렸어요"

@@ -23,10 +23,12 @@ SessionFactory = async_sessionmaker[AsyncSession]
 
 AHEAD = timedelta(minutes=30)  # 시작 얼마 전에 부르는지
 KEEP = timedelta(hours=24)  # 시작하고 얼마 뒤에 지우는지
+WEEK = timedelta(days=7)
+AGAIN = timedelta(minutes=1)  # 매주 일정의 카드를 못 올렸으면 얼마 뒤에 다시 올리는지
 UNPOSTED = timedelta(
     minutes=10
 )  # 이만큼 지나도 올린 글이 없으면 올리다 그만둔 일정이다
-# 모두 아직 시작하지 않은 일정만 센다. 임시값
+# 모두 `_counted` 만 센다. 임시값
 PER_GUILD, PER_MAKER, PER_MAKER_HERE = 10, 10, 3
 MOVES = 3
 
@@ -161,6 +163,11 @@ async def _alone(session: AsyncSession, *ids: int | None) -> None:
             await session.execute(select(lock))
 
 
+def _counted(now: datetime) -> ColumnElement[bool]:
+    """상한에 드는 일정. 시작한 매주 일정은 다음 주 것을 만들 때까지 자리를 맡아 둔다."""
+    return or_(Plan.start_at > now, Plan.weekly)
+
+
 def _called(start: datetime, now: datetime) -> datetime | None:
     """새로 잡은 시각의 `reminded_at`. 알림 때까지 30분이 안 남았으면 이미 부른 것으로 친다."""
     return now if start - now < AHEAD * 2 else None
@@ -175,6 +182,7 @@ async def create(
     *,
     guild_id: int | None = None,
     channel_id: int | None = None,
+    weekly: bool = False,
 ) -> Made | Refused:
     """일정을 적고 만든 사람을 넣는다. guild_id 가 없으면 나만 보는 일정이다.
 
@@ -191,14 +199,16 @@ async def create(
         channel_id=channel_id,
         creator_id=user_id,
         capacity=what.capacity,
+        weekly=weekly,
         reminded_at=_called(start, now),
     )
     same = ("boss", "difficulty", "title", "start_at", "guild_id", "channel_id")
+    same += ("weekly",)
     async with sf() as session:
         await _alone(session, guild_id, user_id)
         mine = (
             await session.scalars(
-                select(Plan).where(Plan.creator_id == user_id, Plan.start_at > now)
+                select(Plan).where(Plan.creator_id == user_id, _counted(now))
             )
         ).all()
         for plan in mine:
@@ -209,7 +219,7 @@ async def create(
         if guild_id is not None:
             if sum(plan.guild_id == guild_id for plan in mine) >= PER_MAKER_HERE:
                 return Refused.MINE_HERE
-            here = Plan.guild_id == guild_id, Plan.start_at > now
+            here = Plan.guild_id == guild_id, _counted(now)
             count = select(func.count()).select_from(Plan).where(*here)
             if await session.scalar(count) >= PER_GUILD:
                 return Refused.GUILD
@@ -382,7 +392,7 @@ def _due(now: datetime) -> tuple[ColumnElement[bool], ...]:
 
 async def _ids(
     sf: SessionFactory, *which: ColumnElement[bool]
-) -> list[tuple[int, int]]:
+) -> list[tuple[int, int | None]]:
     async with sf() as session:
         rows = await session.execute(
             select(Plan.id, Plan.guild_id)
@@ -417,13 +427,68 @@ async def begun(sf: SessionFactory, now: datetime) -> list[tuple[int, int]]:
 
 
 async def on_cards(sf: SessionFactory, now: datetime) -> list[tuple[int, int]]:
-    """채널에 올라가 있고 아직 시작하지 않은 (일정, 서버)들."""
-    return await _ids(sf, *_ON_CARD, Plan.start_at > now)
+    """채널에 올라가 있고 아직 시작하지 않았거나 다음 주로 이어질 (일정, 서버)들."""
+    return await _ids(sf, *_ON_CARD, _counted(now))
+
+
+async def to_renew(sf: SessionFactory, now: datetime) -> list[tuple[int, int | None]]:
+    """시작했고 다음 주 것을 아직 만들지 않은 매주 일정. 나만 보는 일정은 서버가 없다."""
+    return await _ids(sf, Plan.weekly, Plan.start_at <= now)
+
+
+async def renew(sf: SessionFactory, plan_id: int, now: datetime) -> Saved | None:
+    """다음 주 같은 때의 일정을 같은 사람들로 만든다. 이미 만들었거나 취소됐으면 None.
+
+    앞의 것의 `weekly` 를 함께 꺼 몇 번을 불러도 하나만 생긴다. 꺼져 있던 동안 지나간 주는 건너뛴다.
+    자리는 앞의 것이 맡아 두었다(`_counted`). 채널에 올리는 것은 부른 쪽이 한다.
+    """
+    async with sf() as session:
+        plan = await session.get(Plan, plan_id)
+        if plan is None:
+            return None
+        # 키를 삭제하는 사람의 행이 새로 생기지 않게 모두의 일을 기다린 뒤 다시 읽는다
+        people = {*await _people(session, plan_id), plan.creator_id} - {None}
+        await _alone(session, plan.guild_id, *sorted(people))
+        plan = await session.get(
+            Plan, plan_id, with_for_update=True, populate_existing=True
+        )
+        if plan is None or not plan.weekly or plan.start_at > now:
+            return None
+        plan.weekly, start = False, plan.start_at + WEEK
+        while start <= now:
+            start += WEEK
+        kept = ("kind", "boss", "difficulty", "title", "capacity")
+        kept += ("guild_id", "channel_id", "creator_id")
+        new = Plan(
+            **{name: getattr(plan, name) for name in kept},
+            weekly=True,
+            start_at=start,
+            reminded_at=_called(start, now),
+        )
+        session.add(new)
+        await session.flush()
+        members = await session.scalars(
+            select(PlanMember).where(PlanMember.plan_id == plan_id)
+        )
+        for one in members.all():  # 들어온 차례를 그대로 둔다
+            user, at = one.discord_user_id, one.joined_at
+            session.add(PlanMember(plan_id=new.id, discord_user_id=user, joined_at=at))
+        await session.commit()
+        return Saved(new, await _people(session, new.id))
+
+
+async def to_post(sf: SessionFactory, now: datetime) -> list[tuple[int, int]]:
+    """채널에 올리지 못한 매주 일정. 지금 올리고 있는 것은 두게 `AGAIN` 이 지난 것만이다."""
+    unposted = Plan.guild_id.is_not(None), Plan.message_id.is_(None)
+    return await _ids(sf, Plan.weekly, *unposted, Plan.created_at <= now - AGAIN)
 
 
 async def sweep(sf: SessionFactory, now: datetime) -> int:
-    """시작하고 24시간이 지난 일정과, 올리다 그만둔 일정을 지운다. 지운 수."""
-    stuck = Plan.guild_id.is_not(None) & Plan.message_id.is_(None)
+    """시작하고 24시간이 지난 일정과, 올리다 그만둔 일정을 지운다. 지운 수.
+
+    매주 일정은 그만두지 않고 다시 올린다(`to_post`).
+    """
+    stuck = Plan.guild_id.is_not(None) & Plan.message_id.is_(None) & ~Plan.weekly
     stuck &= Plan.created_at <= now - UNPOSTED
     async with sf() as session:
         result = await session.execute(

@@ -56,6 +56,14 @@ def day_text(day: date) -> str:
     return f"{day.month}/{day.day} {'월화수목금토일'[day.weekday()]}"
 
 
+def weekly_text(saved: Saved) -> str:
+    """`매주 목요일`. 밤 12시부터는 앞날의 밤이다. 매주 일정이 아니면 빈 글."""
+    if not saved.plan.weekly:
+        return ""
+    day = rules.split(saved.plan.start_at)[0]
+    return texts.PLAN_EVERY_WEEK.format(day="월화수목금토일"[day.weekday()])
+
+
 def seats(saved: Saved) -> str:
     """`3/6명`. 정원이 없으면 `4명`."""
     most = f"/{saved.plan.capacity}" if saved.plan.capacity else ""
@@ -130,6 +138,8 @@ def message(
         if started:
             head = texts.PLAN_STARTED.format(what=with_subject(label))
         else:
+            if weekly := weekly_text(saved):
+                foot.append(weekly)
             if plan.reminded_at is None:
                 foot.append(texts.PLAN_CALLS)
             buttons = [

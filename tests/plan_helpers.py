@@ -57,7 +57,9 @@ class Server:
             raise refusal(404, 10007)
         return self.members[user]
 
-    async def send(self, *, content, view=None, files=(), allowed_mentions=None):
+    async def send(
+        self, *, content, view=None, files=(), allowed_mentions=None, nonce=None
+    ):
         if error := self.fails.get("send"):
             raise error
         message = SimpleNamespace(id=900 + len(self.sent))
@@ -68,7 +70,7 @@ class Server:
         self.cards[message.id]["attachments"] = list(files)
         self.sent.append(
             {"id": message.id, "content": content, "view": view}
-            | {"mentions": mentions.to_dict()}
+            | {"mentions": mentions.to_dict(), "nonce": nonce}
         )
         return message
 

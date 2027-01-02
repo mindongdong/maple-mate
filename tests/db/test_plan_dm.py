@@ -115,7 +115,7 @@ def test_from_the_scheduler_to_the_channel(run, user_db):
         assert seen.items["make"].disabled and texts.PLAN_PICK_PLACE in seen.said
         seen = await world.press(seen.items["place"].custom_id, str(CHANNEL))
         assert _picked(seen) == ["단풍마을 · #보스-파티"]
-        assert seen.buttons == ["만들기", "처음으로"]
+        assert seen.buttons == ["매주 같은 때", "만들기", "처음으로"]
         assert not seen.items["make"].disabled and world.server.sent == []
         return await world.press(seen.items["make"].custom_id), world.server
 

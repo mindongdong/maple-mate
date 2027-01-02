@@ -94,6 +94,8 @@ async def publish(
     what: What,
     start: datetime,
     user_id: int,
+    *,
+    weekly: bool = False,
 ) -> Made | Refused:
     """일정을 적고 서버의 채널에 카드를 올린다. 올리지 못하면 지우고 오류를 그대로 낸다.
 
@@ -101,22 +103,53 @@ async def publish(
     """
     sf, now = bot.deps.session_factory, datetime.now(UTC)  # type: ignore[attr-defined]
     where = {"guild_id": channel.guild.id, "channel_id": channel.id}
-    made = await service.create(sf, what, start, user_id, now, **where)
+    made = await service.create(sf, what, start, user_id, now, weekly=weekly, **where)
     if isinstance(made, Refused) or not made.new:
         return made
     plan = made.saved.plan
     async with held(plan.id):
         try:
-            screen = await _screen(bot, made.saved)
-            files = screen.pop("attachments")
-            async with asyncio.timeout(LIMIT):
-                message = await channel.send(**screen, files=files)
+            await _send(bot, channel, made.saved)
         except Exception:
             await service.drop(sf, plan.id)
             raise
-        await service.posted(sf, plan.id, message.id)
-    plan.message_id = message.id
     return made
+
+
+async def _send(
+    bot: discord.Client, channel: discord.abc.Messageable, saved: Saved
+) -> None:
+    """카드를 새 글로 올리고 그 번호를 적는다. 아무도 부르지 않는다."""
+    plan = saved.plan
+    screen = await _screen(bot, saved)
+    files = screen.pop("attachments")
+    async with asyncio.timeout(LIMIT):
+        # 답을 못 들은 사이에 올라갔으면 디스코드가 또 올리지 않고 그 글을 돌려준다(몇 분 동안)
+        nonce = f"plan-{plan.id}"
+        message = await channel.send(**screen, files=files, nonce=nonce)
+    await service.posted(bot.deps.session_factory, plan.id, message.id)  # type: ignore[attr-defined]
+    plan.message_id = message.id
+
+
+async def publish_next(bot: discord.Client, plan_id: int) -> None:
+    """매주 일정의 다음 주 카드를 올린다. 디스코드가 아프면 오류를 내고, 1분 잡이 다시 부른다.
+
+    채널이 없거나 글을 쓸 수 없게 됐으면 지운다. 매주는 거기에서 멈춘다.
+    """
+    sf = bot.deps.session_factory  # type: ignore[attr-defined]
+    async with held(plan_id):
+        saved = await service.load(sf, plan_id)
+        if saved is None or saved.plan.message_id is not None:
+            return
+        plan = saved.plan
+        channel = bot.get_partial_messageable(plan.channel_id, guild_id=plan.guild_id)
+        try:
+            await _send(bot, channel, saved)
+        except discord.HTTPException as exc:
+            if exc.status >= 500 or exc.status == 429:
+                raise
+            log.warning("매주 일정을 올릴 수 없어 멈춤 (%s): %s", plan_id, exc.code)
+            await service.drop(sf, plan_id)
 
 
 async def _apply(deps: Deps, plan_id: int, edit: Edit, screen: dict) -> bool:
